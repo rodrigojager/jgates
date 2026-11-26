@@ -1,3 +1,7 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { SemanticGateError } from "./errors.js";
 import { runCommand } from "./shell.js";
 import { readStoredSecret, resolveApiKey, secretNameForProvider } from "./credentials.js";
@@ -71,6 +75,7 @@ async function openAiToolTurn(request: ToolTurnRequest, target: OpenAiCompatible
     headers: { ...(target.headers ?? {}), "content-type": "application/json", ...(apiKey ? { authorization: `Bearer ${apiKey}` } : {}) },
     body: JSON.stringify({
       model: requireModel(request.config),
+      ...openAiEffortField(request.config.reasoningEffort, target.provider),
       ...temperatureField(request.config),
       ...(request.maxOutputTokens ? { max_tokens: request.maxOutputTokens } : {}),
       messages: toOpenAiMessages(request.system, request.messages),
@@ -89,6 +94,7 @@ async function anthropicToolTurn(request: ToolTurnRequest): Promise<ToolTurnResp
     body: JSON.stringify({
       model: requireModel(request.config),
       max_tokens: request.maxOutputTokens ?? ANTHROPIC_MAX_TOKENS,
+      ...anthropicEffortField(request.config.reasoningEffort),
       system: request.system,
       messages: toAnthropicMessages(request.messages),
       ...(request.tools.length > 0 ? { tools: toAnthropicTools(request.tools), tool_choice: { type: request.toolChoice ?? "auto" } } : {}),
@@ -130,6 +136,7 @@ export function agentCliInvocation(
         "--output-format",
         "json",
         ...(options.model ? ["--model", options.model] : []),
+        ...(options.reasoningEffort ? ["--effort", options.reasoningEffort] : []),
         "--tools",
         CLAUDE_CODE_INVESTIGATION_TOOLS,
         "--disallowedTools",
@@ -137,6 +144,7 @@ export function agentCliInvocation(
         "--strict-mcp-config",
         "--permission-mode",
         "default",
+        ...CLAUDE_CODE_NO_HOOKS,
       ],
       output: "claude-json",
     };
@@ -151,11 +159,59 @@ export function agentCliInvocation(
       "--cd",
       options.workdir,
       ...(options.model ? ["-m", options.model] : []),
-      ...(options.reasoningEffort ? ["-c", `model_reasoning_effort="${options.reasoningEffort}"`] : []),
+      ...(options.reasoningEffort ? ["-c", `model_reasoning_effort=${JSON.stringify(options.reasoningEffort)}`] : []),
+      ...CODEX_NO_HOOKS,
       "-",
     ],
     output: "text",
   };
+}
+
+// A review is a restricted, read-only session: the person's own hooks (commands their agent runs after each tool and
+// at the end of each turn) do not run inside it. They would run outside the restrictions, slow every stage and fire
+// the person's automations once per stage.
+/** Codex: the hooks feature off for this invocation. The `-c` form is accepted by a version that has no such feature. */
+export const CODEX_NO_HOOKS: readonly string[] = ["-c", "features.hooks=false"];
+/** Claude Code: the setting that disables every hook, layered over the person's settings for this invocation. */
+export const CLAUDE_CODE_NO_HOOKS: readonly string[] = ["--settings", JSON.stringify({ disableAllHooks: true })];
+
+/** Gemini CLI reads its system settings (the layer above the person's) from the file this variable names. */
+export const GEMINI_SYSTEM_SETTINGS_ENV = "GEMINI_CLI_SYSTEM_SETTINGS_PATH";
+
+/** Where Gemini CLI looks for the machine's system settings when the variable is not set. */
+function geminiSystemSettingsPath(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string {
+  if (env[GEMINI_SYSTEM_SETTINGS_ENV]) return env[GEMINI_SYSTEM_SETTINGS_ENV] as string;
+  if (platform === "darwin") return "/Library/Application Support/GeminiCli/settings.json";
+  return platform === "win32" ? "C:\\ProgramData\\gemini-cli\\settings.json" : "/etc/gemini-cli/settings.json";
+}
+
+/**
+ * Gemini CLI has no option to switch hooks off: they run when `hooksConfig.enabled` is true in its settings. The
+ * system settings win over the person's, so a review reads a copy of the machine's system settings with hooks
+ * disabled. Returns the copy's path, or null when the machine has system settings that cannot be read as JSON: an
+ * administrator's settings are never dropped, so hooks stay as they are there.
+ */
+export function geminiReviewSettingsFile(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform, dir: string = os.tmpdir()): string | null {
+  let system: Record<string, unknown> = {};
+  const source = geminiSystemSettingsPath(env, platform);
+  if (fs.existsSync(source)) {
+    try {
+      const parsed: unknown = JSON.parse(fs.readFileSync(source, "utf8"));
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+      system = parsed as Record<string, unknown>;
+    } catch {
+      return null;
+    }
+  }
+  const hooksConfig = system.hooksConfig && typeof system.hooksConfig === "object" && !Array.isArray(system.hooksConfig) ? (system.hooksConfig as Record<string, unknown>) : {};
+  const text = JSON.stringify({ ...system, hooksConfig: { ...hooksConfig, enabled: false } });
+  const folder = path.join(dir, `semantic-gate-gemini-${crypto.createHash("sha256").update(text).digest("hex").slice(0, 16)}`);
+  const file = path.join(folder, "settings.json");
+  if (!fs.existsSync(file)) {
+    fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(file, text, { mode: 0o600 });
+  }
+  return file;
 }
 
 /**
@@ -325,6 +381,16 @@ function connectionTarget(config: SemanticGateConfig): OpenAiCompatibleTarget {
   };
 }
 
+function openAiEffortField(effort: string | undefined, provider: string) {
+  if (!effort) return {};
+  if (provider === "openrouter") return { reasoning: { effort } };
+  return { reasoning_effort: effort };
+}
+
+function anthropicEffortField(effort: string | undefined) {
+  return effort ? { output_config: { effort } } : {};
+}
+
 async function openAiCompatibleProvider(request: ProviderRequest, defaults: OpenAiCompatibleTarget): Promise<ProviderResponse> {
   const baseUrl = defaults.baseUrl;
   if (!baseUrl) {
@@ -342,6 +408,7 @@ async function openAiCompatibleProvider(request: ProviderRequest, defaults: Open
     },
     body: JSON.stringify({
       model: requireModel(request.config),
+      ...openAiEffortField(request.config.reasoningEffort, defaults.provider),
       ...temperatureField(request.config),
       response_format: { type: "json_object" },
       messages: [
@@ -371,6 +438,7 @@ async function anthropicProvider(request: ProviderRequest): Promise<ProviderResp
     body: JSON.stringify({
       model: requireModel(request.config),
       max_tokens: ANTHROPIC_MAX_TOKENS,
+      ...anthropicEffortField(request.config.reasoningEffort),
       system: request.system,
       messages: [{ role: "user", content: request.prompt }],
     }),
@@ -468,6 +536,7 @@ async function commandProvider(request: ProviderRequest): Promise<ProviderRespon
     request.config.codexBypassSandbox,
     request.config.codexSkipGitRepoCheck,
     cliVersion,
+    request.config.variant,
   );
   const args = request.config.commandArgs ?? defaults.args ?? [];
   const promptMode = request.config.commandArgs ? request.config.commandPromptMode : defaults.promptMode ?? request.config.commandPromptMode;
@@ -485,6 +554,11 @@ async function commandProvider(request: ProviderRequest): Promise<ProviderRespon
   }
   if (request.config.provider === "opencode") {
     runOptions.env = { ...process.env, OPENCODE_CONFIG_CONTENT: openCodeReviewConfig(process.env.OPENCODE_CONFIG_CONTENT) };
+  }
+  // The preset of Gemini CLI, not a command the person wrote: hooks off through the settings layer above theirs.
+  if (request.config.provider === "gemini-cli" && !request.config.commandArgs) {
+    const settings = geminiReviewSettingsFile();
+    if (settings) runOptions.env = { ...process.env, [GEMINI_SYSTEM_SETTINGS_ENV]: settings };
   }
   // A command that declares apiKeyEnv gets that variable from the user's key store when the environment does not have it;
   // no other name of the store reaches it.
@@ -800,6 +874,7 @@ export function defaultCommandConfigForProvider(
   codexBypassSandbox: boolean,
   codexSkipGitRepoCheck: boolean,
   cliVersion?: string,
+  variant?: string,
 ): { command?: string; args?: string[]; promptMode?: "stdin" | "argument" } {
   // Every preset sends the prompt on stdin: a review prompt can pass the per-argument limit of the OS
   // (128 KiB on Linux, 32 KiB for a whole Windows command line).
@@ -815,7 +890,7 @@ export function defaultCommandConfigForProvider(
       // the review answers from the prompt and cannot edit files or run commands.
       return {
         command: "claude",
-        args: ["--print", ...(model ? ["--model", model] : []), "--tools", "", "--strict-mcp-config"],
+        args: ["--print", ...(model ? ["--model", model] : []), ...(reasoningEffort ? ["--effort", reasoningEffort] : []), "--tools", "", "--strict-mcp-config", ...CLAUDE_CODE_NO_HOOKS],
         promptMode: "stdin",
       };
     case "gemini-cli":
@@ -826,23 +901,27 @@ export function defaultCommandConfigForProvider(
         args: [...(model ? ["--model", model] : []), "--approval-mode", "default", "--output-format", "text"],
         promptMode: "stdin",
       };
-    case "opencode":
+    case "opencode": {
       // `opencode` alone opens the TUI; `opencode run` is the headless mode and appends piped stdin to the message.
       // OpenCode 2 runs against a shared background service by default, which never sees this process's
       // OPENCODE_CONFIG_CONTENT; --standalone starts a private server that loads the review agent.
+      const standalone = cliVersion !== undefined && compareVersions(cliVersion, "2.0.0") >= 0;
+      const selectedModel = model && standalone && variant ? `${model.split("#")[0]}#${variant}` : model;
       return {
         command: "opencode",
         args: [
           "run",
-          ...(cliVersion && compareVersions(cliVersion, "2.0.0") >= 0 ? ["--standalone"] : []),
+          ...(standalone ? ["--standalone"] : []),
           "--agent",
           OPENCODE_REVIEW_AGENT,
-          ...(model ? ["--model", model] : []),
+          ...(selectedModel ? ["--model", selectedModel] : []),
+          ...(!standalone && variant ? ["--variant", variant] : []),
           "--format",
           "default",
         ],
         promptMode: "stdin",
       };
+    }
     default:
       return {};
   }
@@ -868,8 +947,9 @@ function codexCliArgs(
     args.push("--skip-git-repo-check");
   }
   if (reasoningEffort) {
-    args.push("-c", `model_reasoning_effort="${reasoningEffort}"`);
+    args.push("-c", `model_reasoning_effort=${JSON.stringify(reasoningEffort)}`);
   }
+  args.push(...CODEX_NO_HOOKS);
   args.push("-");
   return args;
 }
@@ -963,7 +1043,29 @@ async function listOpenAiCompatibleModels(
     throw new SemanticGateError("Provider model list response has no data array.", "provider", json);
   }
   return data
-    .map((item) => modelFromObject(item, "id"))
+    .map((item) => {
+      const model = modelFromObject(item, "id");
+      if (!model) return undefined;
+      const levels = jsonPath(item, ["supported_reasoning_levels"]);
+      if (Array.isArray(levels)) {
+        const ids = levels.map((level) => typeof level === "string" ? level : jsonPath(level, ["effort"]));
+        model.reasoningEfforts = ids.filter((id): id is string => typeof id === "string");
+      } else if (defaults.provider === "openrouter") {
+        const reasoning = jsonPath(item, ["reasoning"]);
+        if (reasoning && typeof reasoning === "object" && !Array.isArray(reasoning)) {
+          const supported = jsonPath(reasoning, ["supported_efforts"]);
+          const efforts = supported === null
+            ? ["max", "xhigh", "high", "medium", "low", "minimal", "none"]
+            : Array.isArray(supported) ? supported : [];
+          const mandatory = jsonPath(reasoning, ["mandatory"]) === true;
+          model.reasoningEfforts = efforts.filter((id): id is string => typeof id === "string" && !(mandatory && id === "none"));
+        } else {
+          const params = jsonPath(item, ["supported_parameters"]);
+          if (Array.isArray(params) && !params.includes("reasoning")) model.reasoningEfforts = [];
+        }
+      }
+      return model;
+    })
     .filter((model): model is ProviderModel => Boolean(model));
 }
 
@@ -981,7 +1083,15 @@ async function listAnthropicModels(config: SemanticGateConfig): Promise<Provider
     throw new SemanticGateError("Anthropic model list response has no data array.", "provider", json);
   }
   return data
-    .map((item) => modelFromObject(item, "id"))
+    .map((item) => {
+      const model = modelFromObject(item, "id");
+      if (!model) return undefined;
+      const effort = jsonPath(item, ["capabilities", "effort"]);
+      if (effort && typeof effort === "object" && !Array.isArray(effort)) {
+        model.reasoningEfforts = Object.keys(effort).filter((id) => jsonPath(effort, [id, "supported"]) === true);
+      }
+      return model;
+    })
     .filter((model): model is ProviderModel => Boolean(model));
 }
 

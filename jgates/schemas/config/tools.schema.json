@@ -433,6 +433,11 @@
               "$ref": "#/$defs/fileRef"
             }
           },
+          "raceDetection": {
+            "description": "go-test: Enable Go's data race detector for this instance. On by default in the Strict profile. Uses cgo and may take longer.",
+            "type": "boolean",
+            "default": false
+          },
           "selection": {
             "description": "Test runners (pytest, vitest, jest, go-test, cargo-test, dotnet-test): what counts as an integration test. An instance with only the integration capability runs this selection alone, and the unit run leaves it out, so no test counts twice; a unit instance without its own selection uses the one of the integration instance of the same adapter and component. Each stack reads its own keys; without them its default applies (pytest: tests/integration, else the integration marker; vitest/jest: a project named integration, else *.integration.test.* files; go: the integration build tag; cargo: the tests/ targets; .NET: Category=Integration).",
             "type": "object",

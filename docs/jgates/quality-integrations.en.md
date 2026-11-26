@@ -46,6 +46,49 @@ For a tool you prepare yourself the adapter, the supported versions, the officia
 in; `jgates status` and the plan report what is missing. Nothing is downloaded while a run is in progress. For a tool or a
 language that is not in the table, see [your own tools](extension.en.md).
 
+## Trivy dependency locations
+
+Trivy dependency findings show the scanned file. When Trivy provides package metadata, the finding's evidence also
+shows the package path and the declaration line ranges in that file. Open the finding in the Quality result or read
+its `evidence` with `jgates report <run_id> --format json`. For example, `package-lock.json:14–17` identifies the
+lockfile entry to inspect. Finding identifiers and the primary location continue to work with existing baselines and
+waivers.
+
+## Go data race detection
+
+The Quality Gate can run the Go race detector on a project's tests. For example, if two goroutines in a tested
+function update the same variable without synchronization, the detector can flag the conflicting accesses.
+Only code exercised by the selected tests can produce a race report. The Strict profile (`builtin:strict`)
+and profiles that extend it enable race detection for the Go unit and integration tests they run.
+The Minimal and Standard profiles leave it off unless an instance enables it.
+
+In the UI, open **Configuration → Tools**, select the Go test instance, and set **Race detection**. Or add the
+setting to the existing instance in `.jgates/tools.yml`. The standard Go template provides separate instances for
+unit and integration tests. Set `raceDetection: false` on either instance to override the Strict default.
+
+```yaml
+schemaVersion: 1
+tools:
+  go-test:
+    adapter: go-test
+    raceDetection: true
+  go-test-integration:
+    adapter: go-test
+    raceDetection: true
+```
+
+From the CLI, `jgates api GET /api/forms/derived/instance/go-test --cwd . --json` reads the setting and file
+revision. The same form API accepts a `PUT /api/forms/derived/key` with `op: "set"`,
+`path: ["tools", "go-test", "raceDetection"]`, `value: true`, the form's file, and its revision as
+`expectedRevision`. Use `--stdin` or `--body-file` for the JSON body. For governed CI, the profile and any
+instance override come from the approved policy.
+
+Review the flags with `jgates plan --only tool:go-test --only tool:go-test-integration --json`. Run those steps
+with `jgates run --only tool:go-test --only tool:go-test-integration --no-interactive`.
+When enabled it uses cgo, runs `go test -race`, and uses atomic counters if statement coverage is selected.
+A detected race is a failing test finding with a project source location when the trace supplies one. The
+step's standard output log retains the full Go diagnostic. Instrumented tests may use more time and memory.
+
 ## The rule pack: groups and kinds of file
 
 The JGates Semgrep pack holds original rules, named `jgates.<kind>.<name>`, for **nine kinds of file**: Python, JavaScript

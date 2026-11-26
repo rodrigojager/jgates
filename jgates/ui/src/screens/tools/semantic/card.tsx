@@ -65,13 +65,14 @@ const LAYOUT: Record<string, { group: "common" | "advanced"; section: string; or
   model: { group: "common", section: "provider", order: 3 },
   scope: { group: "common", section: "scope", order: 4 },
   paths: { group: "common", section: "scope", order: 5 },
-  timeoutSeconds: { group: "common", section: "limits", order: 6 },
-  maxCalls: { group: "common", section: "limits", order: 7 },
-  maxContextChars: { group: "advanced", section: "limits", order: 8 },
-  baseUrl: { group: "advanced", section: "gateway", order: 9 },
+  threshold: { group: "common", section: "approval", order: 6 },
+  timeoutSeconds: { group: "common", section: "limits", order: 7 },
+  maxCalls: { group: "common", section: "limits", order: 8 },
+  maxContextChars: { group: "advanced", section: "limits", order: 9 },
+  baseUrl: { group: "advanced", section: "gateway", order: 10 },
 };
-const DEFAULTS: Record<string, unknown> = { enabled: true, scope: "changed", timeoutSeconds: 120, maxCalls: 4, maxContextChars: 160_000 };
-const UNITS: Record<string, string> = { timeoutSeconds: "semantic_unit_seconds", maxContextChars: "semantic_unit_chars" };
+const DEFAULTS: Record<string, unknown> = { enabled: true, scope: "changed", threshold: 90, timeoutSeconds: 120, maxCalls: 4, maxContextChars: 160_000 };
+const UNITS: Record<string, string> = { threshold: "semantic_unit_score", timeoutSeconds: "semantic_unit_seconds", maxContextChars: "semantic_unit_chars" };
 
 /**
  * The fields of the card as the forms engine shows them (FormRenderer): the server sends the state of each field in the
@@ -117,7 +118,7 @@ function formViewOf(info: SemanticInfo): FormView {
     available: form.available,
     unavailable: form.unavailable ? { ...form.unavailable, position: null } : null,
     editable: form.editable,
-    sections: ["provider", "scope", "limits", "gateway"].map((id) => ({ id, label: t(`semantic_s_${id}`) })),
+    sections: ["provider", "scope", "approval", "limits", "gateway"].map((id) => ({ id, label: t(`semantic_s_${id}`) })),
     fields,
     unsupported: [],
   };

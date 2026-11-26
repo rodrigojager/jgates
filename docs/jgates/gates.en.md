@@ -55,11 +55,17 @@ jgates semantic run --scope selected --path <path> --method security-audit --rig
 jgates semantic status <run_id>
 jgates semantic history
 jgates semantic cancel <run_id>
+jgates semantic report <run_id>
 ```
 
 - `plan` shows what would run (scope, method, budget, blockers) and spends nothing. `run` executes it.
 - `status`, `history` and `cancel` act on Semantic runs only. Cancelling stops only the processes the run started and
   keeps the partial evidence.
+- `report` prints the final report of a run, or of the whole queue when the run is one of several methods started
+  together (`--single` keeps it to that run): the verdict, every finding with the same problem found by more than one
+  method shown once, and the reviews that did not conclude with their reason. `--format markdown` or `--format json`
+  gives it as a document, and `--agent-context` gives the safe text for a coding agent (fix the code, never the
+  criteria; findings marked as data). It is what the queue screen shows when it ends, in the same words.
 - Add `--events-jsonl` to stream events as JSON lines, `--run-id` to pick a run and `--quality <run_id|latest>` to attach
   a Quality run as evidence.
 

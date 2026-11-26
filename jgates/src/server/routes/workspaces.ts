@@ -194,6 +194,7 @@ export const routes: RouteDefinition[] = [
   {
     method: "POST",
     path: "/api/workspaces/open",
+    headless: "unavailable",
     body: {
       type: "object",
       properties: { id: { type: "string", pattern: "^[A-Za-z0-9_.-]{1,128}$" }, path: { type: "string", minLength: 1, maxLength: 4096 } },

@@ -9,6 +9,8 @@
 // the run and stopped with it (core/runner), nothing else.
 import fs from "node:fs";
 import path from "node:path";
+import { translator } from "../../i18n/index.js";
+import { npmShimTarget, resolveCliExecutable } from "../providers/cli-status.js";
 import { DEFAULT_ENV_ALLOWLIST, runSpec, type ExecutionResult } from "../runner/process.js";
 import { runInScope } from "../runner/scope.js";
 import { estimateTokens, type BudgetMeter, type CallUsage } from "./budget.js";
@@ -212,19 +214,33 @@ export interface AgentCliOptions {
 export const CLI_NOTE =
   "You run headless with read-only tools in a folder that holds only the files you may examine. Write nothing, run nothing. Your progress messages are not recorded: only the final JSON artifact counts, and it is validated by the host. End your answer with that JSON object alone.";
 
+/**
+ * What to start for an agent CLI named by its bare command. A process started without a shell does not get the
+ * Windows search for `codex.cmd`: the command is found on PATH as the provider status finds it, and an npm shim is
+ * replaced by the script it runs, which the runner hands to Node. A path or a name with an extension is used as given.
+ */
+export function agentCliStart(command: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): string {
+  if (platform !== "win32" || /[\\/]/.test(command) || path.extname(command) !== "") return command;
+  const file = resolveCliExecutable(command, env, platform);
+  if (!file) return command;
+  return npmShimTarget(file) ?? file;
+}
+
 export function agentCliBackend(options: AgentCliOptions): InvestigationBackend {
   const staged = new Set<string>();
   let invocation = 0;
-  const run = (args: string[], stdin: string | null, timeoutMs: number, signal: AbortSignal, label: string): Promise<ExecutionResult> => {
+  const run = async (args: string[], stdin: string | null, timeoutMs: number, signal: AbortSignal, label: string): Promise<ExecutionResult & { log: string }> => {
     invocation++;
     const n = String(invocation).padStart(3, "0");
     const safe = label.replace(/[^A-Za-z0-9_.-]+/g, "-");
-    return runInScope(
+    // Where a reader finds what the CLI printed, relative to the run folder.
+    const log = `logs/agent-cli/${n}-${safe}.stderr.log`;
+    const result = await runInScope(
       {
         stepId: label,
         signal,
-        onProcessStart: (info) => options.emit("process-started", { step: "semantic-review", context: label, pid: info.pid, executable: path.basename(info.executable) }),
-        onProcessEnd: (r) => options.emit("process-finished", { step: "semantic-review", context: label, pid: r.pid, exitCode: r.exitCode, signal: r.signal, cancelled: r.cancelled, timedOut: r.timedOut, durationMs: r.durationMs }),
+        onProcessStart: (info) => options.emit("process-started", { step: "semantic-review", context: label, pid: info.pid, executable: path.basename(info.executable), limitSeconds: Math.round(timeoutMs / 1000) }),
+        onProcessEnd: (r) => options.emit("process-finished", { step: "semantic-review", context: label, pid: r.pid, exitCode: r.exitCode, signal: r.signal, cancelled: r.cancelled, timedOut: r.timedOut, durationMs: r.durationMs, log }),
       },
       () =>
         runSpec(
@@ -241,6 +257,7 @@ export function agentCliBackend(options: AgentCliOptions): InvestigationBackend 
           { parentEnv: options.env, envAllowlist: [...DEFAULT_ENV_ALLOWLIST, ...options.extraEnv] },
         ),
     );
+    return { ...result, log };
   };
   return {
     kind: "agent-cli",
@@ -274,7 +291,11 @@ export function agentCliBackend(options: AgentCliOptions): InvestigationBackend 
       const inv = options.gate.agentCliInvocation(options.provider, { ...(options.model ? { model: options.model } : {}), workdir: options.workdir, ...(options.reasoningEffort ? { reasoningEffort: options.reasoningEffort } : {}) });
       const prompt = `${spec.system}\n\n${spec.brief}\n\n${CLI_NOTE}`;
       spec.transcript.push({ turn: 1, at: spec.now().toISOString(), role: "user", text: prompt });
-      const result = await run(inv.args, prompt, Math.min(spec.callTimeoutMs, check.timeLeftMs), spec.signal, spec.label);
+      // One process is the whole context: the CLI takes its own turns with its own tools. The provider loop gives each
+      // of its turns the call limit, so the process gets that limit for the turns the context may take, inside what
+      // the budget has left.
+      const limitMs = Math.min(spec.callTimeoutMs * Math.max(1, spec.maxTurns), check.timeLeftMs);
+      const result = await run(inv.args, prompt, limitMs, spec.signal, spec.label);
       const processInfo = { pid: result.pid, exitCode: result.exitCode, signal: result.signal, cancelled: result.cancelled, timedOut: result.timedOut, durationMs: result.durationMs, stdoutBytes: result.stdoutBytes, stderrBytes: result.stderrBytes };
       if (result.cancelled || spec.signal.aborted) {
         spec.transcript.push({ turn: 1, at: spec.now().toISOString(), role: "process", process: processInfo });
@@ -286,7 +307,17 @@ export function agentCliBackend(options: AgentCliOptions): InvestigationBackend 
       spec.transcript.push({ turn: 1, at: spec.now().toISOString(), role: "process", process: processInfo });
       spec.transcript.push({ turn: 1, at: spec.now().toISOString(), role: "assistant", text: parsed.text, usage, final: true });
       spec.onCall({ turn: 1, usage });
-      if (result.timedOut) return { status: "timeout", text: null, turns: 1, error: `the ${options.provider} process gave no answer in time`, notes };
+      if (result.timedOut) {
+        // What happened, the limit that applied and where to read what the CLI was doing, in the user's language.
+        const error = translator("semantic")("semantic_agent_timeout", {
+          provider: options.provider,
+          stage: spec.stage.label,
+          seconds: Math.round(result.durationMs / 1000),
+          limit: Math.round(limitMs / 1000),
+          log: result.log,
+        });
+        return { status: "timeout", text: null, turns: 1, error, notes };
+      }
       if (result.spawnError) return { status: "error", text: null, turns: 1, error: `${options.provider} could not start: ${result.spawnError.message}`, notes };
       if (result.exitCode !== 0 || parsed.isError) return { status: "error", text: null, turns: 1, error: `${options.provider} exited with ${String(result.exitCode)}${parsed.isError ? " (error result)" : ""}: ${result.stderr.trim().split(/\r?\n/).slice(-3).join(" | ").slice(0, 300)}`, notes };
       // The CLI could open any staged file: those are what this context may cite.

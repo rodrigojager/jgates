@@ -87,6 +87,8 @@ export interface RouteDefinition {
   path: string;
   /** Defaults to "session". */
   auth?: RouteAuth;
+  /** CLI availability for operations that open a browser flow or use in-process jobs. */
+  headless?: "persistent" | "unavailable";
   /** JSON Schemas (2020-12) of the captured segments, of the query string and of the JSON body. */
   params?: object;
   query?: object;

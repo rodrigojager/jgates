@@ -1,6 +1,7 @@
 import type { IconName } from "../../components/icons";
 import { MascotStatus, type MascotTone } from "../../components/MascotStatus";
 import { t, tOr } from "../../i18n";
+import { stageLabel } from "../semantic-results/handover";
 import { resolveSemanticMascot } from "../../mascots/semantic/catalog.js";
 import { SemanticMascot } from "../../mascots/semantic/SemanticMascot";
 import "../../components/mascot-strip.css";
@@ -14,10 +15,8 @@ export interface SemanticMascotSnapshot {
   mascots: Array<{ mascot: string; state: string; stages: Array<{ id: string; state: string }>; progress: { completed: number; total: number } | null }>;
 }
 
-export const stageLabel = (id: string): string => {
-  const base = id.slice(id.lastIndexOf("/") + 1);
-  return tOr(`semrun_stage_${base.replace(/[^a-z0-9]+/gi, "_")}`, base);
-};
+// The name of a stage is the shared one: the terminal says the same (core/semantic/report-text).
+export { stageLabel };
 
 // The same icons and colours as Quality's status: waiting its turn is the amber warning, work turns the icon.
 const STATUS: Record<string, { icon: IconName; tone: MascotTone }> = {

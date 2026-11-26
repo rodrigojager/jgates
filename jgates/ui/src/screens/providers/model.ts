@@ -74,6 +74,7 @@ export interface ModelsAnswer {
   models: string[];
   truncated: boolean;
   defaultModelListed: boolean | null;
+  reasoningEfforts?: Record<string, string[]>;
 }
 
 /** The key name pattern of the store (^[A-Z_][A-Z0-9_]*$). */

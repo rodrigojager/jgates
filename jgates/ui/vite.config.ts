@@ -52,9 +52,12 @@ export default defineConfig({
     rolldownOptions: {
       output: {
         // three.js is two files, the math and scene-graph core and the WebGL renderer: each is a chunk of its own, so no
-        // chunk passes 500 kB (the build test of the responsive spec).
+        // chunk passes 500 kB (the build test of the responsive spec). The message catalogs are a chunk for each
+        // language for the same reason: together with the icons they share an entry with, they grow with every screen.
         codeSplitting: {
           groups: [
+            { name: "messages-en", test: /(?:[\\/]ui[\\/]src[\\/].*|[\\/]src[\\/]i18n[\\/]semantic-report)\.en\.json$/, priority: 30 },
+            { name: "messages-pt-BR", test: /(?:[\\/]ui[\\/]src[\\/].*|[\\/]src[\\/]i18n[\\/]semantic-report)\.pt-BR\.json$/, priority: 30 },
             { name: "three-core", test: /node_modules[\\/]three[\\/]build[\\/]three\.core\.js/, priority: 20 },
             { name: "three-renderer", test: /node_modules[\\/]three[\\/]/, priority: 10 },
           ],

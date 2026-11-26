@@ -14,7 +14,7 @@ export function artifactShape(contract: ArtifactContract): string {
 }
 
 /** Parses the final text of a context as one JSON object (a fenced block is accepted); anything else is a problem. */
-export function parseArtifactText(text: string | null): { value: Record<string, unknown> } | { code: "empty-output" | "malformed-output" | "not-an-object"; problem: string } {
+export function parseArtifactText(text: string | null): { value: Record<string, unknown> } | { code: "empty-output" | "malformed-output" | "not-an-object"; problem: string; detail?: string } {
   const raw = (text ?? "").trim();
   if (raw === "") return { code: "empty-output", problem: "the context ended without a final answer" };
   const fenced = /^```(?:json)?\s*\n([\s\S]*?)\n```$/i.exec(raw);
@@ -22,8 +22,9 @@ export function parseArtifactText(text: string | null): { value: Record<string, 
   let parsed: unknown;
   try {
     parsed = JSON.parse(body);
-  } catch {
-    return { code: "malformed-output", problem: "the final answer is not valid JSON" };
+  } catch (error) {
+    // The parser's own words (what it met and where) are what a repair request gives back to the model.
+    return { code: "malformed-output", problem: "the final answer is not valid JSON", detail: error instanceof Error ? error.message.slice(0, 300) : "" };
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { code: "not-an-object", problem: "the final answer is not a JSON object" };
   return { value: parsed as Record<string, unknown> };

@@ -212,6 +212,8 @@ export function supplyChainModule(): InvestigationModule {
     version: "1",
     title: "Supply-chain assessment",
     objective: OBJECTIVE,
+    // What this method examines: its completeness is measured against that, not against every file of the scope.
+    focus: "the lockfiles and the manifests they come from",
     provenance: { origin: "original JGates method", signals: "adapters/supply-chain analyzeSupplyChain (the analysis of the Quality supply-chain check)" },
     minimum: { exploreCalls: 1, reserveCalls: 1 },
     applicability: (input): ModuleApplicability => {

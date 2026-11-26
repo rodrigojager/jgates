@@ -252,22 +252,52 @@ O JGates valida um repositório antes de uma aprovação: descobre os componente
 
 ### O que é
 
-O JGates é o produto; ele é composto por dois gates:
+O JGates reúne ferramentas de licença permissiva para verificações automatizadas. O Quality gate as executa no Docker, coleta as evidências e entrega uma decisão de aprovação baseada na sua política. Use pelo terminal, pela interface local, por um agente de código ou no CI. Você pode rodar o JGates na sua própria máquina ou servidor. O projeto é gratuito e de código aberto.
 
-- o **quality gate** (`quality-gate`): verificações determinísticas, sem IA (orçamentos de tamanho de arquivo e de mudança, linters, scanners de segurança, duplicação, arquivos de infraestrutura, evidências de testes e de cobertura);
-- o **semantic gate** (`semantic-gate`): uma revisão opcional feita por um modelo de IA, que nunca aprova nem reprova sozinha.
+### O que está coberto
 
-O comando principal é o `jgates`. Ele roda o quality gate e, quando você pede, o semantic gate; grava cada execução fora do projeto, mostra o resultado na linha de comando e numa interface local e produz o mesmo resultado em modo de CI. Os comandos `quality-gate` e `semantic-gate` também podem ser usados diretamente.
+- **Pelo menos 27 linguagens de programação e de script** no catálogo de ferramentas, incluindo Python, TypeScript, Go, Rust, C#, Java, PHP, C e C++. As ferramentas também cobrem infraestrutura e formatos como Terraform, Dockerfiles, OpenAPI, JSON e YAML. As verificações disponíveis dependem da stack e dos arquivos do seu projeto.
+- **168 programas em uma imagem de ferramentas** e **141 integrações listadas uma a uma** na matriz de compatibilidade. Escolha as ferramentas de que você precisa e veja como cada uma roda.
+- **31 tipos de verificação**, de lint, segredos e arquitetura a build e tipos, contratos de API, cobertura de testes e inventários de componentes de software (SBOM).
+- **711 verificações de segurança originais para o Semgrep** em oito linguagens de programação, além de HTML e arquivos de configuração. O mesmo pacote inclui 113 sinais separados que ajudam a identificar as tecnologias em uso.
 
-O Quality roda verificações determinísticas sem consumir tokens. O catálogo reúne pelo menos **27 linguagens de programação e script**, **168 programas na imagem Docker**, **141 integrações listadas na matriz** e **31 tipos de verificação**. O pacote Semgrep incluído traz **711 verificações de segurança**. A cobertura depende da stack e dos arquivos do projeto.
+<details>
+<summary>Veja as 27 linguagens contadas</summary>
 
-Abra o projeto, prepare o ambiente, confira o plano e rode. Depois use os achados para corrigir o código e valide novamente. O [catálogo de ferramentas](docs/jgates/tools.pt-BR.md) e a [matriz de compatibilidade](docs/jgates/compatibility.pt-BR.md) mostram o que está disponível em cada stack.
+Apex, Bash, C, C++, C#, Clojure, CoffeeScript, Dart, F#, Go, Groovy, Java, JavaScript, Kotlin, Lua, Perl, PHP, PowerShell, Python, R, Raku, Ruby, Rust, Scala, Swift, TypeScript e Visual Basic.
+
+</details>
+
+[Catálogo de ferramentas](docs/jgates/tools.pt-BR.md) · [Compatibilidade por stack](docs/jgates/compatibility.pt-BR.md) · [Integrações do Quality](docs/jgates/quality-integrations.pt-BR.md)
+
+### Como funciona
+
+![O plano de validação do JGates, com seções de qualidade, segurança, dependências, testes, arquitetura e infraestrutura](https://github.com/user-attachments/assets/1e9c207a-13b3-47e5-810c-3b1052379dd4)
+
+*O plano de validação na demonstração original do JGates.*
+
+1. **Abra o seu projeto.** O JGates detecta a stack e ajuda você a escolher um perfil inicial.
+2. **Prepare o ambiente.** Construa ou importe a imagem de ferramentas e deixe o guia de primeiro acesso conferir o Docker. O JGates pode preparar as dependências do seu projeto e reutilizá-las nas execuções seguintes. Use `jgates status` para ver o que está pronto.
+3. **Revise o plano.** Veja o que vai rodar, o que está desligado e por que uma verificação falta ou não se aplica. Mude ferramentas individuais antes de começar.
+4. **Acompanhe as verificações.** Siga o progresso e abra o log de uma ferramenta quando precisar dos detalhes.
+5. **Leia o resultado.** Veja se o gate aprovou, reprovou ou não conseguiu concluir. Cada achado aponta a regra e, quando a ferramenta informa, o lugar no código. Entregue o resumo ao seu agente de código ou trabalhe nele você mesmo.
+6. **Corrija e rode de novo.** Veja quais problemas sumiram e quais ainda pedem atenção. Salve um perfil ou um template quando quiser reutilizar a configuração.
+
+![Um relatório do JGates listando os achados por gravidade, regra, mensagem e lugar no código](https://github.com/user-attachments/assets/5637f0c7-4709-4595-975d-cfb56ccac25e)
+
+*A tela de achados na demonstração original do JGates.*
 
 ### Adicione suas próprias ferramentas e verificações
 
 Use uma ferramenta que sua equipe já conhece ou escreva um script para aplicar uma regra do projeto. Por exemplo, você pode verificar se toda nova migração de banco de dados inclui um rollback. Cadastre o comando na tela de ferramentas ou com `jgates tools add-custom`, teste no seu projeto e habilite a verificação no perfil desejado.
 
 O JGates pode usar o código de saída do comando para determinar se a verificação passou ou ler um relatório SARIF, JUnit ou Checkstyle para incluir os achados junto aos das verificações integradas. [Veja como adicionar suas ferramentas](docs/jgates/extension.pt-BR.md).
+
+### Por que eu criei
+
+A IA me ajuda a escrever muito código rapidamente. A parte difícil é conferir se esse código segue as nossas regras, se encaixa na arquitetura e faz sentido para as pessoas que vão mantê-lo. Se algo quebrar, quero conseguir seguir as evidências e assumir o controle.
+
+Algumas perguntas têm respostas que uma ferramenta consegue verificar diretamente. Um teste falhou? Um segredo foi commitado? Esta mudança quebra uma regra de importação? Dados pessoais foram parar em um arquivo que pretendemos distribuir? Outras perguntas precisam de contexto, como saber se uma mudança faz sentido entre vários componentes. Criei o JGates para que as verificações repetíveis sejam fáceis de rodar toda vez e para dar à revisão por IA um lugar quando esse contexto extra importa.
 
 ### Componentes
 
@@ -367,15 +397,27 @@ O job roda dentro da imagem de ferramentas do JGates fixada por digest (`contain
 
 ### Semantic gate
 
-A revisão geral usa prompts separados para planejar o que ler, buscar problemas com evidência no código e reavaliar cada achado em um contexto novo. Ela registra o que foi examinado e o que ficou pendente. São 11 métodos, incluindo revisão de mudanças, auditoria de segurança, revisão de lacunas do OWASP ASVS e confirmação por execução de testes em contêiner quando disponível. [Métodos do Semantic](docs/jgates/semantic-methods.pt-BR.md)
+**Use IA quando a resposta depende de contexto.** O Semantic pode revisar o projeto inteiro, os caminhos que você escolher ou uma mudança entre referências do Git. Escolha um modelo e um método e veja a prévia do escopo e do orçamento antes de a revisão rodar. Você pode rodar o Semantic sozinho ou depois do Quality. Cada um mantém o seu próprio resultado.
 
-A revisão por IA é opcional. Ela só roda quando o `jgates.yml` configura um provedor (bloco `extensions.semantic-gate`) e a execução pede a revisão. No `jgates ui`, a área **Semântica (IA)** pergunta "Quem vai fazer a revisão por IA?" e grava esse bloco para você: ela detecta os CLIs de agente que você já tem (`claude-code`, `codex-cli`, `gemini-cli`, `opencode`), mostra se cada um está instalado e com login e abre o login do próprio CLI quando precisa (o JGates não tem OAuth próprio e nunca lê os tokens do CLI). À mão, fica assim:
+Na **Revisão geral**, que é o padrão, o modelo trabalha em três etapas. Cada etapa tem o seu próprio prompt.
 
-```bash
-jgates run --semantic
-```
+| Etapa | O que o prompt pede ao modelo |
+| --- | --- |
+| **Planejar a revisão** | Decidir o que ler e o que conferir quanto a correção, testes, segurança, manutenção, arquitetura e desempenho. |
+| **Procurar problemas** | Ler o código relevante, relatar possíveis problemas com evidência e dizer quais áreas foram examinadas ou continuam pendentes. |
+| **Contestar cada achado** | Entregar a um contexto novo do modelo o código por trás de um candidato. Pedir que ele confirme, rejeite ou marque como pendente de validação, de forma independente. |
 
-A configuração guarda só o nome da variável de ambiente com a chave de API, nunca o valor. A chave vem do login do CLI (os providers de CLI), da variável de ambiente ou do seu cofre de chaves, fora de qualquer projeto: grave-a na tela **Semântica (IA) > Provedores e chaves** do `jgates ui` ou com `jgates secrets set <NOME>` (o valor é lido do terminal, nunca de um argumento, e nenhuma saída o mostra); o ambiente vence o cofre, e o `jgates ci` usa só o ambiente. O `jgates providers` guarda as suas preferências por provider (base URL, modelo padrão, nome da chave) e conexões com nome para um gateway como o LiteLLM, que um projeto usa com `provider: <nome>`. Antes de montar o pedido, o JGates mascara segredos e dados pessoais reconhecidos no contexto, mas essa proteção por padrões não pega tudo. Você a configura no bloco `extensions.semantic-gate.masking`: quais entidades são mascaradas, padrões seus, ferramentas externas declaradas em `.jgates/pii.yml` (`tools`), uma lista de caminhos permitidos no contexto (`include`) e o que fazer diante de um achado (`onMatch: mask` ou `block`). Os prompts são arquivos que você mostra com `semantic-gate prompts`, exporta com `semantic-gate prompts --export <pasta>` e substitui ou estende por projeto (`prompts`). A tabela de providers (OpenRouter, OpenAI, Anthropic, Gemini, Ollama, `openai-compatible`, OpenCode e os CLIs Codex, Claude Code, Gemini e OpenCode) e o uso de um gateway como o LiteLLM, pelo provider `openai-compatible`, estão na página do semantic gate. O resultado fica ao lado da decisão e não a muda. Os detalhes estão em [semantic gate](docs/jgates/semantic-gate.pt-BR.md) e no [README do componente](semantic-gate/README.md). Além desse bloco consultivo, o Semantic gate também roda sozinho, com execuções, modos de escopo, métodos e histórico próprios (`jgates semantic`, ou `jgates run --gates quality,semantic`): veja [os dois gates](docs/jgates/gates.pt-BR.md).
+O relatório separa o que o modelo encontrou, o que ele conseguiu sustentar no código e o que não conseguiu examinar. A **Auditoria de segurança** acrescenta uma passada que procura lacunas de cobertura e revisa os candidatos de forma independente. Entre os **11 métodos** estão a revisão de mudanças, a busca por outras ocorrências de um problema conhecido e a revisão dos requisitos do OWASP ASVS que as verificações determinísticas não examinaram. Em projetos compatíveis, você pode pedir ao JGates que rode um teste em um contêiner para confirmar um achado ou conferir se uma correção o resolve.
+
+Na interface local, abra **Semântica (IA)** para escolher o provedor e o modelo. A CLI oferece o mesmo fluxo.
+
+~~~bash
+jgates semantic methods
+jgates semantic plan --method general-review
+jgates semantic run --method general-review
+~~~
+
+A [documentação dos métodos](docs/jgates/semantic-methods.pt-BR.md) explica as etapas de cada revisão. Para a revisão consultiva anexada com `jgates run --semantic`, o JGates também traz um [prompt de sistema](semantic-gate/templates/system-prompt.md) e uma [rubrica de revisão](semantic-gate/templates/semantic-review-skill.md) editáveis. Use `semantic-gate prompts` para vê-los ou `semantic-gate prompts --export <pasta>` para exportá-los. O projeto pode estender ou substituir esses arquivos. Veja [a configuração do provedor e dos prompts](docs/jgates/semantic-gate.pt-BR.md#os-prompts) e [como os dois gates trabalham juntos](docs/jgates/gates.pt-BR.md).
 
 ### Dados pessoais nos arquivos do projeto
 

@@ -11,7 +11,7 @@ import type { ModuleApplicabilityInput } from "../../semantic-executor/index.js"
 import { isObj, list, priorSemanticRuns, str, strings } from "../complementary/shared.js";
 
 /** The methods whose findings are never re-examined: they do not read source code, or they are this method itself. */
-export const INELIGIBLE_SEED_METHODS: ReadonlySet<string> = new Set(["supply-chain-assessment", "post-patch-validation", "confirm-by-reproduction"]);
+export const INELIGIBLE_SEED_METHODS: ReadonlySet<string> = new Set(["supply-chain-assessment", "post-patch-validation", "confirm-by-reproduction", "dependency-deployment"]);
 /** At most this many findings are reproduced in one run (the others are listed as skipped). */
 export const MAX_FINDINGS = 10;
 

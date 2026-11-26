@@ -5,6 +5,8 @@
  "calls": [
   {
    "args": [
+    "-c",
+    "core.whitespace=cr-at-eol",
     "diff",
     "--no-index",
     "--check",

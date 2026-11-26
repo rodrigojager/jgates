@@ -14,11 +14,12 @@ import { pathToFileURL, fileURLToPath } from "node:url";
 import { emptyCounts, maskText, strictMaskRules, totalCount, type MaskCounts } from "../../adapters/semantic-gate/mask.js";
 import { readSemanticState, type SemanticProgress, type SemanticState } from "../../adapters/semantic-gate/index.js";
 import { publicResolution, userPreferencesBlocked, type ProviderResolution } from "../providers/index.js";
+import { translator } from "../../i18n/index.js";
 import { vaultBlocked } from "../secrets/index.js";
 import { normalizeScopePath, toRepositoryPath, type ScopeRunPreparation, type SemanticRigor } from "../semantic-scope/index.js";
 import type { ResultSemantic } from "../run/types.js";
 import { artifactShape, parseArtifactText, settleArtifact, validateArtifact, type ExplorationArtifact, type VerdictArtifact } from "./artifacts.js";
-import { agentCliBackend, providerToolBackend, type AgentCliGate, type CallTurn, type ContextRunResult, type InvestigationBackend, type TranscriptEntry } from "./backends.js";
+import { agentCliBackend, agentCliStart, providerToolBackend, type AgentCliGate, type CallTurn, type ContextRunResult, type InvestigationBackend, type TranscriptEntry } from "./backends.js";
 import { BudgetMeter, budgetLimits, DEFAULT_TURNS, reserveFor, type UsageSnapshot } from "./budget.js";
 import { HostTools, LIMITING_REFUSALS, type CandidateInput, type ContextState } from "./host-tools.js";
 import type { ArtifactCandidate, ArtifactCheck, ArtifactVerdict, BudgetDimension, Candidate, Confirmation, InvestigationModule, InvestigationStageSpec, Limitation, ModuleApplicability, ReviewUnit } from "./types.js";
@@ -64,6 +65,11 @@ export interface InvestigationOptions {
   agentCli?: { command?: string; prefixArgs?: string[] };
   /** false: the user's provider preferences are not read (jgates ci). */
   preferences?: boolean;
+  /**
+   * An earlier run of the same method to continue: its completed stages stand here when the method, the backend, the
+   * rigor and the files in scope are the same, and only the stages after them run. Anything else is refused.
+   */
+  resume?: { runId: string; dir: string };
   now?: () => Date;
 }
 
@@ -93,7 +99,8 @@ export async function loadExecutorGate(env: NodeJS.ProcessEnv = process.env): Pr
   throw new Error("the semantic-gate package with tool calling is not built (semantic-gate/dist)");
 }
 
-const brief = (text: string): string => maskText(text, {}, strictMaskRules()).replace(/\s+/g, " ").slice(0, 300);
+// Long enough for a reason that says what happened, the limit that applied, what to do and where the log is.
+const brief = (text: string): string => maskText(text, {}, strictMaskRules()).replace(/\s+/g, " ").slice(0, 500);
 const sha256 = (text: string): string => crypto.createHash("sha256").update(text).digest("hex");
 
 function writeAtomic(file: string, content: string): void {
@@ -114,6 +121,7 @@ function providerConfig(gate: ExecutorGate, state: SemanticState): Record<string
     timeoutMs: s.timeoutSeconds * 1000,
     writeReports: false,
     ...(eff.model.value ? { model: eff.model.value } : {}),
+    ...(s.reasoningEffort ? { reasoningEffort: s.reasoningEffort } : {}),
     ...(eff.baseUrl.value && eff.baseUrl.origin !== "default" ? { baseUrl: eff.baseUrl.value } : {}),
     ...(eff.apiKeyEnv.value && eff.apiKeyEnv.origin !== "default" ? { apiKeyEnv: eff.apiKeyEnv.value } : {}),
     ...(eff.kind === "connection" ? { connection: s.provider, headers: eff.headerValues } : {}),
@@ -142,6 +150,83 @@ interface StageRecord {
   reason?: string;
   contexts: ContextRecord[];
   limitations: Limitation[];
+  /** The stage was not run here: its completed record comes from the run this one resumes. */
+  reused?: { runId: string };
+}
+
+/** What a later run needs to continue this one: written after every stage while all stages so far completed. */
+export const RESUME_STATE = "evidence/resume-state.json";
+
+/** What has to be the same for the completed stages of one run to stand in another. */
+export interface ResumeIdentity {
+  module: { id: string; version: string; promptSha256: string };
+  backend: { kind: string; provider: string; model: string | null; reasoningEffort: string | null };
+  rigor: string;
+  scopeHash: string;
+  /** The readable files of the scope with the hash of each one's content. */
+  filesSha256: string;
+}
+
+interface ResumeState {
+  schemaVersion: 1;
+  kind: "semantic-resume-state";
+  identity: ResumeIdentity;
+  completedStages: string[];
+  stages: StageRecord[];
+  candidates: Candidate[];
+  accepted: Record<string, Record<string, unknown>>;
+  claimed: string[];
+  declaredGaps: Array<{ path?: string; reason: string; stage: string }>;
+  contextsSeen: string[][];
+  transcripts: string[];
+  refusals: unknown[];
+  expansions: Array<{ path: string; reason: string; bytes: number }>;
+  masked: MaskCounts;
+  usage: UsageSnapshot;
+}
+
+export type ResumeDifference = "method" | "instructions" | "provider" | "model" | "effort" | "rigor" | "scope" | "files";
+
+/** The parts of two identities that differ (each has a text for people in the semantic catalogue). */
+export function resumeDifferences(before: ResumeIdentity, now: ResumeIdentity): ResumeDifference[] {
+  const out: ResumeDifference[] = [];
+  if (before.module.id !== now.module.id) out.push("method");
+  else if (before.module.version !== now.module.version || before.module.promptSha256 !== now.module.promptSha256) out.push("instructions");
+  if (before.backend.kind !== now.backend.kind || before.backend.provider !== now.backend.provider) out.push("provider");
+  if (before.backend.model !== now.backend.model) out.push("model");
+  if (before.backend.reasoningEffort !== now.backend.reasoningEffort) out.push("effort");
+  if (before.rigor !== now.rigor) out.push("rigor");
+  if (before.scopeHash !== now.scopeHash) out.push("scope");
+  else if (before.filesSha256 !== now.filesSha256) out.push("files");
+  return out;
+}
+
+/** The resume state a run left, or null when it has none (an older JGates, or no stage completed). */
+export function readResumeState(runDir: string): { identity: ResumeIdentity; completedStages: string[] } | null {
+  try {
+    const doc = JSON.parse(fs.readFileSync(path.join(runDir, RESUME_STATE), "utf8")) as Partial<ResumeState>;
+    if (doc.kind !== "semantic-resume-state" || !doc.identity || !Array.isArray(doc.completedStages) || doc.completedStages.length === 0) return null;
+    return { identity: doc.identity, completedStages: doc.completedStages.map(String) };
+  } catch {
+    return null;
+  }
+}
+
+/** How much of a rejected answer goes back to the model in a repair request. */
+const REPAIR_ANSWER_CHARS = 200_000;
+
+/** The brief of a repair request: what the parser met, the answer as it was sent, and what to return. */
+function repairBrief(parserError: string, answer: string): string {
+  return [
+    "Your final answer for this stage was not valid JSON, so the host could not read it.",
+    parserError ? `What the JSON parser reported: ${parserError}` : "",
+    "Return the same answer again as ONE valid JSON object and nothing else. Keep every field and every value. Change only what is needed for the JSON to be valid: a missing or extra brace, bracket or comma, an unescaped quote, text before or after the object. Do not read or examine anything again.",
+    "",
+    "The answer you sent:",
+    answer.slice(0, REPAIR_ANSWER_CHARS),
+  ]
+    .filter((line, i) => line !== "" || i === 3)
+    .join("\n");
 }
 
 /** The canonical ID of a context: lowercase, safe as an agent ID ("refute:C1" -> "refute-c1"). */
@@ -286,9 +371,10 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
     backend = agentCliBackend({
       provider: cliProvider,
       gate: gate as ExecutorGate,
-      command: options.agentCli?.command ?? s.command ?? (gate as ExecutorGate).agentCliInvocation(cliProvider, { workdir: "." }).command,
+      command: agentCliStart(options.agentCli?.command ?? s.command ?? (gate as ExecutorGate).agentCliInvocation(cliProvider, { workdir: "." }).command, env),
       prefixArgs: options.agentCli?.prefixArgs ?? [],
       model: eff.model.value,
+      ...(s.reasoningEffort ? { reasoningEffort: s.reasoningEffort } : {}),
       workdir: path.join(options.runDir, "work", "scope"),
       logsDir: path.join(options.runDir, "logs", "agent-cli"),
       env,
@@ -323,14 +409,24 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
     budget: { limits, reserve, exhausted },
     masked: { total: totalCount(counts), ...counts },
     ...(moduleReport ? { report: moduleReport } : {}),
+    // The run this one continues: which stages stand from it, and what it had spent (this run's usage is its own).
+    ...(resumed ? { resumedFrom: resumed } : {}),
   });
   const coverageOf = (): Record<string, unknown> => {
     const read = new Set(readPaths());
-    const notExamined = prep.toExamine.filter((p) => !read.has(p));
+    const { withheld, due } = subjectsOf();
+    const notExamined = due.filter((p) => !read.has(p));
     const refused = new Map<string, string>();
     for (const r of tools.refusals()) if (r.path) refused.set(r.path, r.code);
     const gaps: Array<Record<string, unknown>> = [
-      ...notExamined.slice(0, 500).map((p) => ({ code: "NOT_EXAMINED", path: p, reason: "no context of the investigation read this subject" })),
+      // A file the host never sends to a model, by its own rule: no method can examine it, and it is said so.
+      ...withheld.map(({ path: p, refusal }) => ({ code: "WITHHELD", path: p, refusal: refusal.code, reason: refusal.message })),
+      // A targeted method opens what its own plan selects: the rest of the scope is outside what it examines.
+      ...notExamined
+        .slice(0, 500)
+        .map((p) =>
+          module.focus ? { code: "OUT_OF_METHOD_FOCUS", path: p, reason: `outside what this method examines (${module.focus})` } : { code: "NOT_EXAMINED", path: p, reason: "no context of the investigation read this subject" },
+        ),
       ...candidates.filter((c) => c.status === "unresolved" || c.status === "open").map((c) => ({ code: "NOT_VALIDATED", candidate: c.id, path: c.path, reason: c.reason ?? "the candidate was not validated" })),
       ...[...refused.entries()].map(([p, code]) => ({ code: "CONTEXT_REFUSED", path: p, refusal: code, reason: `the host refused it (${code}); claims that needed it are limited` })),
       ...stages.filter((st) => st.state !== "completed").map((st) => ({ code: "STAGE_INCOMPLETE", stage: st.id, state: st.state, reason: st.reason ?? st.state })),
@@ -342,16 +438,120 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
       subjects: prep.toExamine.length,
       examined: prep.toExamine.filter((p) => read.has(p)).length,
       notExamined: notExamined.length,
+      withheld: withheld.length,
+      ...(module.focus ? { focus: module.focus } : {}),
       read: read.size,
       gaps,
     };
   };
+  /** The subjects of the scope: the ones the host never sends (by its own rule) and the ones a method can examine. */
+  function subjectsOf(): { withheld: Array<{ path: string; refusal: { code: string; message: string } }>; due: string[] } {
+    const withheld: Array<{ path: string; refusal: { code: string; message: string } }> = [];
+    const due: string[] = [];
+    for (const p of prep.toExamine) {
+      const refusal = tools.withheld(p);
+      if (refusal) withheld.push({ path: p, refusal });
+      else due.push(p);
+    }
+    return { withheld, due };
+  }
   const checkpoint = (): void => {
     try {
       writeAtomic(path.join(options.runDir, INVESTIGATION_RECORD), `${JSON.stringify(recordDoc(), null, 2)}\n`);
     } catch {
       // The final write reports a failure; a checkpoint never stops the work.
     }
+  };
+
+  // ---- resume: what makes the completed stages of one run stand in another, and the state a later run restores ----
+  const identityOf = (): ResumeIdentity => ({
+    module: { id: module.id, version: module.version, promptSha256: sha256(module.stages.map((st) => systemPrompt(module, st)).join("\u0000")) },
+    backend: { kind: backend.kind, provider, model: eff.model.value ?? null, reasoningEffort: s.reasoningEffort ?? null },
+    rigor: options.rigor,
+    scopeHash: prep.resolution.scopeHash,
+    filesSha256: sha256(
+      tools
+        .readableFiles()
+        .map((p) => `${p}\u0000${sha256(hostRead(p) ?? "")}`)
+        .join("\n"),
+    ),
+  });
+  /** Written after a stage while every stage so far completed: a later run restores it and runs what follows. */
+  const writeResumeState = (upTo: number): void => {
+    const done = stages.slice(0, upTo + 1);
+    if (!done.every((st) => st.state === "completed")) return;
+    const doc: ResumeState = {
+      schemaVersion: 1,
+      kind: "semantic-resume-state",
+      identity: identityOf(),
+      completedStages: done.map((st) => st.id),
+      stages: done,
+      candidates,
+      accepted,
+      claimed: [...claimed].sort(),
+      declaredGaps,
+      contextsSeen: contextsSeen.map((seen) => [...seen].sort()),
+      transcripts,
+      refusals: tools.refusals(),
+      expansions: prep.guard.expansions(),
+      masked: counts,
+      usage: usageOf(),
+    };
+    try {
+      writeAtomic(path.join(options.runDir, RESUME_STATE), `${JSON.stringify(doc, null, 2)}\n`);
+    } catch {
+      // Without it this run cannot be resumed; its own work is not affected.
+    }
+  };
+  let resumed: { runId: string; stages: string[]; usage: UsageSnapshot } | null = null;
+  /** Restores the completed stages of the run to resume; returns why it cannot, or null when it did. */
+  const restoreFrom = (from: { runId: string; dir: string }): string | null => {
+    const tr = translator("semantic");
+    let doc: ResumeState;
+    try {
+      doc = JSON.parse(fs.readFileSync(path.join(from.dir, RESUME_STATE), "utf8")) as ResumeState;
+    } catch {
+      return tr("semantic_resume_no_state", { runId: from.runId });
+    }
+    if (doc.kind !== "semantic-resume-state" || !Array.isArray(doc.stages) || doc.stages.length === 0) return tr("semantic_resume_no_state", { runId: from.runId });
+    const differs = resumeDifferences(doc.identity, identityOf());
+    if (differs.length > 0) return tr("semantic_resume_changed", { runId: from.runId, what: differs.map((d) => tr(`semantic_resume_diff_${d}`)).join(", ") });
+    // The stages must be the first stages of this method, in order.
+    const ids = doc.stages.map((st) => st.id);
+    if (ids.length > stages.length || ids.some((id, i) => stages[i]?.id !== id)) return tr("semantic_resume_changed", { runId: from.runId, what: tr("semantic_resume_diff_instructions") });
+    // Files the earlier contexts were allowed beyond the previewed context are asked for again: the guard decides.
+    for (const e of doc.expansions ?? []) {
+      if (!prep.guard.requestExpansion(e.path, e.reason).allowed) return tr("semantic_resume_changed", { runId: from.runId, what: tr("semantic_resume_diff_scope") });
+    }
+    try {
+      for (const file of doc.transcripts ?? []) {
+        const rel = normalizeScopePath(file);
+        if (!rel || !rel.startsWith("evidence/") || rel.split("/").includes("..")) continue;
+        fs.mkdirSync(path.dirname(path.join(options.runDir, rel)), { recursive: true, mode: 0o700 });
+        fs.copyFileSync(path.join(from.dir, rel), path.join(options.runDir, rel));
+        transcripts.push(rel);
+      }
+    } catch (error) {
+      return tr("semantic_resume_evidence", { runId: from.runId, detail: brief(error instanceof Error ? error.message : String(error)) });
+    }
+    doc.stages.forEach((st, i) => Object.assign(stages[i] as StageRecord, st, { reused: { runId: from.runId } }));
+    candidates.push(...doc.candidates);
+    Object.assign(accepted, doc.accepted);
+    for (const p of doc.claimed ?? []) claimed.add(p);
+    declaredGaps.push(...(doc.declaredGaps ?? []));
+    for (const seen of doc.contextsSeen ?? []) contextsSeen.push(new Set(seen));
+    tools.restoreRefusals(doc.refusals ?? []);
+    for (const [entity, n] of Object.entries(doc.masked ?? {})) if (typeof n === "number") counts[entity] = (counts[entity] ?? 0) + n;
+    // What the earlier run spent in all, the stage that did not finish included (its record), not only up to the state.
+    let spent: UsageSnapshot = doc.usage;
+    try {
+      const earlier = JSON.parse(fs.readFileSync(path.join(from.dir, INVESTIGATION_RECORD), "utf8")) as { usage?: UsageSnapshot };
+      if (earlier.usage && typeof earlier.usage.calls === "number") spent = earlier.usage;
+    } catch {
+      // The state's own figure stands.
+    }
+    resumed = { runId: from.runId, stages: ids, usage: spent };
+    return null;
   };
 
   // The module's applicability check: a method whose required input is missing never starts a context.
@@ -437,6 +637,14 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
 
   progress("context", "started", {});
   progress("context", "finished", { files: tools.readableFiles().length, policy: policy.context });
+  // A resumed run restores the completed stages before anything starts; a run that cannot be resumed sends nothing.
+  if (options.resume) {
+    const refused = restoreFrom(options.resume);
+    if (refused) {
+      backend.dispose?.();
+      return base({ state: "blocked", code: "RESUME_NOT_APPLICABLE", reason: brief(refused), investigation: recordDoc() });
+    }
+  }
   if (backend.prepare) {
     const ready = await backend.prepare(options.signal);
     if (!ready.ok) {
@@ -458,7 +666,13 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
       ? `the budget cannot fund the ${module.id} minimum before any work starts (${min.exploreCalls} exploration call(s) and ${min.reserveCalls} reserved validation call(s); ${limits.maxCalls - reserve.calls} and ${reserve.calls} available)`
       : null;
   if (budgetGate) exhausted = { dimension: "calls", stage: module.stages[0]?.id ?? "-", message: budgetGate };
-  for (let si = 0; si < module.stages.length; si++) {
+  // The stages restored from the run this one resumes are reported as they stand and never run again.
+  const restoredStages = (resumed as { stages: string[] } | null)?.stages.length ?? 0;
+  for (let si = 0; si < restoredStages; si++) {
+    const rec = stages[si] as StageRecord;
+    emit("stage", { step: REVIEW_STEP, stageId: `${module.id}/${rec.id}`, state: rec.state, role: rec.role, contexts: rec.contexts.length, reused: true, from: options.resume?.runId });
+  }
+  for (let si = restoredStages; si < module.stages.length; si++) {
     const spec = module.stages[si] as InvestigationStageSpec;
     const rec = stages[si] as StageRecord;
     if (budgetGate) {
@@ -524,7 +738,7 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
         }
       }
       const briefText = buildBrief(module, spec, prep, tools, ctx, candidate, meter, policy, extra);
-      const result = await backend.runContext({
+      const contextSpec = {
         stage: spec,
         label,
         system: systemPrompt(module, spec),
@@ -537,12 +751,28 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
         signal: options.signal,
         transcript,
         now,
-        onCall: ({ turn, usage }) => {
+        onCall: ({ turn, usage }: { turn: number; usage: { inputTokens: number; outputTokens: number; reported: boolean } }) => {
           calls++;
           progress("review", "call", { call: calls, stage: spec.id, context: label, turn, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, usageReported: usage.reported });
           checkpoint();
         },
-      });
+      };
+      let result = await backend.runContext(contextSpec);
+      // A final answer that is not valid JSON gets one repair request: the model is told what the parser met and
+      // returns the same answer as valid JSON, in one call inside the budget. Nothing is relaxed: the repaired answer
+      // is parsed and validated like any other, and without a valid one the artifact stays invalid as before.
+      if (result.status === "answered" && !options.signal.aborted) {
+        const first = parseArtifactText(result.text);
+        if (!("value" in first) && first.code === "malformed-output") {
+          // Its own label: the logs and the events show the repair apart from the context it repairs.
+          const repair = await backend.runContext({ ...contextSpec, label: `${label}:repair`, brief: repairBrief(first.detail ?? "", result.text ?? ""), maxTurns: 1 });
+          const repaired = repair.status === "answered" && "value" in parseArtifactText(repair.text);
+          const note = repaired
+            ? "the final answer was not valid JSON; asked once to return it as valid JSON, the model did"
+            : `the final answer was not valid JSON, and one repair request did not give valid JSON (${repair.status})`;
+          result = repaired ? { ...repair, turns: result.turns + repair.turns, notes: [...result.notes, ...repair.notes, note] } : { ...result, notes: [...result.notes, note] };
+        }
+      }
       ctxRec.status = result.status;
       ctxRec.turns = result.turns;
       ctxRec.notes = result.notes;
@@ -633,6 +863,7 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
     }
     emit("stage", { step: REVIEW_STEP, stageId: `${module.id}/${spec.id}`, state: rec.state, role: spec.role, contexts: rec.contexts.length, ...(rec.reason ? { reason: rec.reason } : {}) });
     checkpoint();
+    writeResumeState(si);
   }
   for (const c of candidates) {
     if (c.status === "open") {
@@ -730,6 +961,7 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
 
   // ---- reporting (the module's own records, written by the host) ----
   let finalizeError: string | null = null;
+  let methodIncomplete: string | null = null;
   if (module.finalize && stopAll !== "cancelled") {
     try {
       const out = module.finalize({
@@ -755,6 +987,7 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
       }
       for (const g of out.gaps ?? []) moduleGaps.push(g);
       if (out.report) moduleReport = out.report;
+      if (out.incompleteReason) methodIncomplete = brief(out.incompleteReason);
     } catch (error) {
       finalizeError = brief(error instanceof Error ? error.message : String(error));
     }
@@ -788,10 +1021,18 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
     outcomeState = "completed";
   }
   // Every subject to examine must have been read for the work to be complete; otherwise it finished but is not whole.
+  // What "every subject" means: a file the host never sends cannot be read by anyone, and a targeted method is
+  // measured against what its own plan selects (its stages and its own report say when that is not done).
   const readNow = new Set(readPaths());
-  const unread = prep.toExamine.filter((p) => !readNow.has(p));
-  const complete = outcomeState === "completed" && unread.length === 0;
-  const incomplete = outcomeState === "completed" && !complete ? `${unread.length} subject(s) to examine were never read (${unread.slice(0, 5).join(", ")}${unread.length > 5 ? ", ..." : ""})` : null;
+  const unread = module.focus ? [] : subjectsOf().due.filter((p) => !readNow.has(p));
+  const complete = outcomeState === "completed" && unread.length === 0 && !methodIncomplete;
+  const unreadList = `${unread.slice(0, 5).join(", ")}${unread.length > 5 ? ", ..." : ""}`;
+  const unreadReason = unread.length > 0 ? `${unread.length} subject(s) to examine were never read (${unreadList})` : null;
+  const incomplete = outcomeState === "completed" ? [methodIncomplete, unreadReason].filter(Boolean).join(" ") : null;
+  // The same for the person who reads the result, in their language: a review that ended without being whole says why.
+  if (outcomeState === "completed" && !complete) {
+    reason = [methodIncomplete, unread.length > 0 ? translator("semantic")("semantic_incomplete_unread", { count: unread.length, files: unreadList }) : null].filter(Boolean).join(" ");
+  }
   const live = candidates.filter((c) => c.status !== "rejected");
   const confirmed = candidates.filter((c) => c.status === "confirmed");
   const pendingSerious = candidates.filter((c) => c.status === "needs-validation" && (c.severity === "blocking" || c.severity === "important"));
@@ -816,6 +1057,7 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
   const investigation = recordDoc();
   investigation.complete = complete;
   if (incomplete) investigation.incomplete = incomplete;
+  if (methodIncomplete) investigation.methodIncomplete = methodIncomplete;
   investigation.artifacts = { record: INVESTIGATION_RECORD, contexts: transcripts, ...(moduleFiles.length > 0 ? { module: moduleFiles } : {}) };
   try {
     writeAtomic(path.join(options.runDir, INVESTIGATION_RECORD), `${JSON.stringify(investigation, null, 2)}\n`);

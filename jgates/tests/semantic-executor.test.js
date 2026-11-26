@@ -199,13 +199,14 @@ test("a Semantic run with an OpenAI-compatible provider runs the tool loop over 
     { choices: [{ message: { content: "", tool_calls: [{ id: "a1", type: "function", function: { name: "read_file", arguments: '{"path":"src/app.js"}' } }] } }], usage: { prompt_tokens: 300, completion_tokens: 20 } },
     { choices: [{ message: { content: JSON.stringify({ summary: "Nothing wrong in src/app.js.", examined: ["src/app.js"] }) } }], usage: { prompt_tokens: 500, completion_tokens: 40 } },
   ]);
-  const ws = setupWorkspace("jg-exec-http", { "src/app.js": "exports.answer = () => 42;\n" }, { provider: "openai-compatible", extra: [`    baseUrl: ${server.url}/v1`, "    apiKeyEnv: JG_EXEC_HTTP_KEY"] });
+  const ws = setupWorkspace("jg-exec-http", { "src/app.js": "exports.answer = () => 42;\n" }, { provider: "openai-compatible", extra: [`    baseUrl: ${server.url}/v1`, "    apiKeyEnv: JG_EXEC_HTTP_KEY", "    reasoningEffort: medium"] });
   process.env.JG_EXEC_HTTP_KEY = "test-key-not-real";
   try {
     const { result, outcome, investigation } = await runInvestigation(ws, { scope: { mode: "selected", subjects: [{ kind: "path", value: "src" }] } });
     assert.equal(outcome.state, "completed", JSON.stringify(outcome.reason));
     assert.equal(result.decision, "passed");
     assert.equal(server.received.length, 2);
+    assert.deepEqual(server.received.map((request) => request.body.reasoning_effort), ["medium", "medium"]);
     const second = server.received[1].body.messages;
     assert.equal(second.at(-1).role, "tool");
     assert.match(second.at(-1).content, /<repository-file path="src\/app\.js"/);
@@ -221,7 +222,7 @@ test("a Semantic run with an OpenAI-compatible provider runs the tool loop over 
 });
 
 test("agent CLI wrapper: restricted read-only arguments, a staged scope, claims only from the validated artifact, real usage", async () => {
-  const ws = setupWorkspace("jg-exec-cli", { "src/app.js": 'exports.find = (db, id) => db.query("SELECT * FROM t WHERE id = " + id);\n', ".env": "TOKEN=abc\n", "docs/readme.md": "# readme\n" }, { provider: "claude-code" });
+  const ws = setupWorkspace("jg-exec-cli", { "src/app.js": 'exports.find = (db, id) => db.query("SELECT * FROM t WHERE id = " + id);\n', ".env": "TOKEN=abc\n", "docs/readme.md": "# readme\n" }, { provider: "claude-code", extra: ["    reasoningEffort: high"] });
   const recordFile = path.join(ws.root, "cli-calls.jsonl");
   try {
     const { result, outcome, investigation } = await runInvestigation(ws, { scope: { mode: "selected", subjects: [{ kind: "path", value: "src" }, { kind: "path", value: ".env" }] }, agentCli: { command: process.execPath, prefixArgs: [FAKE_CLI, "--fake-mode=answer", `--fake-record=${recordFile}`] } });
@@ -229,7 +230,7 @@ test("agent CLI wrapper: restricted read-only arguments, a staged scope, claims 
     assert.equal(calls.length, 2, "one process per context: hunting, then the validation of C1");
     for (const c of calls) {
       const argv = c.argv.join(" ");
-      assert.match(argv, /--print --output-format json --model scripted-model --tools Read,Grep,Glob --disallowedTools Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch,Task --strict-mcp-config --permission-mode default/);
+      assert.match(argv, /--print --output-format json --model scripted-model --effort high --tools Read,Grep,Glob --disallowedTools Bash,Edit,Write,NotebookEdit,WebFetch,WebSearch,Task --strict-mcp-config --permission-mode default/);
       assert.deepEqual(c.files, ["src/app.js"], "the CLI sees only the readable, non-sensitive scope");
       assert.match(path.resolve(c.cwd), new RegExp(`${path.join("work", "scope").replace(/\\/g, "\\\\")}$`));
     }
@@ -241,13 +242,15 @@ test("agent CLI wrapper: restricted read-only arguments, a staged scope, claims 
     assert.equal(investigation.coverage.basis, "agent-cli-validated-claims");
     assert.deepEqual([investigation.usage.tokens.input, investigation.usage.tokens.output, investigation.usage.tokens.reported], [3000, 300, true]);
     assert.equal(JSON.stringify(investigation).includes("everything validated"), false, "the CLI's progress claims are never taken");
-    // The stages finished, but the selected .env can never be sent to a model: that subject stays unexamined and the
-    // run is incomplete, not approved nor merely failed on the finding.
+    // The selected .env can never be sent to a model, by the host's own rule: no method could examine it, so it is not
+    // work the review left undone. It is reported as withheld, with the rule, and the review is judged on the rest:
+    // complete, and failed on its confirmed blocking finding.
     assert.equal(outcome.state, "completed", JSON.stringify(outcome.reason));
-    assert.equal(investigation.complete, false);
-    assert.ok(investigation.coverage.gaps.some((g) => g.code === "NOT_EXAMINED" && g.path === ".env"), JSON.stringify(investigation.coverage.gaps));
-    assert.equal(outcome.conclusion.status, "INCOMPLETE");
-    assert.equal(result.decision, "incomplete");
+    assert.equal(investigation.complete, true);
+    assert.deepEqual(investigation.coverage.gaps.filter((g) => g.path === ".env").map((g) => [g.code, g.refusal]), [["WITHHELD", "SENSITIVE_FILE"]], JSON.stringify(investigation.coverage.gaps));
+    assert.equal(investigation.coverage.withheld, 1);
+    assert.equal(outcome.conclusion.status, "REJECTED");
+    assert.equal(result.decision, "failed");
     assert.deepEqual(outcome.conclusion.findings.map((f) => [f.path, f.confirmation, f.severity]), [["src/app.js", "confirmed", "blocking"]]);
     const events = fs.readFileSync(path.join(result.runDir, "events.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
     assert.deepEqual(events.filter((e) => e.type === "process-finished").map((e) => [e.data.context, e.data.exitCode]), [["version", 0], ["hunt", 0], ["validate:C1", 0]]);
@@ -265,6 +268,264 @@ test("agent CLI wrapper: restricted read-only arguments, a staged scope, claims 
     assert.equal(bad.result.decision, "invalid");
     assert.equal(bad.result.exitCode, 3);
     assert.equal(bad.investigation.candidates[0].status, "unresolved");
+  } finally {
+    ws.cleanup();
+  }
+});
+
+test("agent CLI wrapper: one process gets the time of the turns its context may take, and a stop at the limit says what happened", async () => {
+  const ws = setupWorkspace("jg-exec-cli-time", { "src/app.js": "exports.one = () => 1;\n" }, { provider: "claude-code" });
+  const hang = { command: process.execPath, prefixArgs: [FAKE_CLI, "--fake-mode=hang"] };
+  const scope = { mode: "selected", subjects: [{ kind: "path", value: "src" }] };
+  const { setLocale, getLocale } = await load("i18n/index.js");
+  const localeBefore = getLocale();
+  try {
+    // The limit of the process: the call limit (60 s in this workspace) for each of the 12 turns a standard
+    // exploration context may take, as the provider loop gets it. Seen at the start; the run is then cancelled.
+    const controller = new AbortController();
+    const started = [];
+    const cancelled = await runInvestigation(ws, {
+      scope,
+      agentCli: hang,
+      signal: controller.signal,
+      onEvent: (e) => {
+        if (e.type !== "process-started" || e.data.context === "version") return;
+        started.push(e.data);
+        controller.abort();
+      },
+    });
+    assert.equal(started.length, 1, JSON.stringify(started));
+    assert.equal(started[0].limitSeconds, 60 * 12);
+    assert.equal(cancelled.result.decision, "cancelled");
+
+    // A budget with a few seconds left: the process is stopped there, and the reason names the stage, the time it
+    // ran, the limit that applied and the log of what the CLI was doing.
+    const events = [];
+    setLocale("en");
+    const { result, outcome } = await runInvestigation(ws, { scope, agentCli: hang, maxSeconds: 6, onEvent: (e) => events.push(e) });
+    assert.equal(outcome.state, "timeout");
+    assert.equal(result.decision, "incomplete");
+    assert.match(outcome.reason, /claude-code was stopped in the stage ".+" after \d+ s, because the time limit of that stage was \d+ s\./);
+    assert.match(outcome.reason, /raise the maximum time of the Semantic gate/);
+    const log = /(logs\/agent-cli\/\d{3}-[A-Za-z0-9_.-]+\.stderr\.log)/.exec(outcome.reason)?.[1];
+    assert.ok(log, outcome.reason);
+    const ended = events.find((e) => e.type === "process-finished" && e.data.timedOut === true);
+    assert.equal(ended.data.log, log, "the event names the same log");
+    assert.match(result.summary, /Semantic run incomplete \(the time limit was reached\)/);
+    // The same reason in Portuguese, from the same catalogue.
+    setLocale("pt-BR");
+    const translated = await runInvestigation(ws, { scope, agentCli: hang, maxSeconds: 6 });
+    assert.match(translated.outcome.reason, /O claude-code foi interrompido na etapa ".+" depois de \d+ s, porque o limite de tempo dessa etapa era \d+ s\./);
+    assert.match(translated.result.summary, /Execução semântica incompleta \(o tempo limite foi atingido\)/);
+  } finally {
+    setLocale(localeBefore);
+    ws.cleanup();
+  }
+});
+
+test("resume: a run that stopped after a completed stage is continued by a new run that runs only what is left", async () => {
+  const ws = setupWorkspace("jg-exec-resume", { "src/app.js": 'exports.find = (db, id) => db.query("SELECT * FROM t WHERE id = " + id);\n' }, { provider: "claude-code" });
+  const semantic = await load("core/semantic/index.js");
+  const { RESUME_STATE } = exec;
+  const { workspaceId } = await load("core/ids/index.js");
+  const record = path.join(ws.root, "cli-calls.jsonl");
+  const failing = path.join(ws.root, "fail-validation");
+  // The fake CLI behind a wrapper that makes the validation of a candidate fail while the marker file exists.
+  const wrapper = path.join(ws.root, "wrapper.mjs");
+  fs.writeFileSync(
+    wrapper,
+    [
+      'import { spawnSync } from "node:child_process";',
+      'import fs from "node:fs";',
+      "const argv = process.argv.slice(2);",
+      'if (argv.includes("--version")) process.exit(spawnSync(process.execPath, argv, { stdio: "inherit" }).status ?? 1);',
+      'const prompt = fs.readFileSync(0, "utf8");',
+      `if (fs.existsSync(${JSON.stringify(failing)}) && prompt.includes("Candidate C1")) { process.stderr.write("the provider is down\\n"); process.exit(7); }`,
+      'const r = spawnSync(process.execPath, argv, { input: prompt, encoding: "utf8" });',
+      "process.stdout.write(r.stdout ?? ''); process.stderr.write(r.stderr ?? ''); process.exit(r.status ?? 1);",
+    ].join("\n"),
+  );
+  const agentCli = { command: process.execPath, prefixArgs: [wrapper, FAKE_CLI, "--fake-mode=answer", `--fake-record=${record}`] };
+  const scope = { mode: "selected", subjects: [{ kind: "path", value: "src" }] };
+  const request = { schemaVersion: 1, method: "general-review", quality: null, scope };
+  const calls = () => (fs.existsSync(record) ? fs.readFileSync(record, "utf8").trim().split("\n").filter(Boolean).length : 0);
+  try {
+    // The first run: the hunting stage completes and finds C1, then the validation of C1 fails.
+    fs.writeFileSync(failing, "");
+    const first = await runInvestigation(ws, { scope, agentCli, request });
+    assert.equal(first.result.decision, "incomplete");
+    assert.equal(first.result.complete, false);
+    assert.deepEqual(first.investigation.stages.map((st) => st.state), ["completed", "error"]);
+    assert.equal(calls(), 1, "the hunting answered; the validation never reached the model");
+    const state = JSON.parse(fs.readFileSync(path.join(first.result.runDir, RESUME_STATE), "utf8"));
+    assert.deepEqual(state.completedStages, [first.investigation.stages[0].id]);
+
+    const wsId = workspaceId(ws.dir);
+    const availability = semantic.resumeAvailability(ws.home, wsId, first.result.runId);
+    assert.equal(availability.available, true, JSON.stringify(availability));
+    assert.deepEqual([availability.completed, availability.remaining], [[first.investigation.stages[0].id], [first.investigation.stages[1].id]]);
+    assert.deepEqual(availability.request.scope, scope);
+
+    // The resumed run: a new run, linked to the first; the hunting is not run again and the validation runs.
+    fs.rmSync(failing);
+    const second = await runInvestigation(ws, { scope, agentCli, request, resume: first.result.runId });
+    assert.notEqual(second.result.runId, first.result.runId);
+    assert.equal(calls(), 2, "one more process: the validation of C1 only");
+    assert.deepEqual(second.investigation.stages.map((st) => [st.state, st.reused?.runId ?? null]), [["completed", first.result.runId], ["completed", null]]);
+    assert.deepEqual(second.investigation.candidates.map((c) => [c.id, c.status]), [["C1", "confirmed"]]);
+    assert.equal(second.investigation.resumedFrom.runId, first.result.runId);
+    assert.deepEqual(second.investigation.resumedFrom.stages, [first.investigation.stages[0].id]);
+    assert.equal(second.investigation.resumedFrom.usage.calls, first.investigation.usage.calls, "what the first run spent is reported apart");
+    assert.equal(second.investigation.usage.calls, 1, "the budget of the resumed run counts only its own calls");
+    assert.equal(second.outcome.state, "completed");
+    // The evidence of the stage that stands is in the new run's folder too, and the first run is not rewritten.
+    const transcript = second.investigation.stages[0].contexts[0].transcript;
+    assert.ok(transcript && fs.existsSync(path.join(second.result.runDir, transcript)), String(transcript));
+    assert.equal(JSON.parse(fs.readFileSync(path.join(first.result.runDir, "result.json"), "utf8")).decision, "incomplete");
+    assert.equal(semantic.resumeAvailability(ws.home, wsId, second.result.runId).available, false, "a run that finished has nothing to resume");
+
+    // The API: the report of each run says what can be done, and a resume request is checked before anything starts.
+    const { semanticRunRoutes } = await load("server/routes/semantic-runs.js");
+    const views = await load("server/routes/semantic-views.js");
+    const server = { home: ws.home, workspace: { id: wsId, path: ws.dir }, policyMode: false, log: () => undefined };
+    const reportOf = (id) => views.routes.find((r) => r.method === "GET" && r.path === "/api/semantic/runs/:id/report").handler({ params: { id }, server }).json.report;
+    assert.deepEqual(reportOf(first.result.runId).resume, { available: true, completed: [first.investigation.stages[0].id], remaining: [first.investigation.stages[1].id] });
+    assert.equal(reportOf(first.result.runId).resumedFrom, null);
+    assert.deepEqual(reportOf(second.result.runId).resumedFrom, { runId: first.result.runId, stages: [first.investigation.stages[0].id], calls: first.investigation.usage.calls });
+    assert.deepEqual(reportOf(second.result.runId).resume, { available: false, code: "RESUME_RUN_COMPLETE" });
+    const start = semanticRunRoutes().find((r) => r.method === "POST" && r.path === "/api/semantic/runs");
+    assert.throws(() => start.handler({ body: { resume: "sem_20200101T000000Z_00000000" }, server }), (e) => e.code === "RESUME_RUN_NOT_FOUND" && e.status === 404);
+    assert.throws(() => start.handler({ body: { resume: second.result.runId }, server }), (e) => e.code === "RESUME_RUN_COMPLETE" && e.status === 409);
+    assert.throws(() => start.handler({ body: { resume: first.result.runId, rigor: "deep" }, server }), (e) => e.code === "RESUME_WITH_CHOICES");
+
+    // The command: --resume comes alone, names a run that can be resumed, and the new run decides whether the
+    // completed stages still apply. Here the recorded method is not the one that ran, so nothing is sent.
+    const { spawnSync } = await import("node:child_process");
+    const cli = (...args) => {
+      const r = spawnSync(process.execPath, [path.join(ROOT, "jgates", "dist", "cli", "main.js"), "semantic", "run", "--cwd", ws.dir, "--json", "--no-interactive", ...args], { encoding: "utf8", env: ws.env, input: "", timeout: 120_000 });
+      let doc = null;
+      try {
+        doc = JSON.parse(r.stdout);
+      } catch {
+        doc = null;
+      }
+      return { code: r.status, doc, text: `${r.stdout}${r.stderr}` };
+    };
+    assert.equal(cli("--resume", first.result.runId, "--method", "general-review").doc?.code, "RESUME_WITH_CHOICES");
+    assert.equal(cli("--resume", "sem_20200101T000000Z_00000000").doc?.code, "RESUME_RUN_NOT_FOUND");
+    assert.equal(cli("--resume", second.result.runId).doc?.code, "RESUME_RUN_COMPLETE");
+    const refused = cli("--resume", first.result.runId);
+    assert.equal(refused.doc?.semanticRun?.outcome?.code, "RESUME_NOT_APPLICABLE", refused.text.slice(0, 600));
+    assert.match(refused.doc.semanticRun.outcome.reason, /cannot be resumed, because this changed since it ran: the method/);
+    assert.equal(refused.doc.complete, false);
+    assert.equal(calls(), 2, "the refused resume started no process");
+
+    // A file of the scope changed: the completed stage no longer applies, and nothing is sent.
+    fs.writeFileSync(path.join(ws.dir, "src", "app.js"), "exports.find = () => null;\n");
+    const { setLocale, getLocale } = await load("i18n/index.js");
+    const before = getLocale();
+    setLocale("en");
+    try {
+      const third = await runInvestigation(ws, { scope, agentCli, request, resume: first.result.runId });
+      assert.equal(third.outcome.state, "blocked");
+      assert.equal(third.outcome.code, "RESUME_NOT_APPLICABLE");
+      assert.match(third.outcome.reason, /cannot be resumed, because this changed since it ran: .*(scope|content of the files)/);
+      assert.equal(calls(), 2, "no process started");
+    } finally {
+      setLocale(before);
+    }
+    await assert.rejects(runInvestigation(ws, { scope, agentCli, request, resume: "sem_20200101T000000Z_00000000" }), /sem_20200101T000000Z_00000000/);
+  } finally {
+    ws.cleanup();
+  }
+});
+
+test("agent CLI wrapper: on Windows a bare command is found on PATH, and an npm shim starts as the script it runs", () => {
+  const os = process.platform === "win32" ? "win32" : "win32-simulated";
+  const dir = fs.mkdtempSync(path.join(fs.realpathSync(process.env.TEMP ?? process.env.TMPDIR ?? "/tmp"), "jgates-agent-start-"));
+  try {
+    // An npm shim as `npm install -g @openai/codex` writes it: codex.cmd beside the package's script.
+    const script = path.join(dir, "node_modules", "@openai", "codex", "bin", "codex.js");
+    fs.mkdirSync(path.dirname(script), { recursive: true });
+    fs.writeFileSync(script, "process.stdout.write('codex-cli 9.9.9\\n');\n");
+    fs.writeFileSync(path.join(dir, "codex.cmd"), '@ECHO off\r\n"%_prog%"  "%dp0%\\node_modules\\@openai\\codex\\bin\\codex.js" %*\r\n');
+    fs.writeFileSync(path.join(dir, "codex"), "#!/bin/sh\n");
+    fs.writeFileSync(path.join(dir, "native.exe"), "");
+    fs.writeFileSync(path.join(dir, "plain.cmd"), "@echo off\r\n");
+    const env = { Path: dir, PATHEXT: ".COM;.EXE;.BAT;.CMD" };
+    assert.equal(exec.agentCliStart("codex", env, "win32"), script, `the shim's script, which the runner starts with Node (${os})`);
+    assert.equal(exec.agentCliStart("native", env, "win32"), path.join(dir, "native.exe"));
+    assert.equal(exec.agentCliStart("plain", env, "win32"), path.join(dir, "plain.cmd"), "a .cmd that is not an npm shim is named by its path");
+    // Not on PATH, a path, a name with an extension and any other system: used as given.
+    assert.equal(exec.agentCliStart("absent", env, "win32"), "absent");
+    assert.equal(exec.agentCliStart(path.join(dir, "codex"), env, "win32"), path.join(dir, "codex"));
+    assert.equal(exec.agentCliStart("codex.exe", env, "win32"), "codex.exe");
+    assert.equal(exec.agentCliStart("codex", { PATH: dir }, "linux"), "codex");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a final answer that is not valid JSON gets one repair request; the repaired answer is validated like any other", async () => {
+  const ws = setupWorkspace("jg-exec-repair", { "src/app.js": "exports.answer = () => 42;\n" });
+  try {
+    const read = { toolCalls: [{ name: "read_file", arguments: { path: "src/app.js" } }, { name: "read_file", arguments: { path: "jgates.yml" } }], usage: usage(10, 5) };
+    const valid = JSON.stringify({ summary: "Clean.", examined: ["src/app.js", "jgates.yml"] });
+    // The model drops a brace, as a real one did on a long answer; asked once, it returns the same answer as valid JSON.
+    const { script, requests } = recordingScript({ hunt: [read, { text: `${valid}"}`, usage: usage(10, 5) }], "hunt:repair": [{ text: valid, usage: usage(10, 5) }] });
+    const r = await runInvestigation(ws, { script });
+    assert.equal(r.outcome.state, "completed", JSON.stringify(r.outcome.reason));
+    const context = r.investigation.stages[0].contexts[0];
+    assert.equal(context.artifact.valid, true);
+    assert.ok(context.notes.some((n) => /not valid JSON; asked once to return it as valid JSON, the model did/.test(n)), JSON.stringify(context.notes));
+    assert.equal(r.investigation.usage.calls, 3, "the repair is one more call, inside the budget");
+    const repair = requests[requests.length - 1];
+    const sent = JSON.stringify(repair.messages);
+    assert.match(sent, /was not valid JSON/);
+    assert.match(sent, /What the JSON parser reported/);
+    assert.ok(sent.includes("Clean."), "the rejected answer goes back to the model");
+
+    // A repair that gives no valid JSON either leaves the artifact invalid, as before: nothing is accepted.
+    const again = recordingScript({ hunt: [read, { text: "not json at all", usage: usage(10, 5) }], "hunt:repair": [{ text: "still not json", usage: usage(10, 5) }] });
+    const failed = await runInvestigation(ws, { script: again.script });
+    assert.equal(failed.outcome.state, "invalid");
+    assert.equal(failed.result.decision, "invalid");
+    assert.ok(failed.investigation.stages[0].contexts[0].notes.some((n) => /one repair request did not give valid JSON/.test(n)));
+  } finally {
+    ws.cleanup();
+  }
+});
+
+test("a targeted method is complete when its own work is done; the files it did not open are outside what it examines", async () => {
+  const ws = setupWorkspace("jg-exec-focus", { "src/app.js": "exports.answer = () => 42;\n", "docs/guide.md": "# Guide\n" });
+  try {
+    const turns = () => recordingScript({ hunt: [{ toolCalls: [{ name: "read_file", arguments: { path: "src/app.js" } }], usage: usage(10, 5) }, { text: JSON.stringify({ summary: "Clean.", examined: ["src/app.js"] }), usage: usage(10, 5) }] }).script;
+    // The whole-scope method: a subject nobody read leaves it incomplete, and the result says which, in words.
+    const { setLocale, getLocale } = await load("i18n/index.js");
+    const before = getLocale();
+    setLocale("en");
+    try {
+      const whole = await runInvestigation(ws, { script: turns() });
+      assert.equal(whole.investigation.complete, false);
+      assert.equal(whole.result.decision, "incomplete");
+      assert.match(whole.outcome.reason, /The review finished, but \d+ files? of the scope (was|were) never read \(.*docs\/guide\.md.*\), so it is not complete\./);
+      assert.match(whole.result.summary, /Semantic run incomplete \(it finished without examining everything it had to\)/);
+      assert.ok(whole.investigation.coverage.gaps.some((g) => g.code === "NOT_EXAMINED" && g.path === "docs/guide.md"));
+
+      // The same module declared as targeted: the same answer is complete, and the unread file is outside its focus.
+      const { INVESTIGATION_MODULE } = exec;
+      const { executeSemanticRun, buildSemanticPlan } = await load("core/semantic/index.js");
+      const plan = buildSemanticPlan({ workspacePath: ws.dir, home: ws.home, env: ws.env, scope: null });
+      const result = await executeSemanticRun({ workspacePath: ws.dir, home: ws.home, env: ws.env, version: "0.0.0-test", plan, cancelPollMs: 50, investigation: { module: { ...INVESTIGATION_MODULE, focus: "the code of the application" }, deps: { script: turns() } } });
+      const investigation = result.semanticRun.outcome.investigation;
+      assert.equal(investigation.complete, true, JSON.stringify(result.semanticRun.outcome.reason));
+      assert.equal(investigation.coverage.focus, "the code of the application");
+      assert.ok(investigation.coverage.gaps.some((g) => g.code === "OUT_OF_METHOD_FOCUS" && g.path === "docs/guide.md"), JSON.stringify(investigation.coverage.gaps));
+      assert.ok(!investigation.coverage.gaps.some((g) => g.code === "NOT_EXAMINED"));
+      assert.equal(result.decision, "passed");
+    } finally {
+      setLocale(before);
+    }
   } finally {
     ws.cleanup();
   }

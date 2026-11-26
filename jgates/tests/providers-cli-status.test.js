@@ -77,9 +77,13 @@ test("installed, missing and hanging CLIs: path, version, login state, all bound
   const { cliProvidersStatus, clearCliStatusCache } = await mod("core/providers/cli-status.js");
   clearCliStatusCache();
   const bin = tmp("jgates-cli-bin-");
-  stubCli(bin, "claude", { "--version": { stdout: "2.1.321 (Claude Code)\n" }, "auth status": CLAUDE_OK });
-  stubCli(bin, "codex", { "--version": { stdout: "codex-cli 0.167.0\n" }, "login status": { stderr: "Not logged in\n", code: 1 }, "debug models": { stdout: JSON.stringify({ models: [{ slug: "gpt-listed", visibility: "list" }, { slug: "gpt-hidden", visibility: "hide" }] }) } });
-  stubCli(bin, "opencode", { "--version": { stdout: "v2.2.5\n" }, "auth list": "hang", models: { stdout: "openai/gpt-x\nopenrouter/~anthropic/claude-latest\n" } });
+  stubCli(bin, "claude", { "--version": { stdout: "2.1.321 (Claude Code)\n" }, "auth status": CLAUDE_OK, "--help": { stdout: "Options:\n  --effort <level>    Effort level\n                      (low, medium, high, xhigh, max)\n  --print   Print\n" } });
+  stubCli(bin, "codex", { "--version": { stdout: "codex-cli 0.167.0\n" }, "login status": { stderr: "Not logged in\n", code: 1 }, "debug models": { stdout: JSON.stringify({ models: [{ slug: "gpt-listed", visibility: "list", supported_reasoning_levels: [{ effort: "low" }, { effort: "high" }] }, { slug: "gpt-hidden", visibility: "hide", supported_reasoning_levels: [{ effort: "max" }] }] }) } });
+  stubCli(bin, "opencode", { "--version": { stdout: "v2.2.5\n" }, "auth list": "hang", "api model.list --standalone": { stdout: JSON.stringify({ data: [
+    { id: "gpt-x", providerID: "openai", enabled: true, variants: [{ id: "high" }, { id: "custom-fast" }] },
+    { id: "~anthropic/claude-latest", providerID: "openrouter", enabled: true, variants: [] },
+    { id: "unavailable", providerID: "openrouter", enabled: false, variants: [{ id: "low" }] },
+  ] }) } });
   const { env, home } = stubEnv(bin);
   fs.mkdirSync(path.join(home, ".codex"), { recursive: true });
   fs.writeFileSync(path.join(home, ".codex", "config.toml"), '# my config\nmodel = "gpt-configured"\n\n[profiles.other]\nmodel = "not-this"\n');
@@ -100,6 +104,7 @@ test("installed, missing and hanging CLIs: path, version, login state, all bound
   assert.doesNotMatch(JSON.stringify(report), /someone@example\.com/);
   assert.deepEqual(by["claude-code"].models.list.slice(0, 3), ["sonnet", "opus", "haiku"]);
   assert.equal(by["claude-code"].models.source, "suggested");
+  assert.deepEqual(by["claude-code"].models.cliEfforts, ["low", "medium", "high", "xhigh", "max"]);
 
   // codex: not logged in (stderr, exit 1); models from `codex debug models` plus the model of its config.toml, first.
   assert.equal(by["codex-cli"].version, "0.167.0");
@@ -109,12 +114,14 @@ test("installed, missing and hanging CLIs: path, version, login state, all bound
   assert.equal(by["codex-cli"].models.configured, "gpt-configured");
   assert.equal(by["codex-cli"].models.configuredIn, path.join(home, ".codex", "config.toml"));
   assert.equal(by["codex-cli"].models.suggestedDefault, "gpt-configured");
+  assert.deepEqual(by["codex-cli"].models.reasoningEfforts, { "gpt-listed": ["low", "high"] });
 
   // opencode: its status command hangs: unknown with TIMEOUT; its models come from `opencode models`.
   assert.deepEqual([by.opencode.login.state, by.opencode.login.reason], ["unknown", "TIMEOUT"]);
   assert.deepEqual(by.opencode.models.list, ["openai/gpt-x", "openrouter/~anthropic/claude-latest"]);
   assert.equal(by.opencode.models.source, "cli");
   assert.equal(by.opencode.models.suggestedDefault, null);
+  assert.deepEqual(by.opencode.models.variants, { "openai/gpt-x": ["high", "custom-fast"], "openrouter/~anthropic/claude-latest": [] });
 
   // gemini: missing.
   assert.deepEqual([by["gemini-cli"].installed, by["gemini-cli"].path, by["gemini-cli"].login.reason], [false, null, "NOT_INSTALLED"]);
@@ -156,6 +163,24 @@ test("login parsing: claude JSON and text, codex text, opencode lists, gemini by
   assert.doesNotMatch(JSON.stringify(m.geminiLogin({ ...env, GEMINI_API_KEY: "value-not-shown" })), /value-not-shown/);
   fs.writeFileSync(path.join(home, ".gemini", "settings.json"), JSON.stringify({ model: { name: "gemini-pro-x" } }));
   assert.equal(m.configuredModel("gemini-cli", env).model, "gemini-pro-x");
+});
+
+test("OpenCode 1 keeps the per-model variants from models --verbose", async () => {
+  const { cliProvidersStatus } = await mod("core/providers/cli-status.js");
+  const bin = tmp("jgates-cli-opencode-v1-");
+  const { env } = stubEnv(bin);
+  stubCli(bin, "opencode", {
+    "--version": { stdout: "1.2.0\n" },
+    "auth list": { stdout: "1 credentials\n" },
+    "models --verbose": { stdout: [
+      "private/fast", JSON.stringify({ variants: { high: { reasoningEffort: "high" }, "quick-check": {} } }, null, 2),
+      "private/other", JSON.stringify({ variants: {} }, null, 2),
+    ].join("\n") },
+  });
+  const { providers: [opencode] } = await cliProvidersStatus({ only: ["opencode"], env });
+  assert.equal(opencode.models.source, "cli");
+  assert.deepEqual(opencode.models.list, ["private/fast", "private/other"]);
+  assert.equal(JSON.stringify(opencode.models.variants), JSON.stringify({ "private/fast": ["high", "quick-check"], "private/other": [] }));
 });
 
 test("a status command never gets a user string: arguments are constants and an odd one is refused", async () => {
@@ -207,6 +232,7 @@ test("the routes: GET /api/providers/cli-status and POST /api/providers/:name/lo
   const login = routes.find((r) => r.method === "POST" && r.path === "/api/providers/:name/login");
   assert.ok(status.timeoutMs >= 20_000, "the handler limit covers a model listing");
   const bin = tmp("jgates-cli-route-");
+  const server = { projectDir: bin, policyMode: false, log() {} };
   stubCli(bin, "codex", { "--version": { stdout: "codex-cli 0.167.0\n" }, "login status": { stdout: "Logged in using ChatGPT\n" }, "debug models": { stdout: '{"models":[]}' } });
   const { env } = stubEnv(bin);
   const saved = { PATH: process.env.PATH, Path: process.env.Path, HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE, CODEX_HOME: process.env.CODEX_HOME, CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR, XDG_CONFIG_HOME: process.env.XDG_CONFIG_HOME };
@@ -218,20 +244,19 @@ test("the routes: GET /api/providers/cli-status and POST /api/providers/:name/lo
   try {
     for (const k of Object.keys(saved)) process.env[k] = env[k];
     clearCliStatusCache();
-    const answer = await status.handler({ query: { only: "codex-cli" } });
+    const answer = await status.handler({ query: { only: "codex-cli" }, server });
     assert.equal(answer.status, 200);
     assert.equal(answer.json.providers.length, 1);
     const codex = answer.json.providers[0];
     assert.deepEqual([codex.id, codex.installed, codex.version, codex.login.state, codex.login.method], ["codex-cli", true, "0.167.0", "logged-in", "ChatGPT"]);
     assert.equal(codex.models.problem, "UNRECOGNIZED_OUTPUT", "an empty listing is reported, not hidden");
-    const fast = await status.handler({ query: { models: "0" } });
+    const fast = await status.handler({ query: { models: "0" }, server });
     assert.ok(fast.json.providers.every((p) => p.models === null));
 
     const calls = [];
     setTerminalSpawner(async (program, args) => {
       calls.push([program, ...args].join(" "));
     });
-    const server = { policyMode: false, log() {} };
     const opened = await login.handler({ params: { name: "codex-cli" }, server });
     assert.deepEqual([opened.status, opened.json.opened, opened.json.command.display], [200, true, "codex login"]);
     assert.equal(calls.length, 1);
@@ -280,6 +305,15 @@ test("saving the project's provider patches jgates.yml > extensions.semantic-gat
   const after = buildSemanticPlan({ workspacePath: dir, env, home });
   assert.ok(!after.blockers.some((b) => b.code === "SEMANTIC_NOT_CONFIGURED"), JSON.stringify(after.blockers));
 
+  const tuned = await save.handler({ server, body: { expectedRevision: saved.json.semantic.form.revision, provider: "codex-cli", model: "gpt-6.1-terra", reasoningEffort: "high" } });
+  assert.equal(tuned.json.semantic.reasoningEffort, "high");
+  assert.match(fs.readFileSync(file, "utf8"), /reasoningEffort: high/);
+  const bumped = await save.handler({ server, body: { expectedRevision: tuned.json.semantic.form.revision, provider: "codex-cli", model: "gpt-6.2-sol" } });
+  assert.equal(bumped.json.semantic.reasoningEffort, null);
+  await assert.rejects(async () => save.handler({
+    server, body: { expectedRevision: bumped.json.semantic.form.revision, provider: "codex-cli", model: "gpt-6.2-sol", variant: "custom-fast" },
+  }), (e) => e.code === "FORM_VALUE_INVALID");
+
   // An alias becomes the provider id; model null removes the project's model; enabled: false is turned on.
   fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("    provider: codex-cli\n", "    enabled: false\n    provider: codex-cli\n"));
   const rev2 = (await view.handler({ server })).json.form.revision;
@@ -289,6 +323,18 @@ test("saving the project's provider patches jgates.yml > extensions.semantic-gat
   assert.doesNotMatch(text2, /model:/);
   assert.match(text2, /enabled: true/);
   assert.equal(second.json.semantic.provider, "anthropic");
+
+  const openCode = await save.handler({ server, body: {
+    expectedRevision: second.json.semantic.form.revision, provider: "opencode", model: "my-provider/model", variant: "custom-fast",
+  } });
+  assert.equal(openCode.json.semantic.state, "configured");
+  assert.match(fs.readFileSync(file, "utf8"), /variant: custom-fast/);
+  assert.equal((await view.handler({ server })).json.variant, "custom-fast");
+  const defaults = await save.handler({ server, body: {
+    expectedRevision: openCode.json.semantic.form.revision, provider: "opencode", model: "my-provider/model", variant: null,
+  } });
+  assert.equal(defaults.json.semantic.variant, null);
+  assert.doesNotMatch(fs.readFileSync(file, "utf8"), /variant:/);
 
   // The governed mode refuses the write.
   process.env.JGATES_POLICY_DIR = tmp("jgates-policy-");
@@ -313,6 +359,8 @@ test("the route answers from the detection cache: one start of the CLIs for two 
   const status = routes.find((r) => r.method === "GET" && r.path === "/api/providers/cli-status");
   const login = routes.find((r) => r.method === "POST" && r.path === "/api/providers/:name/login");
   const bin = tmp("jgates-cli-cache-");
+  const server = { projectDir: bin, policyMode: false, log() {} };
+  const detect = (query = {}) => status.handler({ query, server });
   const log = path.join(bin, "starts.log");
   stubCli(bin, "claude", { "--version": { stdout: "2.1.321 (Claude Code)\n" }, "auth status": CLAUDE_OK }, log);
   stubCli(bin, "codex", { "--version": { stdout: "codex-cli 0.167.0\n" }, "login status": { stdout: "Logged in using ChatGPT\n" }, "debug models": { stdout: JSON.stringify({ models: [{ slug: "gpt-listed", visibility: "list" }] }) } }, log);
@@ -323,7 +371,7 @@ test("the route answers from the detection cache: one start of the CLIs for two 
     clearCliStatusCache();
     const by = (answer) => Object.fromEntries(answer.json.providers.map((p) => [p.id, p]));
 
-    const first = await status.handler({ query: {} });
+    const first = await detect();
     const afterFirst = starts(log, "claude") + starts(log, "codex");
     assert.ok(afterFirst >= 5, "the first request started the stubs: version and status of both, the model listing of codex");
     assert.equal(starts(log, "codex", "debug models"), 1, "the model listing is part of the same detection");
@@ -332,31 +380,31 @@ test("the route answers from the detection cache: one start of the CLIs for two 
     assert.deepEqual(firstBy["codex-cli"].models.list, ["gpt-listed"]);
 
     // A second request, whole or with the models: no process at all, the same checkedAt, the same models.
-    const second = await status.handler({ query: {} });
+    const second = await detect();
     assert.equal(starts(log, "claude") + starts(log, "codex"), afterFirst, "the second request starts no CLI");
     assert.deepEqual(second.json.providers, first.json.providers);
-    const fast = await status.handler({ query: { models: "0" } });
+    const fast = await detect({ models: "0" });
     assert.ok(fast.json.providers.every((p) => p.models === null), "models=0 leaves the listings out of a cached answer");
     assert.equal(fast.json.providers.find((p) => p.id === "codex-cli").checkedAt, firstBy["codex-cli"].checkedAt);
     assert.equal(starts(log, "codex", "debug models"), 1, "the model list did not run again (no 60-second cache of its own)");
 
     // refresh=1 detects all of them again and replaces the entries.
     await sleep(15);
-    const refreshed = await status.handler({ query: { refresh: "1" } });
+    const refreshed = await detect({ refresh: "1" });
     assert.equal(starts(log, "claude") + starts(log, "codex"), afterFirst * 2, "refresh=1 starts every CLI again");
     assert.notEqual(by(refreshed)["codex-cli"].checkedAt, firstBy["codex-cli"].checkedAt);
-    const again = await status.handler({ query: {} });
+    const again = await detect();
     assert.deepEqual(again.json.providers, refreshed.json.providers, "the refreshed entries are what the cache holds now");
 
     // only=<id>&refresh=1 replaces one entry and leaves the others.
     await sleep(15);
     const total = starts(log, "claude") + starts(log, "codex");
     const claudeRuns = starts(log, "claude");
-    const one = await status.handler({ query: { only: "codex-cli", refresh: "1" } });
+    const one = await detect({ only: "codex-cli", refresh: "1" });
     assert.equal(one.json.providers.length, 1);
     assert.equal(starts(log, "claude"), claudeRuns, "claude is untouched");
     assert.equal(starts(log, "claude") + starts(log, "codex"), total + 3, "only codex ran again: version, status, model listing");
-    const all = by(await status.handler({ query: {} }));
+    const all = by(await detect());
     assert.equal(all["claude-code"].checkedAt, by(refreshed)["claude-code"].checkedAt, "the other entries were left alone");
     assert.equal(all["codex-cli"].checkedAt, one.json.providers[0].checkedAt);
     assert.notEqual(all["codex-cli"].checkedAt, by(refreshed)["codex-cli"].checkedAt);
@@ -365,14 +413,19 @@ test("the route answers from the detection cache: one start of the CLIs for two 
     setTerminalSpawner(async () => {});
     const claudeBefore = starts(log, "claude");
     const codexBefore = starts(log, "codex");
-    const loginAnswer = await login.handler({ params: { name: "codex-cli" }, server: { policyMode: false, log() {} } });
+    const loginAnswer = await login.handler({ params: { name: "codex-cli" }, server });
     assert.equal(loginAnswer.json.opened, true);
     await sleep(15);
-    const afterLogin = by(await status.handler({ query: {} }));
+    const afterLogin = by(await detect());
     assert.equal(starts(log, "claude"), claudeBefore, "claude's entry stayed");
     assert.equal(starts(log, "codex"), codexBefore + 3, "codex was detected again after its login terminal opened");
     assert.notEqual(afterLogin["codex-cli"].checkedAt, all["codex-cli"].checkedAt);
     assert.equal(afterLogin["claude-code"].checkedAt, all["claude-code"].checkedAt);
+
+    const beforeOtherWorkspace = starts(log, "codex");
+    const otherWorkspace = { ...server, projectDir: tmp("jgates-other-workspace-") };
+    await status.handler({ query: { only: "codex-cli" }, server: otherWorkspace });
+    assert.equal(starts(log, "codex"), beforeOtherWorkspace + 3, "each workspace has its own model catalog");
   } finally {
     setTerminalSpawner(null);
     for (const [k, v] of Object.entries(saved)) if (v === undefined) delete process.env[k];
@@ -388,7 +441,7 @@ test("a detection that hangs or fails is never cached, and two requests at once 
   // claude: its status command hangs (TIMEOUT). codex: its model listing fails (COMMAND_FAILED). opencode: answers fully.
   stubCli(bin, "claude", { "--version": { stdout: "2.1.321 (Claude Code)\n" }, "auth status": "hang" }, log);
   stubCli(bin, "codex", { "--version": { stdout: "codex-cli 0.167.0\n" }, "login status": { stdout: "Logged in using ChatGPT\n" }, "debug models": { stderr: "boom\n", code: 3 } }, log);
-  stubCli(bin, "opencode", { "--version": { stdout: "v2.2.5\n" }, "auth list": { stdout: "1 credentials\n" }, models: { stdout: "openai/gpt-x\n" } }, log);
+  stubCli(bin, "opencode", { "--version": { stdout: "v2.2.5\n" }, "auth list": { stdout: "1 credentials\n" }, "models --standalone": { stdout: "openai/gpt-x\n" } }, log);
   const { env } = stubEnv(bin);
   const options = { env, timeoutMs: 1_500, modelsTimeoutMs: 5_000 };
 
@@ -417,7 +470,7 @@ test("jgates providers detects live: cliProvidersStatus ignores the cache", asyn
   clearCliStatusCache();
   const bin = tmp("jgates-cli-live-");
   const log = path.join(bin, "starts.log");
-  stubCli(bin, "opencode", { "--version": { stdout: "v2.2.5\n" }, "auth list": { stdout: "1 credentials\n" }, models: { stdout: "openai/gpt-x\n" } }, log);
+  stubCli(bin, "opencode", { "--version": { stdout: "v2.2.5\n" }, "auth list": { stdout: "1 credentials\n" }, "models --standalone": { stdout: "openai/gpt-x\n" } }, log);
   const { env } = stubEnv(bin);
   await cachedCliProvidersStatus({ env, only: ["opencode"] });
   const warm = starts(log, "opencode");

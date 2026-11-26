@@ -156,7 +156,10 @@ svg.icon { width: 18px; height: 18px; flex-shrink: 0; stroke: currentColor; fill
 .branch { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; padding: 4px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
 .badge-button { cursor: pointer; font: inherit; font-size: 11px; font-weight: 650; }
 .theme-switch select { padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink); }
-.main { padding: 32px 36px 40px; max-width: 1280px; width: 100%; flex: 1; outline: none; }
+/* Every screen takes the width of the page (tables, cards and mascots use the room a wide monitor gives); only running
+   text keeps a line a person can read without losing their place. */
+.main { padding: 32px 36px 40px; width: 100%; flex: 1; outline: none; }
+.main p { max-width: 110ch; }
 .page-footer { display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 14px 36px 22px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); }
 
 /* States of the interface and the first-access road. */

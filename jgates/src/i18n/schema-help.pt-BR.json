@@ -119,6 +119,7 @@
   "h_f289c04b837a": "pytest: pastas (ou arquivos) dos testes de integração, relativas ao componente.",
   "h_03787c91d071": "vitest/jest: o projeto (entrada do workspace) que guarda os testes de integração.",
   "h_863e8aedcefa": "vitest/jest: um glob dos arquivos de teste de integração, relativo ao componente (**, *, ?, {a,b}).",
+  "h_afd6e1f1d845": "go-test: ativa o detector de data races do Go nesta instância. Ativado por padrão no perfil Rigoroso. Usa cgo e pode demorar mais.",
   "h_cd9cd2a437ba": "go: a build tag dos arquivos de teste de integração.",
   "h_2dd3c2cd3921": "cargo: os alvos dos testes de integração (nomes de tests/<nome>.rs).",
   "h_8783f0f45832": ".NET: o valor do atributo Category dos testes de integração.",

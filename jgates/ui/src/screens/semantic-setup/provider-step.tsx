@@ -184,6 +184,35 @@ export interface ProviderPickerProps {
   saveLabel: string;
 }
 
+function ModelOption({ name, value, values, help, manual, disabled, onChange }: {
+  name: "effort" | "variant";
+  value: string | null;
+  values: string[];
+  help: string;
+  manual: boolean;
+  disabled: boolean;
+  onChange: (value: string | null) => void;
+}) {
+  const id = useId();
+  const options = [...new Set([...values, ...(value ? [value] : [])])];
+  return (
+    <div className="field semprov-model">
+      <label className="field-label" htmlFor={id}>{t(`semprov_${name}_label`)}</label>
+      {manual ? (
+        <input id={id} className="input" aria-describedby={`${id}-help`} disabled={disabled} maxLength={64}
+          placeholder={t("semprov_option_default")} value={value ?? ""} onChange={(e) => onChange(e.target.value || null)} />
+      ) : (
+        <select id={id} className="input" aria-describedby={`${id}-help`} disabled={disabled || options.length === 0}
+          value={value ?? ""} onChange={(e) => onChange(e.target.value || null)}>
+          <option value="">{t("semprov_option_default")}</option>
+          {options.map((option) => <option key={option} value={option}>{option}</option>)}
+        </select>
+      )}
+      <p id={`${id}-help`} className="small muted">{help}</p>
+    </div>
+  );
+}
+
 /**
  * "Quem vai fazer a revisão por IA?": the agent CLIs (installed, logged in, models) and the API providers (key present
  * or not) as one radio group, then the model, then Save, which writes jgates.yml > extensions.semantic-gate.
@@ -198,6 +227,8 @@ export function ProviderPicker({ semantic, onSaved, onReload, onCancel, saveLabe
   const [choice, setChoice] = useState<string | null>(semantic.provider);
   const saved = projectModel(semantic);
   const [model, setModel] = useState<ModelValue>(saved);
+  const [effort, setEffort] = useState<string | null>(semantic.reasoningEffort ?? null);
+  const [variant, setVariant] = useState<string | null>(semantic.variant ?? null);
   const modelTouched = useRef(semantic.provider !== null);
   const [notes, setNotes] = useState<Record<string, LoginNote>>({});
   const [loginBusy, setLoginBusy] = useState<string | null>(null);
@@ -244,9 +275,9 @@ export function ProviderPicker({ semantic, onSaved, onReload, onCancel, saveLabe
   // An API provider with its key: list its models once (a listing spends no tokens).
   useEffect(() => {
     if (!entry || apiModels[entry.name] || apiModelsBusy) return;
-    if (!savable(apiReadiness(entry, entry.key ? secretByName.get(entry.key.name) : undefined)) || entry.name === "openai-compatible") return;
+    if (!savable(apiReadiness(entry, entry.key ? secretByName.get(entry.key.name) : undefined))) return;
     setApiModelsBusy(entry.name);
-    api<ModelsAnswer>("POST", providerPath(entry.name, "/test")).then(
+    api<ModelsAnswer>("GET", providerPath(entry.name, "/models")).then(
       (answer) => setApiModels((m) => ({ ...m, [entry.name]: answer })),
       () => setApiModels((m) => ({ ...m, [entry.name]: { name: entry.name, count: 0, models: [], truncated: false, defaultModelListed: null } })),
     ).finally(() => setApiModelsBusy(null));
@@ -277,6 +308,17 @@ export function ProviderPicker({ semantic, onSaved, onReload, onCancel, saveLabe
     setError(null);
     modelTouched.current = id === semantic.provider;
     setModel(id === semantic.provider ? saved : defaultFor(id));
+    restoreOptions(id === semantic.provider);
+  };
+
+  const restoreOptions = (restore: boolean) => {
+    setEffort(restore ? semantic.reasoningEffort ?? null : null);
+    setVariant(restore ? semantic.variant ?? null : null);
+  };
+  const pickModel = (value: ModelValue) => {
+    modelTouched.current = true;
+    if (value !== model) restoreOptions(choice === semantic.provider && value === saved);
+    setModel(value);
   };
 
   const login = async (id: string) => {
@@ -297,6 +339,18 @@ export function ProviderPicker({ semantic, onSaved, onReload, onCancel, saveLabe
   const modelRequired = !isCliChoice && entry !== undefined && !entry.model.value;
   const modelMissing = modelRequired && (model === null || model.trim() === "");
   const otherEmpty = model !== null && model.trim() === "";
+  const effectiveModel = model?.trim() || (model === null ? userDefault(choice) ?? chosenCli?.models?.configured ?? (choice === semantic.provider ? semantic.effective?.model.value : null) : null);
+  const cliModels = chosenCli?.models;
+  const catalogModel = effectiveModel?.split("#")[0];
+  const listedVariants = catalogModel ? cliModels?.variants?.[catalogModel] : undefined;
+  const variants = Array.isArray(listedVariants) ? listedVariants : [];
+  const apiEffort = entry !== undefined && (entry.kind === "connection" || ["anthropic", "openai", "openrouter", "openai-compatible"].includes(entry.name));
+  const listedEfforts = catalogModel ? cliModels?.reasoningEfforts?.[catalogModel] ?? (entry ? apiModels[entry.name]?.reasoningEfforts?.[catalogModel] : undefined) : undefined;
+  const cliEfforts = choice === "claude-code" ? cliModels?.cliEfforts : undefined;
+  const efforts = listedEfforts ?? cliEfforts;
+  const loadingOptions = isCliChoice ? cli.modelsLoading || (choice !== null && cli.checking.has(choice)) : apiModelsBusy === choice;
+  const manualEffort = apiEffort && Boolean(effectiveModel) && !Array.isArray(efforts) && !loadingOptions;
+  const invalidEffort = effort !== null && !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(effort);
   const blockReason =
     choice === null
       ? t("semprov_why_choose")
@@ -312,7 +366,9 @@ export function ProviderPicker({ semantic, onSaved, onReload, onCancel, saveLabe
                 ? t("semprov_why_checking")
                 : modelMissing || otherEmpty
                   ? t("semprov_why_model")
-                  : null;
+                  : invalidEffort
+                    ? t("semprov_option_invalid")
+                    : null;
   const canSave = editable && blockReason === null && readiness !== null && savable(readiness) && !busy;
 
   const save = async () => {
@@ -320,7 +376,13 @@ export function ProviderPicker({ semantic, onSaved, onReload, onCancel, saveLabe
     setBusy(true);
     setError(null);
     try {
-      const r = await api<{ save: { status: "saved" | "unchanged" }; semantic: SemanticInfo }>("PUT", "/api/config/semantic/provider", { expectedRevision: semantic.form.revision, provider: choice, model: model === null || model.trim() === "" ? null : model.trim() });
+      const r = await api<{ save: { status: "saved" | "unchanged" }; semantic: SemanticInfo }>("PUT", "/api/config/semantic/provider", {
+        expectedRevision: semantic.form.revision,
+        provider: choice,
+        model: model?.trim() || (variant ? effectiveModel : null),
+        reasoningEffort: effort,
+        variant,
+      });
       toast(t(r.save.status === "saved" ? "semprov_saved" : "semprov_unchanged", { summary: providerChoice(r.semantic), file: semantic.form.file }), "ok");
       onSaved(r.semantic);
     } catch (e) {
@@ -349,10 +411,7 @@ export function ProviderPicker({ semantic, onSaved, onReload, onCancel, saveLabe
           key={choice}
           models={m?.list ?? []}
           value={model}
-          onChange={(v) => {
-            modelTouched.current = true;
-            setModel(v);
-          }}
+          onChange={pickModel}
           defaultLabel={userDefault(choice) ? t("semprov_model_default_user", { model: userDefault(choice) as string }) : m?.configured ? t("semprov_model_default_cli_configured", { name, model: m.configured }) : t("semprov_model_default_cli", { name })}
           help={help}
           loading={!m && cli.modelsLoading}
@@ -367,10 +426,7 @@ export function ProviderPicker({ semantic, onSaved, onReload, onCancel, saveLabe
           key={choice}
           models={list}
           value={model}
-          onChange={(v) => {
-            modelTouched.current = true;
-            setModel(v);
-          }}
+          onChange={pickModel}
           defaultLabel={entry.model.value ? t("semprov_model_default_user", { model: entry.model.value }) : null}
           help={answer && answer.models.length > 0 ? t("semprov_models_api", { count: answer.count }) : t("semprov_models_api_none")}
           loading={apiModelsBusy === entry.name}
@@ -473,6 +529,24 @@ export function ProviderPicker({ semantic, onSaved, onReload, onCancel, saveLabe
       ) : null}
 
       {modelControl}
+      {modelControl && (choice === "codex-cli" || choice === "claude-code" || apiEffort) ? (
+        <ModelOption name="effort" value={effort} values={Array.isArray(efforts) ? efforts : []} disabled={!editable || busy}
+          manual={manualEffort} onChange={setEffort} help={t(
+            loadingOptions ? "semprov_option_loading"
+              : listedEfforts?.length ? "semprov_effort_listed"
+                : cliEfforts?.length ? "semprov_effort_cli"
+                  : manualEffort ? "semprov_effort_manual"
+                    : !effectiveModel ? "semprov_option_choose_model" : "semprov_option_unavailable"
+          )} />
+      ) : null}
+      {modelControl && choice === "opencode" ? (
+        <ModelOption name="variant" value={variant} values={variants} disabled={!editable || busy}
+          manual={false} onChange={setVariant} help={t(
+            loadingOptions ? "semprov_option_loading"
+              : variants.length ? "semprov_variant_listed"
+                : !effectiveModel ? "semprov_option_choose_model" : "semprov_option_unavailable"
+          )} />
+      ) : null}
 
       {error ? <ErrorNotice error={error} {...(error instanceof ApiError && error.code === "REVISION_CONFLICT" ? { onRetry: onReload } : {})} /> : null}
 

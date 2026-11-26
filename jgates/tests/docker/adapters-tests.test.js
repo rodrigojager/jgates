@@ -81,7 +81,7 @@ function treeHash(root) {
 }
 
 /** A project in its own folder: the fixture copied, git and JGates initialized (the test templates come in by the evidence), the policy minimum set. */
-function makeProject(stack, kind) {
+function makeProject(stack, kind, profile = "minimal") {
   const project = tmp(`jgates-adapters-tests-${stack}-${kind}-`);
   const home = tmp("jgates-adapters-tests-home-");
   fs.cpSync(path.join(FIXTURES, stack, kind), project, { recursive: true });
@@ -89,7 +89,7 @@ function makeProject(stack, kind) {
   delete env.JGATES_IMAGE_JSON;
   const cli = (args, timeout = 1_800_000) => spawnSync(process.execPath, [MAIN, ...args], { cwd: project, encoding: "utf8", env, input: "", timeout, maxBuffer: 64 * 1024 * 1024 });
   assert.equal(spawnSync("git", ["init", "-q"], { cwd: project }).status, 0);
-  const init = cli(["init", "--cwd", project, "--profile", "minimal", "--no-interactive", "--json"]);
+  const init = cli(["init", "--cwd", project, "--profile", profile, "--no-interactive", "--json"]);
   assert.equal(init.status, 0, init.stdout + init.stderr);
   fs.writeFileSync(path.join(project, ".jgates", "policy.yml"), `schemaVersion: 1\nrules:\n  coverage.minimum:\n    threshold: ${MINIMUM}\n`);
   spawnSync("git", ["add", "-A"], { cwd: project });
@@ -120,9 +120,9 @@ function makeProject(stack, kind) {
 
 const summary = (doc) => JSON.stringify({ decision: doc.decision, stages: doc.stages.map((s) => [s.id, s.state, s.reason]), findings: doc.findings.map((f) => [f.tool, f.ruleId, f.location?.path]) }).slice(0, 5000);
 
-function logsOf(doc) {
+function logsOf(doc, limit = 6000) {
   const dir = path.join(doc.runDir, "logs");
-  return fs.existsSync(dir) ? fs.readdirSync(dir).map((n) => `== ${n}\n${fs.readFileSync(path.join(dir, n), "utf8")}`).join("\n").slice(-6000) : "";
+  return fs.existsSync(dir) ? fs.readdirSync(dir).map((n) => `== ${n}\n${fs.readFileSync(path.join(dir, n), "utf8")}`).join("\n").slice(-limit) : "";
 }
 
 const metric = (doc, id, origin) => doc.metrics?.find((m) => m.id === id && (!origin || m.origin === origin));
@@ -130,7 +130,7 @@ const stage = (doc, id) => doc.stages.find((s) => s.id === id);
 
 /** The step went through the engine: a step container of the image with the contract's flags, and none is left. */
 function assertRanInContainers(doc, ws) {
-  const logs = logsOf(doc);
+  const logs = logsOf(doc, Infinity);
   for (const part of ["run --rm --init --pull never --name", "--read-only", "--cap-drop ALL"]) assert.ok(logs.includes(part), `a step log holds the docker run flag ${part}`);
   assert.ok(!/HOST_EXECUTION_REFUSED/.test(JSON.stringify(doc.stages)), "no step was refused");
   assert.equal(docker(["ps", "-aq", "--filter", `label=org.jgates.workspace=${ws}`]).out.trim(), "", "no container of the run is left");
@@ -216,6 +216,42 @@ function proveClean(stack, { tool, adapter, unit, integration, properties, cover
 test("tests go: go test reports the failing test and the low coverage; the clean module passes with rapid properties and the tagged integration tests apart", () => {
   proveBad("go", { tool: "go-test", adapter: "go-test", test: /TestAdd\b/ });
   proveClean("go", { tool: "go-test", adapter: "go-test", unit: 3, integration: 2, properties: 1 });
+});
+
+test("tests go: Strict race detection reports the application line, measures coverage, and preserves integration selection", () => {
+  const p = makeProject("go", "race", "strict");
+  const tools = ["go-test", "go-test-integration"];
+  const source = path.join(p.project, "counter.go");
+  const run = () => {
+    const before = treeHash(p.project);
+    const doc = p.run(tools);
+    assert.equal(treeHash(p.project), before, "the project folder is identical after the run");
+    assertRanInContainers(doc, p.ws);
+    assert.equal(stage(doc, "go-test#unit")?.state, "completed", `${summary(doc)}\n${logsOf(doc)}`);
+    assert.equal(stage(doc, "go-test-integration#integration")?.state, "completed", `${summary(doc)}\n${logsOf(doc)}`);
+    assert.equal(metric(doc, "tests.executed", "go-test")?.value, 1, summary(doc));
+    assert.equal(metric(doc, "tests.integration.executed", "go-test")?.value, 1, summary(doc));
+    return doc;
+  };
+  const failed = run();
+  assert.equal(failed.decision, "failed", `${summary(failed)}\n${logsOf(failed)}`);
+  for (const stageId of ["go-test#unit", "go-test-integration#integration"]) {
+    const finding = failed.findings.find((f) => f.stageId === stageId && f.ruleId === "go-test.test-failed");
+    assert.match(finding?.message ?? "", /DATA RACE/i, `${summary(failed)}\n${logsOf(failed)}`);
+    assert.deepEqual(finding.location, { path: "counter.go", line: 4 });
+  }
+
+  fs.writeFileSync(source, `package racefixture
+
+import "sync/atomic"
+
+func increment(counter *int64) {
+	atomic.AddInt64(counter, 1)
+}
+`);
+  const passed = run();
+  assert.equal(passed.decision, "passed", `${summary(passed)}\n${logsOf(passed)}`);
+  assert.equal(metric(passed, "coverage.lines", "go-test")?.value, 100, summary(passed));
 });
 
 test("tests rust: cargo llvm-cov reports the failing test and the low coverage; the clean crate passes with proptest properties and the tests/ targets apart", () => {

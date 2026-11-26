@@ -432,6 +432,16 @@ async function runSemantic(state: SequenceState, ctx: TransitionContext, semanti
       ...(ctx.semantic?.investigation ? { investigation: ctx.semantic.investigation } : {}),
       ...(ctx.semantic?.onEvent ? { onEvent: ctx.semantic.onEvent } : {}),
       ...(ctx.semantic?.eventsFile ? { eventsFile: ctx.semantic.eventsFile } : {}),
+      // The choices of this Semantic run, kept in its folder: a run that stops can be resumed with the same ones, and
+      // the resumed run attaches the same Quality run, whose approval is checked again against the current source.
+      request: {
+        schemaVersion: 1,
+        method: semanticPlan.methods[0]?.id ?? "",
+        quality: ctx.qualityRunId,
+        ...(state.details.request.semantic.purpose ? { purpose: state.details.request.semantic.purpose } : {}),
+        ...(state.details.request.semantic.rigor ? { rigor: state.details.request.semantic.rigor } : {}),
+        scope: state.details.request.semantic.scope ?? null,
+      },
     });
   } catch (error) {
     // The Semantic prerequisites changed after Quality (a provider removed): it never started.

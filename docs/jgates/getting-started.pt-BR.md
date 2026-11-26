@@ -219,6 +219,32 @@ O botão do workspace no topo da barra lateral troca para outro projeto: escolha
 
 **Ler o log de um passo.** Na tela da execução, os logs de um passo aparecem como um bloco por ferramenta, com a "Saída padrão" e a "Saída de erro" dentro. O que o próprio JGates registrou (programa, argumentos, pasta, código de saída, duração) fica numa linha recolhida "Comando executado", fora da saída. Muitas ferramentas escrevem progresso e avisos na saída de erro, e isso é normal: se um passo falhou quem diz é o estado dele na tabela, não o texto do log. O bloco de um passo que falhou vem destacado e aberto primeiro.
 
+## Operar o JGates sem navegador
+
+Mantenha a configuração do projeto em `jgates.yml`, nos arquivos de `.jgates/` e nos arquivos de configuração e regras das ferramentas que eles referenciam. Use `jgates config validate --cwd . --json` para validar os arquivos e `jgates config resolve --cwd . --json` para ver a configuração efetiva. Mantenha as credenciais nas sessões das CLIs dos provedores, em variáveis de ambiente ou no cofre do usuário.
+
+```bash
+jgates discover --cwd . --json
+jgates doctor --cwd . --json
+jgates run --cwd . --gates quality,semantic --dry-run --no-interactive --json
+jgates run --cwd . --gates quality,semantic --no-interactive --json
+jgates history --cwd . --json
+jgates semantic history --cwd . --json
+```
+
+A Quality precisa aprovar para a sequência iniciar a Semantic. Use os IDs retornados pela sequência com `jgates report` e `jgates semantic status`.
+
+A interface chama a CLI para vários trabalhos e usa um servidor local para muitos editores e telas de status. O comando `jgates api` expõe essas mesmas operações JSON para scripts. Liste as rotas e seus esquemas de entrada com `jgates api routes --json`. Para filtrar por um prefixo, use por exemplo `jgates api routes /api/config --json`. A lista inclui configuração, templates, ferramentas próprias, perfis, regras, dispensas, setup, histórico e operações de execução.
+
+```bash
+jgates api GET /api/config/execution --cwd . --json
+jgates api PUT /api/config/execution --cwd . --body-file execution.json --json
+```
+
+Nesse exemplo de gravação, forneça `{"expectedRevision":"<revision do GET>","changes":{"failFast":true}}` no arquivo JSON. Para outras gravações, consulte o esquema do corpo em `api routes`. Use `--stdin` para enviar o corpo por um pipe. Se houver conflito de revisão, leia os valores atuais antes de decidir se deve tentar de novo. Para editar um repositório de políticas, use `--policy <pasta>` no lugar de `--cwd`. Projetos governados mantêm as mesmas restrições de gravação da interface.
+
+Operações com `requiresServer: true` mantêm trabalhos ou estado em um processo em execução. Inicie `jgates ui --no-open --cwd .` em um terminal e acrescente `--server` aos comandos da API em outro. Use a mesma instalação do JGates e o mesmo ambiente de política. Use esse parâmetro para acompanhar os trabalhos iniciados pelo servidor do workspace. Para operações de leitura ou gravação em arquivos, o comando abre automaticamente um servidor local temporário. Autentique cada provedor CLI pelo próprio comando de login.
+
 ## No CI e com agentes
 
 Os comandos aceitam `--json` (um único documento no stdout; o progresso para humanos vai para o stderr) e `--no-interactive` (nunca espera uma resposta: um dado que falta vira um erro com a instrução de correção). O ciclo de um agente é planejar, executar, corrigir e executar de novo, sem mudar os critérios; o skill `jgates/skill/SKILL.md` descreve o ciclo. Num pipeline de CI que impõe as regras, o comando é `jgates ci`, descrito em [CI](ci.pt-BR.md).

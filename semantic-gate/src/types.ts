@@ -73,6 +73,7 @@ export interface SemanticGateConfig {
   /** false: the key comes only from the environment, never from the user's key store (a CI run). */
   secretStore?: boolean;
   reasoningEffort?: string;
+  variant?: string;
   codexSandbox: "read-only" | "workspace-write" | "danger-full-access" | undefined;
   codexBypassSandbox: boolean;
   codexSkipGitRepoCheck: boolean;
@@ -199,5 +200,6 @@ export interface ProviderResponse {
 export interface ProviderModel {
   id: string;
   name?: string;
+  reasoningEfforts?: string[];
   raw?: unknown;
 }

@@ -305,6 +305,9 @@ export function runSpec(spec: ExecutionSpec, options: RunnerOptions = {}): Promi
     child.stdin.on("error", () => undefined);
     child.stdin.end(spec.stdin ?? undefined);
     abort?.addEventListener("abort", onAbort, { once: true });
+    // A cancel that arrived while the process was starting (in the start callback, before the listener existed)
+    // fired no event for this listener: it is honoured here, so the process never runs on until its time limit.
+    if (abort?.aborted) onAbort();
     if (spec.timeoutMs !== undefined && spec.timeoutMs > 0) {
       timer = setTimeout(() => {
         timedOut = true;

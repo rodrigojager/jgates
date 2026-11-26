@@ -146,6 +146,19 @@
         "files": { "description": "The project files the tool reads, at the workspace root (hashed into the plan).", "type": "array", "items": { "type": "string", "minLength": 1 } },
         "default": { "description": "tool: the tool's own defaults; otherwise a file of the descriptor folder, copied into the run folder and passed with args when the project has none; {workspace} in its text becomes the project's path as the tool sees it.", "type": "string", "pattern": "^(?:tool|[A-Za-z0-9][A-Za-z0-9._-]*)$" },
         "args": { "description": "The arguments that pass the default file ({config}).", "type": "array", "items": { "type": "string" } },
+        "project": {
+          "description": "For a tool that does not find the project's configuration by itself: each entry passes the first of its files the project has, at the workspace root, with its args ({config} is that file). An entry whose files are all absent adds nothing.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["files", "args"],
+            "properties": {
+              "files": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
+              "args": { "type": "array", "minItems": 1, "items": { "type": "string" } }
+            }
+          }
+        },
         "ci": {
           "type": "object",
           "additionalProperties": false,

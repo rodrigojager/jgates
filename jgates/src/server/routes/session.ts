@@ -31,6 +31,7 @@ export const routes: RouteDefinition[] = [
   {
     method: "GET",
     path: "/api/session",
+    headless: "unavailable",
     handler({ session, server }) {
       return {
         status: 200,
@@ -48,6 +49,7 @@ export const routes: RouteDefinition[] = [
   {
     method: "DELETE",
     path: "/api/session",
+    headless: "unavailable",
     handler({ session, server }) {
       if (session) server.sessions.delete(session.id);
       return { status: 200, json: { schemaVersion: 1, status: "OK" }, headers: { "Set-Cookie": `${sessionCookie(server.port, "").split(";")[0]}; Path=/; HttpOnly; SameSite=Strict; Max-Age=0` } };

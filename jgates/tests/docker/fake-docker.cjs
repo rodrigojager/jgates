@@ -4,7 +4,8 @@
 //   FAKE_DOCKER_MODE=ok    `run` prints FAKE_DOCKER_STDOUT and exits with FAKE_DOCKER_EXIT (default 0)
 //   FAKE_DOCKER_MODE=hang  `run` creates a "container" (a file in FAKE_DOCKER_STATE) that lives until `rm` removes it;
 //                          the client dies on SIGTERM and leaves the container behind, like a real client does
-//   FAKE_DOCKER_LABELS     the labels `image inspect` reports (JSON labels; "none": no such image); with --format it
+//   FAKE_DOCKER_LABELS     the labels `image inspect` reports (JSON labels; "none": no such image; "unanswered": the
+//                          daemon gives no answer about the image, as when it is too busy); with --format it
 //                          prints them, without it the JSON array of the runtime (Id, RepoDigests, Config.Labels)
 //   FAKE_DOCKER_IMAGE_ID   the image id of that array (default: sha256 of the labels); FAKE_DOCKER_REPO_DIGESTS: JSON list
 //   FAKE_DOCKER_STEP_MODE  hang|vanish for step containers only (label org.jgates.kind=step), optionally only those whose name
@@ -151,6 +152,11 @@ if (argv[0] === "image" && argv[1] === "inspect") {
   const labels = process.env.FAKE_DOCKER_LABELS || '{"org.jgates.tool.version":"0.17.2"}';
   if (labels === "none") {
     process.stderr.write("Error: No such image\n");
+    process.exit(1);
+  }
+  // A daemon too busy to answer this one question, while `info` still works.
+  if (labels === "unanswered") {
+    process.stderr.write("Error response from daemon: context deadline exceeded\n");
     process.exit(1);
   }
   const formatAt = argv.indexOf("--format");

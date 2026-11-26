@@ -86,7 +86,18 @@ test("a connection added in Providers e chaves is chosen in the card and written
     await form.getByLabel("Provider ou conexão", { exact: true }).selectOption("litellm-local");
     await form.getByRole("checkbox", { name: "Usar valor herdado (Escopo)" }).uncheck();
     await form.getByRole("combobox", { name: "Escopo", exact: true }).selectOption("full");
-    await expect(form.getByRole("status").filter({ hasText: /não salva/ })).toHaveText("2 alterações não salvas");
+    const approval = form.getByRole("region", { name: "Aprovação semântica" });
+    const threshold = approval.getByRole("spinbutton", { name: "Nota mínima" });
+    const inheritThreshold = approval.getByRole("checkbox", { name: "Usar valor herdado (Nota mínima)" });
+    await expect(threshold).toBeDisabled();
+    await expect(approval).toContainText("90");
+    await inheritThreshold.uncheck();
+    await expect(threshold).toHaveValue("90");
+    await threshold.fill("101");
+    await expect(approval.getByRole("alert")).toBeVisible();
+    await threshold.fill("85");
+    await expect(approval.getByRole("alert")).toHaveCount(0);
+    await expect(form.getByRole("status").filter({ hasText: /não salva/ })).toHaveText("3 alterações não salvas");
     expect((await new AxeBuilder({ page }).include('[data-testid="semantic-card"]').analyze()).violations.filter((v) => v.impact === "critical" || v.impact === "serious")).toEqual([]);
     await form.getByRole("button", { name: "Salvar no jgates.yml" }).click();
     await expect(page.getByTestId("toasts")).toContainText("Semantic gate salvo no jgates.yml.");
@@ -99,11 +110,17 @@ test("a connection added in Providers e chaves is chosen in the card and written
     expect(text.startsWith("# team settings: keep this comment\n")).toBe(true);
     expect(text).toMatch(/semantic-gate:\n\s+provider: litellm-local\n/);
     expect(text).toContain("scope: full");
+    expect(text).toContain("threshold: 85");
+    await expect(threshold).toHaveValue("85");
     // Inherit removes the key again (the form never writes a default the user did not choose).
     await card.getByTestId("semantic-form").getByRole("checkbox", { name: "Usar valor herdado (Escopo)" }).check();
+    await inheritThreshold.check();
     await card.getByTestId("semantic-form").getByRole("button", { name: "Salvar no jgates.yml" }).click();
     await expect.poll(() => fs.readFileSync(file, "utf8").includes("scope:")).toBe(false);
     expect(fs.readFileSync(file, "utf8")).toContain("provider: litellm-local");
+    expect(fs.readFileSync(file, "utf8")).not.toContain("threshold:");
+    await expect(threshold).toBeDisabled();
+    await expect(approval).toContainText("90");
   } finally {
     await server.stop();
     fixture.cleanup();

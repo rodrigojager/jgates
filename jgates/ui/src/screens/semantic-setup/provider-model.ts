@@ -13,6 +13,9 @@ export interface CliModels {
   source: "cli" | "suggested" | "none";
   list: string[];
   truncated: boolean;
+  reasoningEfforts?: Record<string, string[]>;
+  cliEfforts?: string[];
+  variants?: Record<string, string[]>;
   configured: string | null;
   configuredIn: string | null;
   suggestedDefault: string | null;
@@ -47,6 +50,8 @@ export interface SemanticInfo {
   state: "off" | "configured" | "invalid";
   provider: string | null;
   model: string | null;
+  reasoningEffort?: string | null;
+  variant?: string | null;
   problems: string[];
   effective: { kind: string; model: { value: string | null; origin: Origin } } | null;
   configFile: string;
@@ -73,7 +78,7 @@ export function providerLabel(id: string): string {
 
 export const isCli = (id: string | null): boolean => id !== null && (CLI_IDS as readonly string[]).includes(id);
 
-type SummaryInfo = Pick<SemanticInfo, "provider" | "model" | "effective" | "form">;
+type SummaryInfo = Pick<SemanticInfo, "provider" | "model" | "reasoningEffort" | "variant" | "effective" | "form">;
 
 /**
  * The model written in the project's jgates.yml, or null. (`model` of GET /api/semantic is the model in effect, which
@@ -103,7 +108,11 @@ export function providerChoice(info: SummaryInfo): string {
         : isCli(info.provider)
           ? t("semprov_model_cli_default")
           : t("semprov_model_none");
-  return t("semprov_choice", { provider: providerLabel(info.provider), model: modelText });
+  return [
+    t("semprov_choice", { provider: providerLabel(info.provider), model: modelText }),
+    info.reasoningEffort ? t("semprov_effort_summary", { value: info.reasoningEffort }) : null,
+    info.variant ? t("semprov_variant_summary", { value: info.variant }) : null,
+  ].filter(Boolean).join(" · ");
 }
 
 /** What a card says about its provider, and whether a project can be saved with it now. */

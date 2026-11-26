@@ -56,11 +56,32 @@
       ".bandit.yml",
       "pyproject.toml"
     ],
-    "default": "tool"
+    "default": "tool",
+    "project": [
+      {
+        "files": [
+          ".bandit.yml",
+          "pyproject.toml"
+        ],
+        "args": [
+          "-c",
+          "{config}"
+        ]
+      },
+      {
+        "files": [
+          ".bandit"
+        ],
+        "args": [
+          "--ini",
+          "{config}"
+        ]
+      }
+    ]
   },
   "governed": {
     "treatment": "self-reported",
-    "config": "bandit reads the [tool.bandit] table of the project's pyproject.toml; the project decides the tests and skips",
+    "config": "bandit reads the project's .bandit.yml or the [tool.bandit] table of its pyproject.toml, and the command line options of its .bandit file; the project decides the tests and skips",
     "suppressions": {
       "honoured": true,
       "description": "honored: # nosec comments",

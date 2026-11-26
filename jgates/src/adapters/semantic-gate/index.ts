@@ -21,7 +21,7 @@ import { emptyCounts, isExcluded, isSensitivePath, maskDeep, maskText, strictMas
 import { maskWithTools, parseInclude, parseMasking, toolSummary, type MaskingSettings } from "./masking.js";
 import { gatePromptSettings, parsePrompts, promptsRecord, type PromptSettings, type PromptsRecord } from "./prompts.js";
 import { vaultBlocked } from "../../core/secrets/index.js";
-import { baseUrlProblem, publicResolution, resolveProviderSettings, userPreferencesBlocked, type ProviderResolution } from "../../core/providers/index.js";
+import { baseUrlProblem, knownProvider, publicResolution, resolveProviderSettings, userPreferencesBlocked, type ProviderResolution } from "../../core/providers/index.js";
 
 export const EXTENSION_KEY = "semantic-gate";
 export const ROOT_CONFIG = "jgates.yml";
@@ -32,6 +32,8 @@ export type SemanticScope = "changed" | "full" | "paths";
 export interface SemanticSettings {
   provider: string;
   model: string | null;
+  reasoningEffort: string | null;
+  variant: string | null;
   scope: SemanticScope;
   paths: string[];
   excludes: string[];
@@ -78,7 +80,9 @@ export interface SemanticState {
 const DEFAULT_OBJECTIVE = "Review the changes for correctness, tests, security, maintainability, architecture and performance.";
 const isRec = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
-const KNOWN = new Set(["enabled", "provider", "model", "scope", "paths", "excludes", "include", "masking", "prompts", "objective", "timeoutSeconds", "maxContextChars", "maxCalls", "threshold", "baseUrl", "allowInsecureHttp", "apiKeyEnv", "command", "commandArgs", "commandPromptMode", "commandOutput", "costPerCall"]);
+export const MODEL_OPTION = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+export const REASONING_PROVIDERS = new Set(["codex-cli", "claude-code", "anthropic", "openai", "openai-compatible", "openrouter"]);
+const KNOWN = new Set(["enabled", "provider", "model", "reasoningEffort", "variant", "scope", "paths", "excludes", "include", "masking", "prompts", "objective", "timeoutSeconds", "maxContextChars", "maxCalls", "threshold", "baseUrl", "allowInsecureHttp", "apiKeyEnv", "command", "commandArgs", "commandPromptMode", "commandOutput", "costPerCall"]);
 
 /**
  * Reads the block of the workspace. Missing file, missing block or no provider means off. `configDir` is where
@@ -119,9 +123,18 @@ export function readSemanticState(workspacePath: string, options: { configDir?: 
   const provider = typeof block.provider === "string" && block.provider.trim() !== "" ? block.provider.trim() : null;
   if (block.enabled === false || provider === null) return { ...off, problems, state: problems.length > 0 ? "invalid" : "off" };
   const cost = block.costPerCall;
+  const modelOption = (key: "reasoningEffort" | "variant"): string | null => {
+    const value = block[key];
+    if (value == null) return null;
+    if (typeof value === "string" && MODEL_OPTION.test(value)) return value;
+    problems.push(`${prefix}.${key} must be a model option identifier`);
+    return null;
+  };
   const settings: SemanticSettings = {
     provider,
     model: typeof block.model === "string" && block.model !== "" ? block.model : null,
+    reasoningEffort: modelOption("reasoningEffort"),
+    variant: modelOption("variant"),
     scope,
     paths: strings(block.paths),
     excludes: strings(block.excludes),
@@ -156,6 +169,17 @@ export function readSemanticState(workspacePath: string, options: { configDir?: 
     problems.push(
       `${prefix}.provider ${provider} is neither a provider of the semantic gate nor a connection of the user's preferences${effective.preferences === "ignored" ? " (the user's preferences are not used here: jgates ci uses only the project and the environment)" : " (jgates providers add <name> creates one)"}`,
     );
+  }
+  const known = knownProvider(provider);
+  const providerId = known?.id ?? provider;
+  if (settings.reasoningEffort && effective.kind !== "connection" && !REASONING_PROVIDERS.has(providerId)) {
+    problems.push(`${prefix}.reasoningEffort is unavailable for this provider`);
+  }
+  if (settings.variant && (providerId !== "opencode" || !effective.model.value)) {
+    problems.push(`${prefix}.variant requires an OpenCode model`);
+  }
+  if (settings.command && settings.commandArgs.length > 0 && (settings.reasoningEffort || settings.variant) && known?.kind === "cli") {
+    problems.push(`${prefix} model options require the provider's default command arguments`);
   }
   return { state: problems.length > 0 ? "invalid" : "configured", provider, model: effective.model.value, scope, settings, effective, problems };
 }
@@ -224,7 +248,7 @@ export async function loadGate(env: NodeJS.ProcessEnv = process.env): Promise<Ga
 /** The model listing of the semantic-gate package (jgates secrets test): lists the models with the key, no token spent. */
 export interface ModelLister {
   defaultConfig: Record<string, unknown>;
-  listProviderModels(config: Record<string, unknown>): Promise<Array<{ id: string }>>;
+  listProviderModels(config: Record<string, unknown>): Promise<Array<{ id: string; reasoningEfforts?: string[] }>>;
 }
 
 export async function loadModelLister(env: NodeJS.ProcessEnv = process.env): Promise<ModelLister> {
@@ -373,11 +397,14 @@ export async function runSemanticReview(
     writeReports: false,
     // Only the values of the project and of the user go in: the provider's defaults are applied by the package.
     ...(eff.model.value ? { model: eff.model.value } : {}),
+    ...(s.reasoningEffort ? { reasoningEffort: s.reasoningEffort } : {}),
+    ...(s.variant ? { variant: s.variant } : {}),
     ...(eff.baseUrl.value && eff.baseUrl.origin !== "default" ? { baseUrl: eff.baseUrl.value } : {}),
     ...(eff.apiKeyEnv.value && eff.apiKeyEnv.origin !== "default" ? { apiKeyEnv: eff.apiKeyEnv.value } : {}),
     ...(eff.kind === "connection" ? { connection: s.provider, headers: eff.headerValues } : {}),
     ...((eff.baseUrl.origin === "project" && s.allowInsecureHttp) || eff.allowInsecureHttp ? { allowInsecureHttp: true } : {}),
-    ...(s.command ? { command: s.command, commandArgs: s.commandArgs } : {}),
+    ...(s.command ? { command: s.command } : {}),
+    ...(s.command && (s.commandArgs.length > 0 || (!s.reasoningEffort && !s.variant)) ? { commandArgs: s.commandArgs } : {}),
     commandPromptMode: s.commandPromptMode,
     commandOutput: s.commandOutput,
     ...(vault ? {} : { secretStore: false }),

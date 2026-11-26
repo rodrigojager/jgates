@@ -310,6 +310,7 @@ Important run flags:
                                 or the name of a connection of the user's preferences (jgates providers add <name>).
   --model <name>                Provider model name.
   --reasoning-effort <level>    Reasoning effort for CLI providers that support it, such as codex-cli.
+  --variant <name>              Model variant for OpenCode.
   --base <ref> --head <ref>     Compare a CI/MR range, e.g. origin/main...HEAD.
 
 Examples:

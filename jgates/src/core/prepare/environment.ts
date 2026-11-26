@@ -20,7 +20,7 @@ import { probeSchemathesis } from "../../adapters/schemathesis/probe.js";
 import { probeZap } from "../../adapters/zap/probe.js";
 import { readVersion } from "../../cli/version.js";
 import { findOnPath, sidecarAvailability } from "../bridge/index.js";
-import { detectEngineSync, engineRuntime, inspectImageSync, type EngineContext } from "../engine/index.js";
+import { detectEngineSync, engineRuntime, queryImageSync, type EngineContext } from "../engine/index.js";
 import { resolveReason } from "../reasons/index.js";
 import { readImageJson, stepMode } from "../runner/in-image.js";
 import { IMAGE_VERSION_LABEL, toolsImageTarget } from "../tools-image/index.js";
@@ -221,7 +221,13 @@ function engineRuntimes(env: NodeJS.ProcessEnv): RuntimeStatus[] {
     return [{ id: "docker", state: "incompatible", version: engine.facts.serverVersion, path: client, optional: false, reasonCode: engine.code, message: r.message, fix: r.action.url ?? null }, notChecked];
   }
   const docker: RuntimeStatus = { id: "docker", state: "ready", version: engine.facts.serverVersion, path: client, optional: false, message: t("prepare_runtime_ready", { name: "Docker", version: engine.facts.serverVersion ?? "-" }), fix: null };
-  const found = inspectImageSync(target.reference, context);
+  const query = queryImageSync(target.reference, context);
+  if (query.state === "unanswered") {
+    // The engine is there and did not answer about the image (busy, slow): nothing to download, check again.
+    const r = reason("IMAGE_UNANSWERED", { reference: target.reference });
+    return [docker, { id: "image", state: "not_checked", version: null, path: target.reference, optional: false, reasonCode: "IMAGE_UNANSWERED", message: r.message, fix: null }];
+  }
+  const found = query.state === "found" ? query.facts : null;
   if (!found) {
     const r = reason("IMAGE_MISSING", { size: "-", reference: target.reference });
     return [docker, { id: "image", state: "absent", version: null, path: target.reference, optional: false, reasonCode: "IMAGE_MISSING", message: r.message, fix: r.action.command ?? null }];
@@ -306,9 +312,11 @@ function plannedInstances(projectDir: string, env: NodeJS.ProcessEnv): PlannedIn
     });
   }
   // On "when available" with the tool missing here: not in willRun, yet it is what "Preparar" must offer to install.
+  // NOT_AVAILABLE_HERE also covers a check that does not apply to the project (none of its files, no configuration of
+  // its own) while its tool is there: nothing is missing then, so it is not offered.
   for (const item of plan.groups.notApplicableOrDisabled) {
     if (!item.adapter || item.subcheck || item.reason.code !== "NOT_AVAILABLE_HERE" || out.has(item.tool)) continue;
-    const invocation = plan.invocations.find((i) => i.id === item.tool);
+    if (item.runtime?.available === true) continue;
     out.set(item.tool, {
       id: item.tool,
       adapter: item.adapter,

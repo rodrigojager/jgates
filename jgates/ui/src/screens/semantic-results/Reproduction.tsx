@@ -3,6 +3,7 @@ import { ApiError, api } from "../../api";
 import { Pill, useAsync } from "../../components/common";
 import { Icon } from "../../components/icons";
 import { t, tOr } from "../../i18n";
+import { ActiveWorkNotice, type ActiveWork } from "./active";
 
 /** The method a reproduction run is (core/semantic-modules/reproduction). */
 const METHOD = "confirm-by-reproduction";
@@ -26,12 +27,16 @@ export interface ReproReport {
   findings: ReproFinding[];
 }
 
-/** What blocks every finding at once: no engine (or tools image), or dependencies not prepared. */
-type Gate = "checking" | "engine" | "dependencies" | null;
+/** What blocks every finding at once: another review running, no engine (or tools image), or dependencies not prepared. */
+type Gate = "busy" | "checking" | "engine" | "dependencies" | null;
 
 interface EnvironmentState {
   notReady?: string[];
+  reasons?: Array<{ code: string }>;
 }
+
+/** How often the environment is asked again while it is not known to be ready (it changes without this screen). */
+const ENV_RETRY_MS = 8000;
 
 interface PlanPreview {
   plan: { reproduction?: { seedRun: string | null; findingsToTry: number; budget: { maxCalls: number }; execution: { network: string } } | null; blockers: Array<{ message: string }> };
@@ -46,9 +51,10 @@ interface Evidence {
 const pending = (f: ReproFinding): boolean => (f.recordedConfirmation ?? f.confirmation) === "needs-validation" && f.reproduction?.state !== "confirmed";
 
 /** Why a finding cannot be tried right now, or null when it can. */
-function blockedReason(f: ReproFinding, gate: Gate): { key: string; action?: { href: string; label: string } } | null {
+function blockedReason(f: ReproFinding, gate: Gate, active: ActiveWork | null = null): { key: string; action?: { href: string; label: string } } | null {
   if (!f.candidateId) return { key: "semres_repro_blocked_no_id" };
   if (f.reproducible?.code) return { key: "semres_repro_blocked_runner" };
+  if (gate === "busy") return { key: "semres_repro_blocked_busy", ...(active ? { action: { href: `#/semantic/runs/${encodeURIComponent(active.runId)}`, label: t("semres_active_follow") } } : {}) };
   if (gate === "checking") return { key: "semres_repro_blocked_checking" };
   if (gate === "engine") return { key: "semres_repro_blocked_engine", action: { href: "#/environment?section=engine", label: t("semres_repro_action_engine") } };
   if (gate === "dependencies") return { key: "semres_repro_blocked_dependencies", action: { href: "#/environment?section=dependencies", label: t("semres_repro_action_dependencies") } };
@@ -99,9 +105,9 @@ function EvidenceDetails({ runId, candidateId }: { runId: string; candidateId: s
 }
 
 /** The reproduction cell of one finding: the state it has, with its evidence, and the action to try. */
-export function ReproductionCell({ report, finding, gate, onTry }: { report: ReproReport; finding: ReproFinding; gate: Gate; onTry: (candidateId: string, trigger: HTMLElement) => void }) {
+export function ReproductionCell({ report, finding, gate, active = null, onTry }: { report: ReproReport; finding: ReproFinding; gate: Gate; active?: ActiveWork | null; onTry: (candidateId: string, trigger: HTMLElement) => void }) {
   const r = finding.reproduction;
-  const blocked = pending(finding) ? blockedReason(finding, gate) : null;
+  const blocked = pending(finding) ? blockedReason(finding, gate, active) : null;
   return (
     <div className="stack" style={{ gap: 4 }} data-testid="repro-cell" data-candidate={finding.candidateId ?? ""} data-state={r?.state ?? "none"}>
       {r?.state === "confirmed" ? (
@@ -168,7 +174,7 @@ export function ReproductionCell({ report, finding, gate, onTry }: { report: Rep
  * The reproduction offer of a Semantic result: the state of the environment, the action of each finding and of the
  * whole list, and the confirmation that shows what the attempt may cost before anything starts.
  */
-export function useReproduction(report: ReproReport): {
+export function useReproduction(report: ReproReport, active: ActiveWork | null = null): {
   /** Whether the result offers reproduction at all (a settled run of a method that reads source, with a needs-validation finding). */
   offered: boolean;
   gate: Gate;
@@ -179,10 +185,31 @@ export function useReproduction(report: ReproReport): {
 } {
   const offered = report.lifecycle === "settled" && report.reproducible === true && report.reproduction?.reproduces == null && report.findings.some(pending);
   const env = useAsync(() => (offered ? api<EnvironmentState>("GET", "/api/environment/state") : Promise.resolve(null)), `repro-env:${report.runId}:${offered}`);
-  const gate: Gate = !offered ? null : env.loading && !env.data ? "checking" : env.data?.notReady?.some((n) => n === "engine" || n === "image") ? "engine" : env.data?.notReady?.includes("dependencies") ? "dependencies" : null;
+  // The engine is there and gave no answer about the tools image (it is busy): not "no engine", still checking.
+  const unanswered = env.data?.reasons?.some((r) => r.code === "IMAGE_UNANSWERED") === true;
+  const gate: Gate = !offered
+    ? null
+    : active
+      ? "busy"
+      : (env.loading && !env.data) || unanswered
+        ? "checking"
+        : env.data?.notReady?.some((n) => n === "engine" || n === "image")
+          ? "engine"
+          : env.data?.notReady?.includes("dependencies")
+            ? "dependencies"
+            : null;
+  // While the environment is not known to be ready it is asked again: it changes without this screen (the engine
+  // answers once it is less busy, dependencies get prepared elsewhere), and the actions unlock by themselves.
+  const waiting = offered && (gate === "checking" || gate === "engine" || gate === "dependencies");
+  useEffect(() => {
+    if (!waiting) return undefined;
+    const timer = setInterval(() => env.reload(), ENV_RETRY_MS);
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waiting]);
   const [target, setTarget] = useState<{ finding: string | null } | null>(null);
   const trigger = useRef<HTMLElement | null>(null);
-  const actionable = report.findings.filter((f) => pending(f) && blockedReason(f, gate) === null);
+  const actionable = report.findings.filter((f) => pending(f) && blockedReason(f, gate, active) === null);
 
   function open(finding: string | null, from: HTMLElement) {
     trigger.current = from;
@@ -215,13 +242,13 @@ export function useReproduction(report: ReproReport): {
     gate,
     all,
     note,
-    panel: target ? <ConfirmPanel runId={report.runId} finding={target.finding} fallbackCount={target.finding ? 1 : actionable.length} onClose={close} /> : null,
-    cell: (finding) => <ReproductionCell report={report} finding={finding} gate={gate} onTry={(candidateId, el) => open(candidateId, el)} />,
+    panel: target ? <ConfirmPanel runId={report.runId} finding={target.finding} fallbackCount={target.finding ? 1 : actionable.length} active={active} onClose={close} /> : null,
+    cell: (finding) => <ReproductionCell report={report} finding={finding} gate={gate} active={active} onTry={(candidateId, el) => open(candidateId, el)} />,
   };
 }
 
 /** What the attempt may cost, shown before it starts; nothing runs until it is confirmed. */
-function ConfirmPanel({ runId, finding, fallbackCount, onClose }: { runId: string; finding: string | null; fallbackCount: number; onClose: () => void }) {
+function ConfirmPanel({ runId, finding, fallbackCount, active, onClose }: { runId: string; finding: string | null; fallbackCount: number; active: ActiveWork | null; onClose: () => void }) {
   const query = `methods=${METHOD}&from=${encodeURIComponent(runId)}${finding ? `&finding=${encodeURIComponent(finding)}` : ""}`;
   const preview = useAsync(() => api<PlanPreview>("GET", `/api/semantic/plan?${query}`), `repro-plan:${query}`);
   const [starting, setStarting] = useState(false);
@@ -280,9 +307,15 @@ function ConfirmPanel({ runId, finding, fallbackCount, onClose }: { runId: strin
           <span>{blockers.map((b) => b.message).join(" ")}</span>
         </div>
       ) : null}
-      {error ? <p role="alert">{error instanceof ApiError ? error.message : t("semres_repro_start_error")}</p> : null}
+      {/* Another review is running: said before a click, with where to follow it; the start waits for it to end. */}
+      {active ? <ActiveWorkNotice active={active} starting /> : null}
+      {error && !active ? (
+        <p className="notice warn" role="alert">
+          {error instanceof ApiError ? [error.message, error.fix].filter(Boolean).join(" ") : t("semres_repro_start_error")}
+        </p>
+      ) : null}
       <div className="row wrap">
-        <button type="button" className="btn primary" data-testid="repro-confirm-start" disabled={!plan || blockers.length > 0 || starting} onClick={() => void start()}>
+        <button type="button" className="btn primary" data-testid="repro-confirm-start" disabled={!plan || blockers.length > 0 || starting || active !== null} onClick={() => void start()}>
           <Icon name="play" />
           {starting ? t("semres_repro_starting") : t("semres_repro_start")}
         </button>

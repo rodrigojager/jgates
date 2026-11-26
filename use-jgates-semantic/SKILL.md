@@ -74,7 +74,7 @@ semantic-gate run --ci --scope changed --objective-file .quality/objective.md
 
 Do not open the interactive `semantic-gate setup` from an agent unless the user explicitly asks for interactive mode.
 
-To enforce the rules in a pipeline, run `jgates ci --policy <policy-folder>`: the rules come from a policy repository pinned by a hash, not from the project being checked. See `docs/jgates/ci.en.md`.
+In a pipeline, use `jgates ci --policy <policy-folder>` for the governed Quality Gate. It takes its rules from a policy repository pinned by a hash. Add a separate `jgates semantic run` step for the Semantic Gate. See `docs/jgates/ci.en.md`.
 
 ## Preflight
 
@@ -119,7 +119,7 @@ semantic-gate run --provider openai-compatible --base-url http://localhost:4000/
 
 ## API key
 
-The key comes from the CLI login (the CLI providers), from the environment variable (`--api-key-env`, or the provider's default name), or from the user's key store, which `semantic-gate auth set|list|unset` and `jgates secrets` share. The environment wins over the store, and `jgates ci` reads only the environment. `semantic-gate auth list` shows name, state, source and date, never any part of the value. Never ask for, read, print or log a key, never pass it as an argument or write it in a file of the project, and never open the key store file: if it is missing, tell the user to store it (`jgates secrets set <NAME>`, `semantic-gate auth set <NAME> --key-stdin` or the Preferences > Providers and keys screen of `jgates ui`) and report the review as unavailable. See `docs/jgates/semantic-gate.en.md`.
+The key comes from the CLI login (the CLI providers), from the environment variable (`--api-key-env`, or the provider's default name), or from the user's key store, which `semantic-gate auth set|list|unset` and `jgates secrets` share. The environment wins over the store. For an API provider in a pipeline, supply the key as a secret to the separate Semantic step. `semantic-gate auth list` shows name, state, source and date, never any part of the value. Never ask for, read, print or log a key, never pass it as an argument or write it in a file of the project, and never open the key store file: if it is missing, tell the user to store it (`jgates secrets set <NAME>`, `semantic-gate auth set <NAME> --key-stdin` or the Preferences > Providers and keys screen of `jgates ui`) and report the review as unavailable. See `docs/jgates/semantic-gate.en.md`.
 
 ## Masking
 
@@ -177,5 +177,13 @@ Rules that apply to both CLIs during a fix loop:
 - A tool failure leads to diagnosing the environment (`doctor`), not to arbitrary code changes.
 
 ## Semantic runs with `jgates`
+
+For a known affected package version and specific service builds, use `jgates semantic plan --method dependency-deployment`
+and `jgates semantic run --method dependency-deployment` with the same scope. Include
+`.jgates/dependency-deployment.json`, the declared build recipes, and their supporting manifests, lockfiles and source.
+Read `evidence/dependency-deployment/assessment.json` in the Semantic run directory. An `unknown` pair is incomplete.
+A Go symbol source citation describes a call in the reviewed code. See [the method reference](docs/jgates/semantic-methods.en.md#dependency-deployment-context).
+
+For authorized configuration changes, edit `extensions.semantic-gate` in `jgates.yml` or read `jgates api GET /api/semantic --cwd . --json` and write with `jgates api PUT /api/config/semantic/provider --cwd . --stdin --json`. Get the JSON schema with `jgates api routes /api/config/semantic --json`. Set `provider`, `model`, and, where supported, `reasoningEffort` or `variant`. Discover options first using `jgates api GET /api/providers/<provider>/models --cwd . --json`. A missing model capability means the catalog did not specify it. Keep the user's configured value or leave it inherited if no value was requested. Add `--server` to reuse a running workspace server's catalog and `?refresh=1` to probe again.
 
 Beyond the `semantic-gate` component, `jgates semantic` runs the Semantic gate as its own runs (`sem_...`), separate from Quality: `jgates semantic methods`, then `plan`, `run`, `status`, `cancel` and `history`. Choose the scope (`--scope full-recommended|selected|incremental` with `--path`, `--subsystem`, `--base`, `--target`, `--dirty`, `--baseline`), the purpose (`--purpose general-review|security`) or a `--method`, the rigor (`--rigor quick|standard|deep`) and the budget (`--budget-calls`, `--budget-tokens`) once and keep them across reruns. Do not widen the scope, lower the rigor or raise the budget to make a run pass. A confirmed finding from a source-reading method is a `source-argument`, not a reproduction. Proposed regressions are incorporated only with `jgates regressions incorporate <id> --approve`, by the user's decision. See `docs/jgates/gates.en.md` and `docs/jgates/semantic-methods.en.md`.

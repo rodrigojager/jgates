@@ -161,7 +161,11 @@ export function checkReproducerTest(raw: unknown, runner: TestRunnerId, project:
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { ok: false, problems: ["test is required: {\"name\": ..., \"content\": ...}"] };
   const r = raw as Record<string, unknown>;
   const given = strField(r.path).replace(/\\/g, "/").replace(/^\.\//, "");
-  const name = strField(r.name ?? r.file).replace(/\\/g, "/");
+  // A name written as "<runner>: <file>" (an earlier wording of the answer's shape showed it that way) names the
+  // file after the colon; only this finding's own runner is accepted in front.
+  const prefix = `${runner}:`;
+  const named = strField(r.name ?? r.file);
+  const name = (named.toLowerCase().startsWith(prefix) ? named.slice(prefix.length).trim() : named).replace(/\\/g, "/");
   let file = "";
   if (given !== "") {
     const folder = path.posix.dirname(path.posix.normalize(given));

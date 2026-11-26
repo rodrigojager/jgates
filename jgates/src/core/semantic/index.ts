@@ -6,3 +6,6 @@ export * from "./plan.js";
 export * from "./quality.js";
 export * from "./service.js";
 export * from "./reproduction.js";
+export * from "./resume.js";
+export * from "./selection.js";
+export * from "./final-report.js";

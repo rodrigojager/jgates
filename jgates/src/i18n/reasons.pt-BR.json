@@ -9,6 +9,8 @@
   "reason_DISK_LOW_action": "Abrir Armazenamento",
   "reason_IMAGE_MISSING": "As ferramentas do JGates ainda não foram baixadas ({size}).",
   "reason_IMAGE_MISSING_action": "Baixar agora",
+  "reason_IMAGE_UNANSWERED": "O Docker não respondeu a tempo, então não foi possível conferir as ferramentas do JGates. Elas podem já estar baixadas. O Docker provavelmente está ocupado; confira de novo em instantes.",
+  "reason_IMAGE_UNANSWERED_action": "Conferir de novo",
   "reason_IMAGE_PULLING": "Baixando as ferramentas: {done} de {total}.",
   "reason_IMAGE_PULLING_action": "Continuar configurando",
   "reason_IMAGE_PULL_FAILED": "O download das ferramentas parou: {reason}.",

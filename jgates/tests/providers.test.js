@@ -94,7 +94,7 @@ async function fakeGateway() {
       seen.push({ method: request.method, url: request.url, auth: request.headers.authorization ?? null, team: request.headers["x-team"] ?? null, model: json?.model ?? null });
       response.setHeader("content-type", "application/json");
       if (request.method === "GET" && request.url === "/v1/models") {
-        response.end(JSON.stringify({ data: [{ id: "gateway-model-a" }, { id: "gateway-model-b" }] }));
+        response.end(JSON.stringify({ data: [{ id: "gateway-model-a", supported_reasoning_levels: ["low", "high"] }, { id: "gateway-model-b" }] }));
         return;
       }
       if (request.method === "POST" && request.url === "/v1/chat/completions") {
@@ -123,6 +123,47 @@ function project(env, blockLines) {
 }
 
 // ---- a connection from jgates.yml to the gateway ----------------------------------------------------------------------------
+
+test("provider model discovery reuses a fresh catalog and refreshes on demand, expiry, or a credential change", async (t) => {
+  const h = homes();
+  const gateway = await fakeGateway();
+  const keyName = "JGATES_CATALOG_FIXTURE_KEY";
+  const savedHome = process.env.SEMANTIC_GATE_HOME;
+  const savedKey = process.env[keyName];
+  try {
+    const add = jgates(h.env, ["providers", "add", "catalog-fixture", "--base-url", gateway.url, "--key-env", keyName, "--json"]);
+    assert.equal(add.code, 0, add.out + add.err);
+    process.env.SEMANTIC_GATE_HOME = h.store;
+    process.env[keyName] = "fake-catalog-credential-one";
+    const { routes } = await mod("server/routes/providers.js");
+    const catalog = routes.find((route) => route.path === "/api/providers/:name/models");
+    const discover = (query = {}) => catalog.handler({ params: { name: "catalog-fixture" }, query });
+    t.mock.timers.enable({ apis: ["Date"], now: 1 });
+    const [first, second] = await Promise.all([discover(), discover()]);
+    assert.deepEqual(first, second);
+    assert.deepEqual(first.json.models, ["gateway-model-a", "gateway-model-b"]);
+    assert.deepEqual(first.json.reasoningEfforts, { "gateway-model-a": ["low", "high"] });
+    assert.deepEqual(await discover(), first);
+    assert.equal(gateway.seen.length, 1);
+    await discover({ refresh: "1" });
+    assert.equal(gateway.seen.length, 2);
+    t.mock.timers.tick(30 * 60 * 1000);
+    await discover();
+    assert.equal(gateway.seen.length, 3);
+    process.env[keyName] = "fake-catalog-credential-two";
+    const rotated = await discover();
+    assert.equal(gateway.seen.length, 4);
+    assert.equal(gateway.seen[3].auth, "Bearer fake-catalog-credential-two");
+    assert.ok(!JSON.stringify(rotated).includes(process.env[keyName]));
+  } finally {
+    t.mock.timers.reset();
+    if (savedHome === undefined) delete process.env.SEMANTIC_GATE_HOME;
+    else process.env.SEMANTIC_GATE_HOME = savedHome;
+    if (savedKey === undefined) delete process.env[keyName];
+    else process.env[keyName] = savedKey;
+    await gateway.close();
+  }
+});
 
 test("a connection litellm-local with a base URL and a key of the store sends the review to that URL with that key, from provider: litellm-local", async () => {
   const h = homes();

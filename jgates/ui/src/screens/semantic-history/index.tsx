@@ -4,6 +4,7 @@ import { Icon } from "../../components/icons";
 import { t, tOr } from "../../i18n";
 import type { ScreenMeta } from "../../registry";
 import { DECISION_TONE, formatWhen } from "../semantic-results/ResultsView";
+import { methodName } from "../semantic-results/method-name";
 
 export const screen: ScreenMeta = { id: "semantic-history", path: "/semantic", area: "semantic", navLabel: "semhist_nav", navPath: "/semantic", order: 50, icon: "plan" };
 
@@ -78,7 +79,7 @@ export default function SemanticHistoryScreen() {
                       <div className="small muted">{formatWhen(r.startedAt)}</div>
                     </th>
                     <td className="small" data-testid="semhist-methods">
-                      {r.methods && r.methods.length > 0 ? r.methods.map((m) => tOr(`semres_method_${m}`, m)).join(", ") : "-"}
+                      {r.methods && r.methods.length > 0 ? r.methods.map(methodName).join(", ") : "-"}
                     </td>
                     <td>
                       <div className="row wrap" style={{ gap: 6 }}>

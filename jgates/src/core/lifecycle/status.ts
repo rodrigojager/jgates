@@ -6,9 +6,9 @@ import path from "node:path";
 import {
   detectEngine,
   engineRuntime,
-  inspectImageSync,
   listManaged,
   managedUsage,
+  queryImageSync,
   type EngineContext,
   type EngineDetection,
   type EngineReasonCode,
@@ -227,10 +227,16 @@ export async function collectStatus(options: StatusOptions): Promise<StatusRepor
     return { ...base, mode: "container", ready: false, engine, concurrency, image: { ...base.image, state: "unknown", id: null, version: null }, disk, reasons, warnings };
   }
 
-  const found = inspectImageSync(target.reference, context);
+  const query = queryImageSync(target.reference, context);
+  const found = query.state === "found" ? query.facts : null;
   let imageState: ImageState = "ready";
   const version = found?.labels[IMAGE_VERSION_LABEL] ?? null;
-  if (!found) {
+  if (query.state === "unanswered") {
+    // A busy engine that did not answer says nothing about the image: never offer to download what may be there.
+    imageState = "unknown";
+    const r = resolveReason("IMAGE_UNANSWERED", { reference: target.reference }, locale);
+    reasons.push({ code: "IMAGE_UNANSWERED", message: r.message, action: r.action, details: `image inspect ${target.reference}: ${query.detail}` });
+  } else if (!found) {
     imageState = "missing";
     const r = resolveReason("IMAGE_MISSING", { size: formatBytes(pin.sizeBytes, locale), reference: target.reference }, locale);
     reasons.push({ code: "IMAGE_MISSING", message: r.message, action: r.action, details: `image ${target.reference} is not in the engine` });
@@ -247,7 +253,8 @@ export async function collectStatus(options: StatusOptions): Promise<StatusRepor
     const databases = agesOf(read.status, new Date(), maxAgeDays);
     data = { read: read.state, maxAgeDays, databases, state: databases.some((d) => d.state === "missing") ? "missing" : databases.some((d) => d.state === "stale") ? "stale" : "fresh" };
   }
-  for (const d of data.databases) {
+  // Without an answer about the image the data was not read: its age is unknown, not missing.
+  for (const d of query.state === "unanswered" ? [] : data.databases) {
     if (d.state === "missing") warnings.push(withAction("DATA_MISSING", { database: DATABASES[d.id].tool }, locale));
     else if (d.state === "stale") warnings.push(withAction("DATA_STALE", { database: DATABASES[d.id].tool, days: d.ageDays ?? 0, max: data.maxAgeDays }, locale));
   }

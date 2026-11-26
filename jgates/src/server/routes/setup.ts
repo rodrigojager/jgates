@@ -1000,6 +1000,7 @@ export const routes: RouteDefinition[] = [
     // "Continuar" (or "Pular por agora" with skip) of the step on screen; what each step needs is checked here.
     method: "POST",
     path: "/api/setup/advance",
+    headless: "persistent",
     body: {
       type: "object",
       properties: {
@@ -1167,6 +1168,7 @@ export const routes: RouteDefinition[] = [
     // "Baixar as ferramentas do JGates": the pull starts (or is joined) and the advisory data follows it.
     method: "POST",
     path: "/api/setup/downloads",
+    headless: "persistent",
     body: { type: "object", properties: { locale: LOCALE }, additionalProperties: false },
     handler({ body, server }) {
       const locale = localeOf((body as { locale?: string }).locale);
@@ -1358,6 +1360,7 @@ export const routes: RouteDefinition[] = [
     // "Preparar dependências": now, or as soon as the tools finish downloading (it chains by itself).
     method: "POST",
     path: "/api/setup/dependencies",
+    headless: "persistent",
     body: { type: "object", properties: { locale: LOCALE }, additionalProperties: false },
     async handler({ body, server }) {
       const locale = localeOf((body as { locale?: string }).locale);

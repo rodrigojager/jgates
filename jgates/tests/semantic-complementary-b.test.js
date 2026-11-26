@@ -153,6 +153,11 @@ test("the API takes the same method selection: plan, scope preview with applicab
     assert.equal(view.result.semanticRun.outcome.code, "METHOD_NOT_APPLICABLE");
     assert.equal(view.result.semanticRun.outcome.investigation.module.id, "post-patch-validation");
     assert.deepEqual(view.result.semanticRun.methods ?? readJson(path.join(view.dir, "plan.json")).methods.map((m) => m.id), ["post-patch-validation"]);
+    // The report gives the reason as a code a screen words in the person's language, beside the recorded text.
+    const views = await H.load("server/routes/semantic-views.js");
+    const report = views.semanticReportOf(view);
+    assert.deepEqual([report.explanation.kind, report.explanation.cause], ["not-applicable", "POST_PATCH_NO_PATCH"]);
+    assert.match(report.explanation.recorded, /needs a patch/);
   } finally {
     if (saved === undefined) delete process.env.JGATES_HOME;
     else process.env.JGATES_HOME = saved;

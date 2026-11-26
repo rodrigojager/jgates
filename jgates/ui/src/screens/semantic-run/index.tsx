@@ -31,16 +31,54 @@ const RETRY_MS = 3000;
 
 function eventText(e: RunEvent): string {
   const d = e.data;
+  // The agent process of one phase: when it started with which limit, and how it ended after how long.
+  if (e.type === "process-started" || e.type === "process-finished") {
+    const context = String(d.context ?? "");
+    const phase = context === "version" ? t("semrun_process_version") : stageLabel(context.split(":")[0] ?? context);
+    const seconds = (ms: unknown) => Math.round(Number(ms) / 1000);
+    if (e.type === "process-started") {
+      return [t("semrun_event_process-started"), phase, typeof d.limitSeconds === "number" ? t("semrun_process_limit", { seconds: d.limitSeconds }) : ""].filter(Boolean).join(" · ");
+    }
+    const how = d.timedOut === true ? t("semrun_process_timed_out") : d.cancelled === true ? t("semrun_process_cancelled") : d.exitCode === 0 ? t("semrun_process_ok") : t("semrun_process_failed", { code: String(d.exitCode ?? "-") });
+    return [t("semrun_event_process-finished"), phase, typeof d.durationMs === "number" ? t("semrun_process_took", { seconds: seconds(d.durationMs) }) : "", how, typeof d.log === "string" && d.exitCode !== 0 ? d.log : ""].filter(Boolean).join(" · ");
+  }
   const rawStage = String(d.stageId ?? d.stage ?? d.step ?? "");
   const stage = rawStage ? stageLabel(rawStage) : "";
   const state = typeof d.state === "string" ? tOr(`semrun_mascot_state_${d.state}`, d.state) : "";
   const base = tOr(`semrun_event_${e.type}`, e.type);
-  return [base, stage, state].filter(Boolean).join(" · ");
+  // A stage of a resumed run that stands from the earlier run: it was not run again here.
+  const reused = d.reused === true ? t("semrun_stage_reused", { runId: String(d.from ?? "") }) : "";
+  return [base, stage, state, reused].filter(Boolean).join(" · ");
 }
 
-/** An active (or finished) Semantic run: its phases through the AI mascots, its events, cancel, and its results at the end. */
+/**
+ * An active (or finished) Semantic run on its own screen. A run that belongs to a queue (several methods asked for at
+ * once) is shown inside its queue instead: the address is replaced by the queue's, with this run selected.
+ */
 export default function SemanticRunScreen({ params }: { params: Record<string, string> }) {
   const id = params.id as string;
+  useEffect(() => {
+    const abort = new AbortController();
+    // The run itself says which queue it belongs to (null for a run started on its own).
+    api<{ run: { selection?: string | null } }>("GET", `/api/semantic/runs/${encodeURIComponent(id)}`, undefined, abort.signal).then(
+      (answer) => {
+        const queue = answer.run.selection;
+        if (!abort.signal.aborted && typeof queue === "string") window.location.replace(`#/semantic/selections/${encodeURIComponent(queue)}?run=${encodeURIComponent(id)}`);
+      },
+      // A failure says nothing about a queue: the run stays on its own screen, which reports it.
+      () => undefined,
+    );
+    return () => abort.abort();
+  }, [id]);
+  return <SemanticRunBody id={id} />;
+}
+
+/**
+ * The body of a Semantic run: its phases through the AI mascots, its events, cancel, and its results at the end.
+ * `embedded`: inside the queue screen, which already names the review and cancels the whole queue, so the page title,
+ * the back link and the run's own cancel are left out; everything else is the same.
+ */
+export function SemanticRunBody({ id, embedded = false }: { id: string; embedded?: boolean }) {
   const [run, setRun] = useState<RunState | null>(null);
   const [mascots, setMascots] = useState<SemanticMascotSnapshot | null>(null);
   const [events, setEvents] = useState<RunEvent[]>([]);
@@ -154,15 +192,17 @@ export default function SemanticRunScreen({ params }: { params: Record<string, s
 
   return (
     <div className="stack">
-      <div>
-        <div className="crumbs">
-          <a href="#/semantic">{t("semrun_back")}</a>
+      {embedded ? null : (
+        <div>
+          <div className="crumbs">
+            <a href="#/semantic">{t("semrun_back")}</a>
+          </div>
+          <h1>{t("semrun_title")}</h1>
+          <p className="muted small">
+            <code>{id}</code>
+          </p>
         </div>
-        <h1>{t("semrun_title")}</h1>
-        <p className="muted small">
-          <code>{id}</code>
-        </p>
-      </div>
+      )}
       {notFound ? <p>{t("semrun_not_found")}</p> : null}
       {error ? <ErrorNotice error={error} onRetry={() => setVersion((n) => n + 1)} /> : null}
       {!run && !notFound && !error ? <Loading /> : null}
@@ -178,7 +218,7 @@ export default function SemanticRunScreen({ params }: { params: Record<string, s
                 {t(`semrun_state_${uiState}`)}
               </strong>
             </div>
-            {running ? (
+            {running && !embedded ? (
               <button type="button" className="btn" onClick={cancel} disabled={cancelling || run.cancelRequested === true}>
                 <Icon name="stop" />
                 {t("semrun_cancel")}
@@ -196,7 +236,8 @@ export default function SemanticRunScreen({ params }: { params: Record<string, s
           ) : running ? (
             <span className="small muted">{t("semrun_preparing")}</span>
           ) : null}
-          {running ? <p className="muted small">{cancelling || run.cancelRequested ? t("semrun_cancelling") : t("semrun_cancel_hint")}</p> : null}
+          {/* Embedded, the queue holds the cancel and its hint: only a cancel already asked for is said here. */}
+          {running && (!embedded || run.cancelRequested) ? <p className="muted small">{cancelling || run.cancelRequested ? t("semrun_cancelling") : t("semrun_cancel_hint")}</p> : null}
         </section>
       ) : null}
       {connectionLost ? (

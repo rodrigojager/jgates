@@ -46,6 +46,7 @@
   "semantic_unchanged": "Os valores escolhidos já estão no arquivo; nada foi gravado.",
   "semantic_s_provider": "Provider",
   "semantic_s_scope": "Escopo",
+  "semantic_s_approval": "Aprovação semântica",
   "semantic_s_limits": "Limites",
   "semantic_s_gateway": "Gateway do time",
   "semantic_f_enabled": "Ligado",
@@ -58,6 +59,8 @@
   "semantic_h_scope": "changed: os arquivos alterados; full: o projeto inteiro; paths: só os caminhos escolhidos.",
   "semantic_f_paths": "Caminhos",
   "semantic_h_paths": "Os caminhos revisados quando o escopo é paths.",
+  "semantic_f_threshold": "Nota mínima",
+  "semantic_h_threshold": "Vale quando a revisão geral usa apenas prompts. A investigação com ferramentas usa achados e cobertura. Um achado bloqueante continua impedindo a aprovação.",
   "semantic_f_timeoutSeconds": "Tempo por chamada",
   "semantic_h_timeoutSeconds": "Limite de cada chamada ao provedor; esgotado, a revisão fica indisponível e não muda a decisão.",
   "semantic_f_maxCalls": "Chamadas por revisão",
@@ -67,6 +70,7 @@
   "semantic_f_baseUrl": "Base URL do projeto",
   "semantic_h_baseUrl": "Opcional: um gateway do time para todo o projeto. Herdada, vale a das suas preferências ou a do provedor.",
   "semantic_unit_seconds": "segundos",
+  "semantic_unit_score": "de 100",
   "semantic_unit_chars": "caracteres",
   "semantic_choose_provider": "Escolher o provedor"
 }

@@ -2,6 +2,8 @@
 
 In CI the rules are not decided by the code being checked. `jgates ci` takes them from a **policy repository** kept by whoever controls the pipeline, pinned by a hash, and refuses everything a job could use to loosen the gate. This page explains the model, how to set the policy up, what `jgates ci` refuses or trusts less, and how to protect the pipeline on GitLab and GitHub.
 
+**`jgates ci` runs the governed Quality Gate.** To also run the Semantic Gate in a pipeline, add a separate step with `jgates semantic run` and configure its provider for that step. See the [Semantic Gate guide](semantic-gate.en.md).
+
 ## The model
 
 - **Locally** you edit everything: `jgates.yml`, profiles, templates, waivers (`.jgates/waivers.json`). It is your work area, and `jgates run` obeys it.
@@ -85,7 +87,7 @@ Exit 3, before anything runs:
 - a commit with a submodule (gitlink) or with a symbolic link that resolves outside the checkout;
 - an extension image, or a tools image other than the pinned one, when the policy sets `execution.extensionImage` (see [images and extensions](#images-and-extensions)).
 
-What does not enter `jgates ci` is your personal setup: it neither reads nor writes the [user key store](security.en.md#the-user-key-store) or the [provider preferences and connections](semantic-gate.en.md#preferences-and-connections). The semantic review in CI uses the API keys of the pipeline environment and the provider settings of the project or of the policy.
+For a separate Semantic step using an API provider, set the key as a pipeline secret and declare the provider in the project configuration. The policy pinned by `jgates ci` applies to the governed Quality step.
 
 ## What comes self-reported
 

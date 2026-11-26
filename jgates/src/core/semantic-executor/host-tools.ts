@@ -103,6 +103,11 @@ export class HostTools {
     return [...this.refusalsList];
   }
 
+  /** The refusals of the contexts a resumed run takes from an earlier one: they stay part of the boundary record. */
+  restoreRefusals(list: readonly unknown[]): void {
+    for (const r of list) if (r && typeof r === "object" && typeof (r as Refusal).code === "string") this.refusalsList.push(r as Refusal);
+  }
+
   /** The tool specs offered to a stage: the read tools always, report_candidate when the stage reports candidates. */
   specs(reportsCandidates: boolean): ToolSpec[] {
     const specs: ToolSpec[] = [
@@ -162,6 +167,15 @@ export class HostTools {
   }
 
   /** Every file the tools may read now (subjects, context and granted expansions, minus the settings' refusals). */
+  /**
+   * Why a file is never sent to a model by the host's own rules (a sensitive file, an exclusion of the settings), or
+   * null when it may be sent. Such a file cannot be examined by any method, so it is not work a review left undone.
+   */
+  withheld(raw: string): { code: string; message: string } | null {
+    const p = normalizeScopePath(raw);
+    return p === null ? null : this.settingsRefusal(p);
+  }
+
   readableFiles(): string[] {
     return this.options.guard.readable().filter((p) => this.settingsRefusal(p) === null);
   }

@@ -299,6 +299,8 @@ export function variantAnalysisModule(options: { seeds?: VariantSeedInput[]; mat
     version: "1",
     title: "Variant analysis",
     objective: b.objective as string,
+    // What this method examines: its completeness is measured against that, not against every file of the scope.
+    focus: "the code where a variant of a confirmed finding can exist",
     provenance: tobProvenance("variant-analysis", material.sha256, { added: "seeds from validated findings of earlier runs; host-checked axes, calibration and variant records; triage in fresh contexts" }),
     minimum: { exploreCalls: 2, reserveCalls: 1 },
     applicability: (input): ModuleApplicability => {

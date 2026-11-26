@@ -6,6 +6,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { workspaceDir } from "../core/home/index.js";
+import { POLICY_DIR_ENV, POLICY_SHA_ENV } from "./policy-mode.js";
 import { CONTROL_HEADER } from "./security.js";
 
 export const LOCK_FILE = "ui-server.json";
@@ -18,11 +19,20 @@ export interface ServerLock {
   controlToken: string;
   startedAt: string;
   version: string;
+  policyContext?: string;
   /**
    * Which code serves: the installation folder and a hash of its built UI. Two installations can share a version
    * number (a local build and an installed package); a server of another build is replaced, not reused.
    */
   build?: { dir: string; hash: string };
+}
+
+/** A CLI must not silently run a persistent server with different policy settings. */
+export function policyContext(policyMode: boolean): string {
+  const dir = process.env[POLICY_DIR_ENV]?.trim();
+  return crypto.createHash("sha256").update(JSON.stringify(
+    policyMode ? ["edit"] : dir ? ["governed", path.resolve(dir), process.env[POLICY_SHA_ENV]?.trim()] : ["local"],
+  )).digest("hex");
 }
 
 export function lockFile(home: string, wsId: string): string {

@@ -218,6 +218,9 @@ test("semantic-gate run passes model and reasoning effort to codex-cli provider"
       "--skip-git-repo-check",
       "-c",
       'model_reasoning_effort="high"',
+      // The person's own Codex hooks do not run inside a review.
+      "-c",
+      "features.hooks=false",
       "-",
     ]);
     assert.equal(invocation.sawPrompt, true);

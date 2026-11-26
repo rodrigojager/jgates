@@ -66,7 +66,14 @@ export interface LinterDescriptor {
     locationOptional?: boolean;
   };
   severity?: Record<string, LinterLevel>;
-  configuration: { files: string[]; default: string; args?: string[]; ci?: { args?: string[] } };
+  configuration: {
+    files: string[];
+    default: string;
+    args?: string[];
+    /** A tool that does not find the project's configuration by itself: the first present file of an entry is passed with its args. */
+    project?: Array<{ files: string[]; args: string[] }>;
+    ci?: { args?: string[] };
+  };
   governed: {
     treatment: "trusted" | "self-reported" | "excluded";
     config: string;
@@ -165,6 +172,11 @@ function semanticProblems(d: LinterDescriptor, dir: string, folderName: string, 
     if (!fs.existsSync(path.join(dir, d.configuration.default))) problems.push(`configuration.default names ${d.configuration.default}, which is not in the descriptor folder`);
     if (!(d.configuration.args ?? []).join("\u0000").includes("{config}")) problems.push("a default configuration needs configuration.args with the {config} token");
   } else if ((d.configuration.args ?? []).length > 0) problems.push("configuration.args are only for a default configuration file");
+  for (const entry of d.configuration.project ?? []) {
+    // A file passed to the tool is a file the plan hashes: it has to be one of configuration.files.
+    for (const file of entry.files) if (!d.configuration.files.includes(file)) problems.push(`configuration.project names ${file}, which is not in configuration.files`);
+    if (!entry.args.join("\u0000").includes("{config}")) problems.push("a configuration.project entry needs the {config} token in its args");
+  }
   if (d.output.reader === "custom" && !fs.existsSync(path.join(customDir, `${d.id}${CUSTOM_READER_EXT}`))) problems.push(`output.reader custom needs readers/${d.id}${CUSTOM_READER_EXT} in the engine`);
   if (d.governed.suppressions.honoured && !d.governed.suppressions.pattern) problems.push("governed.suppressions.honoured needs the pattern that finds them");
   for (const lang of ["en", "pt-BR"] as const) for (const [key, value] of Object.entries(d.text[lang])) if (value.trim() === "") problems.push(`text.${lang}.${key} is empty`);

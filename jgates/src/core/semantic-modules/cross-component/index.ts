@@ -199,6 +199,8 @@ export function crossComponentModule(): InvestigationModule {
     version: "1",
     title: "Cross-component reasoning",
     objective: OBJECTIVE,
+    // What this method examines: its completeness is measured against that, not against every file of the scope.
+    focus: "the code where one component hands data to another",
     provenance: { origin: "original JGates method", license: "JGates" },
     minimum: { exploreCalls: 2, reserveCalls: 1 },
     applicability: (input): ModuleApplicability => {

@@ -25,6 +25,8 @@
   "run": {
     "mode": "project",
     "args": [
+      "-c",
+      "core.whitespace=cr-at-eol",
       "diff",
       "--no-index",
       "--check",
@@ -59,7 +61,7 @@
   },
   "governed": {
     "treatment": "self-reported",
-    "config": "git applies its own whitespace checks (trailing whitespace, space before tab, blank line at the end of a file) and looks for leftover conflict markers; a .gitattributes whitespace attribute can change which checks apply",
+    "config": "git applies its own whitespace checks (trailing whitespace, space before tab, blank line at the end of a file) and looks for leftover conflict markers; a carriage return at the end of a line (a checkout with Windows line endings) is not an error; a .gitattributes whitespace attribute can change which checks apply",
     "suppressions": {
       "honoured": false,
       "description": "none: a file is excluded with a -whitespace attribute in .gitattributes"

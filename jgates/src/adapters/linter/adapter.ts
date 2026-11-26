@@ -207,7 +207,17 @@ export function makeLinterAdapter(linter: LoadedLinter): ExternalAdapter {
       if (defaultConfig) out = out.split("{config}").join(`${toolDir(d.id)}/${defaultConfig}`);
       return out;
     };
-    const head = [...(d.program.prefix ?? []), ...(defaultConfig ? (d.configuration.args ?? []) : []), ...(input.policyDir ? (d.configuration.ci?.args ?? []) : [])].map(replaceTokens);
+    // A tool that reads its project configuration only when told where it is (bandit): the file the project has.
+    const projectArgs = (d.configuration.project ?? []).flatMap((entry) => {
+      const file = entry.files.find((f) => projectConfig.includes(f));
+      return file === undefined ? [] : entry.args.map((arg) => arg.split("{config}").join(file));
+    });
+    const head = [
+      ...(d.program.prefix ?? []),
+      ...projectArgs,
+      ...(defaultConfig ? (d.configuration.args ?? []) : []).map(replaceTokens),
+      ...(input.policyDir ? (d.configuration.ci?.args ?? []) : []).map(replaceTokens),
+    ];
     const own = d.run.args.map(replaceTokens);
 
     const executable = probe.executable ?? d.program.command ?? d.program.tool;

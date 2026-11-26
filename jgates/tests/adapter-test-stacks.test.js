@@ -196,6 +196,77 @@ test("go-test go: the clean module passes; the tagged integration tests run apar
   await proveClean({ stack: "go", tool: "go-test", adapter: "go-test", unit: 3, integration: 2, properties: 1, framework: "rapid" });
 });
 
+test("go-test race detection follows the Strict profile and allows per-instance overrides", () => {
+  const dir = workspace("go", "clean", { tools: `schemaVersion: 1
+tools:
+  go-test:
+    adapter: go-test
+  go-test-integration:
+    adapter: go-test
+    selection:
+      tag: integration
+` });
+  const api = (args, body) => {
+    const result = spawnSync(
+      process.execPath,
+      [path.join(dist, "cli", "main.js"), "api", ...args, "--cwd", dir, "--json", ...(body ? ["--stdin"] : [])],
+      { env: baseEnv, encoding: "utf8", input: body ? JSON.stringify(body) : "" },
+    );
+    assert.equal(result.status, 0, result.stderr + result.stdout);
+    return JSON.parse(result.stdout);
+  };
+  const formOf = () => api(["GET", "/api/forms/derived/instance/go-test"]).form;
+  const raceField = (form) => form.fields.find((f) => f.id === "tools.go-test.raceDetection");
+  const setRace = (value) => {
+    const form = formOf();
+    const save = api(["PUT", "/api/forms/derived/key"], {
+      file: form.file.file,
+      path: raceField(form).path,
+      expectedRevision: form.file.revision,
+      op: "set",
+      value,
+    });
+    assert.equal(save.save.status, "saved");
+  };
+  const tools = ["go-test", "go-test-integration"];
+  const defaultField = raceField(formOf());
+  assert.equal(defaultField?.schema.type, "boolean");
+  assert.equal(defaultField.value, false);
+  for (const profile of ["builtin:minimal", "builtin:standard", "builtin:strict"]) {
+    const selected = plan(dir, tools, baseEnv, profile).invocations.filter((i) => tools.includes(i.id));
+    assert.equal(selected.length, 2);
+    for (const item of selected) assert.equal(item.command.args.includes("-race"), profile === "builtin:strict", item.id);
+  }
+  fs.writeFileSync(path.join(dir, ".jgates", "profiles.yml"), "schemaVersion: 1\nprofiles:\n  thorough:\n    extends: builtin:strict\n");
+  const root = path.join(dir, "jgates.yml");
+  fs.writeFileSync(root, fs.readFileSync(root, "utf8").replace(/^  profile: minimal$/m, "  profile: thorough"));
+  const strictField = raceField(formOf());
+  assert.equal(strictField.state, "inherited");
+  assert.equal(strictField.origin.source, "builtin:strict");
+  assert.equal(strictField.value, true);
+
+  setRace(true);
+  const invocations = plan(dir, tools, baseEnv, "builtin:minimal").invocations;
+  const unit = invocations.find((i) => i.id === "go-test");
+  const integration = invocations.find((i) => i.id === "go-test-integration");
+  assert.ok(unit.command.args.includes("-race"));
+  assert.ok(unit.command.args.includes("-covermode=atomic"));
+  assert.equal(unit.command.env.CGO_ENABLED, "1");
+  assert.ok(!unit.command.args.some((arg) => arg.startsWith("-tags=")));
+  assert.ok(!integration.command.args.includes("-race"));
+  assert.equal(integration.command.env.CGO_ENABLED, undefined);
+  assert.deepEqual(integration.command.args.slice(-4), ["-tags=integration", "-run", "^(?:TestStoreRoundTrip|TestSumOfMany)$", "."]);
+
+  setRace(false);
+  const overridden = plan(dir, tools).invocations;
+  const unitOverride = overridden.find((i) => i.id === "go-test");
+  const integrationDefault = overridden.find((i) => i.id === "go-test-integration");
+  assert.ok(!unitOverride.command.args.includes("-race"));
+  assert.ok(unitOverride.command.args.includes("-covermode=set"));
+  assert.ok(integrationDefault.command.args.includes("-race"));
+  assert.deepEqual(integrationDefault.command.args.slice(-4), integration.command.args.slice(-4));
+});
+
 test("cargo-test rust: cargo llvm-cov reports the failing test and a coverage below the minimum [proves: cargo-test#unit, cargo-test#unit@rust, cargo-test#coverage, cargo-test#coverage@rust]", async () => {
   await proveBad({ stack: "rust", tool: "cargo-test", adapter: "cargo-test", test: /adds_two_numbers/, file: "src/lib.rs" });
 });

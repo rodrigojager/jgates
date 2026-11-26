@@ -18,7 +18,11 @@ interface GoEvent {
  * failed without a failing test (it did not build, or panicked outside a test) is a failing suite. `moduleDir` maps an
  * import path to its folder: (import path) -> workspace-relative folder, or null.
  */
-export function parseGoTestJson(stdout: string, folderOf: (importPath: string) => string | null): TestReading {
+export function parseGoTestJson(
+  stdout: string,
+  folderOf: (importPath: string) => string | null,
+  resolveFrame?: (file: string) => string | null,
+): TestReading {
   const tests = new Map<string, { pkg: string; name: string; status: TestCase["status"] | null; output: string[] }>();
   const packages = new Map<string, { failed: boolean; output: string[] }>();
   let events = 0;
@@ -54,17 +58,39 @@ export function parseGoTestJson(stdout: string, folderOf: (importPath: string) =
   for (const t of tests.values()) {
     // A test that started but never ended (the package panicked or timed out) failed.
     const status = t.status ?? "failed";
-    const where = locate(t.output, folderOf(t.pkg));
-    cases.push({ name: `${t.pkg}.${t.name}`, file: where.file, line: where.line, status, message: status === "failed" ? failureMessage(t.output) : "" });
+    const race = status === "failed" && resolveFrame ? raceDiagnostic(t.output, resolveFrame) : null;
+    const where = race?.location ?? locate(t.output, folderOf(t.pkg));
+    cases.push({ name: `${t.pkg}.${t.name}`, file: where.file, line: where.line, status, message: status === "failed" ? race?.message ?? failureMessage(t.output) : "" });
   }
   for (const [pkg, p] of packages) {
     if (!p.failed || cases.some((c) => c.status === "failed" && c.name.startsWith(`${pkg}.`))) continue;
-    cases.push({ name: pkg || "(package)", file: folderOf(pkg), line: null, status: "failed", message: firstLine(p.output.filter((o) => !/^(?:FAIL|ok|\?)\s/.test(o)).join("")) || "the package failed without a failing test", suite: true });
+    const race = resolveFrame ? raceDiagnostic(p.output, resolveFrame) : null;
+    const message = race?.message ?? firstLine(p.output.filter((o) => !/^(?:FAIL|ok|\?)\s/.test(o)).join(""));
+    cases.push({ name: pkg || "(package)", file: race?.location?.file ?? folderOf(pkg), line: race?.location?.line ?? null, status: "failed", message: message || "the package failed without a failing test", suite: true });
   }
   return { ok: true, cases };
 }
 
 const LOCATION = /^\s+([\w./-]+_test\.go):(\d+):\s?(.*)$/;
+const RACE_WARNING = "WARNING: DATA RACE";
+const RACE_FRAME = /^\s+(.+\.go):(\d+)(?:\s+\+0x[0-9a-f]+)?$/i;
+
+function raceDiagnostic(output: string[], resolveFrame: (file: string) => string | null): {
+  message: string;
+  location: { file: string; line: number } | null;
+} | null {
+  const start = output.findIndex((line) => line.trim() === RACE_WARNING);
+  if (start < 0) return null;
+  for (const entry of output.slice(start + 1)) {
+    const line = entry.trimEnd();
+    if (/^=+$/.test(line)) break;
+    const frame = RACE_FRAME.exec(line);
+    if (!frame?.[1]) continue;
+    const file = resolveFrame(frame[1]);
+    if (file) return { message: RACE_WARNING, location: { file, line: Number(frame[2]) } };
+  }
+  return { message: RACE_WARNING, location: null };
+}
 
 function locate(output: string[], folder: string | null): { file: string | null; line: number | null } {
   for (const o of output) {

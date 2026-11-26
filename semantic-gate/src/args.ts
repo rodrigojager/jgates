@@ -39,6 +39,7 @@ const keyMap: Record<string, string> = {
   "api-key-env": "apiKeyEnv",
   "api-key-provider": "apiKeyProvider",
   "reasoning-effort": "reasoningEffort",
+  variant: "variant",
   "codex-sandbox": "codexSandbox",
   "codex-bypass-sandbox": "codexBypassSandbox",
   "no-codex-bypass-sandbox": "codexBypassSandbox",

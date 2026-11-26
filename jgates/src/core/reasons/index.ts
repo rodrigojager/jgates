@@ -49,6 +49,8 @@ export const REASONS: Readonly<Record<string, ReasonEntry>> = Object.freeze({
   ENGINE_LOW_MEMORY: entry("ENGINE_LOW_MEMORY", { kind: "link", url: DOCKER_RESOURCES_URL }),
   DISK_LOW: entry("DISK_LOW", { kind: "route", route: "preferences/storage" }),
   IMAGE_MISSING: entry("IMAGE_MISSING", { kind: "command", command: "jgates setup" }),
+  // The engine is running and gave no answer about the tools image (busy or slow): nothing to download, ask again.
+  IMAGE_UNANSWERED: entry("IMAGE_UNANSWERED", { kind: "command", command: "jgates status" }),
   IMAGE_PULLING: entry("IMAGE_PULLING", { kind: "none" }),
   IMAGE_PULL_FAILED: entry("IMAGE_PULL_FAILED", { kind: "command", command: "jgates setup" }),
   IMAGE_VERSION_MISMATCH: entry("IMAGE_VERSION_MISMATCH", { kind: "command", command: "jgates setup" }),

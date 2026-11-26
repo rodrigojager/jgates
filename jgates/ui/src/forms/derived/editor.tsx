@@ -72,6 +72,15 @@ export function useKeyEditor(reload: () => void, onWrite?: (event: WriteEvent) =
   const [failures, setFailures] = useState<Map<string, unknown>>(new Map());
   const reviewRef = useRef<Review | null>(null);
   reviewRef.current = reviewing;
+  // What this editor's own last write did to each file: the revision it replaced and the one it left. The form is read
+  // again after a write, and until that answer comes a new request still carries the revision the write replaced. That
+  // write was this person's own, so the request goes with the revision it left instead of being refused as a conflict;
+  // a change by anyone else since then is still refused, because the file is no longer at that revision.
+  const ownWrites = useRef(new Map<string, { replaced: string | null; left: string | null }>());
+  const upToDate = (request: KeyEditRequest): KeyEditRequest => {
+    const last = ownWrites.current.get(request.file);
+    return last && last.left !== null && request.expectedRevision === last.replaced ? { ...request, expectedRevision: last.left } : request;
+  };
 
   const setEdit = useCallback((field: DerivedField, edit: FieldEdit | null) => {
     setEdits((prev) => {
@@ -89,6 +98,7 @@ export function useKeyEditor(reload: () => void, onWrite?: (event: WriteEvent) =
       return next;
     });
     if (save.status === "saved") {
+      ownWrites.current.set(request.file, { replaced: save.previousRevision, left: save.revision });
       setUndo({ file: request.file, title, diff: save.diff, previous: previous && previous.revision === save.previousRevision ? previous.text : null, revision: save.revision, state: "saved" });
       forgetPickers();
       onWrite?.({ kind: "saved", file: request.file, revision: save.revision });
@@ -96,7 +106,8 @@ export function useKeyEditor(reload: () => void, onWrite?: (event: WriteEvent) =
     reload();
   };
 
-  const review = (field: DerivedField, title: string, request: KeyEditRequest) => {
+  const review = (field: DerivedField, title: string, asked: KeyEditRequest) => {
+    const request = upToDate(asked);
     const opened: Review = { field, title, request, preview: null, previous: undefined, error: null, busy: true };
     setReviewing(opened);
     const mine = () => reviewRef.current?.request === request;
@@ -119,7 +130,8 @@ export function useKeyEditor(reload: () => void, onWrite?: (event: WriteEvent) =
     }
   };
 
-  const saveNow = async (field: DerivedField, title: string, request: KeyEditRequest) => {
+  const saveNow = async (field: DerivedField, title: string, asked: KeyEditRequest) => {
+    const request = upToDate(asked);
     setBusy((s) => new Set(s).add(field.id));
     setFailures((m) => {
       const next = new Map(m);
@@ -147,6 +159,7 @@ export function useKeyEditor(reload: () => void, onWrite?: (event: WriteEvent) =
     setUndo({ ...u, state: "undoing" });
     try {
       const restored = await restoreFile(u.file, u.previous, u.revision);
+      ownWrites.current.set(u.file, { replaced: u.revision, left: restored.revision ?? null });
       setUndo({ ...u, state: "undone" });
       forgetPickers();
       onWrite?.({ kind: "undone", file: u.file, revision: restored.revision ?? null });

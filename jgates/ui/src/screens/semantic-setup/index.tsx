@@ -7,6 +7,7 @@ import { Stepper } from "../../components/Stepper";
 import { t, tOr } from "../../i18n";
 import type { ScreenMeta } from "../../registry";
 import { RunChoicesForm, methodLabel, type MethodApplicability, type SemanticOptions } from "../semantic-config/RunChoicesForm";
+import { notApplicableText } from "../semantic-results/reasons";
 import { problemsOf, readChoices, readScope, requestBody, writeChoices, writeScope, type RunChoices, type ScopeChoices, type ScopeMode } from "./choices";
 import { PROVIDER_BLOCKERS, providerSummary, useSemanticInfo, type SemanticInfo } from "./provider-model";
 import { ProviderPicker } from "./provider-step";
@@ -228,7 +229,7 @@ function PreviewStep({ preview, options, choices, onProvider, asvsConfirmed, onA
               <li key={m.id} data-method={m.id} data-applicability={m.applicability.state}>
                 <strong>{methodLabel(m)}</strong> <code>{m.id}</code>{" "}
                 <Pill tone={m.applicability.state === "not-applicable" || m.applicability.state === "error" ? "gold" : m.applicability.state === "unchecked" ? "blue" : "green"}>{t(`semsetup_applicability_${m.applicability.state}`)}</Pill>
-                {m.applicability.reason ? <span className="muted"> · {m.applicability.reason}</span> : null}
+                {m.applicability.reason ? <span className="muted"> · {notApplicableText(m.applicability.code, m.applicability.reason)}</span> : null}
               </li>
             ))}
           </ul>
@@ -335,8 +336,9 @@ export default function SemanticSetupScreen() {
     setFailure(null);
     try {
       const body = { ...requestBody(choices, scope), ...(attachQuality ? { quality: "latest" } : {}) };
-      const started = await api<{ run: { runId: string } }>("POST", "/api/semantic/runs", body);
-      navigate(`/semantic/runs/${encodeURIComponent(started.run.runId)}`);
+      const started = await api<{ run: { runId: string }; selection?: string | null }>("POST", "/api/semantic/runs", body);
+      // Several methods run one after the other as a queue, which has a screen of its own; one method is one run.
+      navigate(started.selection ? `/semantic/selections/${encodeURIComponent(started.selection)}` : `/semantic/runs/${encodeURIComponent(started.run.runId)}`);
     } catch (e) {
       setFailure(e);
       setBusy(null);

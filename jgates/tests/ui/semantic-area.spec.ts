@@ -310,7 +310,7 @@ interface CliStub {
   statusCalls: string[];
 }
 
-function cliEntry(id: string, name: string, command: string, installed: boolean, login: "logged-in" | "not-logged-in" | "unknown", models: { source: string; list: string[]; configured: string | null; suggestedDefault: string | null } | null, withModels: boolean) {
+function cliEntry(id: string, name: string, command: string, installed: boolean, login: "logged-in" | "not-logged-in" | "unknown", models: { source: string; list: string[]; configured: string | null; suggestedDefault: string | null; reasoningEfforts?: Record<string, string[]>; variants?: Record<string, string[]> } | null, withModels: boolean) {
   return {
     id,
     name,
@@ -334,8 +334,8 @@ async function stubCli(page: Page): Promise<CliStub> {
     const only = url.searchParams.get("only");
     const all = [
       cliEntry("claude-code", "Claude Code", "claude", true, stub.claudeLoggedIn ? "logged-in" : "not-logged-in", { source: "suggested", list: ["sonnet", "opus", "haiku"], configured: null, suggestedDefault: "sonnet" }, withModels),
-      cliEntry("codex-cli", "Codex CLI", "codex", true, "logged-in", { source: "cli", list: ["gpt-5.5", "gpt-5.5-mini", "gpt-5.4"], configured: "gpt-5.5-mini", suggestedDefault: "gpt-5.5-mini" }, withModels),
-      cliEntry("opencode", "OpenCode", "opencode", true, "logged-in", { source: "cli", list: OPENCODE_MODELS, configured: null, suggestedDefault: null }, withModels),
+      cliEntry("codex-cli", "Codex CLI", "codex", true, "logged-in", { source: "cli", list: ["gpt-5.5", "gpt-5.5-mini", "gpt-5.4"], configured: "gpt-5.5-mini", suggestedDefault: "gpt-5.5-mini", reasoningEfforts: { "gpt-5.5": ["medium", "high", "xhigh"], "gpt-5.5-mini": ["low", "medium"] } }, withModels),
+      cliEntry("opencode", "OpenCode", "opencode", true, "logged-in", { source: "cli", list: OPENCODE_MODELS, configured: null, suggestedDefault: null, variants: { "provider-3/model-111": ["custom-fast", "high"] } }, withModels),
       cliEntry("gemini-cli", "Gemini CLI", "gemini", false, "unknown", null, withModels),
     ];
     const providers = only ? all.filter((p) => p.id === only) : all;
@@ -380,6 +380,8 @@ test("without a provider the setup opens on 'Quem vai fazer a revisão por IA?':
       const model = page.getByTestId("semprov-model");
       await expect(model.getByLabel("Modelo", { exact: true })).toHaveValue("gpt-5.5-mini");
       await expect(model).toContainText("Configurado no Codex CLI: gpt-5.5-mini.");
+      const effort = step.getByLabel("Esforço de raciocínio");
+      await expect(effort.getByRole("option")).toHaveCount(3);
 
       // Choosing a CLI that is not installed says why it cannot be saved yet.
       await step.getByRole("radio", { name: /Gemini CLI/ }).check();
@@ -413,7 +415,11 @@ test("without a provider the setup opens on 'Quem vai fazer a revisão por IA?':
       await page.keyboard.press("ArrowDown");
       await page.keyboard.press("Enter");
       await expect(combo).toHaveValue("provider-3/model-111");
+      const variant = step.getByLabel("Variação do modelo");
+      await variant.selectOption("custom-fast");
       await combo.fill("model-0");
+      await expect(variant).toHaveValue("");
+      await expect(variant).toBeDisabled();
       await expect(page.getByRole("listbox")).toBeVisible();
       await page.keyboard.press("Escape");
       await expect(page.getByRole("listbox")).toHaveCount(0);
@@ -432,6 +438,12 @@ test("without a provider the setup opens on 'Quem vai fazer a revisão por IA?':
       await expect(model.getByLabel("Nome do modelo")).toBeVisible();
       await select.selectOption("gpt-5.5");
       await expect(model.getByLabel("Nome do modelo")).toHaveCount(0);
+      await effort.selectOption("xhigh");
+      await select.selectOption("gpt-5.5-mini");
+      await expect(effort).toHaveValue("");
+      await expect(effort.getByRole("option", { name: "xhigh" })).toHaveCount(0);
+      await select.selectOption("gpt-5.5");
+      await effort.selectOption("high");
 
       // 375 px: nothing wider than the screen.
       await page.setViewportSize({ width: 375, height: 800 });
@@ -442,12 +454,13 @@ test("without a provider the setup opens on 'Quem vai fazer a revisão por IA?':
 
       // Save: jgates.yml gets the provider and model, and the setup goes on with the summary and "trocar".
       await page.getByTestId("semprov-save").click();
-      await expect(page.getByTestId("semprov-summary")).toContainText("Provedor: Codex CLI · modelo gpt-5.5");
+      await expect(page.getByTestId("semprov-summary")).toContainText("Provedor: Codex CLI · modelo gpt-5.5 · esforço high");
       await expect(page.getByRole("button", { name: "Escopo", exact: true })).toHaveAttribute("aria-current", "step");
       const yml = fs.readFileSync(path.join(fixture.dir, "jgates.yml"), "utf8");
       expect(yml).toContain("semantic-gate:");
       expect(yml).toContain("provider: codex-cli");
       expect(yml).toContain("model: gpt-5.5");
+      expect(yml).toContain("reasoningEffort: high");
       expect(yml).toContain("selection:\n  profile: seq");
       // The preview no longer says nobody is set to review.
       await toPreview(page);
@@ -457,6 +470,7 @@ test("without a provider the setup opens on 'Quem vai fazer a revisão por IA?':
       // "trocar" goes back to the provider step with the saved choice; "Manter o atual" returns.
       await page.getByTestId("semprov-change").click();
       await expect(page.getByTestId("semprov-step").getByRole("radio", { name: /Codex CLI/ })).toBeChecked();
+      await expect(effort).toHaveValue("high");
       await page.getByTestId("semprov-cancel").click();
       await expect(page.getByTestId("semprov-summary")).toBeVisible();
       expect(fixture.providerCalls()).toBe(0);

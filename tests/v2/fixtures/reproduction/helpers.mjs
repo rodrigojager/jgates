@@ -120,12 +120,14 @@ export const TESTS = {
  * `tests[path]`; in an assessment context it reads the file and attributes the failure to `causes[path]`. It decides
  * from the brief the host gave it (the candidate's path and ID), never from the test's state.
  */
-export function reproductionAnalyst({ tests, causes = {}, readFirst = true }) {
+export function reproductionAnalyst({ tests, causes = {}, readFirst = true, declines = {} }) {
   return recorder((stage, request, turn, brief) => {
     const p = /"path": "([^"]+)"/.exec(brief)?.[1];
     const id = /"candidateId": "([^"]+)"/.exec(brief)?.[1];
     if (stage === "reproducer") {
       if (readFirst && turn === 0) return read([p]);
+      // declines: the reviewer says that no deterministic test can show the finding of this file, and why.
+      if (declines[p]) return answer({ summary: `No reproducer for the finding in ${p}.`, defect: `what the finding in ${p} claims`, test: null, not_reproducible: declines[p] });
       const test = tests[p];
       return answer({ summary: `One reproducer for the finding in ${p}.`, defect: `the behavior the finding in ${p} describes`, test });
     }

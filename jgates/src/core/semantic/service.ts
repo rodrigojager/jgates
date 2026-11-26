@@ -31,6 +31,7 @@ import { finishScopeRun, prepareScopeRun, type ScopeRunPreparation } from "../se
 import { runInvestigation, type InvestigationDeps, type InvestigationEventType, type InvestigationModule } from "../semantic-executor/index.js";
 import { buildSemanticPlan, moduleForPlan, resolveQualityRun, type SemanticPlan } from "./plan.js";
 import { attachQuality, type AttachedQuality } from "./quality.js";
+import { writeRunRequest, type SemanticRunRequest } from "./resume.js";
 import { renameWithRetry } from "../fs-retry/index.js";
 import {
   CANCEL_REQUEST_FILE,
@@ -52,7 +53,7 @@ export const SEMANTIC_ADAPTER = "semantic-review";
 export const CONTEXT_STAGE = "semantic-context";
 export const REVIEW_STAGE = "semantic-review";
 
-export type SemanticRunErrorCode = "SEMANTIC_NOT_READY" | "BAD_RUN_ID" | "RUN_EXISTS";
+export type SemanticRunErrorCode = "SEMANTIC_NOT_READY" | "BAD_RUN_ID" | "RUN_EXISTS" | "RESUME_RUN_NOT_FOUND";
 
 export class SemanticRunError extends Error {
   constructor(
@@ -125,6 +126,10 @@ export interface SemanticRunOptions {
   deps?: SemanticDeps;
   /** Runs the plan's method as a tool-enabled investigation (also when a module is registered for the method). */
   investigation?: SemanticInvestigationOptions;
+  /** The choices this run was started with, kept in its folder so a later run can resume it with the same ones. */
+  request?: SemanticRunRequest;
+  /** An earlier run of the same method to continue: its completed stages stand, and only the ones after them run. */
+  resume?: string;
   /** How often the cancel request file is looked for (ms). */
   cancelPollMs?: number;
 }
@@ -266,12 +271,22 @@ function summaryOf(result: RunResult): string {
       return t("semantic_summary_passed", { score: String(outcome?.conclusion?.score ?? "-") });
     case "failed":
       return t("semantic_summary_failed", { status: String(status ?? "-"), count: result.blockingViolations });
-    case "invalid":
-      return t("semantic_summary_invalid", { reason: outcome?.reason ?? "-" });
+    case "invalid": {
+      // What the check of the answer met, as recorded; the sentence around it is the catalogue's, in the person's language.
+      const recorded: unknown = (outcome?.conclusion as { reasons?: unknown } | undefined)?.reasons;
+      const problems = Array.isArray(recorded) ? recorded.filter((p): p is string => typeof p === "string") : [];
+      return t("semantic_summary_invalid", { reason: problems.length > 0 ? problems.join("; ") : (outcome?.reason ?? "-") });
+    }
     case "cancelled":
       return t("semantic_summary_cancelled");
-    default:
-      return t("semantic_summary_incomplete", { state: outcome?.state ?? "-" });
+    default: {
+      // The state in words (its catalogue text), or the state itself when the catalogue has none for it.
+      const state = outcome?.state ?? "-";
+      // A method that does not apply sent nothing: it says so, instead of reading as a provider that failed.
+      const key = outcome?.code === "METHOD_NOT_APPLICABLE" ? "semantic_state_not-applicable" : `semantic_state_${state}`;
+      const words = t(key);
+      return t("semantic_summary_incomplete", { state: words === key ? state : words });
+    }
   }
 }
 
@@ -298,6 +313,14 @@ export async function executeSemanticRun(opts: SemanticRunOptions): Promise<RunR
   const outputsDir = path.join(runDir, "outputs");
   mkdirPrivate(outputsDir);
   writeAtomic(path.join(runDir, SEMANTIC_PLAN_FILE), `${JSON.stringify(plan, null, 2)}\n`);
+  if (opts.request) writeRunRequest(runDir, { ...opts.request, ...(opts.resume ? { resumes: opts.resume } : {}) });
+  // The run to continue: found before anything starts, so a wrong ID never costs a model call.
+  let resumeFrom: { runId: string; dir: string } | null = null;
+  if (opts.resume !== undefined) {
+    const earlier = findSemanticRun(home, workspace.id, opts.resume);
+    if (!earlier) throw new SemanticRunError("RESUME_RUN_NOT_FOUND", t("semantic_api_resume_run_not_found", { runId: opts.resume }));
+    resumeFrom = { runId: earlier.runId, dir: earlier.dir };
+  }
 
   // The source this run judges, taken before anything is reviewed.
   const source: SourceIdentity = computeSourceIdentity(workspace.path, { env });
@@ -525,6 +548,7 @@ export async function executeSemanticRun(opts: SemanticRunOptions): Promise<RunR
           emit: ctx.emit,
           ...(opts.investigation?.deps ? { deps: opts.investigation.deps } : {}),
           ...(opts.investigation?.agentCli ? { agentCli: opts.investigation.agentCli } : {}),
+          ...(resumeFrom ? { resume: resumeFrom } : {}),
           now,
         });
       }
@@ -593,12 +617,13 @@ export async function executeSemanticRun(opts: SemanticRunOptions): Promise<RunR
     // The units actually examined and the ledger a later run may reuse after its own checks. A review that did not
     // complete leaves every examined unit unresolved: nothing of it can be carried as covered.
     const sentPaths = (outcome.context as { paths?: unknown } | undefined)?.paths;
+    const methodIncomplete = (outcome.investigation as { methodIncomplete?: unknown } | undefined)?.methodIncomplete;
     const findings = outcome.state === "completed" && Array.isArray(outcome.conclusion?.findings) ? (outcome.conclusion.findings as Array<{ path?: unknown; confirmation?: unknown }>) : [];
     try {
       scopeFiles = finishScopeRun(runDir, scopePrep, {
         runId,
         now: now(),
-        completed: outcome.state === "completed" && !cancelled,
+        completed: outcome.state === "completed" && !methodIncomplete && !cancelled,
         findings,
         sentRepositoryPaths: Array.isArray(sentPaths) ? sentPaths.filter((p): p is string => typeof p === "string") : null,
       });

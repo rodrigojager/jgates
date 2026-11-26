@@ -297,6 +297,8 @@ export function asvsReviewModule(): InvestigationModule {
     version: "1",
     title: "ASVS review of the source",
     objective: OBJECTIVE,
+    // What this method examines: its completeness is measured against that, not against every file of the scope.
+    focus: "the code each reviewed requirement concerns",
     provenance: { origin: "original JGates method", standard: "OWASP ASVS (requirement texts read at run time from jgates/vendor/owasp-asvs, CC BY-SA 4.0)", ledgerSchema: "schemas/coverage/asvs-review-ledger.schema.json" },
     minimum: { exploreCalls: 1, reserveCalls: 1 },
     applicability: (input): ModuleApplicability => {

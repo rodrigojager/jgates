@@ -6,6 +6,7 @@
   "test_no_target": "Nenhum {file} foi encontrado no componente, então o {tool} não tem o que rodar.",
   "test_no_integration": "Nenhum teste de integração corresponde à seleção ({selection}) no componente, então a etapa de integração não se aplica aqui e não roda nada. Marque os testes de integração assim ou defina tools.<id>.selection.",
   "test_condition_executes": "Roda os testes do projeto (executa código do projeto); o resultado é declarado pelo próprio projeto e nunca vem do cache.",
+  "test_condition_go_race": "Executa o detector de data races do Go (-race) com cgo habilitado. Ele só detecta corridas no código exercitado por estes testes.",
   "test_condition_unit_excludes": "A execução unitária deixa de fora a seleção de integração ({selection}), que roda numa etapa própria: nenhum teste conta duas vezes.",
   "test_condition_integration": "Roda só a seleção de integração ({selection}).",
   "test_limitation_go-test": "go test -json no módulo Go do componente; cobertura de instruções com -coverprofile; os módulos precisam estar no volume de dependências (a execução é offline).",

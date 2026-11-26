@@ -29,6 +29,7 @@ const Ajv2020 = require("ajv/dist/2020").default;
 const runner = await import(pathToFileURL(path.join(dist, "core", "runner", "index.js")).href);
 const { parseGitleaksReport, gitleaksManifest } = await import(pathToFileURL(path.join(dist, "adapters", "gitleaks", "index.js")).href);
 const { parseTrivyReport, parseTrivySbom, trivyFacts, databaseSource } = await import(pathToFileURL(path.join(dist, "adapters", "trivy", "index.js")).href);
+const { assignFingerprints } = await import(pathToFileURL(path.join(dist, "core", "results", "fingerprint.js")).href);
 const { parseOsvReport } = await import(pathToFileURL(path.join(dist, "adapters", "osv-scanner", "index.js")).href);
 const { parseCheckovReport } = await import(pathToFileURL(path.join(dist, "adapters", "checkov", "index.js")).href);
 const { builtinManifests } = await import(pathToFileURL(path.join(dist, "adapters", "manifests.js")).href);
@@ -102,6 +103,28 @@ test("Gitleaks: a report that carries the secret anyway is masked by the parser,
   assert.equal(parsed.findings[0].capability, "secrets-history");
   assert.match(parsed.findings[0].message, /commit 0123456789ab/);
   assert.equal(parsed.findings[0].location.path, "a.py");
+});
+
+test("Trivy dependency declaration evidence preserves Quality finding identity and ignores ambiguous metadata", () => {
+  const doc = JSON.parse(read("trivy", "0.72.0", "fs-report.json"));
+  const result = doc.Results.find((r) => r.Target === "package-lock.json");
+  const [first, second] = result.Vulnerabilities;
+  const options = PARSE("0.72.0", ["dependencies"]);
+  const findings = () => assignFingerprints(parseTrivyReport(JSON.stringify(doc), options).findings);
+  const original = findings();
+  Object.assign(first, { PkgID: "lodash@4.17.15", PkgIdentifier: { UID: "one" }, PkgPath: "node_modules/lodash/package.json" });
+  Object.assign(second, { PkgID: first.PkgID });
+  result.Packages = [
+    { ID: first.PkgID, Name: first.PkgName, Version: first.InstalledVersion, Identifier: { UID: "one" }, Locations: [
+      { StartLine: 14, EndLine: 17 }, { StartLine: 14, EndLine: 17 }, { StartLine: 90, EndLine: 90 },
+      { StartLine: 100, EndLine: 95 }, { StartLine: "101", EndLine: 103 },
+    ] },
+    { ID: first.PkgID, Name: first.PkgName, Version: first.InstalledVersion, Identifier: { UID: "two" }, Locations: [{ StartLine: 200 }] },
+  ];
+  const enriched = findings();
+  assert.equal(enriched[0].evidence, "Package metadata: node_modules/lodash/package.json · Dependency declaration: package-lock.json:14–17, 90");
+  assert.deepEqual(enriched.slice(1), original.slice(1));
+  assert.deepEqual({ ...enriched[0], evidence: undefined }, { ...original[0], evidence: undefined });
 });
 
 test("Trivy 0.72.0: vulnerabilities, misconfigurations and secrets go to their capabilities; the database metadata is read [proves: trivy#dependencies, trivy#iac, trivy#secrets]", () => {

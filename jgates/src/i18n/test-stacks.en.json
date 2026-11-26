@@ -6,6 +6,7 @@
   "test_no_target": "No {file} was found in the component, so {tool} has nothing to run.",
   "test_no_integration": "No integration test matches the selection ({selection}) in the component, so the integration step does not apply here and runs nothing. Mark the integration tests that way or set tools.<id>.selection.",
   "test_condition_executes": "Runs the project's tests (executes project code); the result is self-reported and never cached.",
+  "test_condition_go_race": "Runs Go's data race detector (-race) with cgo enabled. It detects races only in code exercised by these tests.",
   "test_condition_unit_excludes": "The unit run leaves out the integration selection ({selection}), which runs in its own step: no test counts twice.",
   "test_condition_integration": "Runs only the integration selection ({selection}).",
   "test_limitation_go-test": "go test -json in the Go module of the component; statement coverage with -coverprofile; the modules must be in the dependency volume (the run is offline).",

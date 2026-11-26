@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { translator } from "../../i18n/index.js";
-import { makeTestAdapter, readText, RUN_DIR, type TestRunnerSpec } from "../test-common/index.js";
+import { isRec, makeTestAdapter, readText, RUN_DIR, workspaceRelative, type TestRunnerSpec } from "../test-common/index.js";
 import { goTestManifest } from "./manifest.js";
 import { folderOfImport, modulePath, parseCoverProfile, parseGoTestJson } from "./normalize.js";
 import { scanGoProperties } from "./properties.js";
@@ -23,27 +23,38 @@ export const goTestSpec: TestRunnerSpec = {
   imageTool: "go",
   overrideEnv: "JGATES_GO",
   framework: "rapid / testing/quick",
-  prepare({ scanDir, mode, selection, detection, coverage, out }) {
+  prepare({ input, scanDir, mode, selection, detection, coverage, out }) {
     const t = translator("test-stacks");
     if (!fs.existsSync(path.join(scanDir, "go.mod"))) return { skip: t("test_no_target", { tool: "go test", file: "go.mod" }) };
     // GOTMPDIR: go test executes the test binaries it builds, and the step's /tmp is mounted noexec.
-    const env = { GOPROXY: "off", GOTOOLCHAIN: "local", GOTELEMETRY: "off", GOCACHE: `${RUN_DIR}/cache/go-test`, GOTMPDIR: `${RUN_DIR}/cache/go-test/tmp`, NO_COLOR: "1" };
+    const instance = isRec(input.config?.tools) ? input.config.tools[input.tool] : null;
+    const race = isRec(instance) && instance.raceDetection === true;
+    const flags = ["test", "-json", "-count=1", ...(race ? ["-race"] : [])];
+    const env: Record<string, string> = { GOPROXY: "off", GOTOOLCHAIN: "local", GOTELEMETRY: "off", GOCACHE: `${RUN_DIR}/cache/go-test`, GOTMPDIR: `${RUN_DIR}/cache/go-test/tmp`, NO_COLOR: "1" };
+    if (race) env.CGO_ENABLED = "1";
+    const conditions = race ? [t("test_condition_go_race")] : [];
+    const raceContract = race ? { race: true } : {};
     if (mode === "integration") {
       const run = `^(?:${detection.names.map(escapeRe).join("|")})$`;
-      return { args: ["test", "-json", "-count=1", `-tags=${selection.value as string}`, "-run", run, ...(detection.packages.length > 0 ? detection.packages : ["./..."])], env, coverage: { collected: false, problem: null }, contract: { module: "go.mod" } };
+      return { args: [...flags, `-tags=${selection.value as string}`, "-run", run, ...(detection.packages.length > 0 ? detection.packages : ["./..."])], env, conditions, coverage: { collected: false, problem: null }, contract: { module: "go.mod", ...raceContract } };
     }
     const profile = `${out}/cover.out`;
     return {
-      args: ["test", "-json", "-count=1", ...(coverage ? [`-coverprofile=${profile}`, "-covermode=set"] : []), "./..."],
+      args: [...flags, ...(coverage ? [`-coverprofile=${profile}`, race ? "-covermode=atomic" : "-covermode=set"] : []), "./..."],
       env,
+      conditions,
       coverage: { collected: coverage, problem: null },
-      contract: { profile: coverage ? profile : null },
+      contract: { profile: coverage ? profile : null, ...raceContract },
     };
   },
-  read({ stdout, contract, workspace, cwd, outDir }) {
+  read({ stdout, contract, workspace, cwd, outDir, workspaceView, cwdView }) {
     const root = path.relative(workspace, cwd).split(path.sep).join("/");
     const module = modulePath(readText(path.join(cwd, "go.mod")) ?? "");
-    const tests = parseGoTestJson(stdout, (importPath) => folderOfImport(importPath, module, root));
+    const resolveFrame = (file: string): string | null => {
+      if (!path.posix.isAbsolute(file) && !path.win32.isAbsolute(file)) return null;
+      return workspaceRelative(file, workspaceView, cwdView);
+    };
+    const tests = parseGoTestJson(stdout, (importPath) => folderOfImport(importPath, module, root), contract.race === true ? resolveFrame : undefined);
     const profile = typeof contract.profile === "string" ? path.join(outDir, "cover.out") : null;
     const text = profile ? readText(profile) : null;
     return { tests, coverage: profile ? (text === null ? { ok: false, problem: `${profile} was not written` } : parseCoverProfile(text)) : null };

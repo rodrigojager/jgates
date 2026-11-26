@@ -24,7 +24,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 //     by its tool, rule and file (the personal data included), plus the additional Strict findings. Mutation testing is
 //     not applicable because the project's own tests fail (MUTATION_TESTS_FAILING).
 //   correcoes: the branch is switched in the clone (the configuration is not committed, so it stays) and a run is
-//     started as the Revisar screen starts one. The historical Stripe key and the recounted Strict findings remain.
+//     started as the Revisar screen starts one. One finding remains, the Stripe key in the git history. It is then
+//     waived as the result screen waives it, and the next run is approved with one waiver, the finding still reported.
 // Both branches run the applicable Markdown, Dockerfile and Python tools without stage errors.
 // Around each run the clone's tree hash (every path, size, mtime and content, .git included) does not change, and the
 // sample's own hash is unchanged at the end. Every engine object the test leaves for its workspace is removed by label.
@@ -52,15 +53,14 @@ const MASTER_PROBLEMS = [
   { n: 12, what: "types (mypy)", findings: [{ tool: /mypy/i, rule: /./, file: /hello\/__init__\.py$/ }] },
 ];
 const HISTORY_SECRET = { tool: /gitleaks/i, rule: /stripe-access-token/, file: /hello\/infrastructure\/config\.py$/ };
-// These checks report the same findings on the shared README and .gitignore.
-const SHARED_FINDINGS = {
+// Besides the twelve problems, master has what the general-purpose linters report and correcoes fixes: the README's
+// long lines and table, the blank line at the end of .gitignore, missing docstrings, asserts bandit is not told to
+// expect in tests, lines over flake8's limit and the words the spelling dictionary of correcoes lists.
+const MASTER_FINDINGS = {
   "git-diff-check": 1,
   "markdown-table-formatter": 1,
   markdownlint: 36,
   rumdl: 18,
-};
-const MASTER_FINDINGS = {
-  ...SHARED_FINDINGS,
   bandit: 19,
   betterleaks: 1,
   black: 1,
@@ -86,13 +86,9 @@ const MASTER_FINDINGS = {
   trivy: 2,
   trufflehog: 1,
 };
+// The one finding correcoes cannot fix in its files: the Stripe key in the git history.
 const CORRECOES_FINDINGS = {
-  ...SHARED_FINDINGS,
-  bandit: 33,
-  cspell: 91,
-  flake8: 7,
   gitleaks: 1,
-  pylint: 42,
 };
 const STRICT_FORMAT_CHECKS = [
   "bandit#sast",
@@ -301,7 +297,7 @@ const cleanupCase = () => {
   if (scratch) fs.rmSync(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });
 };
 
-test("V2-75 (real engine): the sample project reports the recounted Strict findings on both branches and leaves the clone unchanged", { timeout: 7_200_000 }, async (t) => {
+test("V2-75 (real engine): Strict fails the sample's master, leaves one finding on correcoes and approves it with a waiver, the clone unchanged by the runs", { timeout: 7_200_000 }, async (t) => {
   t.after(cleanupCase);
   assert.equal(docker(["version", "--format", "{{.Server.Version}}"]).code, 0, "Docker is required for the real-engine acceptance cases (the daemon did not answer)");
   assert.equal(docker(["image", "inspect", IMAGE]).code, 0, `${IMAGE} is missing; build it with npm --prefix jgates run image:build`);
@@ -316,8 +312,8 @@ test("V2-75 (real engine): the sample project reports the recounted Strict findi
   scratch = fs.realpathSync(fs.mkdtempSync(path.join(scratchBase(), "v2-75-sample-")));
   const project = path.join(scratch, "projeto-teste-jgates");
   const home = path.join(scratch, "home");
-  // Preserve the committed line endings on every host so whitespace findings are reproducible.
-  git(scratch, ["clone", "--quiet", "--no-hardlinks", "-c", "core.autocrlf=false", source, project]);
+  // A Windows checkout on every host: each line ends with a carriage return, and none of them is a finding.
+  git(scratch, ["clone", "--quiet", "--no-hardlinks", "-c", "core.autocrlf=true", source, project]);
   git(project, ["checkout", "--quiet", "master"]);
   fs.mkdirSync(home);
   workspace = workspaceId(project);
@@ -448,13 +444,37 @@ test("V2-75 (real engine): the sample project reports the recounted Strict findi
     }
     assert.equal(fixed.decision, "failed", fixedSummary);
     assert.deepEqual(findingCounts(fixed.findings), CORRECOES_FINDINGS, fixedSummary);
-    assert.equal(fixed.blockingViolations, 230, fixedSummary);
+    assert.equal(fixed.blockingViolations, 1, fixedSummary);
     assert.deepEqual(fixed.stages.filter((s) => s.state === "error").map((s) => s.id), [], `no stage ends in error on correcoes: ${fixedSummary}`);
-    assert.ok(fixed.findings.some((f) => matches(f, HISTORY_SECRET)), `the historical Stripe key remains on correcoes: ${fixedSummary}`);
+    const historySecret = fixed.findings.find((f) => matches(f, HISTORY_SECRET));
+    assert.ok(historySecret, `the historical Stripe key remains on correcoes: ${fixedSummary}`);
     assert.ok(fixed.stages.some((s) => /gitleaks/.test(`${s.id} ${s.adapter ?? ""}`) && s.state === "completed"), fixedSummary);
     for (const s of mutation) {
       assert.equal(fixed.stages.find((stage) => stage.id === s.id)?.state, "completed", `mutation testing runs once the tests pass: ${fixedSummary}`);
     }
+
+    // ---- correcoes, the key waived as the result screen waives it: the next run is approved with one waiver ----
+    const waiverEnd = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
+    const waiver = await call("POST", "/api/waivers", { runId: fixed.runId, fingerprints: [historySecret.fingerprint], until: waiverEnd, reason: "Sample key, revoked; it only remains in the git history" });
+    assert.equal(waiver.status, 200, waiver.text);
+    assert.equal(fs.existsSync(path.join(project, ".jgates", "waivers.json")), true, "the waiver is written into the project's own file");
+    const plan3 = await call("POST", "/api/plans", {});
+    assert.equal(plan3.status, 201, plan3.text);
+    assert.equal(plan3.json.approvable, true, JSON.stringify(plan3.json.plan.blockers ?? plan3.json.plan.blocked));
+    const run3 = await call("POST", "/api/runs", { planHash: plan3.json.planHash });
+    assert.equal(run3.status, 202, run3.text);
+    const waived = await runToResult(call, run3.json.run.id);
+    const waivedSummary = summary(waived);
+    t.diagnostic(`Strict correcoes with the waiver: ${waived.stages.length} stages, ${waived.findings.length} findings, ${waived.blockingViolations} blocking violations`);
+    assert.equal(waived.decision, "passed", waivedSummary);
+    assert.equal(waived.complete, true, waivedSummary);
+    assert.equal(waived.blockingViolations, 0, waivedSummary);
+    assert.equal(waived.waivers.count, 1, waivedSummary);
+    assert.deepEqual(waived.waivers.applied.map((w) => [w.tool, w.rule, w.path]), [["gitleaks", "stripe-access-token", "hello/infrastructure/config.py"]], waivedSummary);
+    // The finding is still reported, marked as waived: the approval never hides it.
+    assert.deepEqual(waived.findings.map((f) => [f.tool, f.ruleId, f.waived, f.blocking]), [["gitleaks", "stripe-access-token", true, false]], waivedSummary);
+    assert.deepEqual(waived.stages.filter((s) => s.state === "error").map((s) => s.id), [], `no stage ends in error with the waiver: ${waivedSummary}`);
+    assert.equal(treeHash(source), sourceBefore, "the sample project was only read");
 
   } finally {
     await stopUi(ui);

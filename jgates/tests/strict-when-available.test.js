@@ -207,6 +207,29 @@ test("a template tool on 'when available' and missing here is listed to prepare,
   });
 });
 
+test("a check on 'when available' that does not apply to the project is not listed as missing while its tool is there", async () => {
+  const { listPrerequisites } = await load("core/prerequisites/index.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "jgates-strict-"));
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "jgates-when-home-"));
+  try {
+    fs.writeFileSync(path.join(dir, "pyproject.toml"), '[project]\nname = "demo"\nversion = "0.1.0"\n');
+    fs.writeFileSync(path.join(dir, "app.py"), "def add(a, b):\n    return a + b\n");
+    // No template list: the implicit templates bring the linters of every tier, most of them without files here.
+    fs.writeFileSync(path.join(dir, "jgates.yml"), "schemaVersion: 1\nselection:\n  profile: builtin:strict\n");
+    const notHereItems = plan(dir).groups.notApplicableOrDisabled.filter((i) => i.adapter && !i.subcheck && i.reason.code === "NOT_AVAILABLE_HERE");
+    const present = notHereItems.filter((i) => i.runtime?.available === true);
+    const absent = notHereItems.filter((i) => i.runtime?.available !== true);
+    assert.ok(present.length > 0, "the project has checks that do not apply here although their tool is in the image");
+    const report = listPrerequisites(dir, { env: { ...process.env, JGATES_HOME: home } });
+    const listed = new Set(report.items.flatMap((i) => i.names));
+    for (const i of present) assert.ok(!listed.has(i.tool), `${i.tool} is there and only does not apply: ${i.reason.message}`);
+    for (const i of absent) assert.ok(listed.has(i.tool), `the missing ${i.tool} is still offered`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.rmSync(home, { recursive: true, force: true });
+  }
+});
+
 test("a new instance created through the tools route declares the adapter's capability, so a profile selects it", async () => {
   const { createInstance, defaultCapabilities } = await load("core/tools/instances.js");
   assert.deepEqual(defaultCapabilities("zap"), ["dast"]);

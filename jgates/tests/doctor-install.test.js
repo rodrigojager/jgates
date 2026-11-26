@@ -107,18 +107,49 @@ test("doctor --json with the tools image absent: the image is essential, with IM
   assert.deepEqual(report.items.map((i) => [i.id, i.kind, i.action]), [["image", "image-pull", "run"]]);
 });
 
-test("an image of another JGates version is incompatible, and the pin of an unpublished release is shown, never pulled", () => {
-  const p = project({ fake: { FAKE_DOCKER_LABELS: JSON.stringify({ "org.jgates.version": "0.0.1" }) } });
-  const r = p.doctor();
-  const image = r.doc.runtimes.find((x) => x.id === "image");
+test("an image of another JGates version is incompatible: the published pin is pulled from its registry, a local image id is shown and never pulled", () => {
+  const otherVersion = { FAKE_DOCKER_LABELS: JSON.stringify({ "org.jgates.version": "0.0.1" }) };
+  // The release's pin file names a published image: its registry is where the pull goes.
+  const pin = JSON.parse(fs.readFileSync(path.resolve(here, "..", "release", "tools-image.json"), "utf8"));
+  assert.equal(pin.published, true, "this test follows the pin file of the release");
+  const p = project({ fake: otherVersion });
+  const image = p.doctor().doc.runtimes.find((x) => x.id === "image");
   assert.equal(image.state, "incompatible");
   assert.equal(image.reasonCode, "IMAGE_VERSION_MISMATCH");
   assert.equal(image.recipe.kind, "image-pull");
-  // Until publication the pin file holds a local image (jgates-tools:dev): nothing to pull from a registry.
-  assert.equal(image.recipe.available, false);
-  assert.match(image.recipe.reason, /not published/);
-  const item = prerequisites.listPrerequisites(p.dir, { env: p.env }).items.find((i) => i.id === "image");
-  assert.equal(item.action, null);
+  assert.equal(image.recipe.available, true);
+  assert.deepEqual(image.recipe.network.hosts, [pin.reference.split("/")[0]]);
+  assert.equal(prerequisites.listPrerequisites(p.dir, { env: p.env }).items.find((i) => i.id === "image").action, "run");
+  // An image that exists only in the local engine (named by its id) has no registry to pull from.
+  const local = project({ fake: otherVersion, env: { JGATES_TOOLS_IMAGE: `sha256:${"a".repeat(64)}` } });
+  const localImage = local.doctor().doc.runtimes.find((x) => x.id === "image");
+  assert.equal(localImage.reasonCode, "IMAGE_VERSION_MISMATCH");
+  assert.equal(localImage.recipe.available, false);
+  assert.match(localImage.recipe.reason, /not published/);
+  assert.equal(prerequisites.listPrerequisites(local.dir, { env: local.env }).items.find((i) => i.id === "image").action, null);
+});
+
+test("an engine that gives no answer about the tools image: the image is not checked, never reported as missing, and no download is offered", async () => {
+  const p = project({ fake: { FAKE_DOCKER_LABELS: "unanswered" } });
+  const r = p.doctor();
+  assert.equal(r.doc.runtimes.find((x) => x.id === "docker").state, "ready", "the engine itself answers");
+  const image = r.doc.runtimes.find((x) => x.id === "image");
+  assert.equal(image.state, "not_checked");
+  assert.equal(image.reasonCode, "IMAGE_UNANSWERED");
+  assert.match(image.message, /did not answer in time/);
+  assert.equal(image.recipe, null, "nothing to download: the image may be there");
+  assert.ok(!r.doc.install.essential.includes("runtime:image"), JSON.stringify(r.doc.install));
+  assert.ok(!prerequisites.listPrerequisites(p.dir, { env: p.env }).items.some((i) => i.id === "image"), "no download item in the list");
+  // The status says the same: unknown, with the reason, and no data reported as missing.
+  const { collectStatus } = await import(pathToFileURL(path.join(dist, "core", "lifecycle", "index.js")).href);
+  const status = await collectStatus({ env: p.env, version: VERSION, projectDir: p.dir, locale: "en" });
+  assert.equal(status.image.state, "unknown");
+  assert.equal(status.ready, false);
+  assert.deepEqual(status.reasons.map((x) => x.code), ["IMAGE_UNANSWERED"]);
+  assert.ok(!status.warnings.some((w) => w.code === "DATA_MISSING"), JSON.stringify(status.warnings.map((w) => w.code)));
+  // A real "no such image" is still missing, with the download.
+  const absent = project({ fake: { FAKE_DOCKER_LABELS: "none" } });
+  assert.equal(absent.doctor().doc.runtimes.find((x) => x.id === "image").reasonCode, "IMAGE_MISSING");
 });
 
 test("a ready engine and image of this version: the environment is ready and the tools are what image.json records", () => {

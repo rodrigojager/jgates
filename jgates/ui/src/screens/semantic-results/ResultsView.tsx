@@ -3,7 +3,14 @@ import { formatDateTime } from "../../components/format";
 import { Icon } from "../../components/icons";
 import { formatLocale, t, tOr } from "../../i18n";
 import { AsvsReviewResults, type AsvsReviewReport } from "./AsvsReview";
+import { DependencyDeploymentResults, type DependencyDeploymentReport } from "./DependencyDeployment";
 import { useReproduction, type ReproFinding, type ReproReport } from "./Reproduction";
+import { ResumeOffer, ResumedNote, type ResumeInfo, type ResumedFrom } from "./Resume";
+import { ActiveWorkNotice, useActiveWork } from "./active";
+import { HandOver, loadFinalReport } from "./FinalReport";
+import { severityName } from "./handover";
+import { methodName } from "./method-name";
+import { explain, type Explanation } from "./reasons";
 
 /** The report of GET /api/semantic/runs/:id/report (server/routes/semantic-views.ts). */
 export interface SemanticReport {
@@ -13,7 +20,13 @@ export interface SemanticReport {
   complete: boolean;
   partial: boolean;
   reviewState: string | null;
+  /** The outcome's code, when it has one (METHOD_NOT_APPLICABLE). */
+  code?: string | null;
+  /** What a targeted method examines (null for a method that reviews the whole scope). */
+  focus?: string | null;
   reason: string | null;
+  /** The reason as facts to word here (null: `reason` is shown as recorded). */
+  explanation?: Explanation | null;
   summary: string | null;
   rigor: string | null;
   methods: string[];
@@ -32,10 +45,15 @@ export interface SemanticReport {
   findings: Array<{ severity: string; confirmation: string; category: string; message: string; path: string | null; line: number | null } & ReproFinding>;
   /** The ASVS review's answers (null when the run did not run that method). */
   asvsReview?: AsvsReviewReport | null;
+  dependencyDeployment?: DependencyDeploymentReport | null;
   /** The run's methods read source code, so its needs-validation findings can be reproduced. */
   reproducible?: boolean;
   /** The reproduction state of the findings (and, for a reproduction run, the run it reproduces). */
   reproduction?: ReproReport["reproduction"];
+  /** Whether a new run can continue this one, and with which stages standing. */
+  resume?: ResumeInfo;
+  /** The earlier run this one continues (null when it is not a resumed run). */
+  resumedFrom?: ResumedFrom | null;
   confirmation: Record<string, number>;
   severity: Record<string, number>;
   usage: {
@@ -56,7 +74,7 @@ export function formatWhen(iso: string | null): string {
 
 const percent =(value: number | null): string => (value === null ? "-" : `${Math.round(value * 100)}%`);
 
-function UnitList({ id, title, hint, items, testId }: { id: string; title: string; hint: string; items: Array<{ id: string; reason?: string }>; testId: string }) {
+function UnitList({ id, title, hint, items, testId }: { id: string; title: string; hint: string; items: Array<{ id: string; reason?: string; code?: string }>; testId: string }) {
   return (
     <section className="card flat stack" aria-labelledby={id} data-testid={testId} data-count={items.length}>
       <div className="between">
@@ -71,7 +89,8 @@ function UnitList({ id, title, hint, items, testId }: { id: string; title: strin
             {items.slice(0, 300).map((u) => (
               <li key={u.id}>
                 <code>{u.id}</code>
-                {u.reason ? <span className="muted"> · {u.reason}</span> : null}
+                {/* A reason with a code has its own text in the person's language; the others are shown as recorded. */}
+                {u.code || u.reason ? <span className="muted"> · {u.code ? tOr(`semres_unit_reason_${u.code}`, u.reason ?? u.code) : u.reason}</span> : null}
               </li>
             ))}
           </ul>
@@ -86,32 +105,71 @@ export function SemanticResultsView({ report }: { report: SemanticReport }) {
   const decision = report.decision ?? "-";
   const u = report.units;
   const exhausted = report.usage.budget?.exhausted ?? null;
-  const repro = useReproduction(report);
+  // What the server runs now: the other methods of the same selection, or any other review. Shown here, and the start
+  // actions of this result wait for it.
+  const working = useActiveWork();
+  const active = working && working.runId !== report.runId ? working : null;
+  const repro = useReproduction(report, active);
   const showReproduction = repro.offered || report.findings.some((f) => f.reproduction && f.reproduction.state !== "none");
+  const why = explain(report.explanation, { provider: report.provider, recorded: report.reason });
   return (
     <div className="stack" data-testid="semantic-results" data-decision={decision}>
       <section className="card flat stack" aria-labelledby="semres-outcome">
         <div className="between wrap">
           <h2 id="semres-outcome">{t("semres_outcome_title")}</h2>
           <div className="row wrap" style={{ gap: 6 }}>
-            <Pill tone={report.lifecycle === "running" ? "blue" : (DECISION_TONE[decision] ?? "blue")}>{report.lifecycle === "running" ? t("semres_running") : tOr(`semres_decision_${decision}`, decision)}</Pill>
-            {!report.complete && report.lifecycle !== "running" ? <Pill tone="gold">{t("semres_not_complete")}</Pill> : null}
+            {/* A method that does not apply sent nothing: said as that, not as a review that was left incomplete. */}
+            {report.code === "METHOD_NOT_APPLICABLE" && report.lifecycle !== "running" ? (
+              <Pill tone="blue">{t("semres_not_applicable")}</Pill>
+            ) : (
+              <Pill tone={report.lifecycle === "running" ? "blue" : (DECISION_TONE[decision] ?? "blue")}>{report.lifecycle === "running" ? t("semres_running") : tOr(`semres_decision_${decision}`, decision)}</Pill>
+            )}
+            {/* An incomplete decision already says it: the second badge is for another decision that is not complete. */}
+            {!report.complete && report.lifecycle !== "running" && decision !== "incomplete" ? <Pill tone="gold">{t("semres_not_complete")}</Pill> : null}
             <Pill tone="blue">{t("semres_advisory")}</Pill>
           </div>
         </div>
         {report.summary ? <p>{report.summary}</p> : null}
-        {report.reason ? <p className="small muted">{report.reason}</p> : null}
+        {/* Why a run did not complete is what the person came to read: shown as a notice, not as a footnote. */}
+        {why ? (
+          report.complete ? (
+            <p className="small muted">{why.text}</p>
+          ) : (
+            <div className="notice warn" role="status" data-testid="semres-reason">
+              <div className="stack" style={{ gap: 6 }}>
+                <p>{why.text}</p>
+                {why.details.length > 0 ? (
+                  <>
+                    <p className="small">{t("semres_why_details")}</p>
+                    <ul className="small" data-testid="semres-reason-details">
+                      {why.details.map((d) => (
+                        <li key={d} lang="en">
+                          {d}
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                ) : null}
+              </div>
+            </div>
+          )
+        ) : null}
+        {active ? <ActiveWorkNotice active={active} /> : null}
+        {report.resumedFrom ? <ResumedNote from={report.resumedFrom} calls={report.usage.calls} /> : null}
+        {report.resume && report.lifecycle !== "running" ? <ResumeOffer runId={report.runId} resume={report.resume} busy={active !== null} /> : null}
         <dl className="kv">
           <dt>{t("semres_rigor")}</dt>
           <dd>{report.rigor ? tOr(`semres_rigor_${report.rigor}`, report.rigor) : "-"}</dd>
           <dt>{t("semres_methods")}</dt>
-          <dd data-testid="semres-methods">{report.methods.length > 0 ? report.methods.map((m) => tOr(`semres_method_${m}`, m)).join(", ") : "-"}</dd>
+          <dd data-testid="semres-methods">{report.methods.length > 0 ? report.methods.map(methodName).join(", ") : "-"}</dd>
           <dt>{t("semres_backend")}</dt>
           <dd>{[report.provider, report.model].filter(Boolean).join(" · ") || "-"}</dd>
           <dt>{t("semres_mode")}</dt>
           <dd>{report.mode ? tOr(`semres_mode_${report.mode}`, report.mode) : "-"}</dd>
         </dl>
       </section>
+
+      {report.dependencyDeployment ? <DependencyDeploymentResults report={report.dependencyDeployment} /> : null}
 
       <section className="stack" aria-labelledby="semres-units">
         <h2 id="semres-units">{t("semres_units_title")}</h2>
@@ -186,7 +244,7 @@ export function SemanticResultsView({ report }: { report: SemanticReport }) {
                       {f.message}
                       <div className="small muted">{f.category}</div>
                     </th>
-                    <td>{tOr(`history_severity_${f.severity}`, f.severity)}</td>
+                    <td>{severityName(f.severity)}</td>
                     <td>
                       <Pill tone={CONFIRMATION_TONE[f.confirmation] ?? "blue"}>{tOr(`semres_confirmation_${f.confirmation}`, f.confirmation)}</Pill>
                     </td>
@@ -198,6 +256,13 @@ export function SemanticResultsView({ report }: { report: SemanticReport }) {
             </table>
           </div>
         )}
+        {/* The same hand-over a queue's final report gives: the findings of this review for a coding agent, or as a document. */}
+        {report.lifecycle !== "running" && report.findings.length > 0 ? (
+          <div className="stack semfin" style={{ gap: 8 }}>
+            <h3>{t("semfin_handover_title")}</h3>
+            <HandOver load={() => loadFinalReport("run", report.runId)} />
+          </div>
+        ) : null}
       </section>
 
       <section className="card flat stack" aria-labelledby="semres-usage">

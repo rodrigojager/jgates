@@ -25,7 +25,6 @@
     "mode": "project",
     "args": [
       "dir:.",
-      "--quiet",
       "--fail-on",
       "low",
       "-o",
@@ -35,6 +34,7 @@
       "HOME": "/tmp",
       "GRYPE_DB_CACHE_DIR": "/data/grype",
       "GRYPE_DB_AUTO_UPDATE": "false",
+      "GRYPE_DB_VALIDATE_AGE": "false",
       "GRYPE_CHECK_FOR_APP_UPDATE": "false"
     },
     "exit": {

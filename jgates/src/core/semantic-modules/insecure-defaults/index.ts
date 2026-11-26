@@ -186,6 +186,8 @@ export function insecureDefaultsModule(options: { material?: TobMethodMaterial }
     version: "1",
     title: "Insecure defaults",
     objective: b.objective as string,
+    // What this method examines: its completeness is measured against that, not against every file of the scope.
+    focus: "the configuration, the initialization code and the deployment manifests",
     provenance: tobProvenance("insecure-defaults", material.sha256, { categories: ids, corporaSha256: sha256, consolidated: ["weak-crypto (Semgrep pack and Cloudflare cryptography class)", "committed credentials (Quality secret scanners)"] }),
     minimum: { exploreCalls: 2, reserveCalls: 1 },
     applicability: (input): ModuleApplicability => {

@@ -58,11 +58,18 @@ jgates semantic run --scope selected --path <path> --method security-audit --rig
 jgates semantic status <run_id>
 jgates semantic history
 jgates semantic cancel <run_id>
+jgates semantic report <run_id>
 ```
 
 - `plan` mostra o que rodaria (escopo, método, orçamento, bloqueios) e não gasta nada. `run` executa.
 - `status`, `history` e `cancel` atuam só em execuções Semantic. Cancelar para apenas os processos que a execução
   iniciou e mantém a evidência parcial.
+- `report` imprime o relatório final de uma execução, ou da fila inteira quando a execução é um de vários métodos
+  iniciados juntos (`--single` limita a essa execução): o veredito, todos os achados com o mesmo problema encontrado
+  por mais de um método mostrado uma vez, e as revisões que não concluíram com o motivo. `--format markdown` ou
+  `--format json` entrega como documento, e `--agent-context` entrega o texto seguro para um agente de código
+  (corrigir o código, nunca os critérios; achados marcados como dado). É o que a tela da fila mostra quando termina,
+  com as mesmas palavras.
 - Use `--events-jsonl` para receber eventos em linhas JSON, `--run-id` para escolher uma execução e
   `--quality <run_id|latest>` para anexar uma execução Quality como evidência.
 

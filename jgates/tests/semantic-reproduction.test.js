@@ -194,6 +194,43 @@ test("a failure attributed to the reproducer or to the environment, and a findin
   }
 });
 
+test("a reviewer that finds no deterministic test says so: the finding stays needs-validation as not reproducible, nothing runs, and the run is not invalid", async () => {
+  const { ws } = await R.reproductionWorkspace("repro-declined");
+  try {
+    const why = "the finding does not establish which inputs are valid, so a test would invent the expected behavior";
+    const model = R.reproductionAnalyst({ tests: {}, declines: { "src/pricing.py": why, "src/inventory.py": why, "src/auth.py": why } });
+    const { result, outcome, investigation } = await R.runReproduction(ws, reproduction.confirmByReproductionModule(), { script: model.script });
+    assert.equal(outcome.state, "completed", outcome.reason);
+    assert.notEqual(result.decision, "invalid");
+    const c = bySeed(investigation);
+    for (const id of ["C1", "C2", "C3"]) {
+      assert.deepEqual([c[id].status, c[id].details.reproduction.reason, c[id].details.reproduction.executed], ["needs-validation", "NOT_REPRODUCIBLE", false], id);
+      assert.match(c[id].details.reproduction.detail, /invent the expected behavior/);
+    }
+    // The severities are the earlier run's, and no assessment was asked for: there is no failure to judge.
+    assert.deepEqual([c.C1.severity, c.C2.severity, c.C3.severity], ["blocking", "important", "important"]);
+    assert.deepEqual(model.requests.map((r) => r.contextLabel.split(":")[0]).filter((label, i, all) => all.indexOf(label) === i), ["reproducer"]);
+    const doc = R.readJson(path.join(result.runDir, reproduction.REPRODUCTION_FILE));
+    assert.deepEqual(outcomes(doc), { C1: ["attempted", "NOT_REPRODUCIBLE"], C2: ["attempted", "NOT_REPRODUCIBLE"], C3: ["attempted", "NOT_REPRODUCIBLE"] });
+    assert.deepEqual([doc.counts.reproduced, doc.counts.attempted, doc.counts.executed, doc.proposals.length], [0, 3, 0, 0]);
+    assert.equal(R.testContainers(ws).length, 0, "nothing was written, so nothing ran");
+    assert.deepEqual(outcome.conclusion.findings.map((f) => f.confirmation), ["needs-validation", "needs-validation", "needs-validation"]);
+    assert.equal(reproduction.reproductionText({ outcome: "attempted", reason: "NOT_REPRODUCIBLE" }, "pt-BR"), "Tentativa de reprodução: o revisor não encontrou um teste determinístico que mostre o defeito");
+  } finally {
+    ws.cleanup();
+  }
+  // An absent test without the reason is still a broken answer.
+  const { ws: other } = await R.reproductionWorkspace("repro-no-test");
+  try {
+    const model = R.reproductionAnalyst({ tests: {} });
+    const { outcome } = await R.runReproduction(other, reproduction.confirmByReproductionModule(), { script: model.script });
+    assert.equal(outcome.state, "invalid");
+    assert.match(outcome.conclusion.reasons.join(" "), /not_reproducible/);
+  } finally {
+    other.cleanup();
+  }
+});
+
 test("not applicable, with the reason code and no model call: no engine, dependencies not prepared, no supported runner, no needs-validation finding", async () => {
   const { ws } = await R.reproductionWorkspace("repro-na");
   const expectNa = async (target, module, code, env = target.env) => {
@@ -273,6 +310,12 @@ test("the reproducer check refuses a file that is not a test for a supported run
     assert.ok(r.problems.some((p) => re.test(p)), `${JSON.stringify(r.problems)} should match ${re}`);
   };
   const pyTest = (imports) => `${imports}\n\n\ndef test_it():\n    assert True\n`;
+  // The name alone, and the "<runner>: <file>" form an earlier wording of the answer's shape taught: both name the file.
+  assert.equal(ok("pytest", { name: "test_empty_override.py", content: pyTest("from src.pricing import x") }).path, ".jgates/regressions/test_empty_override.py");
+  assert.equal(ok("pytest", { name: "pytest: test_empty_override.py", content: pyTest("from src.pricing import x") }).path, ".jgates/regressions/test_empty_override.py");
+  // Another runner in front is not this finding's runner: the name is refused as it always was.
+  refused("pytest", { name: "node:test: empty.test.mjs", content: pyTest("") }, /is not a pytest test file/);
+  assert.doesNotMatch(reproduction.confirmByReproductionModule().stages.map((s) => s.artifact.shape ?? "").join("\n"), /pytest: test_/, "the answer's shape no longer shows a runner in front of the name");
   const jsTest = (imports) => `import test from "node:test";\nimport assert from "node:assert/strict";\n${imports}\ntest("it", () => assert.ok(true));\n`;
 
   // Accepted: the reserved folder, the runner's naming, project modules, the runner and the standard library.

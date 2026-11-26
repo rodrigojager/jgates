@@ -741,18 +741,42 @@ function verdict(facts: EngineFacts, details: string, requiredMemory: number, re
 }
 
 /** Facts of a local image, synchronously (the plan); null when the engine does not have it. */
-export function inspectImageSync(reference: string, context: EngineContext = {}): ImageFacts | null {
+/**
+ * What `image inspect` said: the image, that the engine has no such image, or that the engine gave no answer about it
+ * (it did not start, it ran out of time, the daemon could not be reached). The last one says nothing about the image.
+ */
+export type ImageQuery = { state: "found"; facts: ImageFacts } | { state: "absent" } | { state: "unanswered"; detail: string };
+
+/** The engine client saying the image is not there, in the words of Docker and Podman. */
+const NO_SUCH_IMAGE = /no such (?:image|object)|image not known/i;
+/** The engine client saying it could not reach or wait for the daemon. */
+const ENGINE_SILENT = /cannot connect to|error during connect|failed to connect|is the docker daemon running|deadline exceeded|i\/o timeout|connection refused|request canceled/i;
+
+export function queryImageSync(reference: string, context: EngineContext = {}): ImageQuery {
   // No --format: the JSON array every engine prints, which the fake engine prints too.
   const result = engineCommandSync(["image", "inspect", reference], context);
-  if (result.spawnError || result.exitCode !== 0) return null;
+  const lastLine = (text: string): string => text.trim().split(/\r?\n/).pop() ?? "";
+  if (result.spawnError) return { state: "unanswered", detail: result.spawnError.message };
+  if (result.timedOut || result.exitCode === null) return { state: "unanswered", detail: "the engine did not answer in time" };
+  if (result.exitCode !== 0) {
+    // An unknown failure counts as absent, as it always did; only a failure that names the daemon is "no answer".
+    if (!NO_SUCH_IMAGE.test(result.stderr) && ENGINE_SILENT.test(result.stderr)) return { state: "unanswered", detail: lastLine(result.stderr) };
+    return { state: "absent" };
+  }
   try {
     const parsed = JSON.parse(result.stdout) as Array<{ Id: string; Size?: number; Config?: { Labels?: Record<string, string> | null } }>;
     const facts = parsed[0];
-    if (!facts) return null;
-    return { id: facts.Id, labels: facts.Config?.Labels ?? {}, sizeBytes: facts.Size ?? 0 };
+    if (!facts) return { state: "absent" };
+    return { state: "found", facts: { id: facts.Id, labels: facts.Config?.Labels ?? {}, sizeBytes: facts.Size ?? 0 } };
   } catch {
-    return null;
+    return { state: "absent" };
   }
+}
+
+/** The image, or null when the engine has none or gave no answer; a caller that tells the two apart uses queryImageSync. */
+export function inspectImageSync(reference: string, context: EngineContext = {}): ImageFacts | null {
+  const query = queryImageSync(reference, context);
+  return query.state === "found" ? query.facts : null;
 }
 
 // ---- pull with progress ------------------------------------------------------------------------------------------

@@ -125,6 +125,19 @@ export function resolveConfig(projectDir: string, options: ResolveOptions = {}):
   applyAll(store, "profile", profileLayers, sink, layers);
   applyAll(store, "project", project, sink, layers);
   applyAll(store, "call", call, sink, layers);
+
+  // Default only existing Go test instances. An explicit setting in any layer takes precedence.
+  const strict = chain?.find((d) => d.ref === "builtin:strict");
+  if (strict) {
+    const tools = store.tree().tools;
+    if (isPlainObject(tools)) {
+      for (const [id, instance] of Object.entries(tools)) {
+        if (!isPlainObject(instance) || instance.adapter !== "go-test" || Object.hasOwn(instance, "raceDetection")) continue;
+        const [op] = flatten(true, ["tools", id, "raceDetection"], strict.fileSegments);
+        if (op) store.apply(op, { layer: "profile", source: strict.ref, file: strict.file }, sink);
+      }
+    }
+  }
   result.layers = layers;
   result.config = store.tree();
   result.fields = store.resolvedFields();

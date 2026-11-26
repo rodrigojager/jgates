@@ -59,6 +59,7 @@ export const routes: RouteDefinition[] = [
   {
     method: "POST",
     path: "/api/runs",
+    headless: "persistent",
     body: { type: "object", properties: { planHash: { type: "string", pattern: PLAN_HASH_PATTERN } }, required: ["planHash"], additionalProperties: false },
     handler({ body, server }) {
       const { planHash } = body as { planHash: string };
@@ -89,6 +90,7 @@ export const routes: RouteDefinition[] = [
   {
     method: "GET",
     path: "/api/runs/:id/events",
+    headless: "persistent",
     params: idParams,
     query: {
       type: "object",
@@ -180,6 +182,7 @@ export const routes: RouteDefinition[] = [
   {
     method: "POST",
     path: "/api/runs/:id/cancel",
+    headless: "persistent",
     params: idParams,
     handler({ params, server }) {
       const job = jobOf(server, params.id as string);

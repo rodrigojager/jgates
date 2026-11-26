@@ -2,6 +2,8 @@
 
 No CI as regras não são decididas pelo código que está sendo verificado. O `jgates ci` pega as regras de um **repositório de políticas** mantido por quem controla o pipeline, amarrado por um hash, e recusa tudo o que um job poderia usar para afrouxar o gate. Esta página explica o modelo, como montar a política, o que o `jgates ci` recusa ou considera menos confiável, e como proteger o pipeline no GitLab e no GitHub.
 
+**O `jgates ci` executa o Quality Gate governado.** Para executar também o Semantic Gate no pipeline, adicione uma etapa separada com `jgates semantic run` e configure o provider para essa etapa. Veja o [guia do Semantic Gate](semantic-gate.pt-BR.md).
+
 ## O modelo
 
 - **Localmente** você edita tudo: `jgates.yml`, perfis, templates, dispensas (`.jgates/waivers.json`). É a sua área de trabalho, e o `jgates run` a obedece.
@@ -85,7 +87,7 @@ Saída 3, antes de qualquer coisa rodar:
 - um commit com submódulo (gitlink) ou com link simbólico que aponta para fora do checkout;
 - uma imagem de extensão, ou uma imagem de ferramentas que não seja a fixada, quando a política define `execution.extensionImage` (veja [imagens e extensões](#imagens-e-extensões)).
 
-O que não entra no `jgates ci` é a sua configuração pessoal: ele não lê nem grava o [cofre de chaves do usuário](security.pt-BR.md#o-cofre-de-chaves-do-usuário) nem as [preferências e conexões de providers](semantic-gate.pt-BR.md#preferências-e-conexões). A revisão semântica no CI usa as chaves de API do ambiente do pipeline e os ajustes de provider do projeto ou da política.
+Para uma etapa separada do Semantic com um provider de API, forneça a chave como segredo do pipeline e declare o provider na configuração do projeto. A política fixada pelo `jgates ci` se aplica à etapa governada do Quality.
 
 ## O que vem autodeclarado
 

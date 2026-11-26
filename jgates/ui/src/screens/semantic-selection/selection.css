@@ -1,0 +1,65 @@
+/* The queue of a Semantic selection: the panel of one review with the queue card on its right; folded, a compact block
+   above the panel, which takes the whole width. Only the layout is here: cards, buttons, pills and bars are the theme's. */
+.semsel-titlebar { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
+.semsel-title { display: grid; gap: 4px; min-width: 0; }
+
+/* The queue comes first in the document (it is the way to the panel) and sits on the right. */
+.semsel-layout { display: grid; grid-template-columns: minmax(0, 1fr) 296px; gap: 16px; align-items: start; }
+.semsel-layout[data-folded="true"] { grid-template-columns: minmax(0, 1fr); }
+.semsel-queue { grid-column: 2; grid-row: 1; display: grid; gap: 10px; min-width: 0; padding: 16px; }
+.semsel-panel { grid-column: 1; grid-row: 1; min-width: 0; container-type: inline-size; }
+.semsel-panel-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.semsel-panel-head h2 { font-size: 19px; overflow-wrap: anywhere; }
+
+.semsel-queue-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.semsel-queue-head h2 { text-transform: uppercase; }
+.semsel-queue-head .icon-btn { width: 30px; height: 30px; }
+
+.semsel-overall { display: grid; gap: 7px; min-width: 0; }
+.semsel-overall p { overflow-wrap: anywhere; }
+.semsel-overall strong { font-size: 15px; }
+.semsel-overall progress::-webkit-progress-value, progress.semsel-mini::-webkit-progress-value { transition: width .45s ease; }
+
+.semsel-follow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--muted); }
+.semsel-follow[data-follow="on"] { color: var(--accent); }
+.semsel-follow .btn { padding: 5px 10px; font-size: 12px; white-space: normal; }
+.semsel-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); animation: semsel-blink 1.2s infinite; }
+@keyframes semsel-blink { 50% { opacity: .3; } }
+
+.semsel-rows { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.semsel-row { display: grid; gap: 6px; width: 100%; padding: 8px 10px; border: 1px solid transparent; border-radius: 10px; text-align: left; }
+.semsel-row:hover { background: var(--bg); }
+.semsel-row[aria-current="true"] { background: var(--mint); border-color: var(--accent); }
+.semsel-row-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; flex-wrap: wrap; }
+.semsel-row-name { font-size: 13px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
+.semsel-row-n { color: var(--muted); font-size: 12px; font-weight: 400; margin-right: 4px; font-variant-numeric: tabular-nums; }
+.semsel-row .pill { white-space: normal; }
+progress.semsel-mini { height: 4px; }
+/* The final report, first in the queue once it ended: set apart from the reviews it sums up. */
+.semsel-report-row { border-color: var(--line); background: var(--bg); }
+.semsel-report-row[aria-current="true"] { background: var(--mint); border-color: var(--accent); }
+
+/* Folded: the overall progress and the way back to the queue, in one line. */
+.semsel-compact { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 16px; align-items: center; padding: 16px; }
+.semsel-compact-main { display: grid; gap: 8px; min-width: 0; }
+.semsel-unfold svg.icon { transform: rotate(180deg); }
+
+/* Beside the queue the panel is narrower than the page: the mascots take three columns (two when very narrow), as they
+   do on a narrower screen. */
+@container (max-width: 760px) { .semsel-panel .mascot-strip-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@container (max-width: 420px) { .semsel-panel .mascot-strip-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+/* Narrow screen: the open queue goes above the panel, its rows side by side while they fit. */
+@media (max-width: 1100px) {
+  .semsel-layout { grid-template-columns: minmax(0, 1fr); }
+  .semsel-queue, .semsel-panel { grid-column: 1; grid-row: auto; }
+  .semsel-rows { grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 4px 8px; }
+}
+@media (max-width: 520px) {
+  .semsel-compact { grid-template-columns: minmax(0, 1fr); }
+  .semsel-compact .btn { justify-self: start; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .semsel-dot { animation: none; }
+  .semsel-overall progress::-webkit-progress-value, progress.semsel-mini::-webkit-progress-value { transition: none; }
+}

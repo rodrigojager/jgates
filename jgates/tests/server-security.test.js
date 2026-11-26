@@ -629,10 +629,63 @@ test("the control channel refuses browsers and wrong tokens", async () => {
     assert.equal(browser.status, 403);
     const fetchMeta = await request(ui.info.port, "POST", "/control/bootstrap", { headers: { "X-JGates-Control": lock.controlToken, "Sec-Fetch-Site": "same-origin" } });
     assert.equal(fetchMeta.status, 403);
+    for (const headers of [
+      { "X-JGates-Control": "C".repeat(43) },
+      { "X-JGates-Control": lock.controlToken, Origin: origin(ui) },
+      { "X-JGates-Control": lock.controlToken, "Sec-Fetch-Mode": "cors" },
+    ]) {
+      assert.equal((await request(ui.info.port, "GET", "/api/workspace", { headers })).status, 403);
+    }
     const ok = await request(ui.info.port, "POST", "/control/bootstrap", { headers: { "X-JGates-Control": lock.controlToken } });
     assert.equal(ok.status, 200);
     assert.ok(fs.existsSync(ok.json.launcher));
     assert.ok(!ok.text.includes("token="), "the control answer carries the launcher path, not the secret");
+  });
+});
+
+test("the headless CLI discovers routes, saves YAML with revision checks, and can attach to the workspace server", async () => {
+  await withServer(async ({ ui, dir, home }) => {
+    const call = (args, { payload, env = {}, code = 0 } = {}) => {
+      const result = spawnSync(process.execPath, [MAIN, "api", ...args, "--json"], {
+        encoding: "utf8",
+        input: payload === undefined ? undefined : JSON.stringify(payload),
+        env: { ...process.env, JGATES_HOME: home, SEMANTIC_GATE_HOME: path.join(home, "semantic"), JGATES_POLICY_DIR: "", ...env },
+        cwd: dir,
+        timeout: 30_000,
+      });
+      assert.equal(result.status, code, result.error?.message ?? result.stdout + result.stderr);
+      return JSON.parse(result.stdout);
+    };
+    const { routes } = call(["routes"]);
+    const route = (method, name) => routes.find((entry) => entry.method === method && entry.path === name);
+    assert.ok(route("PUT", "/api/config/execution").body.required.includes("expectedRevision"));
+    assert.ok(route("GET", "/api/providers/:name/models").query.properties.refresh);
+    assert.equal(route("POST", "/api/runs").requiresServer, true);
+    assert.equal(route("POST", "/api/providers/:name/login"), undefined);
+    assert.equal(route("GET", "/api/session"), undefined);
+
+    const execution = "/api/config/execution";
+    const { revision } = call(["GET", execution, "--cwd", dir]);
+    const saved = call(["PUT", execution, "--stdin"], { payload: { expectedRevision: revision, changes: { failFast: true } } });
+    assert.equal(saved.fields.find((field) => field.key === "failFast").value, true);
+    const stale = call(["PUT", execution, "--stdin"], { payload: { expectedRevision: revision, changes: { concurrency: 2 } }, code: 3 });
+    assert.equal(stale.code, "REVISION_CONFLICT");
+
+    const semantic = call(["GET", "/api/semantic"]);
+    const bodyFile = path.join(home, "semantic-provider.json");
+    fs.writeFileSync(bodyFile, JSON.stringify({ expectedRevision: semantic.form.revision, provider: "opencode", model: "fixture/model", variant: "high" }));
+    const edited = call(["PUT", "/api/config/semantic/provider", "--body-file", bodyFile]);
+    assert.equal(edited.semantic.variant, "high");
+    assert.match(fs.readFileSync(path.join(dir, "jgates.yml"), "utf8"), /variant: high/);
+
+    const governed = call(["PUT", execution, "--stdin"], {
+      payload: { expectedRevision: edited.semantic.form.revision, changes: { failFast: false } },
+      env: { JGATES_POLICY_DIR: path.join(home, "policy") },
+      code: 3,
+    });
+    assert.equal(governed.code, "GOVERNED_LOCKED");
+    assert.equal(call(["POST", "/api/runs"], { code: 3 }).code, "PERSISTENT_SERVER_REQUIRED");
+    assert.equal(call(["GET", "/api/workspace", "--server"]).root, ui.info.workspace.path);
   });
 });
 

@@ -278,6 +278,7 @@ export const routes: RouteDefinition[] = [
     // Starts a preparation (the image pull, the advisory data, the project's dependencies); one running job per kind.
     method: "POST",
     path: "/api/environment/jobs",
+    headless: "persistent",
     body: {
       type: "object",
       properties: {
@@ -301,6 +302,7 @@ export const routes: RouteDefinition[] = [
     // The events of a job after the cursor (`after`: the last `seq` the caller has), waiting up to `wait` ms for news.
     method: "GET",
     path: "/api/environment/jobs/:id",
+    headless: "persistent",
     params: { type: "object", properties: { id: { type: "string", pattern: "^job_[0-9a-f]{12}$" } }, required: ["id"], additionalProperties: false },
     query: { type: "object", properties: { after: { type: "string", pattern: "^[0-9]{1,9}$" }, wait: { type: "string", pattern: "^[0-9]{1,6}$" } }, additionalProperties: false },
     async handler({ params, query, server }) {
@@ -336,6 +338,7 @@ export const routes: RouteDefinition[] = [
     // dryRun (the default) only shows versions and network; false downloads, stores and pins.
     method: "POST",
     path: "/api/environment/prepare",
+    headless: "persistent",
     body: {
       type: "object",
       properties: {

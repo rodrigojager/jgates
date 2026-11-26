@@ -14,6 +14,7 @@ import { POST_PATCH_METHOD, postPatchModule } from "./post-patch/index.js";
 import { SUPPLY_CHAIN_METHOD, supplyChainModule } from "./supply-chain/index.js";
 import { REPRODUCTION_METHOD, confirmByReproductionModule } from "./reproduction/index.js";
 import { ASVS_REVIEW_METHOD, asvsReviewModule } from "./asvs-review/index.js";
+import { DEPENDENCY_DEPLOYMENT_METHOD, dependencyDeploymentModule } from "./dependency-deployment/index.js";
 
 export interface SemanticModuleEntry {
   method: string;
@@ -41,6 +42,7 @@ export const SEMANTIC_MODULES: readonly SemanticModuleEntry[] = [
   // The ASVS review reads the source against the requirements no deterministic check examined, on request only: no
   // purpose, profile, template or default selects it (see the module header).
   { method: ASVS_REVIEW_METHOD, create: () => asvsReviewModule() },
+  { method: DEPENDENCY_DEPLOYMENT_METHOD, create: () => dependencyDeploymentModule() },
 ];
 
 /** Methods whose module could not be built, with the reason. */

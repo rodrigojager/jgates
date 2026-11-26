@@ -75,6 +75,7 @@ export const routes: RouteDefinition[] = [
   {
     method: "POST",
     path: "/api/update/install",
+    headless: "persistent",
     body: { type: "object", additionalProperties: false, required: ["commit"], properties: { commit: { type: "string", pattern: "^[0-9a-f]{40}$" } } },
     handler({ body }) {
       const { commit } = body as { commit: string };

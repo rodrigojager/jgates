@@ -183,6 +183,7 @@
   "vres_finding_remediation": "Guidance",
   "vres_finding_waiver": "Waiver",
   "vres_finding_evidence": "Excerpt (masked)",
+  "vres_finding_dependency_evidence": "Dependency evidence",
   "vres_finding_tool": "Tool",
   "vres_finding_docs": "Documentation",
   "vres_sev_critical": "Critical",

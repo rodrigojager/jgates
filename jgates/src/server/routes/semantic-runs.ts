@@ -14,11 +14,18 @@ import {
   SEMANTIC_EVENTS_FILE,
   SEMANTIC_RUN_ID_PATTERN,
   buildSemanticPlan,
+  findSelection,
   findSemanticRun,
   listSemanticRuns,
+  newSelection,
+  selectionView,
+  writeSelection,
   readSemanticRun,
   reproductionOf,
   requestSemanticCancel,
+  resumeAvailability,
+  runFinalReport,
+  selectionFinalReport,
   withReproduction,
   FINDING_ID_PATTERN,
 } from "../../core/semantic/index.js";
@@ -73,6 +80,104 @@ function publicRun<T extends { time: number }>(run: T): Omit<T, "time"> {
   return rest;
 }
 
+const queues = new WeakMap<ServerContext, Map<string, string | null>>();
+
+/**
+ * The queue a run belongs to, or null. A queue is written before its first run starts and never changes its runs, so
+ * the answer for a run that exists is kept: the run screen asks it on every refresh.
+ */
+function queueOf(server: ServerContext, runId: string): string | null {
+  let known = queues.get(server);
+  if (!known) {
+    known = new Map();
+    queues.set(server, known);
+  }
+  const kept = known.get(runId);
+  if (kept !== undefined) return kept;
+  const queue = findSelection(server.home, server.workspace.id, runId)?.selectionId ?? null;
+  known.set(runId, queue);
+  return queue;
+}
+
+/** The methods each child of this server runs, in order, by the ID of its first run. */
+const selections = new WeakMap<ServerContext, Map<string, string[]>>();
+
+/**
+ * What this server is running now, for a person who asks for something else meanwhile: a selection of methods runs
+ * one after the other, each as its own run, so the run that is going is rarely the first one. Null when nothing runs.
+ */
+export function activeSemanticWork(server: ServerContext): { first: string; runId: string; method: string | null; position: number; total: number } | null {
+  const first = [...childrenOf(server).keys()][0];
+  if (!first) return null;
+  const methods = selections.get(server)?.get(first) ?? [];
+  const live = listSemanticRuns(server.home, server.workspace.id).find((r) => r.live);
+  const method = live?.methods[0] ?? null;
+  const at = method ? methods.indexOf(method) : -1;
+  return { first, runId: live?.runId ?? first, method, position: at >= 0 ? at + 1 : 1, total: Math.max(methods.length, 1) };
+}
+
+/** The refusal of a start while this server runs something: which method is going, where it is in its selection, and its run. */
+function activeRefusal(server: ServerContext): HttpError | null {
+  const active = activeSemanticWork(server);
+  if (!active) return null;
+  return fail(409, "SEMANTIC_RUN_ACTIVE", { runId: active.runId, method: active.method ?? "-", position: String(active.position), total: String(active.total) }, { ...active });
+}
+
+/** Starts `jgates semantic run` for a run ID as a child of this server, which keeps it until it exits. */
+function launchRun(server: ServerContext, runId: string, runArgs: string[], methods: string[]): void {
+  let known = selections.get(server);
+  if (!known) {
+    known = new Map();
+    selections.set(server, known);
+  }
+  known.set(runId, methods);
+  const args = [cliMain(), "semantic", "run", "--cwd", server.workspace.path, "--run-id", runId, "--json", "--no-interactive", "--locale", getLocale(), ...runArgs];
+  const child = spawn(process.execPath, args, {
+    cwd: server.workspace.path,
+    env: process.env,
+    stdio: ["ignore", "ignore", "ignore"],
+    // Own process group on POSIX, so a forced stop reaches the tools the run started too (by pid, never by name).
+    detached: process.platform !== "win32",
+    windowsHide: true,
+  });
+  const map = childrenOf(server);
+  map.set(runId, child);
+  const release = (): void => {
+    map.delete(runId);
+    known.delete(runId);
+  };
+  child.once("exit", release);
+  child.once("error", release);
+}
+
+/**
+ * Continues an earlier run in a new one (as `--resume`): refused before anything starts when the run is unknown, still
+ * going, complete, or left nothing to continue from. Whether its completed stages still apply (same method, provider,
+ * model and files) is decided by the new run itself, which then sends nothing and says what changed.
+ */
+function startResumed(server: ServerContext, resume: string, others: string[]): { status: number; json: unknown } {
+  if (server.policyMode) throw fail(409, "SEMANTIC_POLICY_MODE");
+  if (others.length > 0) throw fail(422, "RESUME_WITH_CHOICES", { option: others[0] as string });
+  const busy = activeRefusal(server);
+  if (busy) throw busy;
+  const availability = resumeAvailability(server.home, server.workspace.id, resume);
+  if (!availability.available) throw fail(availability.code === "RESUME_RUN_NOT_FOUND" ? 404 : 409, availability.code, { runId: resume }, { runId: resume });
+  const runId = newGateRunId("semantic");
+  launchRun(server, runId, ["--resume", resume], [availability.request.method]);
+  server.log(`semantic run ${runId} started (resumes ${resume})`);
+  return {
+    status: 202,
+    json: {
+      schemaVersion: 1,
+      status: "OK",
+      gate: "semantic",
+      run: { runId, lifecycle: "running", resumes: resume },
+      methods: [{ id: availability.request.method }],
+      resume: { from: resume, completed: availability.completed, remaining: availability.remaining },
+    },
+  };
+}
+
 /** The grace period is injectable so forced cancellation can be exercised without a 15-second wait. */
 export function semanticRunRoutes({ cancelGraceMs = CANCEL_GRACE_MS } = {}): RouteDefinition[] {
   return [
@@ -106,6 +211,54 @@ export function semanticRunRoutes({ cancelGraceMs = CANCEL_GRACE_MS } = {}): Rou
     },
   },
   {
+    // What this server is running now (null when nothing): the screens show it and hold their own start actions
+    // until it ends, instead of letting a person ask and be refused.
+    method: "GET",
+    path: "/api/semantic/active",
+    headless: "persistent",
+    handler({ server }) {
+      return { status: 200, json: { schemaVersion: 1, status: "OK", gate: "semantic", active: activeSemanticWork(server) } };
+    },
+  },
+  {
+    // The queue a run belongs to, by the ID of any of its runs: every method with the state of its own run, the one
+    // going now and how many ended. 404 for a run started on its own (the screen then shows that run alone).
+    method: "GET",
+    path: "/api/semantic/selections/:id",
+    params: idParams,
+    handler({ params, server }) {
+      const selection = findSelection(server.home, server.workspace.id, params.id as string);
+      if (!selection) throw fail(404, "SELECTION_NOT_FOUND", { runId: params.id as string });
+      // The queue is being worked on while this server holds the process that runs it.
+      const working = childrenOf(server).has(selection.selectionId);
+      return { status: 200, json: { schemaVersion: 1, status: "OK", gate: "semantic", selection: selectionView(server.home, server.workspace.id, selection, working) } };
+    },
+  },
+  {
+    // The final report of a queue: every finding of every method in one list (the same problem found by more than one
+    // method once), what did not conclude and why, and what it cost. Computed from the runs each time.
+    method: "GET",
+    path: "/api/semantic/selections/:id/final-report",
+    params: idParams,
+    handler({ params, server }) {
+      const selection = findSelection(server.home, server.workspace.id, params.id as string);
+      if (!selection) throw fail(404, "SELECTION_NOT_FOUND", { runId: params.id as string });
+      const working = childrenOf(server).has(selection.selectionId);
+      return { status: 200, json: { schemaVersion: 1, status: "OK", gate: "semantic", report: selectionFinalReport(server.home, server.workspace.id, selection, working) } };
+    },
+  },
+  {
+    // The same report for one run on its own, so its result offers the same hand-over as a queue's.
+    method: "GET",
+    path: "/api/semantic/runs/:id/final-report",
+    params: idParams,
+    handler({ params, server }) {
+      const report = runFinalReport(server.home, server.workspace.id, params.id as string);
+      if (!report) throw fail(404, "RUN_NOT_FOUND", { runId: params.id as string });
+      return { status: 200, json: { schemaVersion: 1, status: "OK", gate: "semantic", report } };
+    },
+  },
+  {
     method: "GET",
     path: "/api/semantic/runs",
     query: { type: "object", properties: { limit: { type: "string", pattern: "^[1-9][0-9]{0,3}$" } }, additionalProperties: false },
@@ -119,6 +272,7 @@ export function semanticRunRoutes({ cancelGraceMs = CANCEL_GRACE_MS } = {}): Rou
   {
     method: "POST",
     path: "/api/semantic/runs",
+    headless: "persistent",
     // The same choices as `jgates semantic run`: the Quality evidence, the purpose, rigor and budget, and the scope.
     // reproduction: the earlier run (and one finding) confirm-by-reproduction starts from, as --from and --finding.
     body: {
@@ -127,17 +281,20 @@ export function semanticRunRoutes({ cancelGraceMs = CANCEL_GRACE_MS } = {}): Rou
         quality: { type: "string", pattern: QUALITY_REF },
         ...choiceProperties,
         reproduction: { type: "object", properties: { from: { type: "string", pattern: SEMANTIC_RUN_ID_PATTERN }, finding: { type: "string", pattern: FINDING_ID_PATTERN } }, additionalProperties: false },
+        // resume: an earlier run to continue, as --resume. It brings its own choices, so it comes alone.
+        resume: { type: "string", pattern: SEMANTIC_RUN_ID_PATTERN },
       },
       additionalProperties: false,
     },
     handler({ body, server }) {
-      const choices = (body ?? {}) as { quality?: string; purpose?: SemanticPurpose; methods?: string[]; rigor?: SemanticRigor; budget?: { maxCalls?: number; maxTokens?: number }; scope?: ScopeRequest; reproduction?: { from?: string; finding?: string } };
+      const choices = (body ?? {}) as { quality?: string; purpose?: SemanticPurpose; methods?: string[]; rigor?: SemanticRigor; budget?: { maxCalls?: number; maxTokens?: number }; scope?: ScopeRequest; reproduction?: { from?: string; finding?: string }; resume?: string };
+      if (choices.resume !== undefined) return startResumed(server, choices.resume, Object.keys(choices).filter((k) => k !== "resume"));
       const { quality } = choices;
       const asked = choices.reproduction && (choices.reproduction.from || choices.reproduction.finding) ? choices.reproduction : null;
       // A policy folder being edited is not a project: there is nothing to review.
       if (server.policyMode) throw fail(409, "SEMANTIC_POLICY_MODE");
-      const active = [...childrenOf(server).keys()][0];
-      if (active) throw fail(409, "SEMANTIC_RUN_ACTIVE", { runId: active }, { runId: active });
+      const busy = activeRefusal(server);
+      if (busy) throw busy;
       const plan = buildSemanticPlan({
         workspacePath: server.workspace.path,
         home: server.home,
@@ -150,39 +307,20 @@ export function semanticRunRoutes({ cancelGraceMs = CANCEL_GRACE_MS } = {}): Rou
         scope: choices.scope ?? null,
       });
       if (!plan.ready) throw fail(422, "SEMANTIC_NOT_READY", { detail: plan.blockers.map((b) => b.message).join(" ") }, { blockers: plan.blockers, plan });
-      const runId = newGateRunId("semantic");
-      const args = [
-        cliMain(),
-        "semantic",
-        "run",
-        "--cwd",
-        server.workspace.path,
-        "--run-id",
-        runId,
-        "--json",
-        "--no-interactive",
-        "--locale",
-        getLocale(),
+      const methodIds = plan.methods.map((m) => m.id);
+      // Several methods are a queue: it is written here, before the answer, so the screen the start lands on finds it
+      // at once (the child that runs it takes a moment to start, and works on this same record).
+      const queue = methodIds.length > 1 ? newSelection(methodIds) : null;
+      if (queue) writeSelection(server.home, server.workspace.id, queue);
+      const runId = queue?.selectionId ?? newGateRunId("semantic");
+      launchRun(server, runId, [
         ...(quality ? ["--quality", quality] : []),
         ...semanticChoiceArgs(choices),
         // Several methods: the child runs them in order, one Semantic run each; runId names the first one.
         ...(plan.methodSelection === "explicit" ? [`--method=${plan.methods.map((m) => m.id).join(",")}`] : []),
         ...(asked?.from ? ["--from", asked.from] : []),
         ...(asked?.finding ? ["--finding", asked.finding] : []),
-      ];
-      const child = spawn(process.execPath, args, {
-        cwd: server.workspace.path,
-        env: process.env,
-        stdio: ["ignore", "ignore", "ignore"],
-        // Own process group on POSIX, so a forced stop reaches the tools the run started too (by pid, never by name).
-        detached: process.platform !== "win32",
-        windowsHide: true,
-      });
-      const map = childrenOf(server);
-      map.set(runId, child);
-      const release = (): void => void map.delete(runId);
-      child.once("exit", release);
-      child.once("error", release);
+      ], methodIds);
       server.log(`semantic run ${runId} started`);
       return {
         status: 202,
@@ -191,7 +329,9 @@ export function semanticRunRoutes({ cancelGraceMs = CANCEL_GRACE_MS } = {}): Rou
           status: "OK",
           gate: "semantic",
           run: { runId, lifecycle: "running", planHash: plan.planHash, scopeHash: plan.scope.resolution.scopeHash },
-          // The methods in the order they run; only the first run's ID is known now (the others get theirs when they start).
+          // Several methods are a queue, named by its first run: the screen of the queue follows all of them.
+          selection: plan.methods.length > 1 ? runId : null,
+          // The methods in the order they run.
           methods: plan.methods.map((m) => ({ id: m.id, applicability: m.applicability })),
         },
       };
@@ -206,10 +346,11 @@ export function semanticRunRoutes({ cancelGraceMs = CANCEL_GRACE_MS } = {}): Rou
       const view = readSemanticRun(server.home, server.workspace.id, id);
       if (!view) {
         // Started here a moment ago: the child has not written its folder yet.
-        if (childrenOf(server).has(id)) return { status: 200, json: { schemaVersion: 1, status: "OK", gate: "semantic", run: { runId: id, lifecycle: "running", live: true, result: null } } };
+        if (childrenOf(server).has(id)) return { status: 200, json: { schemaVersion: 1, status: "OK", gate: "semantic", run: { runId: id, lifecycle: "running", live: true, result: null, selection: queueOf(server, id) } } };
         throw fail(404, "RUN_NOT_FOUND", { runId: id });
       }
-      return { status: 200, json: { schemaVersion: 1, status: "OK", gate: "semantic", run: { ...publicRun(view), reproduction: reproductionOf(server.home, server.workspace.id, view) } } };
+      // selection: the queue this run belongs to (its screen shows the run among the others), null for a run on its own.
+      return { status: 200, json: { schemaVersion: 1, status: "OK", gate: "semantic", run: { ...publicRun(view), reproduction: reproductionOf(server.home, server.workspace.id, view), selection: queueOf(server, id) } } };
     },
   },
   {
@@ -250,6 +391,7 @@ export function semanticRunRoutes({ cancelGraceMs = CANCEL_GRACE_MS } = {}): Rou
   {
     method: "POST",
     path: "/api/semantic/runs/:id/cancel",
+    headless: "persistent",
     params: idParams,
     handler({ params, server }) {
       const id = params.id as string;

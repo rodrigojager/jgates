@@ -183,6 +183,7 @@
   "vres_finding_remediation": "Orientação",
   "vres_finding_waiver": "Dispensa",
   "vres_finding_evidence": "Trecho (mascarado)",
+  "vres_finding_dependency_evidence": "Evidência da dependência",
   "vres_finding_tool": "Ferramenta",
   "vres_finding_docs": "Documentação",
   "vres_sev_critical": "Crítica",

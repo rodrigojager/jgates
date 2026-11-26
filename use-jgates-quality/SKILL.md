@@ -70,6 +70,8 @@ The exit code carries the decision: `0` approved, `1` rejected, `2` needs change
 
 To enforce the rules in a pipeline, run `jgates ci --policy <policy-folder>`: the rules come from a policy repository pinned by a hash, not from the project being checked. See `docs/jgates/ci.en.md`.
 
+The native `jgates run` pipeline enables Go data race detection with `builtin:strict` and profiles derived from it. Set `raceDetection: true` or `raceDetection: false` on a `go-test` or `go-test-integration` instance in `.jgates/tools.yml` to override the profile default. Confirm the `-race` flag in `jgates plan --json`. In governed CI, use the approved policy. Report race findings with the application location when available and use the step log for the full Go diagnostic.
+
 ## Preflight
 
 Check readiness (Node, Python, the sidecar, Docker and the tools):
@@ -117,6 +119,10 @@ Approval requires:
 - `scoreAppliesTo` matches the scope being summarized.
 
 Also inspect `quality-report.json.metrics` for effective budgets, observed file/change sizes, diff bytes, binary count, and hotspot evidence. If the project configures `.quality-gate-policy.json`, dependency graphs, JUnit, or neutral evidence reports, rerun with the same files and thresholds; missing requested evidence is not approval.
+
+For a Trivy dependency finding, inspect `evidence` in `jgates report <run_id> --format json`. Use the scanner's
+declaration ranges to find the lockfile entry, and the package path to identify the package metadata when supplied.
+Use the existing primary location and fingerprint for baseline and waiver references.
 
 ## Fix Loop
 

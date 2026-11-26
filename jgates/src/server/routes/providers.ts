@@ -11,7 +11,8 @@
 //  - Testar lists the models of the provider with the key, without sending a prompt or spending a token.
 import crypto from "node:crypto";
 import fs from "node:fs";
-import { loadModelLister } from "../../adapters/semantic-gate/index.js";
+import { PROVIDER_CATALOG_TTL_MS } from "../../core/providers/catalog.js";
+import { MODEL_OPTION, loadModelLister } from "../../adapters/semantic-gate/index.js";
 import { emptyCounts, maskText, strictMaskRules } from "../../adapters/semantic-gate/mask.js";
 import {
   addConnection,
@@ -39,7 +40,7 @@ import {
   resolveCliExecutable,
   STATUS_TIMEOUT_MS as CLI_COMMAND_TIMEOUT_MS,
 } from "../../core/providers/cli-status.js";
-import { resolveSecret, SECRET_MASK } from "../../core/secrets/index.js";
+import { KNOWN_SECRETS, resolveSecret, SECRET_MASK } from "../../core/secrets/index.js";
 import { translator } from "../../i18n/index.js";
 import { HttpError } from "../http.js";
 import { modeOf, policyEditingDir } from "../policy-mode.js";
@@ -139,6 +140,42 @@ export interface ModelsAnswer {
   truncated: boolean;
   /** Whether the default model is in the list (null when no default model is set). */
   defaultModelListed: boolean | null;
+  reasoningEfforts?: Record<string, string[]>;
+}
+
+const catalogs = new Map<string, { identity: string; expires: number; answer: ModelsAnswer }>();
+const catalogRequests = new Map<string, Promise<ModelsAnswer>>();
+
+function catalogIdentity(entry: ProviderEntry): string {
+  const known = KNOWN_SECRETS.find((item) => item.provider === entry.name);
+  const names = new Set([entry.apiKeyEnv.value, known?.name, ...(known?.alternates ?? [])]);
+  const keys = [...names].map((name) => name ? resolveSecret(name)?.value : undefined);
+  return crypto.createHash("sha256").update(JSON.stringify([
+    entry.name, entry.baseUrl, entry.model.value, entry.apiKeyEnv, entry.headers, entry.allowInsecureHttp,
+    entry.name === "ollama" ? process.env.OLLAMA_HOST : undefined, keys,
+  ])).digest("hex");
+}
+
+/** A live catalog for this server, scoped to the connection settings and credential in effect. */
+async function catalogOf(entry: ProviderEntry, refresh: boolean): Promise<ModelsAnswer> {
+  let identity: string;
+  try {
+    identity = catalogIdentity(entry);
+  } catch {
+    return listModelsOf(entry);
+  }
+  const active = catalogRequests.get(identity);
+  if (active) return active;
+  const cached = catalogs.get(entry.name);
+  if (!refresh && cached?.identity === identity && cached.expires > Date.now()) return cached.answer;
+  if (refresh) catalogs.delete(entry.name);
+  const request = listModelsOf(entry).then((answer) => {
+    if (catalogs.size >= 128) catalogs.delete(catalogs.keys().next().value!);
+    catalogs.set(entry.name, { identity, expires: Date.now() + PROVIDER_CATALOG_TTL_MS, answer });
+    return answer;
+  }).finally(() => catalogRequests.delete(identity));
+  catalogRequests.set(identity, request);
+  return request;
 }
 
 /**
@@ -175,7 +212,11 @@ export async function listModelsOf(entry: ProviderEntry, keyName?: string): Prom
       ...(entry.kind === "connection" ? { connection: entry.name, headers: entry.headers } : {}),
     };
     const listed = await lister.listProviderModels(config);
-    const ids = listed.map((m) => m.id).filter((id): id is string => typeof id === "string").map(clean);
+    const models = listed.filter((m) => typeof m.id === "string");
+    const ids = models.map((m) => clean(m.id));
+    const reasoningEfforts = Object.fromEntries(models.slice(0, MAX_MODELS)
+      .filter((model) => Array.isArray(model.reasoningEfforts) && clean(model.id) === model.id)
+      .map((model) => [model.id, [...new Set(model.reasoningEfforts!.filter((id) => MODEL_OPTION.test(id) && clean(id) === id))]]));
     return {
       name: entry.name,
       kind: entry.kind,
@@ -184,6 +225,7 @@ export async function listModelsOf(entry: ProviderEntry, keyName?: string): Prom
       models: ids.slice(0, MAX_MODELS),
       truncated: ids.length > MAX_MODELS,
       defaultModelListed: entry.model.value ? ids.includes(entry.model.value) : null,
+      ...(Object.keys(reasoningEfforts).length > 0 ? { reasoningEfforts } : {}),
     };
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -320,7 +362,7 @@ export const routes: RouteDefinition[] = [
   {
     // The agent CLIs (claude-code, codex-cli, opencode, gemini-cli): installed (path, version), logged in (the CLI's own
     // status command, bounded in time; no credential is read) and the models each offers. Reads only: every mode.
-    // Answers from the in-memory detection cache (no process is started for a CLI that has an entry; each CLI carries
+    // Answers from the in-memory detection cache (no process is started for a CLI with a fresh entry; each CLI carries
     // its `checkedAt`). ?models=0 leaves the model listings out; ?refresh=1 detects again and replaces the entries;
     // ?only=<id> limits the answer (and the refresh) to one CLI.
     method: "GET",
@@ -331,10 +373,26 @@ export const routes: RouteDefinition[] = [
       additionalProperties: false,
     },
     timeoutMs: CLI_STATUS_TIMEOUT_MS,
-    async handler({ query }) {
+    async handler({ query, server }) {
       const only = typeof query.only === "string" && isCliProviderId(query.only) ? [query.only] : undefined;
-      const report = await cachedCliProvidersStatus({ models: query.models !== "0", refresh: query.refresh === "1", ...(only ? { only } : {}) });
+      const report = await cachedCliProvidersStatus({ cwd: server.projectDir, models: query.models !== "0", refresh: query.refresh === "1", ...(only ? { only } : {}) });
       return { status: 200, json: { schemaVersion: 1, status: "OK", ...report } };
+    },
+  },
+  {
+    method: "GET",
+    path: "/api/providers/:name/models",
+    params: nameParams,
+    query: { type: "object", properties: { refresh: { enum: ["0", "1"] } }, additionalProperties: false },
+    timeoutMs: MODELS_TIMEOUT_MS,
+    async handler({ params, query, server }) {
+      const name = params.name as string;
+      if (isCliProviderId(name)) {
+        const report = await cachedCliProvidersStatus({ cwd: server.projectDir, only: [name], refresh: query.refresh === "1" });
+        return { status: 200, json: { schemaVersion: 1, status: "OK", ...report } };
+      }
+      const answer = await catalogOf(entryOrMissing(name), query.refresh === "1");
+      return { status: 200, json: { schemaVersion: 1, status: "OK", ...answer } };
     },
   },
   {
@@ -343,6 +401,7 @@ export const routes: RouteDefinition[] = [
     // Refused in the governed mode and while a CI policy is edited, like every change of the user's settings.
     method: "POST",
     path: "/api/providers/:name/login",
+    headless: "unavailable",
     params: nameParams,
     async handler({ params, server }) {
       assertUserSettingsWritable(server);
@@ -369,7 +428,7 @@ export const routes: RouteDefinition[] = [
     params: nameParams,
     timeoutMs: MODELS_TIMEOUT_MS,
     async handler({ params }) {
-      const answer = await listModelsOf(entryOrMissing(params.name as string));
+      const answer = await catalogOf(entryOrMissing(params.name as string), true);
       return { status: 200, json: { schemaVersion: 1, status: "OK", ...answer } };
     },
   },

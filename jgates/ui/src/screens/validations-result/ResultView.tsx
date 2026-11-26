@@ -406,7 +406,7 @@ function FindingCard({ f, workspacePath }: { f: any; workspacePath: string | und
             ) : null}
             {f.evidence ? (
               <>
-                <dt>{t("vres_finding_evidence")}</dt>
+                <dt>{t(f.tool === "trivy" && f.category === "dependencies" ? "vres_finding_dependency_evidence" : "vres_finding_evidence")}</dt>
                 <dd>
                   <code>{f.evidence}</code>
                 </dd>

@@ -2,6 +2,8 @@
   "tool": "git-diff-check",
   "version": "2.47.3",
   "args": [
+    "-c",
+    "core.whitespace=cr-at-eol",
     "diff",
     "--no-index",
     "--check",

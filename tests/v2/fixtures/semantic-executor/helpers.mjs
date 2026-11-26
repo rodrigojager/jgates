@@ -46,7 +46,7 @@ export function setupWorkspace(prefix, files, { provider = "mock", extra = [] } 
 }
 
 /** Builds the plan (scope, rigor, budget) and runs one Semantic run with the investigation module and a scripted model. */
-export async function runInvestigation(ws, { scope = null, rigor = "standard", budget = null, script, agentCli, signal, runId, onEvent } = {}) {
+export async function runInvestigation(ws, { scope = null, rigor = "standard", budget = null, script, agentCli, signal, runId, onEvent, maxSeconds, resume, request } = {}) {
   const { buildSemanticPlan, executeSemanticRun } = await load("core/semantic/index.js");
   const { INVESTIGATION_MODULE } = await load("core/semantic-executor/index.js");
   const plan = buildSemanticPlan({ workspacePath: ws.dir, home: ws.home, env: ws.env, scope, rigor, budget });
@@ -60,8 +60,10 @@ export async function runInvestigation(ws, { scope = null, rigor = "standard", b
     ...(runId ? { runId } : {}),
     ...(signal ? { signal } : {}),
     ...(onEvent ? { onEvent } : {}),
+    ...(resume ? { resume } : {}),
+    ...(request ? { request } : {}),
     cancelPollMs: 50,
-    investigation: { module: INVESTIGATION_MODULE, deps: script ? { script } : {}, ...(agentCli ? { agentCli } : {}) },
+    investigation: { module: INVESTIGATION_MODULE, deps: script ? { script } : {}, ...(agentCli ? { agentCli } : {}), ...(maxSeconds ? { maxSeconds } : {}) },
   });
   return { plan, result, outcome: result.semanticRun.outcome, investigation: result.semanticRun.outcome.investigation };
 }

@@ -284,6 +284,13 @@ test("Workspace: kind, enabled, include, exclude, manager and groups have contro
       await expect(fields.locator('[data-field="components[0].dependencies.groups"]')).toBeVisible();
       await noSingleOptionSelect(page, "Workspace");
 
+      // From here on, the form takes a while to be read again after each write.
+      await page.route("**/api/forms/derived/file**", async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, 2500));
+        // A request still held when the hold is lifted below is let go by that call.
+        await route.continue().catch(() => undefined);
+      });
+
       // Switch the component off: it saves at once, shows the change and keeps the comments.
       const before = read(file);
       await expect(fields.locator('[data-field="components[0].enabled"] [role="switch"]')).toHaveAttribute("aria-checked", "true");
@@ -293,12 +300,14 @@ test("Workspace: kind, enabled, include, exclude, manager and groups have contro
       expect(read(file)).toContain("enabled: false");
       expect(read(file).replace(/\n {4}enabled: false/, "")).toBe(before);
 
-      // The dependency manager is a select of the known managers.
+      // The dependency manager is a select of the known managers. The form is still being read again after the save
+      // above (held back, as on a slow machine): the next change is the same person's, so it is not a conflict.
       await fields.locator('[data-field="components[0].dependencies.manager"] select').selectOption({ label: "uv" });
       await fields.locator('[data-field="components[0].dependencies.manager"]').getByRole("button", { name: /^Revisar e salvar/ }).click();
       await page.getByRole("dialog").getByRole("button", { name: "Salvar", exact: true }).click();
       await expect(page.getByRole("dialog")).toHaveCount(0);
       expect(read(file)).toContain("manager: uv");
+      await page.unrouteAll({ behavior: "ignoreErrors" });
 
       // discovery.enabled sits in the scope tab with the mode.
       await page.getByRole("tab", { name: /Detecção e escopo/ }).click();

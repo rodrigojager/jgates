@@ -70,6 +70,8 @@ export const ATTEMPT_REASONS = [
   "ATTRIBUTION_UNDECIDED",
   "BUDGET",
   "REPRODUCER_INVALID",
+  // The reproducer context answered that no deterministic test can show the defect (nothing was written or executed).
+  "NOT_REPRODUCIBLE",
   "NOT_RUN",
 ] as const;
 export type AttemptReason = (typeof ATTEMPT_REASONS)[number];
@@ -103,7 +105,7 @@ function seedDetails(seed: ReproductionSeed): Record<string, unknown> {
 
 // ---- the stages ------------------------------------------------------------------------------------------------------
 
-const REPRO_SHAPE = `{"summary": "...", "defect": "the wrong behavior the test shows", "test": {"name": "pytest: test_<name>.py | node:test: <name>.test.mjs", "content": "the whole test file; it lives at .jgates/regressions/<name>"}}`;
+const REPRO_SHAPE = `{"summary": "...", "defect": "the wrong behavior the test shows", "test": {"name": "the file name alone, in the form the instructions give for this finding (no folder, no runner in front)", "content": "the whole test file; it lives at .jgates/regressions/<name>"}} -- or, only when no deterministic test can show the defect: {"summary": "...", "defect": "what the finding claims", "test": null, "not_reproducible": "why a test cannot show it"}`;
 const ASSESS_SHAPE = `{"candidateId": "C1", "cause": "${CAUSES.join("|")}", "reason": "...", "evidence": [{"path": "...", "line": 12, "note": "..."}]}`;
 
 function checkReproducer(value: Record<string, unknown>, ctx: ArtifactCheckContext): ArtifactCheck {
@@ -113,6 +115,13 @@ function checkReproducer(value: Record<string, unknown>, ctx: ArtifactCheckConte
   const summary = str(value.summary, 1500);
   const defect = str(value.defect, 800);
   if (summary === "" || defect === "") return { ok: false, problems: ["summary and defect are required"] };
+  // An honest "no test can show this" is an answer, not a broken one: the finding stays as the earlier run left it.
+  // It takes both the absent test and the reason; a test that is present is always checked as a test.
+  if (value.test === null || value.test === undefined) {
+    const why = str(value.not_reproducible, 800);
+    if (why === "") return { ok: false, problems: ["test is required; when no deterministic test can show the defect, answer test: null with not_reproducible: the reason"] };
+    return { ok: true, problems: [], value: { summary, defect, declined: why }, examined: ctx.seen.has(seed.path) ? [seed.path] : [], gaps: [] };
+  }
   const files = ctx.run.scope.guard.readable();
   const test = checkReproducerTest(value.test, seed.runner, { readable: (p) => ctx.readable(p), files });
   if (!test.ok) return { ok: false, problems: test.problems };
@@ -136,6 +145,17 @@ async function settleReproducer(check: ArtifactCheck, ctx: ArtifactCheckContext,
   const inputs = inputsOf(ctx.run?.inputs);
   const seed = seedOf(inputs, ctx.candidate);
   const test = (check.value as { test?: CheckedReproducer } | undefined)?.test;
+  const declined = (check.value as { declined?: string } | undefined)?.declined;
+  if (inputs && ctx.run && seed && ctx.candidate && !test && declined) {
+    // Nothing was written and nothing ran: the finding stays needs-validation, never rejected, its severity unchanged.
+    const verdict: ArtifactVerdict = {
+      confirmation: "needs-validation",
+      reason: `Reproduction attempted (NOT_REPRODUCIBLE): ${declined}`,
+      evidence: [],
+      details: { ...(ctx.candidate.details ?? {}), reproduction: { state: "attempted", reason: "NOT_REPRODUCIBLE", detail: declined, executed: false, outcome: null } },
+    };
+    return { ...check, verdict, gaps: [{ path: seed.path, reason: `${seed.id} reproduction attempted (NOT_REPRODUCIBLE): ${declined}` }] };
+  }
   if (!inputs || !ctx.run || !seed || !ctx.candidate || !test) return { ok: false, problems: [...check.problems, "the reproducer stage needs the finding of the earlier run"] };
   const execution = await executeReproducer(ctx, inputs, seed, ctx.candidate.id, test, signal);
   const attempt = attemptOf(execution);
@@ -235,6 +255,8 @@ function outcomeOf(input: ModuleFinalizeInput, seed: ReproductionSeed, candidate
   const reproducer = ex ? ex.reproducer : null;
   const execution = ex ? { executed: ex.executed, outcome: ex.run.outcome, code: ex.code, tests: ex.run.tests, reason: ex.reason, executedAt: ex.executedAt, tree: ex.tree, record: EXECUTION_FILE } : null;
   if (!ex) {
+    const said = (candidate.details as { reproduction?: { reason?: string; detail?: string } } | undefined)?.reproduction;
+    if (said?.reason === "NOT_REPRODUCIBLE") return attempted("NOT_REPRODUCIBLE", `the reproducer context found no deterministic test that can show the defect: ${said.detail ?? "-"}`);
     if (!reproCtx || reproCtx.status === "budget" || reproCtx.status === "not-run") return attempted("BUDGET", "the budget of the run ended before the reproducer was written");
     if (reproCtx.status !== "answered") return attempted("NOT_RUN", `the reproducer context ended ${reproCtx.status}`);
     return attempted("REPRODUCER_INVALID", "the reproducer was refused by the host checks and never executed");
@@ -262,13 +284,14 @@ function finalize(input: ModuleFinalizeInput): ModuleFinalizeOutput {
     if (test?.sha256 && typeof test.content === "string") contents.set(test.sha256, test.content);
   }
   try {
-    // Nothing is claimed without execution: a run whose reproducers never ran ends without an outcome.
-    if (!inputs || !executions.some((e) => e.executed)) {
+    const byId = new Map(input.candidates.map((c) => [(c.details as { seed?: { id?: string } } | undefined)?.seed?.id ?? "", c]));
+    const outcomes: FindingOutcome[] = (inputs?.seeds ?? []).map((seed) => ({ ...outcomeOf(input, seed, byId.get(seed.id)), proposal: null }));
+    // Nothing is claimed without execution: a run whose reproducers never ran ends without an outcome. A finding the
+    // reproducer context declared not reproducible by a test is an outcome of its own (attempted, nothing claimed).
+    if (!inputs || (!executions.some((e) => e.executed) && !outcomes.some((o) => o.reason === "NOT_REPRODUCIBLE"))) {
       const why = executions.length === 0 ? "no reproducer was executed" : `no reproducer ran (${executions.map((e) => `${e.candidate}: ${e.reason ?? "-"}`).join("; ").slice(0, 300)})`;
       throw new Error(`confirm-by-reproduction claims nothing without execution: ${why}`);
     }
-    const byId = new Map(input.candidates.map((c) => [(c.details as { seed?: { id?: string } } | undefined)?.seed?.id ?? "", c]));
-    const outcomes: FindingOutcome[] = inputs.seeds.map((seed) => ({ ...outcomeOf(input, seed, byId.get(seed.id)), proposal: null }));
     // A reproducer that reproduced becomes a regression proposal (the existing flow; never applied by itself): node:test
     // and pytest files alike.
     const proposable = outcomes.filter((o) => o.outcome === "reproduced" && !!o.reproducer && proposalRunnerOf(path.posix.basename(o.reproducer.path)) !== null && contents.has(o.reproducer.sha256));
@@ -333,6 +356,8 @@ export function confirmByReproductionModule(options: ReproductionOptions = {}): 
     version: "1",
     title: "Confirm by reproduction",
     objective: OBJECTIVE,
+    // What this method examines: its completeness is measured against that, not against every file of the scope.
+    focus: "the code of the findings it tries to reproduce",
     provenance: { origin: "original JGates method", execution: "core/regressions test-file runner (the reproducer placed in the workspace copy, an ephemeral container of the tools image, no network, read-only copy and dependencies)", runners: ["pytest", "node:test"] },
     minimum: { exploreCalls: 1, reserveCalls: 1 },
     applicability: (input): ModuleApplicability => {
@@ -375,7 +400,7 @@ export function confirmByReproductionModule(options: ReproductionOptions = {}): 
         contexts: "per-candidate",
         decides: false,
         instructions:
-          "You write the reproducer of one finding an earlier review could not settle; your brief has the finding, its validation plan and the test runner of its file. Read the code the finding points to and what it needs. Write one minimal, deterministic test that fails while the defect the finding describes exists and passes once it is fixed: exercise the code path of the finding, assert the correct behavior, and avoid anything that fails for another reason (network, clock, randomness, missing services). Do not predict the result: the host executes the test after you answer.",
+          "You write the reproducer of one finding an earlier review could not settle; your brief has the finding, its validation plan and the test runner of its file. Read the code the finding points to and what it needs. Write one minimal, deterministic test that fails while the defect the finding describes exists and passes once it is fixed: exercise the code path of the finding, assert the correct behavior, and avoid anything that fails for another reason (network, clock, randomness, missing services). Do not predict the result: the host executes the test after you answer. When no deterministic test can show the defect (the finding does not establish what the correct behavior is, or the behavior cannot be observed by a test of this runner), do not invent expected behavior and do not send a file without a test: answer test null with not_reproducible, the reason; the finding then stays as the earlier review left it.",
         artifact: { kind: "custom", shape: REPRO_SHAPE, validate: checkReproducer, settle: rememberingSettle },
       },
       {

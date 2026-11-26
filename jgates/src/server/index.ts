@@ -11,7 +11,7 @@ import { invalidateProjectCache, projectCacheGeneration } from "../core/cache/pr
 import { ensureWorkspaceDirs, registerWorkspace, resolveHome, workspaceDir } from "../core/home/index.js";
 import { translator } from "../i18n/index.js";
 import { HttpError, escapeHtml, readBody, refuse, sendBody, sendError, sendJson } from "./http.js";
-import { lockFile, processAlive, readLock, removeLockIfSame, requestLauncher, tryCreateLock, type ServerLock } from "./lock.js";
+import { lockFile, policyContext, processAlive, readLock, removeLockIfSame, requestLauncher, tryCreateLock, type ServerLock } from "./lock.js";
 import { modeRefusal, setPolicyEditing } from "./policy-mode.js";
 import { Router, check, queryObject } from "./router.js";
 import { RunManager } from "./runs.js";
@@ -98,6 +98,9 @@ export interface StartOptions {
   env?: NodeJS.ProcessEnv;
   /** The folder is a CI policy being edited, not a project (see policy-mode.ts). */
   policyMode?: boolean;
+  /** A private, single-request server opened by `jgates api`. */
+  oneShot?: boolean;
+  router?: Router;
 }
 
 export interface RunningServer {
@@ -131,8 +134,8 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
   const host: LoopbackHost = opts.host ?? "127.0.0.1";
   if (!LOOPBACK_HOSTS.includes(host)) throw new UiError("HOST_NOT_LOOPBACK", { host });
   const limits: ServerLimits = { ...DEFAULT_LIMITS, ...(opts.limits ?? {}) };
-  const router = await Router.load();
-  const serveStatic = await loadStatic();
+  const router = opts.router ?? await Router.load();
+  const serveStatic = opts.oneShot ? null : await loadStatic();
   const policyMode = opts.policyMode === true;
 
   ensureWorkspaceDirs(opts.home, opts.workspace.id);
@@ -223,6 +226,7 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       const mutation = MUTATIONS.has(method);
       const sessionOf = () => context.sessions.find(readCookie(req, cookieName(port)));
 
+      if (opts.oneShot && !pathname.startsWith("/api/")) throw refuse(404, "NOT_FOUND");
       if (!RESERVED_PREFIXES.some((p) => pathname.startsWith(p))) {
         // UI assets: read-only, session required.
         if (method !== "GET" && method !== "HEAD") throw refuse(405, "METHOD_NOT_ALLOWED", {}, {}, { Allow: "GET, HEAD" });
@@ -250,11 +254,14 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       const auth = route.def.auth ?? "session";
 
       let session = null;
-      if (auth === "control") {
+      const cli = route.def.path.startsWith("/api/") && auth === "session" && req.headers[CONTROL_HEADER] !== undefined;
+      if (opts.oneShot && !cli) throw refuse(403, "CONTROL_INVALID");
+      if (auth === "control" || cli) {
         // Only the CLI talks to the control channel: anything a browser sends (Origin, Sec-Fetch-*) is refused.
-        if (origin !== undefined || fetchSite !== undefined) throw refuse(403, "ORIGIN_NOT_ALLOWED");
+        if (origin !== undefined || Object.keys(req.headers).some((name) => name.startsWith("sec-fetch-"))) throw refuse(403, "ORIGIN_NOT_ALLOWED");
         const token = req.headers[CONTROL_HEADER];
         if (typeof token !== "string" || !safeEqual(token, context.controlToken)) throw refuse(403, "CONTROL_INVALID");
+        if (cli && route.def.headless === "unavailable") throw refuse(404, "NOT_FOUND");
       } else {
         if (origin !== undefined && !origins.has(origin)) throw refuse(403, "ORIGIN_NOT_ALLOWED");
         if (mutation && origin === undefined) throw refuse(403, "ORIGIN_REQUIRED");
@@ -272,6 +279,9 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       // The mode may refuse the route: a governed project cannot write its configuration, a policy folder is not a project.
       const modeError = modeRefusal(method, route.def.path);
       if (modeError) throw modeError;
+      if (cli && opts.oneShot && route.def.headless === "persistent") {
+        throw new HttpError(409, "PERSISTENT_SERVER_REQUIRED", t("api_persistent_required"), t("api_persistent_required_fix"));
+      }
 
       const raw = await readBody(req, route.def.maxBody ?? limits.maxBody);
       let body: unknown = undefined;
@@ -451,6 +461,7 @@ export async function launchUi(opts: LaunchOptions): Promise<LaunchOutcome> {
       controlToken: server.context.controlToken,
       startedAt: new Date().toISOString(),
       version: opts.version,
+      policyContext: policyContext(opts.policyMode === true),
       build,
     };
     if (!tryCreateLock(file, lock)) {

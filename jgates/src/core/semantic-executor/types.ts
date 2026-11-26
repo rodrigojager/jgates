@@ -214,6 +214,8 @@ export interface ModuleFinalizeOutput {
   gaps?: Array<{ code: string; reason: string; path?: string }>;
   /** A summary kept in the investigation record (module.report). */
   report?: Record<string, unknown>;
+  /** Required method work remains inconclusive even if the model answered and all scope subjects were read. */
+  incompleteReason?: string;
 }
 
 export interface InvestigationModule {
@@ -222,6 +224,13 @@ export interface InvestigationModule {
   title: string;
   /** What the investigation looks for (the module part of the system prompt). */
   objective: string;
+  /**
+   * What a targeted method examines, in a few words for people ("the lockfiles and the manifests they come from").
+   * With it, the method is complete when its own stages and plan are done: the files of the scope it did not open are
+   * reported as outside what it examines, never as work left undone. Absent: the method reviews the whole scope, and
+   * every subject must have been read.
+   */
+  focus?: string;
   stages: InvestigationStageSpec[];
   /**
    * The method also exists as a context-only review: a provider without a tool-enabled backend (a command provider)

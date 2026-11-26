@@ -11,10 +11,10 @@
 import path from "node:path";
 import Ajv2020Module from "ajv/dist/2020.js";
 import { parseDocument } from "yaml";
-import { readSemanticState } from "../../adapters/semantic-gate/index.js";
+import { MODEL_OPTION, REASONING_PROVIDERS, readSemanticState } from "../../adapters/semantic-gate/index.js";
 import { readRevision, type YamlEdit } from "../../core/codecs/yaml/index.js";
 import { ROOT_FILE } from "../../core/config/load/index.js";
-import { baseUrlProblem, knownProvider, listProviders, PROVIDERS, publicResolution } from "../../core/providers/index.js";
+import { baseUrlProblem, knownProvider, listProviders, PROVIDERS, publicResolution, resolveProviderSettings } from "../../core/providers/index.js";
 import { translator } from "../../i18n/index.js";
 import { HttpError } from "../http.js";
 import { modeOf } from "../policy-mode.js";
@@ -45,13 +45,17 @@ export const FIELDS: FieldSpec[] = [
   { id: "model", widget: "text", schema: { type: "string", minLength: 1, maxLength: 200, pattern: NO_CONTROL } },
   { id: "scope", widget: "select", schema: { enum: ["changed", "full", "paths"] } },
   { id: "paths", widget: "string-list", schema: { type: "array", maxItems: 200, items: { type: "string", minLength: 1, maxLength: 500, pattern: NO_CONTROL } } },
+  { id: "threshold", widget: "number", schema: { type: "integer", minimum: 0, maximum: 100 } },
   { id: "timeoutSeconds", widget: "number", schema: { type: "integer", minimum: 1, maximum: 86_400 } },
   { id: "maxCalls", widget: "number", schema: { type: "integer", minimum: 1, maximum: 10_000 } },
   { id: "maxContextChars", widget: "number", schema: { type: "integer", minimum: 1000, maximum: 100_000_000 } },
   { id: "baseUrl", widget: "text", schema: { type: "string", minLength: 1, maxLength: 2048 } },
 ];
 
-const validators = new Map(FIELDS.map((f) => [f.id, ajv.compile(f.schema)]));
+const MODEL_OPTION_KEYS = ["reasoningEffort", "variant"] as const;
+const modelOptionSchema = { type: "string", pattern: MODEL_OPTION.source };
+const modelOptionFields: FieldSpec[] = MODEL_OPTION_KEYS.map((id) => ({ id, widget: "select", schema: modelOptionSchema }));
+const validators = new Map([...FIELDS, ...modelOptionFields].map((f) => [f.id, ajv.compile(f.schema)]));
 
 /** Problems of a value against the field (the schema, and the base URL rule). Never includes the value itself. */
 function problemsOf(spec: FieldSpec, value: unknown, block: Rec): string[] {
@@ -143,6 +147,8 @@ function semanticView(server: ServerContext): Rec {
     state: state.state,
     provider: state.provider,
     model: state.model,
+    reasoningEffort: s?.reasoningEffort ?? null,
+    variant: s?.variant ?? null,
     scope: state.scope,
     problems: state.problems,
     effective: state.effective ? publicResolution(state.effective) : null,
@@ -159,14 +165,14 @@ function semanticView(server: ServerContext): Rec {
 type Intent = { field: string; op: "set"; value: unknown } | { field: string; op: "inherit" };
 
 /** The patch of the intents over the block on disk; refuses an unknown field, an unrecognized one and an invalid value. */
-function editsFor(l: Loaded, intents: readonly Intent[]): { edits: YamlEdit[]; changes: string[] } {
+function editsFor(l: Loaded, intents: readonly Intent[], fields = FIELDS): { edits: YamlEdit[]; changes: string[] } {
   if (l.unavailable) throw new HttpError(422, "FORM_UNAVAILABLE", l.unavailable.message, t("server_semantic_unavailable_fix"), { reason: l.unavailable.code });
   const last = new Map<string, Intent>();
   for (const intent of intents) last.set(intent.field, intent);
   const edits: YamlEdit[] = [];
   const changes: string[] = [];
   for (const [id, intent] of last) {
-    const spec = FIELDS.find((f) => f.id === id);
+    const spec = fields.find((f) => f.id === id);
     if (!spec) throw new HttpError(400, "FORM_FIELD_UNKNOWN", t("server_semantic_field_unknown", { field: id }), null, { field: id });
     const present = Object.prototype.hasOwnProperty.call(l.block, id) && l.block[id] !== null;
     const target = [...SECTION, id];
@@ -236,6 +242,13 @@ export const routes: RouteDefinition[] = [
         throw new HttpError(409, "REVISION_CONFLICT", t("server_semantic_conflict", { file: ROOT_FILE }), t("server_semantic_conflict_fix"), { currentRevision: l.revision });
       }
       const { edits, changes } = editsFor(l, request.intents);
+      if (changes.includes("provider") || changes.includes("model")) {
+        for (const field of MODEL_OPTION_KEYS) {
+          if (l.block[field] == null) continue;
+          edits.push({ op: "delete", path: [...SECTION, field] });
+          changes.push(field);
+        }
+      }
       if (edits.length > 0) patchConfigFile(server, ROOT_FILE, "root", edits, request.expectedRevision);
       server.log(`semantic gate settings ${edits.length > 0 ? "saved" : "unchanged"}: ${changes.join(", ") || "-"}`);
       return { status: 200, json: { schemaVersion: 1, status: "OK", save: { status: edits.length > 0 ? "saved" : "unchanged", changes }, semantic: semanticView(server) } };
@@ -255,24 +268,44 @@ export const routes: RouteDefinition[] = [
         expectedRevision: { anyOf: [{ type: "string", pattern: "^[0-9a-f]{64}$" }, { type: "null" }] },
         provider: { type: "string", pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" },
         model: { anyOf: [{ type: "string", minLength: 1, maxLength: 200, pattern: NO_CONTROL }, { type: "null" }] },
+        reasoningEffort: { anyOf: [modelOptionSchema, { type: "null" }] },
+        variant: { anyOf: [modelOptionSchema, { type: "null" }] },
       },
       required: ["expectedRevision", "provider", "model"],
       additionalProperties: false,
     },
     handler({ body, server }) {
       assertWritable();
-      const request = body as { expectedRevision: string | null; provider: string; model: string | null };
+      const request = body as { expectedRevision: string | null; provider: string; model: string | null; reasoningEffort?: string | null; variant?: string | null };
       const l = load(server);
       if (l.revision !== request.expectedRevision) {
         throw new HttpError(409, "REVISION_CONFLICT", t("server_semantic_conflict", { file: ROOT_FILE }), t("server_semantic_conflict_fix"), { currentRevision: l.revision });
       }
       const provider = projectProviderName(request.provider);
+      const model = request.model?.trim() ?? null;
+      const providerChanged = provider !== (knownProvider(String(l.block.provider ?? ""))?.id ?? l.block.provider);
+      const modelChanged = model !== (l.block.model ?? null);
+      const effective = resolveProviderSettings(provider, { model });
+      for (const field of MODEL_OPTION_KEYS) {
+        if (request[field] == null) continue;
+        const supported = field === "variant"
+          ? provider === "opencode" && Boolean(effective.model.value)
+          : effective.kind === "connection" || REASONING_PROVIDERS.has(provider);
+        if (!supported) {
+          throw new HttpError(422, "FORM_VALUE_INVALID", t("server_semantic_model_option", { field }), null, { field });
+        }
+      }
       const intents: Intent[] = [
         { field: "provider", op: "set", value: provider },
-        request.model === null ? { field: "model", op: "inherit" } : { field: "model", op: "set", value: request.model.trim() },
+        model === null ? { field: "model", op: "inherit" } : { field: "model", op: "set", value: model },
       ];
+      for (const field of MODEL_OPTION_KEYS) {
+        const value = request[field];
+        if (value === undefined && !providerChanged && !modelChanged) continue;
+        intents.push(value == null ? { field, op: "inherit" } : { field, op: "set", value });
+      }
       if (l.block.enabled === false) intents.push({ field: "enabled", op: "set", value: true });
-      const { edits, changes } = editsFor(l, intents);
+      const { edits, changes } = editsFor(l, intents, [...FIELDS, ...modelOptionFields]);
       if (edits.length > 0) patchConfigFile(server, ROOT_FILE, "root", edits, request.expectedRevision);
       server.log(`semantic provider ${edits.length > 0 ? "saved" : "unchanged"}: ${provider}`);
       return { status: 200, json: { schemaVersion: 1, status: "OK", save: { status: edits.length > 0 ? "saved" : "unchanged", changes }, semantic: semanticView(server) } };

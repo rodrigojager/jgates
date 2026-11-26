@@ -6,11 +6,16 @@ import fs from "node:fs";
 import path from "node:path";
 import type { CommandContext, CommandModule } from "../command.js";
 import { EXIT_USAGE, reportError, writeJson } from "../output.js";
-import { translator } from "../../i18n/index.js";
+import { getLocale, loadCatalog, translator } from "../../i18n/index.js";
 import { resolveHome } from "../../core/home/index.js";
 import { workspaceId } from "../../core/ids/index.js";
+import { newGateRunId } from "../../core/gates/ids.js";
 import type { RunEvent } from "../../core/events/index.js";
 import {
+  selectionView,
+  selectionFinalReport,
+  runFinalReport,
+  findSelection,
   METHOD_ID_PATTERN,
   SemanticRunError,
   buildSemanticPlan,
@@ -22,19 +27,33 @@ import {
   semanticMethodCatalog,
   FINDING_ID_PATTERN,
   reproductionOf,
+  resumeAvailability,
   withReproduction,
+  openSelection,
+  writeSelection,
   type ReproductionSelection,
+  type SemanticSelection,
+  type SemanticRunRequest,
   type RunReproduction,
   type SemanticPlan,
   type SemanticPlanRequest,
 } from "../../core/semantic/index.js";
 import { REPRODUCTION_METHOD } from "../../core/semantic-modules/reproduction/index.js";
+import { createReportText } from "../../core/semantic/report-text.js";
 import type { RunResult } from "../../core/run/types.js";
 import { CONTEXT_POLICIES, SEMANTIC_PURPOSES, SEMANTIC_RIGORS, type ScopeRequest, type SemanticPurpose, type SemanticRigor } from "../../core/semantic-scope/index.js";
 
 const t = translator("semantic");
 const ts = translator("semantic-scope");
-const SUBCOMMANDS = ["plan", "run", "status", "cancel", "history", "methods"] as const;
+const SUBCOMMANDS = ["plan", "run", "status", "cancel", "history", "methods", "report"] as const;
+const REPORT_FORMATS = ["text", "markdown", "json"] as const;
+
+/** The words of a final report in the language of this call: the same module and catalog the interface uses. */
+function reportWords() {
+  const catalog = loadCatalog("semantic-report", getLocale());
+  const tr = translator("semantic-report");
+  return createReportText({ t: (key, params) => tr(key, params), tOr: (key, fallback) => (key in catalog ? tr(key) : fallback) });
+}
 const METHOD_ID = new RegExp(METHOD_ID_PATTERN);
 
 /** The methods named with --method (comma-separated, the option may repeat), or the first malformed value. */
@@ -233,6 +252,10 @@ export const command: CommandModule = {
     { name: "method", type: "string", description: t("semantic_option_method") },
     { name: "from", type: "string", description: t("semantic_option_from") },
     { name: "finding", type: "string", description: t("semantic_option_finding") },
+    { name: "resume", type: "string", description: t("semantic_option_resume") },
+    { name: "format", type: "string", description: t("semantic_option_format") },
+    { name: "agent-context", type: "boolean", description: t("semantic_option_agent_context") },
+    { name: "single", type: "boolean", description: t("semantic_option_single") },
   ],
   async run(ctx) {
     const usage = (code: string, key: string, params: Record<string, string> = {}): number => reportError(ctx, ctx.json, code, t(key, params), t(`${key}_fix`, params), EXIT_USAGE);
@@ -307,6 +330,34 @@ export const command: CommandModule = {
       return 0;
     }
 
+    if (sub === "report") {
+      // The final report of a queue (by the ID of any of its runs) or of one run: what the queue screen shows when it
+      // ends. Computed from the runs each time; it sends nothing and changes nothing.
+      const id = ctx.args[1];
+      if (!id) return usage("MISSING_RUN", "semantic_missing_run");
+      if (!isSemanticRunId(id)) return usage("BAD_RUN_ID", "semantic_bad_run_id", { runId: id });
+      if (ctx.args[2] !== undefined) return usage("UNEXPECTED_ARGUMENT", "semantic_unexpected_argument", { name: ctx.args[2] });
+      const asked = str(ctx, "format");
+      const format = asked ?? "text";
+      if (!(REPORT_FORMATS as readonly string[]).includes(format)) return usage("BAD_FORMAT", "semantic_report_bad_format", { value: format.slice(0, 40) });
+      const agentContext = ctx.options["agent-context"] === true;
+      if (agentContext && asked !== undefined && asked !== "json") return usage("BAD_FORMAT", "semantic_report_agent_format");
+      // --single: only this run, also when it belongs to a queue.
+      const selection = ctx.options.single === true ? null : findSelection(home, wsId, id);
+      // A queue that another process still runs: its methods that have not started are waiting, not abandoned.
+      const working = selection !== null && selection.finishedAt === undefined && selectionView(home, wsId, selection, false).current !== null;
+      const report = selection ? selectionFinalReport(home, wsId, selection, working) : runFinalReport(home, wsId, id);
+      if (!report) return usage("RUN_NOT_FOUND", "semantic_run_not_found", { runId: id });
+      const words = reportWords();
+      if (ctx.json || format === "json") {
+        writeJson(ctx, agentContext ? { ...base, format: "agent-context", agentContext: { schemaVersion: 1, id: report.id, kind: report.kind, text: words.agentText(report) } } : { ...base, report });
+        return 0;
+      }
+      if (report.live) ctx.stderr(`${t("semantic_report_live")}\n`);
+      ctx.stdout(agentContext ? words.agentText(report) : format === "markdown" ? words.markdownText(report) : words.plainText(report));
+      return 0;
+    }
+
     if (sub === "status" || sub === "cancel") {
       const runId = ctx.args[1];
       if (!runId) return usage("MISSING_RUN", "semantic_missing_run");
@@ -342,7 +393,33 @@ export const command: CommandModule = {
     if (eventsFile !== undefined && !isDirectory(path.dirname(eventsFile))) return usage("BAD_EVENTS_PATH", "semantic_bad_events_path", { path: eventsFile });
     const runId = str(ctx, "run-id");
     if (runId !== undefined && !isSemanticRunId(runId)) return usage("BAD_RUN_ID", "semantic_bad_run_id", { runId });
-    const plan = buildSemanticPlan({ workspacePath, home, quality: str(ctx, "quality") ?? null, ...scoped.value, methods, reproduction });
+    // --resume: the run to continue brings its own choices (method, scope, rigor, budget, Quality evidence), so none
+    // is given here; what it left decides whether it can be resumed, before a plan is built or a run folder created.
+    const resume = str(ctx, "resume");
+    let resumed: SemanticRunRequest | null = null;
+    if (resume !== undefined) {
+      if (!isSemanticRunId(resume)) return usage("BAD_RUN_ID", "semantic_bad_run_id", { runId: resume });
+      const given = ["method", "quality", "scope", "path", "subsystem", "exclude", "base", "target", "dirty", "baseline", "purpose", "rigor", "budget-calls", "budget-tokens", "from", "finding"].find((name) => ctx.options[name] !== undefined || ctx.lists[name] !== undefined);
+      if (given) return usage("RESUME_WITH_CHOICES", "semantic_api_resume_with_choices", { option: `--${given}` });
+      const availability = resumeAvailability(home, wsId, resume);
+      if (!availability.available) return usage(availability.code, `semantic_api_${availability.code.toLowerCase()}`, { runId: resume });
+      resumed = availability.request;
+      if (!ctx.json) ctx.stderr(`${t("semantic_text_resuming", { runId: resume, stages: availability.completed.join(", ") })}\n`);
+    }
+    const choices = resumed
+      ? { quality: resumed.quality, ...(resumed.purpose ? { purpose: resumed.purpose } : {}), ...(resumed.rigor ? { rigor: resumed.rigor } : {}), ...(resumed.budget ? { budget: resumed.budget } : {}), scope: resumed.scope, methods: [resumed.method], reproduction: null }
+      : { quality: str(ctx, "quality") ?? null, ...scoped.value, methods, reproduction };
+    /** The choices of one run, kept in its folder so it can be resumed with the same ones. */
+    const requestOf = (p: SemanticPlan): SemanticRunRequest => ({
+      schemaVersion: 1,
+      method: p.methods[0]?.id ?? "",
+      quality: choices.quality,
+      ...(choices.purpose ? { purpose: choices.purpose } : {}),
+      ...(choices.rigor ? { rigor: choices.rigor } : {}),
+      ...(choices.budget ? { budget: choices.budget } : {}),
+      scope: choices.scope ?? null,
+    });
+    const plan = buildSemanticPlan({ workspacePath, home, ...choices });
     if (!plan.ready) {
       const code = plan.blockers[0]?.code ?? "SEMANTIC_NOT_READY";
       return reportError(ctx, ctx.json, code, plan.blockers.map((b) => b.message).join(" "), t("semantic_not_ready_fix"), EXIT_USAGE);
@@ -352,7 +429,7 @@ export const command: CommandModule = {
     const plans =
       plan.methods.length <= 1
         ? [plan]
-        : plan.methods.map((m) => buildSemanticPlan({ workspacePath, home, quality: str(ctx, "quality") ?? null, ...scoped.value, methods: [m.id], ...(m.id === REPRODUCTION_METHOD ? { reproduction } : {}) }));
+        : plan.methods.map((m) => buildSemanticPlan({ workspacePath, home, ...choices, methods: [m.id], reproduction: m.id === REPRODUCTION_METHOD ? reproduction : null }));
     const notReady = plans.find((p) => !p.ready);
     if (notReady) {
       const code = notReady.blockers[0]?.code ?? "SEMANTIC_NOT_READY";
@@ -374,6 +451,12 @@ export const command: CommandModule = {
           else if (event.type === "run-started") ctx.stderr(`${t("semantic_text_started", { runId: event.runId })}\n`);
           else if (event.type === "cancel-requested") ctx.stderr(`${t("semantic_text_cancelling")}\n`);
         };
+    // Every run of the selection gets its ID now, and the selection (which methods, in which order, under which run
+    // IDs) is written before the first one starts: a screen shows the whole queue from the first second.
+    // The local server writes the selection itself before it answers a start; this process then works on that one.
+    const selection: SemanticSelection | null = plans.length > 1 ? openSelection(home, wsId, plans.map((p) => p.methods[0]?.id ?? ""), runId) : null;
+    const runIds = selection ? selection.methods.map((m) => m.runId) : [runId ?? newGateRunId("semantic")];
+    if (selection) writeSelection(home, wsId, selection);
     const results: RunResult[] = [];
     let stopped = null as string | null;
     try {
@@ -391,8 +474,11 @@ export const command: CommandModule = {
             signal,
             ownsProcess: true,
             ...(eventsFile !== undefined && index === 0 ? { eventsFile } : {}),
-            ...(runId !== undefined && index === 0 ? { runId } : {}),
+            runId: runIds[index] as string,
             ...(progress ? { onEvent: progress } : {}),
+            // A run that starts from an earlier run's findings (reproduction) is not resumable: its choices are not kept.
+            ...(p.reproduction ? {} : { request: requestOf(p) }),
+            ...(resume !== undefined ? { resume } : {}),
           });
           results.push(result);
           // A cancelled run stops the selection: the methods after it are not started.
@@ -406,6 +492,9 @@ export const command: CommandModule = {
       if (error instanceof SemanticRunError && results.length === 0) return reportError(ctx, ctx.json, error.code, error.message, t("semantic_not_ready_fix"), EXIT_USAGE);
       if (!(error instanceof SemanticRunError)) throw error;
       stopped = error.message;
+    } finally {
+      // The queue ended here, whatever the reason: the methods that never started are not waiting any more.
+      if (selection) writeSelection(home, wsId, { ...selection, finishedAt: new Date().toISOString(), ...(stopped ? { stopped } : {}) });
     }
     const printed = (result: RunResult): void => {
       ctx.stdout(`${result.summary ?? result.decision}\n`);

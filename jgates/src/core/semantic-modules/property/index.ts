@@ -245,6 +245,8 @@ export function propertyReasoningModule(): InvestigationModule {
     version: "1",
     title: "Property reasoning",
     objective: OBJECTIVE,
+    // What this method examines: its completeness is measured against that, not against every file of the scope.
+    focus: "the functions whose behavior can be stated as a property",
     provenance: { origin: "original JGates method", reference: "https://github.com/trailofbits/skills/tree/main/plugins/property-based-testing (question only; no upstream text used)" },
     minimum: { exploreCalls: 1, reserveCalls: 1 },
     applicability: (input): ModuleApplicability => {

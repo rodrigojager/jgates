@@ -156,6 +156,18 @@ function isReadInSources(text) {
 
 const isTemplate = (words) => words.some((w) => /<[^>]+>/.test(w));
 
+/**
+ * The body files the pages tell the reader to write before a `jgates api` write, each built as its page says (from the
+ * answer of the GET the page shows before it), so the documented write really runs. A page that names another file
+ * fails its test until the file has its recipe here.
+ */
+const BODY_FILES = {
+  // getting-started: {"expectedRevision":"<revision from GET>","changes":{"failFast":true}}
+  "execution.json": (get) => ({ expectedRevision: get("/api/config/execution").revision, changes: { failFast: true } }),
+  // semantic-gate: expectedRevision is the form.revision of GET /api/semantic, then provider and model.
+  "semantic-provider.json": (get) => ({ expectedRevision: get("/api/semantic").form.revision, provider: "codex-cli", model: "gpt-5.5" }),
+};
+
 function makeProject(kind) {
   const { dir } = fixture.createMainFixture();
   dirs.push(dir);
@@ -235,6 +247,17 @@ for (const file of pages) {
     for (const { line, words } of executable) {
       // Commands that work on the data folder (gc) have no --cwd; the others run against the fixture.
       const args = words.includes("--cwd") || !OPTIONS.get(words[0])?.has("cwd") ? words : [...words, "--cwd", dir];
+      const bodyFile = words[0] === "api" && words.includes("--body-file") ? words[words.indexOf("--body-file") + 1] : null;
+      if (bodyFile) {
+        const recipe = BODY_FILES[bodyFile];
+        assert.ok(recipe, `${file}: "${line}" reads ${bodyFile}; add how the page says to write it to BODY_FILES`);
+        const get = (route) => {
+          const answer = jgates(["api", "GET", route, "--cwd", dir, "--json"], { cwd: dir, home });
+          assert.equal(answer.code, 0, `${file}: GET ${route}, needed to write ${bodyFile}, exited ${answer.code}\n${answer.err}`);
+          return JSON.parse(answer.out);
+        };
+        fs.writeFileSync(path.join(dir, bodyFile), JSON.stringify(recipe(get)));
+      }
       const r = jgates(args, { cwd: dir, home });
       assert.equal(r.code, 0, `${file}: "${line}" exited ${r.code}\n${r.err}\n${r.out.slice(0, 600)}`);
     }
@@ -307,15 +330,23 @@ const [readmeIntro, readmeRest] = [README.slice(0, README.indexOf("\n## English"
 const readmeEn = readmeRest.slice(0, readmeRest.indexOf("\n## Português"));
 const readmePt = readmeRest.slice(readmeRest.indexOf("\n## Português"));
 
-test("README.md starts with the title and the English paragraph, then the English part, then the Portuguese part", () => {
+test("README.md starts with the title and the English introduction, then the English part, then the Portuguese part", () => {
   const english = README.indexOf("\n## English");
   const portuguese = README.indexOf("\n## Português");
   assert.ok(english > 0 && portuguese > english, "the English part comes before the Portuguese part");
   const intro = readmeIntro.split("\n").filter((line) => line.trim() !== "" && line.trim() !== "---");
   assert.equal(intro[0], "# JGates", "README.md starts with the title");
-  assert.equal(intro.length, 2, "the intro holds only the title and one paragraph");
-  assert.match(intro[1], /^JGates validates a repository/, "the intro paragraph is the English one");
-  assert.match(readmePt, /^\n## Português\n\nO JGates valida um repositório/, "the Portuguese part opens with the translated paragraph");
+  // The introduction: the tagline, what JGates is for and its two gates, the way to each part, and the demonstration.
+  assert.match(intro[1], /^\*\*[^*]+\*\*$/, "the tagline comes right after the title");
+  assert.match(readmeIntro, /\*\*Quality\*\*[\s\S]*\*\*Semantic\*\*/, "the introduction names the two gates");
+  assert.match(readmeIntro, /\[Português\]\(#português\)/, "the introduction links to the Portuguese part");
+  for (const m of readmeIntro.matchAll(/\]\(#([^)]+)\)/g)) {
+    const anchors = [...README.matchAll(/^#{2,4} (.+)$/gm)].map((h) => h[1].trim().toLowerCase().replace(/[^\p{L}\p{N} -]/gu, "").replace(/ /g, "-"));
+    assert.ok(anchors.includes(m[1]), `the introduction links to #${m[1]}, which no heading has`);
+  }
+  // It is the English one: outside the link to the Portuguese part, no Portuguese word.
+  assert.doesNotMatch(readmeIntro.replace(/\[Português\]\(#português\)/, ""), /[ãõçáéíóúâêô]/i, "the introduction is in English");
+  assert.match(readmePt, /^\n## Português\n\nO JGates valida um repositório/, "the Portuguese part opens with its own paragraph");
 });
 
 test("README.md has a Portuguese and an English part with the same structure and the same commands", () => {

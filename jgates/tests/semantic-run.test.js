@@ -337,6 +337,111 @@ test("the API settles a cancelled Semantic run when its own stop is delayed past
   }
 });
 
+test("a selection of several methods is one queue: every entry has the state of its own run, found by any run of it", async () => {
+  const p = workspace("approved");
+  const semantic = await load("core/semantic/index.js");
+  const { routes } = await load("server/routes/semantic-runs.js");
+  const { workspaceId } = await load("core/ids/index.js");
+  const wsId = workspaceId(p.dir);
+  const ids = ["sem_20260101T000000Z_aaaaaaaa", "sem_20260101T000001Z_bbbbbbbb", "sem_20260101T000002Z_cccccccc"];
+  const selection = { schemaVersion: 1, selectionId: ids[0], createdAt: "2026-01-01T00:00:00.000Z", methods: ["general-review", "security-audit", "variant-analysis"].map((method, i) => ({ method, runId: ids[i] })) };
+  semantic.writeSelection(p.home, wsId, selection);
+  // The process that runs the queue works on the record written for it (the server writes it before it answers a
+  // start); other methods, or no record, give a new queue whose runs sort in the order they run.
+  const methods = selection.methods.map((m) => m.method);
+  assert.deepEqual(semantic.openSelection(p.home, wsId, methods, ids[0]).methods, selection.methods);
+  const other = semantic.openSelection(p.home, wsId, [...methods].reverse(), ids[0]);
+  assert.equal(other.selectionId, ids[0]);
+  assert.notEqual(other.methods[1].runId, ids[1]);
+  const fresh = semantic.newSelection(methods);
+  assert.equal(new Set(fresh.methods.map((m) => m.runId)).size, 3);
+  assert.deepEqual(fresh.methods.map((m) => m.runId), fresh.methods.map((m) => m.runId).sort());
+  assert.equal(fresh.selectionId, fresh.methods[0].runId);
+  // Found by its own ID and by the ID of any run in it; a run on its own belongs to none.
+  assert.equal(semantic.findSelection(p.home, wsId, ids[0]).selectionId, ids[0]);
+  assert.equal(semantic.findSelection(p.home, wsId, ids[2]).selectionId, ids[0]);
+  assert.equal(semantic.findSelection(p.home, wsId, "sem_20260101T000009Z_dddddddd"), null);
+  // No run exists yet. While the queue is being worked on they wait; once it is not, they never ran.
+  const waiting = semantic.selectionView(p.home, wsId, selection, true);
+  assert.deepEqual([waiting.total, waiting.done, waiting.current, waiting.live], [3, 0, null, true]);
+  assert.deepEqual(waiting.entries.map((e) => e.state), ["waiting", "waiting", "waiting"]);
+  const abandoned = semantic.selectionView(p.home, wsId, selection, false);
+  assert.deepEqual([abandoned.live, ...abandoned.entries.map((e) => e.state)], [false, "not-run", "not-run", "not-run"]);
+  semantic.writeSelection(p.home, wsId, { ...selection, finishedAt: "2026-01-01T00:10:00.000Z", stopped: "cancelled" });
+  const ended = semantic.selectionView(p.home, wsId, semantic.findSelection(p.home, wsId, ids[1]), true);
+  assert.deepEqual([ended.live, ended.stopped, ...ended.entries.map((e) => e.state)], [false, "cancelled", "not-run", "not-run", "not-run"]);
+  // The route answers by any run of the queue, and 404 for a run on its own.
+  const route = routes.find((r) => r.method === "GET" && r.path === "/api/semantic/selections/:id");
+  const server = { home: p.home, workspace: { id: wsId, path: p.dir, name: "api" }, log: () => undefined };
+  assert.equal(route.handler({ params: { id: ids[2] }, server }).json.selection.selectionId, ids[0]);
+  assert.throws(() => route.handler({ params: { id: "sem_20260101T000009Z_dddddddd" }, server }), (e) => e.code === "SELECTION_NOT_FOUND" && e.status === 404);
+  // A queue that ended is never taken up again.
+  assert.notEqual(semantic.openSelection(p.home, wsId, methods, ids[0]).methods[1].runId, ids[1]);
+});
+
+test("the final report puts the records of one problem together and keeps every place and method", async () => {
+  const semantic = await load("core/semantic/index.js");
+  const record = (method, runId, severity, confirmation, category, message, file, line) => ({ method, runId, severity, confirmation, category, message, path: file, line });
+  const findings = semantic.consolidateFindings([
+    record("asvs-review", "sem_a", "suggestion", "needs-validation", "V2.2.2", "No trusted-layer validation for inputs: the CLI passes them on", "hello/cli.py", 27),
+    record("confirm-by-reproduction", "sem_b", "suggestion", "confirmed", "V2.2.2", "No trusted-layer  validation for INPUTS: shown by a test, password=hunter2abc", "hello/domain/greeting.py", 8),
+    record("supply-chain-assessment", "sem_c", "important", "confirmed", "supply-chain", "Dependency has no pinned hash: PyYAML is not verified", "requirements.txt", 2),
+    // The same title under another category is another problem.
+    record("general-review", "sem_d", "suggestion", "needs-validation", "general", "No trusted-layer validation for inputs: elsewhere", "hello/app.py", null),
+  ]);
+  assert.deepEqual(findings.map((f) => [f.severity, f.confirmation, f.records]), [["important", "confirmed", 1], ["suggestion", "confirmed", 2], ["suggestion", "needs-validation", 1]]);
+  const merged = findings[1];
+  assert.equal(merged.title, "No trusted-layer  validation for INPUTS");
+  assert.deepEqual(merged.locations, [{ path: "hello/cli.py", line: 27 }, { path: "hello/domain/greeting.py", line: 8 }]);
+  assert.deepEqual(merged.sources.map((x) => x.method), ["asvs-review", "confirm-by-reproduction"]);
+  // What leaves the screen carries nothing that looks like a secret; what the screen shows is the record as written.
+  assert.match(merged.detail, /hunter2abc/);
+  assert.doesNotMatch(merged.safe.detail, /hunter2abc/);
+  assert.deepEqual(semantic.splitFindingMessage("no colon here"), { title: "no colon here", detail: "" });
+
+  // A queue whose runs never started: every review is counted as not run, with nothing found.
+  const p = workspace("approved");
+  const { workspaceId } = await load("core/ids/index.js");
+  const wsId = workspaceId(p.dir);
+  const selection = semantic.newSelection(["general-review", "security-audit"]);
+  semantic.writeSelection(p.home, wsId, { ...selection, finishedAt: "2026-01-01T00:10:00.000Z", stopped: "cancelled" });
+  const report = semantic.selectionFinalReport(p.home, wsId, semantic.findSelection(p.home, wsId, selection.selectionId), false);
+  assert.deepEqual([report.kind, report.live, report.counts["not-run"], report.findings.length, report.reviews.map((r) => r.runId)], ["selection", false, 2, 0, [null, null]]);
+  assert.equal(semantic.runFinalReport(p.home, wsId, "sem_20200101T000000Z_00000000"), null);
+  const { routes } = await load("server/routes/semantic-runs.js");
+  const server = { home: p.home, workspace: { id: wsId, path: p.dir, name: "api" }, log: () => undefined };
+  const route = (routePath) => routes.find((r) => r.method === "GET" && r.path === routePath);
+  assert.equal(route("/api/semantic/selections/:id/final-report").handler({ params: { id: selection.methods[1].runId }, server }).json.report.id, selection.selectionId);
+  assert.throws(() => route("/api/semantic/runs/:id/final-report").handler({ params: { id: "sem_20200101T000000Z_00000000" }, server }), (e) => e.code === "RUN_NOT_FOUND" && e.status === 404);
+
+  // The terminal gives the same report, by the ID of any run of the queue, in the same words as the screen.
+  const cli = (...args) => spawnSync(process.execPath, [MAIN, "semantic", "report", ...args, "--cwd", p.dir], { encoding: "utf8", env: p.env });
+  const asJson = cli(selection.methods[1].runId, "--json");
+  assert.equal(asJson.status, 0, asJson.stderr);
+  const doc = JSON.parse(asJson.stdout);
+  assert.deepEqual([doc.status, doc.gate, doc.report.kind, doc.report.id, doc.report.counts["not-run"]], ["OK", "semantic", "selection", selection.selectionId, 2]);
+  const pt = cli(selection.selectionId, "--locale", "pt-BR");
+  assert.equal(pt.status, 0, pt.stderr);
+  assert.match(pt.stdout, /Relatório final da fila/);
+  assert.match(pt.stdout, /2 não rodaram/);
+  assert.match(pt.stdout, /Revisão geral \(não rodou\): A fila terminou antes da vez desta revisão\./);
+  const en = cli(selection.selectionId, "--locale", "en", "--format", "markdown");
+  assert.match(en.stdout, /^# Final report of the queue/);
+  assert.match(en.stdout, /\| General review \| did not run \|/);
+  const agent = cli(selection.selectionId, "--locale", "en", "--agent-context");
+  assert.match(agent.stdout, /never the criteria/);
+  assert.ok(agent.stdout.includes("<<<JGATES-DATA") && agent.stdout.includes("JGATES-DATA>>>"));
+  assert.match(agent.stdout, /jgates semantic run --method general-review,security-audit/);
+  const agentJson = JSON.parse(cli(selection.selectionId, "--agent-context", "--json").stdout);
+  assert.deepEqual([agentJson.format, agentJson.agentContext.id, typeof agentJson.agentContext.text], ["agent-context", selection.selectionId, "string"]);
+  // Refusals: a format that is not one, the agent text with a document format, and an unknown run.
+  for (const [args, code] of [[[selection.selectionId, "--format", "sarif"], "BAD_FORMAT"], [[selection.selectionId, "--agent-context", "--format", "markdown"], "BAD_FORMAT"], [["sem_20200101T000000Z_00000000"], "RUN_NOT_FOUND"], [[], "MISSING_RUN"]]) {
+    const refused = cli(...args, "--json");
+    assert.notEqual(refused.status, 0, args.join(" "));
+    assert.equal(JSON.parse(refused.stdout).error.code, code, args.join(" "));
+  }
+});
+
 test("the API starts, follows and cancels a Semantic run through the same service", async () => {
   const p = workspace("hang");
   const { routes } = await load("server/routes/semantic-runs.js");
@@ -352,8 +457,20 @@ test("the API starts, follows and cancels a Semantic run through the same servic
     assert.equal(started.status, 202);
     const runId = started.json.run.runId;
     assert.match(runId, /^sem_/);
-    await assert.rejects(async () => route("POST", "/api/semantic/runs").handler({ body: {}, server }), (e) => e.code === "SEMANTIC_RUN_ACTIVE");
+    assert.equal((await route("GET", "/api/semantic/active").handler({ server })).json.active.first, runId, "what the server runs is known before anyone asks to start something else");
+    // A second start is refused with what is running and where it is in its selection, never only "something runs".
+    await assert.rejects(async () => route("POST", "/api/semantic/runs").handler({ body: {}, server }), (e) => {
+      assert.equal(e.code, "SEMANTIC_RUN_ACTIVE");
+      assert.equal(e.details.first, runId);
+      assert.deepEqual([e.details.position, e.details.total], [1, 1]);
+      assert.match(e.message, /1 (of|de) 1/);
+      return true;
+    });
     pids.push(await until(() => p.providerPid(), 60_000, "the provider to start"));
+    // Once the run has started, it is the run that is going, with its method.
+    const active = (await route("GET", "/api/semantic/active").handler({ server })).json.active;
+    assert.deepEqual([active.runId, active.position, active.total], [runId, 1, 1]);
+    assert.equal(typeof active.method, "string");
     const followed = await route("GET", "/api/semantic/runs/:id/events").handler({ params: { id: runId }, query: { cursor: "0" }, server });
     assert.equal(followed.json.events[0].type, "run-started");
     assert.equal(followed.json.live, true);
@@ -365,8 +482,11 @@ test("the API starts, follows and cancels a Semantic run through the same servic
     }, 60_000, "the run to settle");
     const one = await route("GET", "/api/semantic/runs/:id").handler({ params: { id: runId }, server });
     assert.equal(one.json.run.result.decision, "cancelled");
+    // One method is no queue: the start names none and the run belongs to none.
+    assert.deepEqual([started.json.selection, one.json.run.selection], [null, null]);
     await assert.rejects(async () => route("POST", "/api/semantic/runs/:id/cancel").handler({ params: { id: runId }, server }), (e) => e.code === "RUN_NOT_ACTIVE");
     await assert.rejects(async () => route("GET", "/api/semantic/runs/:id").handler({ params: { id: "sem_20200101T000000Z_00000000" }, server }), (e) => e.code === "RUN_NOT_FOUND");
+    await until(async () => (await route("GET", "/api/semantic/active").handler({ server })).json.active === null, 30_000, "the server to have nothing running");
   } finally {
     if (previous === undefined) delete process.env.JGATES_HOME;
     else process.env.JGATES_HOME = previous;

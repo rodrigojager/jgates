@@ -12,7 +12,26 @@ checkboxes, General review checked by default. `--purpose general-review` and `-
 for `--method general-review` and `--method security-audit`; with both, the methods win. A method that needs an input the run does not have (a patch, a lockfile) is reported `unavailable` with a reason code
 (`METHOD_NOT_APPLICABLE` and the method's own code), spends no model call and is never shown as favorable.
 
-## The eleven methods
+Several methods are a queue: they run one after the other, each as its own run with its own ID and result. In the
+interface the start lands on one screen for the whole queue. The **Queue of reviews** card on the right lists every
+method with its state (queued, running, approved, changes needed, incomplete, invalid, cancelled, not applicable, did
+not run) and the overall progress; the panel beside it is the run screen of one review, and it follows the one that is
+running until you pick another row (**Back to the one that is running** returns). Folding the card leaves a compact block with the overall
+progress above the panel. **Cancel the queue** stops the review that is running and ends the queue; the reviews that
+already ended stay as they are. The address of any run of the queue opens the queue with that review chosen.
+
+When the queue ends it opens on its **Final report**, the first row of the queue: the verdict in one sentence, how
+many reviews were approved, need changes, did not conclude or do not apply, and the findings of every method in one
+list, by severity or by method. The same problem found by more than one method (the same category and title) appears
+once, with every file and every method that found it. **Reviews that did not conclude** lists each one with its reason
+in the language of the interface. **Copy for the agent** gives a safe text for a coding agent: the rule to fix the code
+and never the criteria, the findings marked as data, and the command to run the same methods again; nothing is sent
+anywhere. **Export Markdown** and **Export JSON** save the same report as a document. The result of one review on its
+own has the same three actions, and the terminal gives the same report in the same words: `jgates semantic report
+<run_id>` (see [the gates guide](gates.en.md#semantic-runs)). The report is computed from the reviews each time; it is
+an AI reading of the source, not a deterministic check.
+
+## The Semantic methods
 
 | Method | Selected | What it does |
 | --- | --- | --- |
@@ -25,6 +44,7 @@ for `--method general-review` and `--method security-audit`; with both, the meth
 | `property-reasoning` | on request | States the invariants of boundary, authorization and parsing code, argues each against the code and proposes property tests. Original JGates work. |
 | `post-patch-validation` | on request | Does the reproducer fail before a patch and pass after it? The host runs it, not the model. Original JGates work. |
 | `supply-chain-assessment` | on request | Interprets the install-time and provenance signals of the lockfiles. Original JGates work. |
+| `dependency-deployment` | on request | Traces a known affected dependency version into each declared production build, using source evidence. |
 | `confirm-by-reproduction` | only when you ask, after a run | Tries to reproduce the `needs-validation` findings of an earlier run with a test that runs in a container. Original JGates work. |
 | `asvs-review` | only when you ask, after a Quality run | An AI review of the source against the ASVS requirements that no deterministic check examined, one answer per requirement. Original JGates work. |
 
@@ -39,7 +59,7 @@ jgates semantic run --method confirm-by-reproduction --from <sem_...> [--finding
 - The cost is shown before anything starts: how many findings it will try, the most model calls it may spend (the budget of the run), and that it runs the project's tests in a container without network.
 - One context per finding writes a single test in the project's test framework (pytest or `node:test`) that fails while the defect exists. The host, not the model, places it in a copy of the project and runs it in an ephemeral container of the tools image: no network, no root, a read-only tree and limits on memory, processes and time. A second, fresh context judges whether the failure is the defect the finding describes, a defect of the test or the environment.
 - A finding is **confirmed by execution** (evidence basis `execution`) only when the test ran, failed, and the judgment attributes the failure to the defect. The earlier run is never rewritten: its result shows the finding as confirmed, with a link to the reproduction run, the test and its masked output.
-- Anything else (the test passed, did not load, was refused, the environment failed, the budget ended) leaves the finding `needs-validation` and shows "reproduction attempted" with the reason. **A failed reproduction never rejects a finding and never lowers its severity.**
+- Anything else (the test passed, did not load, was refused, the environment failed, the budget ended, or the reviewer found no deterministic test that can show the defect and said why, in which case nothing is written or executed) leaves the finding `needs-validation` and shows "reproduction attempted" with the reason. **A failed reproduction never rejects a finding and never lowers its severity.**
 - A test that reproduced becomes a regression test proposal, applied only by `jgates regressions incorporate <id> --approve`.
 - It is not applicable, with a reason code and no model call, when there is no container engine or tools image, when the dependencies of the finding's component are not prepared (`jgates deps prepare`), when no supported runner (pytest, `node:test`) runs the finding's file (`TEST_RUNNER_NOT_SUPPORTED`; Jest, Vitest, `go test`, `cargo test` and `dotnet test` are not supported yet) or when the earlier run has no `needs-validation` finding. The screen then shows the action disabled with the reason.
 - It is never part of `jgates ci`, and the Quality decision is untouched.
@@ -58,6 +78,43 @@ jgates semantic run --method asvs-review
 - For each requirement the model answers **examined** (the files and lines it read, and whether it found a violation) or **not examinable** with the reason: it concerns the running system, it concerns a person or process, or it is outside the scope. The host rejects an examined answer that names a file the context did not read or a line the file does not have; that answer counts for nothing and its reason is kept in the run's gaps.
 - The result lists the requirements examined and those not examinable, with their reasons, and says that this is an AI review of the source. A candidate violation is a lead that stays `needs-validation` until a person validates it.
 - The ASVS map counts an examined answer apart from the deterministic checks, as an AI review of the source, and only where a reviewed mapping entry allows it; a not-examinable answer gives nothing. It is never a statement that a requirement is met.
+
+### Dependency deployment context
+
+Two services can share a lockfile and ship different dependencies. Use this method when you know which package and
+version an advisory affects and want to see how each service's production build uses it.
+
+Add `.jgates/dependency-deployment.json` to the source under review. Enter the advisory, package and exact version and
+list each service's build recipe relative to the project root. Supply `buildTarget` when the service selects a
+specific stage or target.
+
+```json
+{
+  "schemaVersion": 1,
+  "advisories": [{ "id": "CVE-2021-23337", "package": "lodash", "version": "4.17.15" }],
+  "services": [
+    { "name": "api", "recipe": "services/api/Dockerfile", "buildTarget": "production" },
+    { "name": "worker", "recipe": "services/worker/Dockerfile" }
+  ]
+}
+```
+
+The file supports up to 24 advisory and service pairs. In the Semantic screen, select **Dependency deployment
+context** and include the input, recipes, manifests, lockfiles and relevant source in the scope. From the terminal,
+preview and run with the same scope. For a targeted review, repeat `--path` for the files or directories needed.
+
+```bash
+jgates semantic plan --method dependency-deployment
+jgates semantic run --method dependency-deployment
+```
+
+The model traces the version from dependency declarations through each service build recipe. A fresh context
+independently checks the same source. JGates verifies the quoted lines and records the reason and source paths
+from both stages in the Semantic result and `evidence/dependency-deployment/assessment.json`. Each pair shows
+**included in the artifact**, **used only at build time**, **excluded** or **unknown**. An unknown pair leaves the
+review incomplete. The result describes the reviewed source and build configuration. No build is executed.
+For Go, an advisory can specify a `goSymbol` like `package.Function`. A cited call in production source is
+reported separately from package inclusion.
 
 ## Sources, pins and attribution
 

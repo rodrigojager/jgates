@@ -16,6 +16,51 @@ export const TRIVY_SCHEMA_VERSION = 2;
 /** The repository Trivy 0.72 downloads its database from when the log does not say. */
 export const TRIVY_DEFAULT_DB = "mirror.gcr.io/aquasec/trivy-db:2";
 
+function packagesById(raw: unknown): Map<string, Rec[]> {
+  const packages = new Map<string, Rec[]>();
+  for (const pkg of list(raw) ?? []) {
+    if (!isRec(pkg)) continue;
+    const id = str(pkg.ID);
+    if (!id) continue;
+    const matches = packages.get(id) ?? [];
+    matches.push(pkg);
+    packages.set(id, matches);
+  }
+  return packages;
+}
+
+function metadataPath(raw: unknown): string | undefined {
+  // Opaque scanner paths, never opened or interpreted as workspace links.
+  if (typeof raw !== "string" || raw.length > 512 || /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]|:\/\//u.test(raw)) return undefined;
+  return raw.trim() || undefined;
+}
+
+function dependencyEvidence(vuln: Rec, packages: Map<string, Rec[]>, target: string): string | undefined {
+  const id = str(vuln.PkgID);
+  const uid = isRec(vuln.PkgIdentifier) ? str(vuln.PkgIdentifier.UID) : null;
+  const matches = (id ? packages.get(id) ?? [] : []).filter((pkg) => {
+    if (pkg.Name !== vuln.PkgName || pkg.Version !== vuln.InstalledVersion) return false;
+    const pkgUid = isRec(pkg.Identifier) ? str(pkg.Identifier.UID) : null;
+    return uid === null || pkgUid === null || uid === pkgUid;
+  });
+  const pkg = matches.length === 1 ? matches[0] : undefined;
+  const packagePath = metadataPath(vuln.PkgPath) ?? metadataPath(pkg?.FilePath);
+  const points = new Set<string>();
+  for (const range of list(pkg?.Locations) ?? []) {
+    if (points.size >= 20) break;
+    if (!isRec(range) || typeof range.StartLine !== "number" || !Number.isSafeInteger(range.StartLine) || range.StartLine < 1) continue;
+    const end = range.EndLine;
+    if (end !== undefined && (typeof end !== "number" || !Number.isSafeInteger(end) || end < range.StartLine)) continue;
+    points.add(end === undefined || end === range.StartLine ? String(range.StartLine) : `${range.StartLine}–${end}`);
+  }
+  const declaration = metadataPath(target);
+  const evidence = [
+    packagePath ? `Package metadata: ${packagePath}` : "",
+    declaration && points.size > 0 ? `Dependency declaration: ${declaration}:${[...points].join(", ")}` : "",
+  ].filter(Boolean);
+  return evidence.join(" · ") || undefined;
+}
+
 export function parseTrivyReport(text: string, options: ParseOptions): ParseResult {
   let doc: unknown;
   try {
@@ -40,6 +85,7 @@ export function parseTrivyReport(text: string, options: ParseOptions): ParseResu
     const secrets = list(result.Secrets);
     const licenses = list(result.Licenses);
     if (!vulns || !misconfigs || !secrets || !licenses) return { ok: false, findings: [], problem: `result ${index} has a list that is not a list` };
+    const packages = vulns.length > 0 ? packagesById(result.Packages) : new Map<string, Rec[]>();
     for (const v of vulns) {
       if (!isRec(v) || !str(v.VulnerabilityID) || !str(v.PkgName)) return { ok: false, findings: [], problem: `a vulnerability of ${result.Target} has no VulnerabilityID or PkgName` };
       const fixed = str(v.FixedVersion);
@@ -52,6 +98,8 @@ export function parseTrivyReport(text: string, options: ParseOptions): ParseResu
           severity: str(v.Severity) ?? "UNKNOWN",
           message: `${v.PkgName}@${str(v.InstalledVersion) ?? "?"}: ${str(v.Title) ?? v.VulnerabilityID}${fixed ? ` (fixed in ${fixed})` : ""}`,
           file,
+          // Declaration ranges enrich the evidence without changing occurrence order, anchors or waiver identity.
+          evidence: dependencyEvidence(v, packages, file),
           docsUrl: str(v.PrimaryURL) ?? undefined,
           extra: [v.PkgName, v.InstalledVersion ?? null],
         }),

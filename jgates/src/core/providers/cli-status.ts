@@ -20,6 +20,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parse as parseJsonc } from "jsonc-parser";
+import { PROVIDER_CATALOG_TTL_MS } from "./catalog.js";
 
 export const CLI_PROVIDER_IDS = ["claude-code", "codex-cli", "opencode", "gemini-cli"] as const;
 export type CliProviderId = (typeof CLI_PROVIDER_IDS)[number];
@@ -123,6 +124,10 @@ export interface CliModels {
   source: "cli" | "suggested" | "none";
   list: string[];
   truncated: boolean;
+  reasoningEfforts?: Record<string, string[]>;
+  /** Values advertised by the CLI flag, before model or account limits. */
+  cliEfforts?: string[];
+  variants?: Record<string, string[]>;
   /** The model set in the CLI's own configuration, when readable. */
   configured: string | null;
   /** The file `configured` came from. */
@@ -174,7 +179,7 @@ export interface RunResult {
   error: string | null;
 }
 
-export type CliRunner = (file: string, args: readonly string[], options: { env: NodeJS.ProcessEnv; timeoutMs: number; platform: NodeJS.Platform }) => Promise<RunResult>;
+export type CliRunner = (file: string, args: readonly string[], options: { env: NodeJS.ProcessEnv; timeoutMs: number; platform: NodeJS.Platform; cwd?: string | undefined }) => Promise<RunResult>;
 
 const WINDOWS_RUNNABLE = [".exe", ".cmd", ".bat", ".com"];
 
@@ -264,7 +269,7 @@ function killTree(pid: number | undefined, platform: NodeJS.Platform, child: { k
 }
 
 /** The default runner: no shell, no stdin, hidden window, output capped, killed at the timeout. */
-export const defaultRunner: CliRunner = (file, args, { env, timeoutMs, platform }) =>
+export const defaultRunner: CliRunner = (file, args, { env, timeoutMs, platform, cwd }) =>
   new Promise((resolve) => {
     let plan: ReturnType<typeof spawnPlan>;
     try {
@@ -283,6 +288,7 @@ export const defaultRunner: CliRunner = (file, args, { env, timeoutMs, platform 
       resolve(result);
     };
     const child = spawn(plan.program, plan.args, {
+      cwd,
       env: { ...env, NO_COLOR: "1", FORCE_COLOR: "0" },
       shell: false,
       windowsHide: true,
@@ -394,6 +400,10 @@ export function parseOpencodeModels(stdout: string): string[] {
 
 /** `codex debug models`: JSON `{ models: [{ slug, visibility }] }`; hidden models are left out. */
 export function parseCodexModels(stdout: string): string[] | null {
+  return codexCatalog(stdout)?.map((model) => model.slug) ?? null;
+}
+
+function codexCatalog(stdout: string): Array<{ slug: string; efforts?: string[] }> | null {
   let doc: unknown;
   try {
     doc = JSON.parse(stdout);
@@ -402,14 +412,57 @@ export function parseCodexModels(stdout: string): string[] | null {
   }
   const models = doc !== null && typeof doc === "object" ? (doc as { models?: unknown }).models : undefined;
   if (!Array.isArray(models)) return null;
-  const out: string[] = [];
+  const out: Array<{ slug: string; efforts?: string[] }> = [];
   for (const item of models) {
     if (item === null || typeof item !== "object") continue;
     const rec = item as Record<string, unknown>;
     if (rec.visibility === "hide") continue;
-    if (typeof rec.slug === "string" && MODEL_ID.test(rec.slug)) out.push(rec.slug);
+    if (typeof rec.slug !== "string" || !MODEL_ID.test(rec.slug)) continue;
+    const levels = rec.supported_reasoning_levels;
+    const efforts = Array.isArray(levels) ? optionIds(levels.map((level) => level?.effort)) : undefined;
+    out.push({ slug: rec.slug, ...(efforts ? { efforts } : {}) });
   }
   return out;
+}
+
+function optionIds(values: unknown[]): string[] {
+  return [...new Set(values.filter((value): value is string => typeof value === "string" && /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(value)))];
+}
+
+function claudeEfforts(stdout: string): string[] {
+  const help = plainText(stdout).match(/(?:^|\n)[ \t]+--effort\s+<[^>]+>[^\n]*(?:\n[ \t]+[^\n-][^\n]*)*/)?.[0];
+  return optionIds((help?.match(/\(([a-z][a-z0-9 _,-]*)\)/i)?.[1] ?? "").split(",").map((id) => id.trim()));
+}
+
+/** OpenCode 2's model.list response contains enabled model aliases and resolved variants. */
+function opencodeCatalog(stdout: string): Record<string, string[]> | null {
+  try {
+    const { data } = JSON.parse(stdout);
+    if (!Array.isArray(data)) return null;
+    return Object.fromEntries(data.flatMap((model) => {
+      if (!model?.enabled || typeof model.id !== "string" || typeof model.providerID !== "string") return [];
+      const id = `${model.providerID}/${model.id}`;
+      if (!MODEL_ID.test(id)) return [];
+      return [[id, Array.isArray(model.variants) ? optionIds(model.variants.map((variant: { id?: string } | null) => variant?.id)) : []]];
+    }));
+  } catch {
+    return null;
+  }
+}
+
+/** OpenCode 1 emits one model ID followed by its JSON metadata with --verbose. */
+function opencodeVerboseCatalog(stdout: string): Record<string, string[]> {
+  const variants: Record<string, string[]> = Object.create(null);
+  for (const [, id, json] of plainText(stdout).matchAll(/^([^\s{}"]+\/[^\s{}"]+)\s*\n(\{[\s\S]*?^\})/gm)) {
+    if (!id || !json || !MODEL_ID.test(id)) continue;
+    try {
+      const meta = JSON.parse(json);
+      variants[id] = optionIds(Object.keys(meta?.variants ?? {}));
+    } catch {
+      // Keep other models when one record is incomplete.
+    }
+  }
+  return variants;
 }
 
 /** The top-level `model = "..."` of a Codex config.toml (before the first [table]). */
@@ -496,6 +549,7 @@ export function geminiLogin(env: NodeJS.ProcessEnv = process.env, platform: Node
 
 export interface CliStatusOptions {
   env?: NodeJS.ProcessEnv;
+  cwd?: string;
   platform?: NodeJS.Platform;
   runner?: CliRunner;
   /** Limit of each status and version command (default 8 s). */
@@ -509,16 +563,16 @@ export interface CliStatusOptions {
 
 // ---- the detection cache (in memory, per server process, never written to disk) ----------------------------------------------
 //
-// One entry per CLI holds the whole detection (path, version, login, models, `checkedAt`). Nothing expires by time: an
-// entry is replaced by a refresh, dropped when the login terminal opens, and never created from a detection that failed
+// One entry per CLI and workspace holds the whole detection (path, version, login, models, `checkedAt`). It expires after the
+// catalog TTL, is replaced by a refresh, dropped when the login terminal opens, and never created from a detection that failed
 // to answer (a timeout or a command error), so the next request tries again.
 interface DetectionEntry {
   status: CliProviderStatus;
 }
 
-const detectionCache = new Map<CliProviderId, DetectionEntry>();
+const detectionCache = new Map<string, DetectionEntry>();
 /** Detections in flight, so two requests at once start the CLIs once. */
-const detectionInflight = new Map<CliProviderId, Promise<CliProviderStatus>>();
+const detectionInflight = new Map<string, Promise<CliProviderStatus>>();
 
 export function clearCliStatusCache(): void {
   detectionCache.clear();
@@ -527,23 +581,52 @@ export function clearCliStatusCache(): void {
 
 /** Drops one CLI's cached detection (its login terminal was opened: the next check asks the CLI again). */
 export function dropCliStatusEntry(id: CliProviderId): void {
-  detectionCache.delete(id);
-  detectionInflight.delete(id);
+  const prefix = `${id}\0`;
+  for (const key of detectionCache.keys()) if (key.startsWith(prefix)) detectionCache.delete(key);
+  for (const key of detectionInflight.keys()) if (key.startsWith(prefix)) detectionInflight.delete(key);
 }
 
 export function commandLineOf(spec: CliSpec): CliCommandLine {
   return { command: spec.command, args: [...spec.loginArgs], display: [spec.command, ...spec.loginArgs].join(" ") };
 }
 
-async function listedModels(spec: CliSpec, file: string, run: CliRunner, env: NodeJS.ProcessEnv, platform: NodeJS.Platform, timeoutMs: number): Promise<{ list: string[] | null; problem: CliModels["problem"] }> {
+async function listedModels(spec: CliSpec, file: string, run: CliRunner, env: NodeJS.ProcessEnv, platform: NodeJS.Platform, timeoutMs: number, version: string | null, cwd?: string): Promise<{ list: string[] | null; problem: CliModels["problem"] } & Pick<CliModels, "reasoningEfforts" | "cliEfforts" | "variants">> {
+  const deadline = Date.now() + timeoutMs;
+  const ask = (args: readonly string[]) => run(file, args, { env, timeoutMs: Math.max(1, deadline - Date.now()), platform, cwd });
+  const ok = (r: RunResult) => !r.timedOut && r.error === null && r.code === 0;
+  if (spec.id === "claude-code") {
+    const help = await ask(["--help"]);
+    const efforts = ok(help) ? claudeEfforts(help.stdout) : [];
+    return { list: null, problem: null, ...(efforts.length ? { cliEfforts: efforts } : {}) };
+  }
   if (!spec.modelsArgs) return { list: null, problem: null };
-  const r = await run(file, spec.modelsArgs, { env, timeoutMs, platform });
+  const openCode2 = spec.id === "opencode" && Number(version?.split(".")[0]) >= 2;
+  if (spec.id === "opencode") {
+    const detailed = await ask(openCode2 ? ["api", "model.list", "--standalone"] : ["models", "--verbose"]);
+    if (detailed.timedOut) return { list: null, problem: "TIMEOUT" };
+    if (ok(detailed)) {
+      const variants = openCode2 ? opencodeCatalog(detailed.stdout) : opencodeVerboseCatalog(detailed.stdout);
+      if (variants && Object.keys(variants).length > 0) return { list: Object.keys(variants).sort(), problem: null, variants };
+    }
+  }
+  const r = await ask(openCode2 ? [...spec.modelsArgs, "--standalone"] : spec.modelsArgs);
   let list: string[] | null = null;
   let problem: CliModels["problem"] = null;
   if (r.timedOut) problem = "TIMEOUT";
   else if (r.error !== null || r.code !== 0) problem = "COMMAND_FAILED";
   else {
-    list = spec.id === "codex-cli" ? parseCodexModels(r.stdout) : parseOpencodeModels(r.stdout);
+    if (spec.id === "codex-cli") {
+      const catalog = codexCatalog(r.stdout);
+      if (catalog?.length) {
+        return {
+          list: catalog.map((model) => model.slug),
+          problem: null,
+          reasoningEfforts: Object.fromEntries(catalog.flatMap(({ slug, efforts }) => efforts ? [[slug, efforts]] : [])),
+        };
+      }
+    } else {
+      list = parseOpencodeModels(r.stdout);
+    }
     if (list === null || list.length === 0) {
       problem = "UNRECOGNIZED_OUTPUT";
       list = null;
@@ -558,8 +641,8 @@ interface Detected {
   answered: boolean;
 }
 
-async function statusOf(spec: CliSpec, options: Required<Pick<CliStatusOptions, "timeoutMs" | "modelsTimeoutMs" | "models">> & { env: NodeJS.ProcessEnv; platform: NodeJS.Platform; runner: CliRunner }): Promise<Detected> {
-  const { env, platform, runner } = options;
+async function statusOf(spec: CliSpec, options: Required<Pick<CliStatusOptions, "timeoutMs" | "modelsTimeoutMs" | "models">> & { env: NodeJS.ProcessEnv; platform: NodeJS.Platform; runner: CliRunner; cwd: string | undefined }): Promise<Detected> {
+  const { env, platform, runner, cwd } = options;
   const file = resolveCliExecutable(spec.command, env, platform);
   const base = { id: spec.id, name: spec.name, command: spec.command, loginCommand: commandLineOf(spec), install: spec.install };
   if (!file) {
@@ -568,7 +651,9 @@ async function statusOf(spec: CliSpec, options: Required<Pick<CliStatusOptions, 
   }
   const versionRun = runner(file, ["--version"], { env, timeoutMs: options.timeoutMs, platform });
   const statusRun = spec.statusArgs ? runner(file, spec.statusArgs, { env, timeoutMs: options.timeoutMs, platform }) : null;
-  const modelsRun = options.models ? listedModels(spec, file, runner, env, platform, options.modelsTimeoutMs) : null;
+  const versionOf = (r: RunResult) => r.timedOut || r.error !== null ? null : parseVersion(`${r.stdout}\n${r.stderr}`);
+  const list = (version: string | null) => listedModels(spec, file, runner, env, platform, options.modelsTimeoutMs, version, cwd);
+  const modelsRun = !options.models ? null : spec.id === "opencode" ? versionRun.then((r) => list(versionOf(r))) : list(null);
   const [versionResult, statusResult, modelsResult] = await Promise.all([versionRun, statusRun, modelsRun]);
 
   let login: CliLogin;
@@ -595,9 +680,12 @@ async function statusOf(spec: CliSpec, options: Required<Pick<CliStatusOptions, 
       // opencode lists every model of every provider it knows: no first one is a sensible default, its own default applies.
       suggestedDefault: configured?.model ?? (spec.id === "opencode" ? null : merged[0] ?? null),
       problem: modelsResult?.problem ?? null,
+      ...(modelsResult?.reasoningEfforts ? { reasoningEfforts: modelsResult.reasoningEfforts } : {}),
+      ...(modelsResult?.cliEfforts ? { cliEfforts: modelsResult.cliEfforts } : {}),
+      ...(modelsResult?.variants ? { variants: modelsResult.variants } : {}),
     };
   }
-  const version = versionResult.timedOut || versionResult.error !== null ? null : parseVersion(`${versionResult.stdout}\n${versionResult.stderr}`);
+  const version = versionOf(versionResult);
   const answered =
     !versionResult.timedOut &&
     versionResult.error === null &&
@@ -609,6 +697,7 @@ async function statusOf(spec: CliSpec, options: Required<Pick<CliStatusOptions, 
 function detectOne(id: CliProviderId, options: CliStatusOptions, models: boolean): Promise<Detected> {
   return statusOf(SPECS[id], {
     env: options.env ?? process.env,
+    cwd: options.cwd,
     platform: options.platform ?? process.platform,
     runner: options.runner ?? defaultRunner,
     timeoutMs: options.timeoutMs ?? STATUS_TIMEOUT_MS,
@@ -639,23 +728,27 @@ export async function cachedCliProvidersStatus(options: CliStatusOptions & { ref
   const refresh = options.refresh === true;
   const providers = await Promise.all(
     idsOf(options).map(async (id): Promise<CliProviderStatus> => {
+      const key = `${id}\0${options.cwd ?? process.cwd()}`;
       if (!refresh) {
-        const cached = detectionCache.get(id);
-        if (cached) return withModels ? cached.status : { ...cached.status, models: null };
+        const cached = detectionCache.get(key);
+        if (cached && Date.now() - Date.parse(cached.status.checkedAt) < PROVIDER_CATALOG_TTL_MS) {
+          return withModels ? cached.status : { ...cached.status, models: null };
+        }
       }
       if (!withModels && !refresh) return (await detectOne(id, options, false)).status;
-      let running = refresh ? undefined : detectionInflight.get(id);
+      if (refresh) detectionCache.delete(key);
+      let running = detectionInflight.get(key);
       if (!running) {
         const started: Promise<CliProviderStatus> = detectOne(id, options, true)
           .then((d) => {
             // Only the detection still in flight for this CLI may fill the entry (a login drop or a newer refresh wins).
-            if (d.answered && detectionInflight.get(id) === started) detectionCache.set(id, { status: d.status });
+            if (d.answered && detectionInflight.get(key) === started) detectionCache.set(key, { status: d.status });
             return d.status;
           })
           .finally(() => {
-            if (detectionInflight.get(id) === started) detectionInflight.delete(id);
+            if (detectionInflight.get(key) === started) detectionInflight.delete(key);
           });
-        detectionInflight.set(id, started);
+        detectionInflight.set(key, started);
         running = started;
       }
       const status = await running;

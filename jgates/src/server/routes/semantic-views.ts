@@ -10,7 +10,8 @@ import path from "node:path";
 import { INVESTIGATION_RECORD, RESERVE_FRACTION, DEFAULT_CALLS } from "../../core/semantic-executor/index.js";
 import { projectSemanticMascots, type SemanticMascotSnapshot, type SemanticStageInput } from "../../core/semantic-mascots/index.js";
 import { EXECUTION_FILE, INELIGIBLE_SEED_METHODS, runnerForSource } from "../../core/semantic-modules/reproduction/index.js";
-import { FINDING_ID_PATTERN, SEMANTIC_RUN_ID_PATTERN, buildSemanticPlan, readSemanticRun, reproductionOf, resolveQualityRun, semanticMethodCatalog, type RunReproduction, type SemanticRunView } from "../../core/semantic/index.js";
+import { DEPENDENCY_DEPLOYMENT_METHOD, DEPENDENCY_DEPLOYMENT_REPORT } from "../../core/semantic-modules/dependency-deployment/index.js";
+import { FINDING_ID_PATTERN, SEMANTIC_RUN_ID_PATTERN, buildSemanticPlan, explanationOf, readSemanticRun, reproductionOf, resolveQualityRun, resumeAvailability, semanticMethodCatalog, type RunReproduction, type SemanticRunView } from "../../core/semantic/index.js";
 import { SCOPE_LEDGER_FILE, SCOPE_RECORD_FILE, SEMANTIC_PURPOSES, SEMANTIC_RIGORS, type SemanticPurpose } from "../../core/semantic-scope/index.js";
 import { SEQUENCE_ID_PATTERN, readSequence } from "../../core/sequence/index.js";
 import type { RunResult } from "../../core/run/types.js";
@@ -112,6 +113,35 @@ function asvsReviewOf(view: SemanticRunView): Rec | null {
 const count = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
 const ratio = (part: number, whole: number): number | null => (whole > 0 ? Math.min(1, part / whole) : null);
 
+function dependencyDeploymentOf(view: SemanticRunView): Rec | null {
+  if (!view.result?.semanticRun?.methods?.includes(DEPENDENCY_DEPLOYMENT_METHOD)) return null;
+  const doc = readRunJson(view.dir, DEPENDENCY_DEPLOYMENT_REPORT);
+  if (doc?.schemaVersion !== 1 || doc.kind !== "semantic-dependency-deployment") return null;
+  const string = (value: unknown): string => typeof value === "string" ? value : "";
+  const review = (value: unknown) => isRec(value) ? {
+    status: string(value.status),
+    reason: string(value.reason),
+    evidence: list(value.evidence).filter(isRec)
+      .flatMap((e) => typeof e.path === "string" && Number.isSafeInteger(e.line) ? [{ role: string(e.role), path: e.path, line: e.line }] : []),
+  } : null;
+  return {
+    commit: isRec(doc.target) ? string(doc.target.commit) || null : null,
+    assessments: list(doc.assessments).filter(isRec).flatMap((a) => {
+      if (!isRec(a.advisory) || !isRec(a.service)) return [];
+      return [{
+        key: string(a.key),
+        advisory: { id: string(a.advisory.id), package: string(a.advisory.package), version: string(a.advisory.version), goSymbol: string(a.advisory.goSymbol) || null },
+        service: { name: string(a.service.name), recipe: string(a.service.recipe), buildTarget: string(a.service.buildTarget) || null },
+        status: string(a.status),
+        reason: string(a.reason),
+        trace: review(a.trace),
+        verification: review(a.verification),
+        goSymbolEvidence: string(a.goSymbolEvidence) || null,
+      }];
+    }),
+  };
+}
+
 /** The results summary of one Semantic run, built from the run's records (plan, scope, ledger, outcome). */
 export function semanticReportOf(view: SemanticRunView, reproduction: RunReproduction | null = null): Rec {
   const result = view.result;
@@ -135,6 +165,12 @@ export function semanticReportOf(view: SemanticRunView, reproduction: RunReprodu
   const covered = examined.length + reused.length;
   const investigation = investigationOf(view);
   const coverage = isRec(investigation?.coverage) ? investigation.coverage : null;
+  // Files no method could examine (the host never sends them) and files outside what a targeted method examines are
+  // not work left undone: the result shows them apart, with that reason, instead of among the unresolved ones.
+  const apart = new Map<string, string>();
+  for (const g of list(coverage?.gaps).filter(isRec)) {
+    if ((g.code === "WITHHELD" || g.code === "OUT_OF_METHOD_FOCUS") && typeof g.path === "string") apart.set(g.path, String(g.code));
+  }
   const conclusion = isRec(outcome?.conclusion) ? outcome.conclusion : null;
   const concluded = list(conclusion?.findings).filter(isRec);
   // The conclusion lists the candidates that were not rejected, in order: that is how a finding gets its candidate ID
@@ -176,7 +212,12 @@ export function semanticReportOf(view: SemanticRunView, reproduction: RunReprodu
     complete: view.complete,
     partial: view.partial,
     reviewState: view.reviewState,
+    /** The outcome's code, when it has one (METHOD_NOT_APPLICABLE: the method does not apply to this run). */
+    code: typeof outcome?.code === "string" ? outcome.code : null,
+    /** What a targeted method examines (null for a method that reviews the whole scope). */
+    focus: typeof coverage?.focus === "string" ? coverage.focus : null,
     reason: typeof outcome?.reason === "string" ? outcome.reason : null,
+    explanation: explanationOf(isRec(outcome) ? outcome : null, investigation),
     summary: typeof result?.summary === "string" ? result.summary : null,
     purpose: typeof plan?.purpose === "string" ? plan.purpose : null,
     rigor: typeof plan?.rigor === "string" ? plan.rigor : null,
@@ -187,8 +228,8 @@ export function semanticReportOf(view: SemanticRunView, reproduction: RunReprodu
     units: {
       examinedNow: examined,
       reused,
-      unresolved,
-      outOfScope: [...excluded, ...omitted],
+      unresolved: unresolved.filter((u) => !apart.has(u.id)),
+      outOfScope: [...excluded, ...omitted, ...[...apart].map(([id, code]) => ({ id, reason: "", code }))],
       withFindings,
     },
     scope: {
@@ -209,6 +250,7 @@ export function semanticReportOf(view: SemanticRunView, reproduction: RunReprodu
     findings,
     /** The ASVS review's answers (null when the run did not run that method). */
     asvsReview: asvsReviewOf(view),
+    dependencyDeployment: dependencyDeploymentOf(view),
     /**
      * The reproduction state of the run's findings (none, attempted with the reason, confirmed by execution) and the
      * reproduction runs, read from the runs that started from this one; for a reproduction run, the run it reproduces.
@@ -216,6 +258,10 @@ export function semanticReportOf(view: SemanticRunView, reproduction: RunReprodu
     reproduction,
     /** Whether the run's methods read source code, so its needs-validation findings can be reproduced (not a reproduction run itself). */
     reproducible: (result?.semanticRun?.methods ?? []).length > 0 && (result?.semanticRun?.methods ?? []).every((m: string) => !INELIGIBLE_SEED_METHODS.has(m)),
+    /** The earlier run this one continues: the stages that stand from it and the calls it had spent (null otherwise). */
+    resumedFrom: isRec(investigation?.resumedFrom)
+      ? { runId: String(investigation.resumedFrom.runId ?? ""), stages: list(investigation.resumedFrom.stages).map(String), calls: isRec(investigation.resumedFrom.usage) ? count(investigation.resumedFrom.usage.calls) : 0 }
+      : null,
     confirmation: byConfirmation,
     severity: bySeverity,
     usage: {
@@ -277,7 +323,10 @@ export const routes: RouteDefinition[] = [
     handler({ params, server }) {
       const view = semanticRunOr404(server, params.id as string);
       const reproduction = reproductionOf(server.home, server.workspace.id, view);
-      return { status: 200, json: { schemaVersion: 1, status: "OK", gate: "semantic", report: semanticReportOf(view, reproduction), mascots: semanticMascotsOf(view) } };
+      // Whether the run can be continued by a new one, and with which stages standing: what the result offers.
+      const availability = resumeAvailability(server.home, server.workspace.id, view.runId);
+      const resume = availability.available ? { available: true, completed: availability.completed, remaining: availability.remaining } : { available: false, code: availability.code };
+      return { status: 200, json: { schemaVersion: 1, status: "OK", gate: "semantic", report: { ...semanticReportOf(view, reproduction), resume }, mascots: semanticMascotsOf(view) } };
     },
   },
   {

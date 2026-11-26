@@ -409,6 +409,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv): Record<string, unknown> {
   setIfPresent(config, "apiKeyEnv", env.SEMANTIC_GATE_API_KEY_ENV);
   setIfPresent(config, "apiKeyProvider", env.SEMANTIC_GATE_API_KEY_PROVIDER);
   setIfPresent(config, "reasoningEffort", env.SEMANTIC_GATE_REASONING_EFFORT);
+  setIfPresent(config, "variant", env.SEMANTIC_GATE_VARIANT);
   setIfPresent(config, "codexSandbox", env.SEMANTIC_GATE_CODEX_SANDBOX);
   setIfPresent(config, "codexBypassSandbox", env.SEMANTIC_GATE_CODEX_BYPASS_SANDBOX);
   setIfPresent(config, "codexSkipGitRepoCheck", env.SEMANTIC_GATE_CODEX_SKIP_GIT_REPO_CHECK);

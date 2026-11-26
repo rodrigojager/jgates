@@ -47,6 +47,51 @@ Para uma ferramenta que você mesmo prepara, o adaptador, as versões suportadas
 prontidão já vêm prontos; o `jgates status` e o plano informam o que falta. Nada é baixado enquanto uma execução está em
 andamento. Para uma ferramenta ou linguagem que não está na tabela, veja [suas próprias ferramentas](extension.pt-BR.md).
 
+## Localização de dependências no Trivy
+
+Os achados de dependência do Trivy mostram o arquivo examinado. Quando o scanner fornece os metadados do pacote,
+a evidência do achado também mostra o caminho do pacote e os intervalos de linhas da declaração naquele arquivo.
+Abra o achado no resultado do Quality ou consulte o campo `evidence` com `jgates report <run_id> --format json`.
+Por exemplo, `package-lock.json:14–17` indica onde procurar a entrada no lockfile. Os identificadores e a localização
+principal dos achados continuam compatíveis com os baselines e as dispensas existentes.
+
+## Detecção de data races em Go
+
+O Quality Gate pode rodar o detector de data races do Go nos testes do projeto avaliado. Por exemplo, se duas
+goroutines de uma função testada atualizarem a mesma variável sem sincronização, o detector pode apontar os
+acessos conflitantes. A detecção depende de os testes selecionados exercitarem o trecho de código.
+O perfil Rigoroso (`builtin:strict`) e os perfis que o estendem ativam a detecção nos testes unitários e de
+integração Go que executam. Os perfis Mínimo e Equilibrado deixam a opção desativada, salvo configuração da instância.
+
+Na interface, abra **Configuração → Ferramentas**, selecione a instância de testes Go e ajuste **Race
+detection**. Você também pode acrescentar a opção à instância existente em `.jgates/tools.yml`. O template
+padrão de Go traz instâncias separadas para testes unitários e de integração. Use `raceDetection: false`
+em uma instância para substituir o padrão do perfil Rigoroso.
+
+```yaml
+schemaVersion: 1
+tools:
+  go-test:
+    adapter: go-test
+    raceDetection: true
+  go-test-integration:
+    adapter: go-test
+    raceDetection: true
+```
+
+Pela CLI, `jgates api GET /api/forms/derived/instance/go-test --cwd . --json` consulta a configuração e a
+revisão do arquivo. A mesma API de formulário aceita `PUT /api/forms/derived/key` com `op: "set"`,
+`path: ["tools", "go-test", "raceDetection"]`, `value: true`, o arquivo do formulário e a revisão em
+`expectedRevision`. Use `--stdin` ou `--body-file` para enviar o JSON. No CI governado, o perfil e as
+configurações de cada instância vêm da política aprovada.
+
+Confira as flags com `jgates plan --only tool:go-test --only tool:go-test-integration --json`. Execute as etapas
+com `jgates run --only tool:go-test --only tool:go-test-integration --no-interactive`.
+Ao ativá-la, o JGates usa cgo, roda `go test -race` e usa contadores atômicos se a cobertura de instruções
+estiver selecionada. Uma corrida detectada aparece como falha de teste, com a localização no código do projeto
+quando o diagnóstico indica uma. O log da saída padrão da etapa conserva o diagnóstico completo. A instrumentação
+pode exigir mais tempo e memória.
+
 ## O pacote de regras: grupos e tipos de arquivo
 
 O pacote Semgrep do JGates tem regras originais, chamadas `jgates.<tipo>.<nome>`, para **nove tipos de arquivo**: Python,

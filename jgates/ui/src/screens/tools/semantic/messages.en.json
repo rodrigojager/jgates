@@ -46,6 +46,7 @@
   "semantic_unchanged": "The chosen values are already in the file; nothing was saved.",
   "semantic_s_provider": "Provider",
   "semantic_s_scope": "Scope",
+  "semantic_s_approval": "Semantic approval",
   "semantic_s_limits": "Limits",
   "semantic_s_gateway": "Team gateway",
   "semantic_f_enabled": "On",
@@ -58,6 +59,8 @@
   "semantic_h_scope": "changed: the changed files; full: the whole project; paths: only the chosen paths.",
   "semantic_f_paths": "Paths",
   "semantic_h_paths": "The paths reviewed when the scope is paths.",
+  "semantic_f_threshold": "Minimum score",
+  "semantic_h_threshold": "Applies when the general review falls back to a prompt-only review. Tool-enabled investigations use findings and coverage. A blocking finding still prevents approval.",
   "semantic_f_timeoutSeconds": "Time per call",
   "semantic_h_timeoutSeconds": "Limit of each call to the provider; when it runs out, the review is unavailable and does not change the decision.",
   "semantic_f_maxCalls": "Calls per review",
@@ -67,6 +70,7 @@
   "semantic_f_baseUrl": "Project base URL",
   "semantic_h_baseUrl": "Optional: a team gateway for the whole project. Inherited, the one of your preferences or of the provider applies.",
   "semantic_unit_seconds": "seconds",
+  "semantic_unit_score": "out of 100",
   "semantic_unit_chars": "characters",
   "semantic_choose_provider": "Choose the provider"
 }

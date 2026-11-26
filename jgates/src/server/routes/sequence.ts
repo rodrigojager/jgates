@@ -191,6 +191,7 @@ export const routes: RouteDefinition[] = [
     // Starts a combined sequence (both gates): answered at once with its ID; the CLI child drives it.
     method: "POST",
     path: "/api/sequences",
+    headless: "persistent",
     body: { type: "object", properties: { ...selectionProperties, manualAdvance: { type: "boolean" }, reuseQuality: { type: "boolean" } }, additionalProperties: false },
     timeoutMs: 120_000,
     handler({ body, server }) {
@@ -254,6 +255,7 @@ export const routes: RouteDefinition[] = [
     // Continues a sequence waiting after its Quality approval; the prerequisite is checked again by the CLI child.
     method: "POST",
     path: "/api/sequences/:id/advance",
+    headless: "persistent",
     params: idParams,
     handler({ params, server }) {
       const id = params.id as string;

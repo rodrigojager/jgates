@@ -119,6 +119,7 @@
   "h_f289c04b837a": "pytest: folders (or files) of the integration tests, relative to the component.",
   "h_03787c91d071": "vitest/jest: the project (workspace entry) that holds the integration tests.",
   "h_863e8aedcefa": "vitest/jest: a glob of the integration test files, relative to the component (**, *, ?, {a,b}).",
+  "h_afd6e1f1d845": "go-test: Enable Go's data race detector for this instance. On by default in the Strict profile. Uses cgo and may take longer.",
   "h_cd9cd2a437ba": "go: the build tag of the integration test files.",
   "h_2dd3c2cd3921": "cargo: the integration test targets (names of tests/<name>.rs).",
   "h_8783f0f45832": ".NET: the value of the Category trait of the integration tests.",

@@ -9,9 +9,15 @@ import test from "node:test";
 import { defaultConfig } from "../dist/config.js";
 import {
   CLI_REQUIREMENTS,
+  GEMINI_SYSTEM_SETTINGS_ENV,
   OPENCODE_REVIEW_AGENT,
+  agentCliInvocation,
   callProvider,
+  callProviderTurn,
   compareVersions,
+  defaultCommandConfigForProvider,
+  geminiReviewSettingsFile,
+  listProviderModels,
   openCodeReviewConfig,
   parseVersion,
 } from "../dist/providers.js";
@@ -52,7 +58,7 @@ function installFakeCli(binDir, name, { versionOutput, versionExit = 0 }) {
       "const fs = require('node:fs');",
       `const log = ${JSON.stringify(log)};`,
       "const args = process.argv.slice(2);",
-      "const record = (stdin) => fs.appendFileSync(log, JSON.stringify({ args, stdin, opencodeConfig: process.env.OPENCODE_CONFIG_CONTENT ?? null }) + '\\n');",
+      "const record = (stdin) => fs.appendFileSync(log, JSON.stringify({ args, stdin, opencodeConfig: process.env.OPENCODE_CONFIG_CONTENT ?? null, geminiSystemSettings: process.env.GEMINI_CLI_SYSTEM_SETTINGS_PATH ?? null }) + '\\n');",
       "if (args[0] === '--version') {",
       "  record(null);",
       `  process.stdout.write(${JSON.stringify(versionOutput)});`,
@@ -149,9 +155,9 @@ test("opencode 2 runs the review on a private server (--standalone) so the revie
   const { temp, binDir } = tempBin("semantic-gate-opencode2-run-");
   const calls = installFakeCli(binDir, "opencode", { versionOutput: "opencode v2.1.4\n" });
   try {
-    await withPath(binDir, () => callProvider(request("opencode")), { OPENCODE_CONFIG_CONTENT: undefined });
+    await withPath(binDir, () => callProvider(request("opencode", { model: "my-provider/my-model", variant: "custom-fast" })), { OPENCODE_CONFIG_CONTENT: undefined });
     const run = calls()[1];
-    assert.deepEqual(run.args, ["run", "--standalone", "--agent", OPENCODE_REVIEW_AGENT, "--format", "default"]);
+    assert.deepEqual(run.args, ["run", "--standalone", "--agent", OPENCODE_REVIEW_AGENT, "--model", "my-provider/my-model#custom-fast", "--format", "default"]);
     assert.equal(JSON.parse(run.opencodeConfig).agent[OPENCODE_REVIEW_AGENT].permission, "deny");
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
@@ -179,8 +185,41 @@ test("claude-code runs --print with every built-in tool and MCP server off", asy
   try {
     await withPath(binDir, () => callProvider(request("claude-code", { model: "claude-sonnet-5-5" })));
     const run = calls()[1];
-    assert.deepEqual(run.args, ["--print", "--model", "claude-sonnet-5-5", "--tools", "", "--strict-mcp-config"]);
+    assert.deepEqual(run.args, ["--print", "--model", "claude-sonnet-5-5", "--tools", "", "--strict-mcp-config", "--settings", '{"disableAllHooks":true}']);
     assert.equal(run.stdin, "REVIEW PROMPT: return the JSON object.");
+  } finally {
+    fs.rmSync(temp, { recursive: true, force: true });
+  }
+});
+
+test("a review never runs the person's own agent hooks: each CLI gets the switch it has", async () => {
+  // Codex and Claude Code have an option, in the prompt-only preset and in the investigation invocation alike.
+  for (const args of [defaultCommandConfigForProvider("codex-cli", "m", undefined, "read-only", false, true).args, agentCliInvocation("codex-cli", { workdir: "." }).args]) {
+    const at = args.indexOf("features.hooks=false");
+    assert.ok(at > 0 && args[at - 1] === "-c", args.join(" "));
+    assert.equal(args[args.length - 1], "-", "the prompt marker stays last");
+  }
+  for (const args of [defaultCommandConfigForProvider("claude-code", "m", undefined, undefined, false, false).args, agentCliInvocation("claude-code", { workdir: "." }).args]) {
+    assert.deepEqual(args.slice(args.indexOf("--settings"), args.indexOf("--settings") + 2), ["--settings", '{"disableAllHooks":true}']);
+  }
+
+  // Gemini CLI has none: its settings layer above the person's is read from a copy with hooks disabled.
+  const { temp, binDir } = tempBin("semantic-gate-gemini-hooks-");
+  const calls = installFakeCli(binDir, "gemini", { versionOutput: "0.65.0\n" });
+  try {
+    await withPath(binDir, () => callProvider(request("gemini-cli", { model: "gemini-3.8-flash" })));
+    const file = calls()[1].geminiSystemSettings;
+    assert.ok(file && fs.existsSync(file), String(file));
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { hooksConfig: { enabled: false } });
+
+    // The machine's own system settings are kept, with only the hooks switched off.
+    const machine = path.join(temp, "machine.json");
+    fs.writeFileSync(machine, JSON.stringify({ security: { folderTrust: { enabled: true } }, hooksConfig: { enabled: true, notifications: false } }));
+    const copy = geminiReviewSettingsFile({ [GEMINI_SYSTEM_SETTINGS_ENV]: machine }, process.platform, temp);
+    assert.deepEqual(JSON.parse(fs.readFileSync(copy, "utf8")), { security: { folderTrust: { enabled: true } }, hooksConfig: { enabled: false, notifications: false } });
+    // Settings that cannot be read as JSON are an administrator's all the same: they are left in place.
+    fs.writeFileSync(machine, "{ // a comment\n }");
+    assert.equal(geminiReviewSettingsFile({ [GEMINI_SYSTEM_SETTINGS_ENV]: machine }, process.platform, temp), null);
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }
@@ -350,7 +389,7 @@ test("anthropic uses API version 2026-10-21, sends no temperature and reads only
     }),
     async (baseUrl, seen) => {
       const response = await withPath("", () =>
-        callProvider(request("anthropic", { baseUrl, model: "claude-opus-5-5", temperature: 0.2 })),
+        callProvider(request("anthropic", { baseUrl, model: "claude-opus-5-5", temperature: 0.2, reasoningEffort: "high" })),
         { ANTHROPIC_API_KEY: "test-anthropic-key" },
       );
       assert.equal(response.text, GATE_JSON);
@@ -360,7 +399,65 @@ test("anthropic uses API version 2026-10-21, sends no temperature and reads only
       assert.equal(call.headers["x-api-key"], "test-anthropic-key");
       assert.equal(call.body.model, "claude-opus-5-5");
       assert.equal(call.body.max_tokens, 16000);
+      assert.deepEqual(call.body.output_config, { effort: "high" });
       assert.ok(!("temperature" in call.body) && !("top_p" in call.body) && !("top_k" in call.body));
+    },
+  );
+});
+
+test("model options reach CLI presets and investigation invocations in the provider's syntax", () => {
+  const cli = (provider, model, effort, version, variant) =>
+    defaultCommandConfigForProvider(provider, model, effort, "read-only", false, true, version, variant).args;
+  assert.ok(cli("claude-code", "opus", "high").includes("--effort"));
+  assert.deepEqual(agentCliInvocation("claude-code", { workdir: ".", model: "opus", reasoningEffort: "max" }).args.slice(5, 7), ["--effort", "max"]);
+  assert.ok(agentCliInvocation("codex-cli", { workdir: ".", reasoningEffort: "xhigh" }).args.includes('model_reasoning_effort="xhigh"'));
+  const v1 = cli("opencode", "my-provider/my-model", undefined, "1.2.0", "custom-fast");
+  assert.deepEqual(v1.slice(v1.indexOf("--model") + 1, v1.indexOf("--format")), ["my-provider/my-model", "--variant", "custom-fast"]);
+  const v2 = cli("opencode", "my-provider/my-model#old", undefined, "2.3.0", "custom-fast");
+  assert.deepEqual(v2.slice(v2.indexOf("--model") + 1, v2.indexOf("--format")), ["my-provider/my-model#custom-fast"]);
+  assert.ok(v2.includes("--standalone"));
+});
+
+test("Anthropic model listing exposes only supported effort levels and a tool turn sends the chosen effort", async () => {
+  await withServer(
+    ({ method }) => method === "GET"
+      ? { json: { data: [{ id: "claude-one", capabilities: { effort: { low: { supported: true }, high: { supported: true }, max: { supported: false } } } }] } }
+      : { json: { content: [{ type: "text", text: GATE_JSON }], stop_reason: "end_turn" } },
+    async (baseUrl, seen) => {
+      const { config } = request("anthropic", { baseUrl, model: "claude-one", reasoningEffort: "high" });
+      await withPath("", async () => {
+        const [model] = await listProviderModels(config);
+        assert.deepEqual(model.reasoningEfforts, ["low", "high"]);
+        await callProviderTurn({ config, messages: [{ role: "user", content: "fixture" }], tools: [], system: "fixture" });
+      }, { ANTHROPIC_API_KEY: "test-anthropic-key" });
+      assert.equal(seen[0].url, "/v1/models");
+      assert.deepEqual(seen[1].body.output_config, { effort: "high" });
+    },
+  );
+});
+
+test("OpenRouter lists model-specific efforts and sends the selected level in the reasoning object", async () => {
+  await withServer(
+    ({ method }) => method === "GET"
+      ? { json: { data: [
+        { id: "google/flash", reasoning: { supported_efforts: ["high", "low"], mandatory: true } },
+        { id: "all-levels", reasoning: { supported_efforts: null, mandatory: true } },
+        { id: "token-budget-only", reasoning: { supports_max_tokens: true } },
+        { id: "no-reasoning", supported_parameters: ["temperature"] },
+        { id: "legacy", supported_parameters: ["reasoning"] },
+      ] } }
+      : { json: { choices: [{ message: { content: GATE_JSON } }] } },
+    async (baseUrl, seen) => {
+      const review = request("openrouter", { baseUrl, model: "google/flash", reasoningEffort: "low" });
+      await withPath("", async () => {
+        const models = await listProviderModels(review.config);
+        assert.deepEqual(models.map((model) => model.reasoningEfforts), [
+          ["high", "low"], ["max", "xhigh", "high", "medium", "low", "minimal"], [], [], undefined,
+        ]);
+        await callProvider(review);
+      }, { OPENROUTER_API_KEY: "test-openrouter-key" });
+      assert.equal(seen[0].url, "/models");
+      assert.deepEqual(seen[1].body.reasoning, { effort: "low" });
     },
   );
 });
@@ -390,13 +487,15 @@ test("openai-compatible sends temperature only when it is configured", async () 
       await withPath("", () => callProvider(request("openai-compatible", { baseUrl, model: "gateway-model" })), {
         SEMANTIC_GATE_API_KEY: "test-gateway-key",
       });
-      await withPath("", () => callProvider(request("openai-compatible", { baseUrl, model: "gateway-model", temperature: 0.2 })), {
+      await withPath("", () => callProvider(request("openai-compatible", { baseUrl, model: "gateway-model", temperature: 0.2, reasoningEffort: "medium" })), {
         SEMANTIC_GATE_API_KEY: "test-gateway-key",
       });
       assert.equal(seen[0].url, "/chat/completions");
       assert.equal(seen[0].headers.authorization, "Bearer test-gateway-key");
       assert.ok(!("temperature" in seen[0].body));
+      assert.ok(!("reasoning_effort" in seen[0].body));
       assert.equal(seen[1].body.temperature, 0.2);
+      assert.equal(seen[1].body.reasoning_effort, "medium");
       assert.deepEqual(seen[1].body.response_format, { type: "json_object" });
     },
   );
