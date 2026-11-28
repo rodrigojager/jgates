@@ -34,7 +34,7 @@ The folder of a run is the only folder of the host that a step container sees: i
 
 The workspace `<id>` comes from the real path of the project. If you move the project, the old history stays there under the old id; relink it with `jgates workspaces relink <oldId> --cwd <new path>` and it shows up in the new one's history.
 
-The language (Portuguese or English) comes from `--locale`, the `JGATES_LOCALE` variable or the interface Preferences, which store it in `preferences.json`.
+The CLI reads its language from `--locale`, then `JGATES_LOCALE`, then the interface preference saved in `preferences.json`. The default is Brazilian Portuguese (`pt-BR`); use `--locale en` or `JGATES_LOCALE=en` for English.
 
 ## What lives in the container engine
 
@@ -63,7 +63,7 @@ jgates gc --dry-run
 
 `gc --dry-run` shows what retention would delete, without deleting. To really delete, `jgates gc --yes`. The default retention is 30 days, 2 GiB per workspace and 10 GiB in total, and it protects the run marked as baseline, the preserved runs and the runs without a final result younger than 1 hour. Adjust with `--max-age-days`, `--max-workspace-mb` and `--max-total-mb`, or with the variables `JGATES_RETENTION_DAYS`, `JGATES_RETENTION_WORKSPACE_MB` and `JGATES_RETENTION_TOTAL_MB`. The cleanup only touches `workspaces/` inside the data folder. `gc` also lists the expired originals of `jgates pii fix` (`piiFix` in `--json`) and, with `--yes`, deletes them; they expire by the date written at fix time, not by the limits above.
 
-`jgates clean` does this and more (images of other versions, volumes of workspaces that no longer exist), and `jgates uninstall` removes everything: see [storage and cleanup](storage.en.md). The Storage screen (`#/preferences/storage`) shows the space used per workspace and per category, lets you relink a moved workspace and delete the artifacts of a run (with confirmation).
+`jgates clean` does this and more (images of other versions, volumes of workspaces that no longer exist), and `jgates uninstall` removes everything: see [storage and cleanup](storage.en.md). The Storage screen (`#/preferences/storage`) shows the space used per workspace and per category, lets you relink a moved workspace and delete the saved artifacts of a workspace whose folder is missing, after confirmation. Storage shows the retention limits and what cleanup would remove. Set the limits in the terminal with the flags or environment variables above.
 
 ## Result cache
 

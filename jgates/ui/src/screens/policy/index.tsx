@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api } from "../../api";
 import { Pill, ErrorNotice, Loading, useAsync } from "../../components/common";
 import { Icon } from "../../components/icons";
+import { IconButton, PageHeader } from "../../components/page";
 import { t } from "../../i18n";
 import type { ScreenMeta } from "../../registry";
 import { useShell } from "../../app/shell-context";
@@ -172,13 +173,10 @@ function TestAgainstProject() {
 }
 
 function NotEditing({ state }: { state: PolicyState }) {
-  const command = "jgates ui --policy <pasta-da-politica>";
+  const command = t("pol_project_command");
   return (
     <div className="stack">
-      <div>
-        <h1>{t("pol_title")}</h1>
-        <p>{t("pol_lead")}</p>
-      </div>
+      <PageHeader icon="shield" title={t("pol_title")} purpose={t("pol_lead")} actions={<IconButton icon="back" label={t("nav_rules")} href="#/config" />} />
       <section className="card flat stack" aria-labelledby="pol-how">
         <h2 id="pol-how">{t("pol_project_title")}</h2>
         {state.mode === "governed" ? (
@@ -209,10 +207,7 @@ export default function PolicyScreen() {
 
   return (
     <div className="stack">
-      <div>
-        <h1>{t("pol_title")}</h1>
-        <p>{t("pol_lead")}</p>
-      </div>
+      <PageHeader icon="shield" title={t("pol_title")} purpose={t("pol_lead")} actions={<IconButton icon="back" label={t("nav_rules")} href="#/config" />} />
 
       {data.problem ? (
         <div className="notice error" role="alert" data-testid="pol-problem">

@@ -176,6 +176,6 @@ test("help shows the translated descriptions of tools and workspaces", () => {
   const r = spawnSync(process.execPath, [MAIN, "help"], { encoding: "utf8" });
   assert.ok(!r.stdout.includes("tools_description"));
   assert.ok(!r.stdout.includes("workspaces_description"));
-  assert.match(r.stdout, /catálogo de categorias/);
+  assert.match(r.stdout, /Lista, inspeciona e configura ferramentas/);
   assert.match(r.stdout, /workspaces conhecidos/);
 });

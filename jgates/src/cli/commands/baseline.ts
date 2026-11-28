@@ -10,6 +10,7 @@ import { assignFingerprints, compareWithBaseline } from "../../core/results/inde
 import type { RunResult } from "../../core/run/types.js";
 
 const t = translator("baseline");
+const SUBCOMMANDS = ["set", "clear", "show", "compare"];
 
 function readResult(dir: string): RunResult | null {
   try {
@@ -21,11 +22,14 @@ function readResult(dir: string): RunResult | null {
 
 export const command: CommandModule = {
   name: "baseline",
-  description: t("baseline_description"),
-  options: [{ name: "cwd", type: "string", description: t("baseline_option_cwd") }],
+  subcommands: SUBCOMMANDS,
+  positionals: "[<subcommand>]",
+  subcommandArgs: { set: "<run-id>", compare: "<run-id>" },
+  get description() { return t("baseline_description"); },
+  options: [{ name: "cwd", type: "string", get description() { return t("baseline_option_cwd"); } }],
   run(ctx: CommandContext) {
     const sub = ctx.args[0] ?? "show";
-    if (!["set", "clear", "show", "compare"].includes(sub)) return reportError(ctx, ctx.json, "UNKNOWN_SUBCOMMAND", t("baseline_unknown_subcommand", { name: sub }), t("baseline_unknown_subcommand_fix"), EXIT_USAGE);
+    if (!SUBCOMMANDS.includes(sub)) return reportError(ctx, ctx.json, "UNKNOWN_SUBCOMMAND", t("baseline_unknown_subcommand", { name: sub }), t("baseline_unknown_subcommand_fix"), EXIT_USAGE);
     const cwdOption = ctx.options.cwd;
     const dir = path.resolve(typeof cwdOption === "string" ? cwdOption : process.cwd());
     if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return reportError(ctx, ctx.json, "BAD_CWD", t("baseline_bad_cwd", { path: dir }), t("baseline_bad_cwd_fix"), EXIT_USAGE);

@@ -256,7 +256,7 @@ function CapabilityBlock({ capability, state, ctx, profile, editable, busy, onTo
   );
 }
 
-function CategoryBlock({ category, states, ctx, profile, editable, busy, pending, onToggle, onAddOwn }: { category: CategoryView; states: Map<string, CapState>; ctx: StateContext; profile: string; editable: boolean; busy: boolean; pending: string | null; onToggle: Toggle; onAddOwn: (() => void) | null }) {
+function CategoryBlock({ category, states, ctx, profile, editable, busy, pending, onToggle, onAddOwn, ownLocked }: { category: CategoryView; states: Map<string, CapState>; ctx: StateContext; profile: string; editable: boolean; busy: boolean; pending: string | null; onToggle: Toggle; onAddOwn: (() => void) | null; ownLocked: boolean }) {
   const inDraft = onAddOwn === null;
   const own = category.id === "custom";
   const [open, setOpen] = useState(false);
@@ -286,7 +286,8 @@ function CategoryBlock({ category, states, ctx, profile, editable, busy, pending
           </p>
         </div>
         {own && onAddOwn ? (
-          <button type="button" className="btn" data-testid="add-own-tool" onClick={onAddOwn}>
+          // An own tool is written to the project's tools.yml: the governed mode refuses it (a starter profile does not).
+          <button type="button" className="btn" data-testid="add-own-tool" disabled={ownLocked} onClick={onAddOwn}>
             <Icon name="tools" />
             {t("cfgp_custom_add")}
           </button>
@@ -328,7 +329,7 @@ function Selectors({ groups, profile, editable, busy, onToggle, inDraft }: { gro
 }
 
 /** "O que você quer proteger?": categories that open into capabilities, tools and rules, each with its own toggle. */
-export function Protect({ categories, selectors, universe, plan, profile, editable, onChanged, draft }: { categories: CategoryView[]; selectors: SelectorGroup[]; universe: { components: string[]; tools: string[] }; plan: any; profile: string; editable: boolean; onChanged: (answer: { view?: unknown } | null) => void; draft?: DraftEditing }) {
+export function Protect({ categories, selectors, universe, plan, profile, editable, lockedReason, onChanged, draft }: { categories: CategoryView[]; selectors: SelectorGroup[]; universe: { components: string[]; tools: string[] }; plan: any; profile: string; editable: boolean; /** The governed mode's reason: nothing here writes the project. */ lockedReason?: string | null; onChanged: (answer: { view?: unknown } | null) => void; draft?: DraftEditing }) {
   const [ownDialog, setOwnDialog] = useState(false);
   const toast = useToast();
   const [busy, setBusy] = useState(false);
@@ -369,7 +370,12 @@ export function Protect({ categories, selectors, universe, plan, profile, editab
         <h2 id="cfgp-protect-title">{t("cfgp_protect_title")}</h2>
         <p className="small muted">{t(draft ? "cfgp_protect_lead_draft" : "cfgp_protect_lead", { profile })}</p>
       </div>
-      {!editable ? (
+      {lockedReason ? (
+        <div className="notice warn" role="status" data-testid="governed-profile">
+          <Icon name="lock" />
+          <span>{lockedReason}</span>
+        </div>
+      ) : !editable ? (
         <div className="notice warn" role="status" data-testid="readonly-profile">
           <Icon name="lock" />
           <span>{t("cfgp_readonly_notice", { profile })}</span>
@@ -383,7 +389,7 @@ export function Protect({ categories, selectors, universe, plan, profile, editab
       ) : null}
       <div className="categories" data-testid="categories">
         {categories.map((c) => (
-          <CategoryBlock key={c.id} category={c} states={states} ctx={ctx} profile={profile} editable={editable} busy={busy} pending={pending} onToggle={onToggle} onAddOwn={draft ? null : () => setOwnDialog(true)} />
+          <CategoryBlock key={c.id} category={c} states={states} ctx={ctx} profile={profile} editable={editable} busy={busy} pending={pending} onToggle={onToggle} onAddOwn={draft ? null : () => setOwnDialog(true)} ownLocked={Boolean(lockedReason)} />
         ))}
       </div>
       <Selectors groups={selectors} profile={profile} editable={editable} busy={busy} onToggle={onToggle} inDraft={draft !== undefined} />

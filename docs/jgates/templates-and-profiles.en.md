@@ -58,7 +58,7 @@ A profile chooses the capabilities that count. The three built-in ones inherit f
 | `standard` (Balanced, the `init` default) | plus SAST, dependencies, duplication, IaC and personal data | `minimal` |
 | `strict` (Rigorous) | plus unit tests and coverage, required; and every other check for which a tool exists, in the "where a tool exists" mode (below) | `standard` |
 
-The [tool catalog](tools.en.md) lists the implicit templates, their file evidence and their default tiers. Core tools are available from Essential, main tools from Balanced and extended tools from Strict, subject to the capability and matching files. In `jgates config`, choose the profile and toggle individual tools. To select one for a run, use `--only tool:<id>`. After an upgrade, the **New checks** indicator identifies tools added to the installed catalog.
+The [tool catalog](tools.en.md) lists the implicit templates, their file evidence and their default tiers. Core tools are available from Essential, main tools from Balanced and extended tools from Strict, subject to the capability and matching files. In **Project > Rules and configuration**, choose a profile and toggle individual tools. From the terminal, use `jgates profiles set-default <id>` to set the default or edit the profile in `.jgates/profiles.yml`. Use `jgates config resolve` to inspect the result. To select one for a run, use `--only tool:<id>`. After an upgrade, the **New checks** indicator identifies tools added to the installed catalog.
 
 ### Required, where a tool exists, or off
 
@@ -86,7 +86,7 @@ jgates profiles create rapido --from standard --skip capability:duplication
 jgates profiles set-default rapido
 ```
 
-`profiles delete <id>` deletes a profile, and refuses the default one (`PROFILE_IN_USE`: change the default first). Each command writes by patching the YAML, preserving comments, and accepts `--if-match <sha256>` to refuse the write if the file changed since you read it (`REVISION_CONFLICT`). In governed mode, where the policy comes from outside the project, profiles and limits are not loosened: the interface shows the locked fields.
+In the interface, use **Rename** to change a project profile ID. From the terminal, use `jgates profiles rename <id> <new-id>`. See `jgates help profiles` for the other actions and their options. `profiles delete <id>` deletes a profile, and refuses the default one (`PROFILE_IN_USE`: change the default first). Each command writes by patching the YAML, preserving comments, and accepts `--if-match <sha256>` to refuse the write if the file changed since you read it (`REVISION_CONFLICT`). In governed mode, where the policy comes from outside the project, profiles and limits are not loosened: the interface shows the locked fields.
 
 ## Granular selection
 

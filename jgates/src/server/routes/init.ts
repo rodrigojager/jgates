@@ -1,5 +1,8 @@
-// Setting up a project from the interface: the same discovery and the same files as `jgates init`, written only on an
-// explicit action. GET shows what was found and what would be written; POST writes it, and never over an existing file.
+// The configuration of a new project through the API: the same discovery and the same files as `jgates init`, written
+// only on an explicit request. GET shows what was found and what would be written; POST writes it, and never over an
+// existing file. No screen calls these routes: the interface sets a project up with the first-run wizard
+// (/api/setup/*, ADR-0008). They stay for `jgates api GET|POST /api/init` (scripts and agents that drive the server).
+// POST writes the project configuration, so the governed mode refuses it (policy-mode.ts, MUTATING_ROUTES).
 import { discoverWorkspace } from "../../core/discovery/index.js";
 import { DEFAULT_PROFILE, STARTER_PROFILES, existingConfigFiles, planInit, writeInit } from "../../core/init/index.js";
 import { translator } from "../../i18n/index.js";

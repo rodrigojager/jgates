@@ -231,5 +231,6 @@
   "df_list_is_first": "Already first in the list.",
   "df_list_is_last": "Already last in the list.",
   "df_list_add_empty": "Type or choose the item first.",
-  "nothing_to_save": "Nothing has changed yet."
+  "nothing_to_save": "Nothing has changed yet.",
+  "df_reason_governed": "Governed mode: the policy {policy} fixes this file; it does not change here."
 }

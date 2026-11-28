@@ -5,7 +5,8 @@ import { api } from "../../api";
 import type { EnvironmentReason, EnvironmentSection, JobEvent } from "../../api/environment";
 import { CopyCommand } from "../../app/states";
 import { ErrorNotice, Pill, Spinner } from "../../components/common";
-import { Icon } from "../../components/icons";
+import { Icon, type IconName } from "../../components/icons";
+import { Fold } from "../../components/page";
 import { getLocale, t, tOr } from "../../i18n";
 import { useJob } from "../wizard/parts";
 import { formatBytes } from "../wizard/api";
@@ -33,14 +34,40 @@ const TONE: Record<string, Tone> = {
   unsupported: "red",
 };
 
-/** A section of the screen: heading, pill, the sentence, the primary action and the details. */
+/**
+ * A state that is normal for one section and a problem for the others has its own entry (`section:state`): the services
+ * are stopped between runs (they start with a run and stop after it), so "stopped" is neutral there, not red.
+ */
+const SECTION_TONE: Record<string, Tone> = { "services:stopped": undefined };
+
+/** The name of the container engine for a person: "Docker", "Podman" or the executable's file name. */
+export function engineName(runtime: unknown): string {
+  const base = String(runtime ?? "").split(/[\\/]/).pop()?.replace(/\.(exe|cmd|bat|cjs|js)$/i, "") ?? "";
+  if (base === "" || base === "-" || base.toLowerCase() === "docker") return "Docker";
+  return base.toLowerCase() === "podman" ? "Podman" : base;
+}
+
+/** The state as an icon and a word, never only a color: the icon follows the tone of the state. */
+const TONE_ICON: Record<NonNullable<Tone> | "none", IconName> = { green: "check", gold: "alert", red: "x", blue: "refresh", none: "info" };
+
+/** What each part of the environment is, at a glance (the icon beside its heading). */
+const SECTION_ICON: Record<SectionId, IconName> = { engine: "server", image: "package", data: "shield", dependencies: "layers", extension: "tools", services: "globe", codeql: "search" };
+
+/** A section of the screen: heading, the state (icon and word), the sentence, the primary action and the details. */
 export function SectionCard({ id, state, summary, action, children, notices }: { id: SectionId; state: string; summary: string; action: ReactNode; children?: ReactNode; notices?: ReactNode }) {
   const headingId = `env-h-${id}`;
+  const tone = `${id}:${state}` in SECTION_TONE ? SECTION_TONE[`${id}:${state}`] : TONE[state];
   return (
     <section className="card flat stack env-section" aria-labelledby={headingId} data-section={id} data-state={state}>
       <div className="between wrap">
-        <h2 id={headingId}>{t(`env_sec_${id}`)}</h2>
-        <Pill tone={TONE[state]}>{tOr(`env_state_${id}_${state}`, tOr(`env_state_${state}`, state))}</Pill>
+        <h2 id={headingId} className="env-section-title">
+          <Icon name={SECTION_ICON[id]} />
+          {t(`env_sec_${id}`)}
+        </h2>
+        <Pill tone={tone}>
+          <Icon name={TONE_ICON[tone ?? "none"]} />
+          {tOr(`env_state_${id}_${state}`, tOr(`env_state_${state}`, state))}
+        </Pill>
       </div>
       <p data-testid={`env-summary-${id}`}>{summary}</p>
       {notices}
@@ -48,10 +75,9 @@ export function SectionCard({ id, state, summary, action, children, notices }: {
         {action}
       </div>
       {children ? (
-        <details className="env-details">
-          <summary>{t("env_details")}</summary>
+        <Fold summary={t("env_details")} icon="list">
           <div className="stack">{children}</div>
-        </details>
+        </Fold>
       ) : null}
     </section>
   );
@@ -71,6 +97,7 @@ export function ReasonAction({ reason, primary = true }: { reason: EnvironmentRe
   if (a.kind === "route" && a.route)
     return (
       <a className={cls} href={`#/${a.route.replace(/^\/+/, "")}`}>
+        <Icon name="arrow" />
         {a.label}
       </a>
     );
@@ -159,12 +186,12 @@ export function useSectionJob(kind: JobKindName, onEnd: () => void, extra: Recor
 }
 
 /** The button that starts a job, with its progress line while it runs and its outcome after. */
-export function JobButton({ job, label, running, disabled, reason, primary = true, children }: { job: SectionJob; label: string; running: string; disabled?: boolean; reason?: string; primary?: boolean; children?: ReactNode }) {
+export function JobButton({ job, label, running, disabled, reason, primary = true, icon = "refresh", children }: { job: SectionJob; label: string; running: string; disabled?: boolean; reason?: string; primary?: boolean; icon?: IconName; children?: ReactNode }) {
   const busy = job.state === "starting" || job.state === "running";
   return (
     <>
       <button type="button" className={`btn${primary ? " primary" : ""}`} onClick={job.start} disabled={busy || disabled} title={!busy && disabled ? reason : undefined}>
-        {busy ? <Spinner /> : <Icon name="refresh" />}
+        {busy ? <Spinner /> : <Icon name={icon} />}
         {busy ? running : label}
       </button>
       {children}

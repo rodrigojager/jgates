@@ -2,6 +2,7 @@ import { api } from "../../api";
 import { yamlHref } from "../../forms/derived/api";
 import { DerivedForm } from "../../forms/derived/DerivedForm";
 import { Dialog, ErrorNotice, Loading, Pill, useAsync } from "../../components/common";
+import { Icon } from "../../components/icons";
 import { showValue } from "../../components/origin";
 import { t, tOr } from "../../i18n";
 import type { TemplateRow } from "./index";
@@ -125,7 +126,7 @@ export function TemplateDetail({ id, onClose }: { id: string; onClose: () => voi
             </pre>
             {!d.yaml.readOnly ? (
               <a className="btn" href={yamlHref(d.yaml.file, "")}>
-                {t("cft_d_open_yaml")}
+                <Icon name="doc" /> {t("cft_d_open_yaml")}
               </a>
             ) : null}
           </section>

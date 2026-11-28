@@ -245,7 +245,7 @@ test.beforeAll(async ({ browser }) => {
   base = page.url().split("#")[0]!;
   await page.goto(`${base}#/plan`);
   await expect(page.getByTestId("plan-hash")).toHaveText(/^\S{16,}$/, { timeout: 60_000 });
-  await page.getByRole("button", { name: "Executar" }).click();
+  await page.getByRole("button", { name: "Executar" }).first().click();
   await expect(page.getByTestId("run-state")).toHaveAttribute("data-state", "finished", { timeout: 120_000 });
   resultHash = new URL(page.url()).hash;
 });

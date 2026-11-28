@@ -144,11 +144,12 @@ test("Execução in English and with a conflicting external change", async ({ pa
       const days = page.getByLabel("Maximum age of the vulnerability data");
       expect(await days.locator("option").allTextContents()).toEqual(["1 day", "3 days", "7 days", "14 days", "30 days", "Other value…"]);
       await page.getByRole("radio", { name: "Forbid" }).check();
-      // The file changes behind the screen: the save reports it instead of overwriting.
+      // The file changes behind the review (after the diff was shown): the save reports it instead of overwriting.
       const root = path.join(fixture.dir, "jgates.yml");
-      fs.appendFileSync(root, "\n# changed elsewhere\n");
       await page.getByRole("button", { name: "Review and save 1 change" }).click();
       const dialog = page.getByRole("dialog", { name: "Save the execution settings" });
+      await expect(dialog.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
+      fs.appendFileSync(root, "\n# changed elsewhere\n");
       await dialog.getByRole("button", { name: "Save", exact: true }).click();
       await expect(dialog.getByRole("alert")).toContainText("jgates.yml changed");
       expect(read(root)).not.toContain("extensionImage");
@@ -160,27 +161,34 @@ test("Execução in English and with a conflicting external change", async ({ pa
   );
 });
 
-test("the configuration area lists Ferramentas, Dados pessoais, Política, Dependências and Imagem de extensão, and nothing is under Outras telas", async ({ page }) => {
+test("each configuration screen has the common header and a way back to Regras e configuração", async ({ page }) => {
   await withServer(async ({ server }) => {
+    const screens: Array<[string, string]> = [
+      ["/config/templates", "Templates"],
+      ["/config/architecture", "Arquitetura"],
+      ["/config/execution", "Execução"],
+      ["/config/yaml", "Arquivos YAML"],
+      ["/policy", "Política de CI"],
+      ["/config/services", "Serviços do projeto"],
+      ["/tools/builtin-pii", "Dados pessoais (PII)"],
+      ["/config/dependencies", "Dependências"],
+      ["/config/image", "Imagem de extensão"],
+    ];
+    // The bootstrap address works once: open the app once and move between the screens by their address.
     await open(page, server, "/config");
-    const nav = page.getByRole("navigation", { name: "Navegação principal" });
-    await expect(nav.getByText("Outras telas")).toHaveCount(0);
-    const sub = nav.locator("ul.nav-sub");
-    for (const name of ["Perfil", "Templates", "Ferramentas", "Arquitetura", "Execução", "YAML", "Política de CI", "Serviços", "Dados pessoais", "Dependências", "Imagem de extensão"]) {
-      await expect(sub.getByRole("link", { name: name === "Política de CI" ? /Pol[ií]tica/ : name, exact: name !== "Política de CI" }).first(), `${name} is a configuration entry`).toBeVisible();
+    const base = page.url().split("#")[0];
+    for (const [route, title] of screens) {
+      await page.goto(`${base}#${route}`);
+      await expect(page.getByRole("heading", { name: title, level: 1 }), `${route} has its title`).toBeVisible();
+      await expect(page.locator("main .page-head h1"), `${route} uses the page header`).toHaveCount(1);
+      // The YAML screen leaves through a button: it first settles the draft of the open file, then goes back.
+      if (route === "/config/yaml") {
+        await expect(page.locator("main .page-head").getByRole("button", { name: "Regras e configuração" }), `${route} leads back to the configuration`).toBeVisible();
+        continue;
+      }
+      const back = page.locator("main .page-head").getByRole("link", { name: "Regras e configuração" });
+      await expect(back, `${route} leads back to the configuration`).toHaveAttribute("href", "#/config");
     }
-    // Each one opens its screen with the configuration area still open and the page named in the breadcrumb.
-    await sub.getByRole("link", { name: "Dados pessoais" }).click();
-    await expect(page.getByRole("heading", { name: "Dados pessoais (PII)", level: 1 })).toBeVisible();
-    await expect(page.getByRole("navigation", { name: "Navegação estrutural" }).or(page.locator("nav.breadcrumb"))).toContainText("Dados pessoais");
-    await expect(sub.getByRole("link", { name: "Dados pessoais" })).toHaveAttribute("aria-current", "page");
-    await sub.getByRole("link", { name: "Ferramentas", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Ferramentas", level: 1 })).toBeVisible();
-    await expect(sub.getByRole("link", { name: "Ferramentas", exact: true })).toHaveAttribute("aria-current", "page");
-    // A tool page keeps the area open on Ferramentas.
-    await page.goto(`${page.url().split("#")[0]}#/tools/ruff`);
-    await expect(nav.locator("ul.nav-sub")).toBeVisible();
-    await expect(nav.locator("ul.nav-sub").getByRole("link", { name: "Ferramentas", exact: true })).toHaveAttribute("aria-current", "page");
   });
 });
 
@@ -202,8 +210,7 @@ test("Dados pessoais has controls for enabled, severity, hook.mode, tools.* and 
   await withServer(
     async ({ fixture, server }) => {
       const file = path.join(fixture.dir, ".jgates", "pii.yml");
-      await open(page, server, "/config");
-      await page.getByRole("navigation", { name: "Navegação principal" }).locator("ul.nav-sub").getByRole("link", { name: "Dados pessoais" }).click();
+      await open(page, server, "/tools/builtin-pii");
       await expect(page.getByRole("heading", { name: "Dados pessoais (PII)", level: 1 })).toBeVisible();
       // No file yet: the notice says so once, and the green status banner is not there empty.
       await expect(page.getByText("O arquivo ainda não existe").first()).toBeVisible();
@@ -337,8 +344,7 @@ test("Dependências creates .jgates/dependencies.yml, edits registries by the na
   await withServer(
     async ({ fixture, server }) => {
       const file = path.join(fixture.dir, ".jgates", "dependencies.yml");
-      await open(page, server, "/config");
-      await page.getByRole("navigation", { name: "Navegação principal" }).locator("ul.nav-sub").getByRole("link", { name: "Dependências" }).click();
+      await open(page, server, "/config/dependencies");
       await expect(page.getByRole("heading", { name: "Dependências", level: 1 })).toBeVisible();
       await expect(page.getByRole("table", { name: "Gerenciador de dependências de cada componente" })).toBeVisible();
       // The file does not exist: one action creates it from the template.

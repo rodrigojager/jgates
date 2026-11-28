@@ -13,6 +13,7 @@
   "rules_issue_at": "Linha {line}: {message}",
   "rules_duplicate": "O id {id} aparece em mais de um arquivo: {files}.",
   "rules_new": "Nova regra",
+  "rules_new_message": "Descreva o problema que esta regra encontra",
   "rules_new_name": "Nome do arquivo (sem extensão)",
   "rules_create_confirm": "Criar regra",
   "rules_created": "Regra {file} criada.",

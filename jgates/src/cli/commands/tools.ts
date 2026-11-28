@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { CommandContext, CommandModule } from "../command.js";
 import { EXIT_USAGE, errorPayload, reportError, writeJson } from "../output.js";
-import { translator, type Translator } from "../../i18n/index.js";
+import { getLocale, translator, type Translator } from "../../i18n/index.js";
 import { createCoreCatalog } from "../../core/catalog/index.js";
 import { builtinManifests } from "../../adapters/manifests.js";
 import { resolveToolBindings, type ResolvedBinding, type ToolInstance } from "../../core/tools/index.js";
@@ -76,8 +76,9 @@ function runMatrix(ctx: CommandContext, projectDir: string): number {
     writeJson(ctx, { schemaVersion: 1, status: "OK", tool: "jgates", version: ctx.version, matrix, problems: verifyMatrix(matrix), ...(applicability ? { applicability } : {}) });
     return 0;
   }
-  ctx.stdout(renderMatrixMarkdown(matrix, "pt-BR"));
-  ctx.stdout(`\n${renderStackMatrixMarkdown(matrix, "pt-BR")}`);
+  // The tables answer in the language of the invocation, like every other human text of the CLI.
+  ctx.stdout(renderMatrixMarkdown(matrix, getLocale()));
+  ctx.stdout(`\n${renderStackMatrixMarkdown(matrix, getLocale())}`);
   for (const u of applicability ?? []) {
     ctx.stdout(`${tr("tools_matrix_unit", { unit: u.unit, root: u.componentRoot, language: u.language ?? "-", validated: u.validated.join(", ") || "-", gaps: u.gaps.join(", ") || "-" })}\n`);
   }
@@ -611,39 +612,50 @@ const SUBCOMMANDS: Record<string, Subcommand> = {
 
 export const command: CommandModule = {
   name: "tools",
-  description: tr("tools_description"),
+  subcommands: Object.keys(SUBCOMMANDS),
+  positionals: "[<subcommand>]",
+  subcommandArgs: {
+    "add-custom": "<id>",
+    test: "<instance>",
+    export: "<file>",
+    import: "<file>",
+    prepare: "--instance <id>",
+    inspect: "<instance>",
+    config: "<read|validate|write> <instance>",
+  },
+  get description() { return tr("tools_description"); },
   options: [
-    { name: "cwd", type: "string", description: tr("tools_option_cwd") },
-    { name: "file", type: "string", description: tr("tools_option_file") },
-    { name: "entry", type: "string", description: tr("tools_option_entry") },
-    { name: "from", type: "string", description: tr("tools_option_from") },
-    { name: "if-match", type: "string", description: tr("tools_option_if_match") },
-    { name: "allow-invalid", type: "boolean", description: tr("tools_option_allow_invalid") },
-    { name: "no-interactive", type: "boolean", description: tr("tools_option_no_interactive") },
-    { name: "instance", type: "string", description: tr("tools_option_instance") },
-    { name: "dry-run", type: "boolean", description: tr("tools_option_dry_run") },
-    { name: "allow-version-change", type: "boolean", description: tr("tools_option_allow_version_change") },
-    { name: "units", type: "boolean", description: tr("tools_option_units") },
-    { name: "packs", type: "string", description: tr("tools_option_packs") },
-    { name: "database", type: "string", description: translator("data")("data_option_database") },
-    { name: "accept-terms", type: "boolean", description: translator("codeql")("codeql_option_accept_terms") },
-    { name: "image", type: "string", description: translator("extension")("extension_option_image") },
-    { name: "install", type: "string", description: translator("extension")("extension_option_install") },
-    { name: "command", type: "string", description: translator("extension")("extension_option_command") },
-    { name: "arg", type: "string", description: translator("extension")("extension_option_arg") },
-    { name: "report", type: "string", description: translator("extension")("extension_option_report") },
-    { name: "capability", type: "string", description: translator("extension")("extension_option_capability") },
-    { name: "component", type: "string", description: translator("extension")("extension_option_component") },
-    { name: "network", type: "boolean", description: translator("extension")("extension_option_network") },
-    { name: "timeout", type: "string", description: translator("extension")("extension_option_timeout") },
-    { name: "yes", type: "boolean", description: translator("extension")("extension_option_yes") },
-    { name: "no-build", type: "boolean", description: translator("extension")("extension_option_no_build") },
+    { name: "cwd", type: "string", get description() { return tr("tools_option_cwd"); } },
+    { name: "file", type: "string", get description() { return tr("tools_option_file"); } },
+    { name: "entry", type: "string", get description() { return tr("tools_option_entry"); } },
+    { name: "from", type: "string", get description() { return tr("tools_option_from"); } },
+    { name: "if-match", type: "string", get description() { return tr("tools_option_if_match"); } },
+    { name: "allow-invalid", type: "boolean", get description() { return tr("tools_option_allow_invalid"); } },
+    { name: "no-interactive", type: "boolean", get description() { return tr("tools_option_no_interactive"); } },
+    { name: "instance", type: "string", get description() { return tr("tools_option_instance"); } },
+    { name: "dry-run", type: "boolean", get description() { return tr("tools_option_dry_run"); } },
+    { name: "allow-version-change", type: "boolean", get description() { return tr("tools_option_allow_version_change"); } },
+    { name: "units", type: "boolean", get description() { return tr("tools_option_units"); } },
+    { name: "packs", type: "string", get description() { return tr("tools_option_packs"); } },
+    { name: "database", type: "string", get description() { return translator("data")("data_option_database"); } },
+    { name: "accept-terms", type: "boolean", get description() { return translator("codeql")("codeql_option_accept_terms"); } },
+    { name: "image", type: "string", get description() { return translator("extension")("extension_option_image"); } },
+    { name: "install", type: "string", get description() { return translator("extension")("extension_option_install"); } },
+    { name: "command", type: "string", get description() { return translator("extension")("extension_option_command"); } },
+    { name: "arg", type: "string", get description() { return translator("extension")("extension_option_arg"); } },
+    { name: "report", type: "string", get description() { return translator("extension")("extension_option_report"); } },
+    { name: "capability", type: "string", get description() { return translator("extension")("extension_option_capability"); } },
+    { name: "component", type: "string", get description() { return translator("extension")("extension_option_component"); } },
+    { name: "network", type: "boolean", get description() { return translator("extension")("extension_option_network"); } },
+    { name: "timeout", type: "string", get description() { return translator("extension")("extension_option_timeout"); } },
+    { name: "yes", type: "boolean", get description() { return translator("extension")("extension_option_yes"); } },
+    { name: "no-build", type: "boolean", get description() { return translator("extension")("extension_option_no_build"); } },
   ],
   async run(ctx) {
     const t = tr;
     const action = ctx.args[0] ?? "list";
     const handler = Object.hasOwn(SUBCOMMANDS, action) ? SUBCOMMANDS[action] : undefined;
-    if (!handler) return reportError(ctx, ctx.json, "UNKNOWN_ACTION", t("tools_unknown_action", { name: action }), t("tools_unknown_action_fix"), EXIT_USAGE);
+    if (!handler) return reportError(ctx, ctx.json, "UNKNOWN_ACTION", t("tools_unknown_action", { name: action }), t("tools_unknown_action_fix", { actions: Object.keys(SUBCOMMANDS).join(", ") }), EXIT_USAGE);
     const extra = ctx.args[1 + handler.args];
     if (extra !== undefined) return reportError(ctx, ctx.json, "UNEXPECTED_ARGUMENT", t("tools_unexpected_argument", { name: extra }), t("tools_unexpected_argument_fix"), EXIT_USAGE);
     if (action !== "config") {

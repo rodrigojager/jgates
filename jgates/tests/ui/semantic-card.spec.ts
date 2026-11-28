@@ -22,7 +22,7 @@ test("the semantic gate card says Desligado in a workspace that was just initial
   try {
     await openTools(page, server.bootstrapUrl);
     const card = page.getByTestId("semantic-card");
-    await expect(card.getByRole("heading", { name: "Semantic gate" })).toBeVisible();
+    await expect(card.getByRole("heading", { name: "Revisão por IA" })).toBeVisible();
     await expect(card.getByTestId("semantic-state")).toHaveText("Desligado");
     await expect(card.getByTestId("semantic-provider")).toHaveText("Não definido");
     const results = await new AxeBuilder({ page }).include('[data-testid="semantic-card"]').analyze();
@@ -78,7 +78,7 @@ test("a connection added in Providers e chaves is chosen in the card and written
     await page.goto(page.url().split("#")[0] + "#/tools");
     const card = page.getByTestId("semantic-card");
     await expect(card.getByTestId("semantic-state")).toHaveText("Desligado");
-    await card.getByRole("button", { name: "Editar o semantic gate" }).click();
+    await card.getByRole("button", { name: "Editar a revisão por IA" }).click();
     const form = card.getByTestId("semantic-form");
     await expect(form.getByTestId("semantic-connections")).toContainText("litellm-local");
     await expect(form.getByTestId("semantic-advanced")).toContainText("docs/jgates/semantic-gate.pt-BR.md");
@@ -86,7 +86,7 @@ test("a connection added in Providers e chaves is chosen in the card and written
     await form.getByLabel("Provider ou conexão", { exact: true }).selectOption("litellm-local");
     await form.getByRole("checkbox", { name: "Usar valor herdado (Escopo)" }).uncheck();
     await form.getByRole("combobox", { name: "Escopo", exact: true }).selectOption("full");
-    const approval = form.getByRole("region", { name: "Aprovação semântica" });
+    const approval = form.getByRole("region", { name: "Aprovação da revisão por IA" });
     const threshold = approval.getByRole("spinbutton", { name: "Nota mínima" });
     const inheritThreshold = approval.getByRole("checkbox", { name: "Usar valor herdado (Nota mínima)" });
     await expect(threshold).toBeDisabled();
@@ -100,7 +100,7 @@ test("a connection added in Providers e chaves is chosen in the card and written
     await expect(form.getByRole("status").filter({ hasText: /não salva/ })).toHaveText("3 alterações não salvas");
     expect((await new AxeBuilder({ page }).include('[data-testid="semantic-card"]').analyze()).violations.filter((v) => v.impact === "critical" || v.impact === "serious")).toEqual([]);
     await form.getByRole("button", { name: "Salvar no jgates.yml" }).click();
-    await expect(page.getByTestId("toasts")).toContainText("Semantic gate salvo no jgates.yml.");
+    await expect(page.getByTestId("toasts")).toContainText("Revisão por IA salva no jgates.yml.");
     await expect(card.getByTestId("semantic-state")).toHaveText("Configurado");
     await expect(card.getByTestId("semantic-provider")).toHaveText("litellm-local");
     // The model comes from the connection in the user's preferences, and the card says where it came from.
@@ -135,7 +135,7 @@ test("a jgates.yml changed after the card was read is a revision conflict: nothi
   try {
     await openTools(page, server.bootstrapUrl);
     const card = page.getByTestId("semantic-card");
-    await card.getByRole("button", { name: "Editar o semantic gate" }).click();
+    await card.getByRole("button", { name: "Editar a revisão por IA" }).click();
     const form = card.getByTestId("semantic-form");
     await form.getByLabel("Modelo", { exact: true }).fill("mock-2");
     // Another editor saves the file in the meantime.
@@ -170,7 +170,7 @@ test("governed, the card shows the values and says why it cannot edit them", asy
     await openTools(page, server.bootstrapUrl);
     const card = page.getByTestId("semantic-card");
     await expect(card.getByTestId("semantic-locked")).toContainText("Modo governado");
-    await expect(card.getByRole("button", { name: "Editar o semantic gate" })).toHaveCount(0);
+    await expect(card.getByRole("button", { name: "Editar a revisão por IA" })).toHaveCount(0);
   } finally {
     await server.stop();
     fixture.cleanup();

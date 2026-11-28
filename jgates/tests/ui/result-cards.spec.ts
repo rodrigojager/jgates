@@ -33,7 +33,7 @@ function finding(over: Record<string, unknown>) {
 }
 
 const FINDINGS = [
-  finding({ fingerprint: "f1", location: { path: "demo/mod.py", line: 7, column: 5 }, remediation: "Annotate the value with the declared type." }),
+  finding({ fingerprint: "f1", location: { path: "demo/mod.py", line: 7, column: 5 }, remediation: "Annotate the value with the declared type.", evidence: "value: int = 'seven'" }),
   finding({ fingerprint: "f2", ruleId: "return-value", normalizedSeverity: "medium", message: "Incompatible return value type", location: { path: "demo/util.py", line: 21 } }),
   finding({ fingerprint: "f3", stageId: "ruff#lint", tool: "ruff", ruleId: "F401", category: "style", normalizedSeverity: "low", severity: "warning", blocking: false, message: "os imported but unused", location: { path: "demo/__init__.py", line: 1 } }),
 ];
@@ -207,6 +207,34 @@ for (const language of ["pt-BR", "en"] as const) {
       expect(href.replace(/%20/g, " ")).toContain(fixture.dir.replace(/\\/g, "/").replace(/^\//, ""));
       await expect(first.getByTestId("finding-remediation")).toContainText("Annotate the value");
 
+      // The details of a finding open in place from its eye icon, by keyboard, and close again.
+      const details = first.getByRole("button", { name: language === "en" ? "Details" : "Detalhes", exact: true });
+      await expect(details).toHaveAttribute("aria-expanded", "false");
+      await expect(first.getByTestId("finding-details")).toHaveCount(0);
+      await press(page, details);
+      await expect(details).toHaveAttribute("aria-expanded", "true");
+      await expect(first.getByTestId("finding-details")).toContainText("value: int = 'seven'");
+      await press(page, details, "Space");
+      await expect(first.getByTestId("finding-details")).toHaveCount(0);
+
+      // The verdict says how many findings the failed validation has.
+      const spread = page.getByTestId("result-banner-spread");
+      await expect(spread).toHaveAttribute("data-findings", String(FINDINGS.length));
+      await expect(spread).toContainText(language === "en" ? `${FINDINGS.length} findings` : `${FINDINGS.length} achados`);
+
+      // The search box narrows the findings by rule or by file, by keyboard; the count follows.
+      const search = page.getByTestId("filter-search");
+      await expect(search).toHaveAccessibleName(language === "en" ? "Search rule or file" : "Buscar regra ou arquivo");
+      await search.focus();
+      await page.keyboard.insertText("util.py");
+      await expect(findings).toHaveCount(1);
+      await expect(findings.first().getByTestId("finding-rule")).toHaveText("return-value");
+      await search.fill("F401");
+      await expect(findings).toHaveCount(1);
+      await expect(findings.first().getByTestId("finding-location")).toHaveText("demo/__init__.py:1");
+      await search.fill("");
+      await expect(findings).toHaveCount(FINDINGS.length);
+
       // Filters by severity and by tool, by keyboard; the count follows.
       const severity = page.getByTestId("filter-severity");
       await severity.focus();
@@ -223,24 +251,50 @@ for (const language of ["pt-BR", "en"] as const) {
       await tool.selectOption("");
       await expect(findings).toHaveCount(FINDINGS.length);
 
-      // The category filter is the mascot strip: choosing a category narrows the checks and the findings to it.
+      // The categories are cards under the verdict (no mascot beside the verdict itself), each with its count of findings;
+      // choosing one narrows the checks and the findings to it, choosing it again or "Limpar filtro" clears it.
       const strip = page.getByTestId("quality-mascots");
       await expect(strip).toBeVisible();
+      await expect(strip).toHaveAttribute("data-variant", "cards");
+      await expect(page.getByTestId("result-banner").locator("[data-domain], canvas")).toHaveCount(0);
+      const verdictBottom = await page.getByTestId("result-banner").evaluate((e) => e.getBoundingClientRect().bottom);
+      expect(await strip.evaluate((e) => e.getBoundingClientRect().top)).toBeGreaterThanOrEqual(verdictBottom);
       const detail = await pageGet(page, `/api/results/${RUN_ID}`);
       const domain = (detail.mascots?.domains ?? []).find((d: any) => d.checks.some((c: any) => CHECKS.some((k) => k.id === c.id)));
       if (domain) {
         const ids = domain.checks.map((c: any) => c.id);
-        await press(page, strip.locator(`.quality-mascot[data-domain="${domain.domain}"] .quality-mascot-details`));
+        const inDomain = FINDINGS.filter((f) => ids.includes(f.stageId));
+        await expect(strip.getByTestId(`mascot-count-${domain.domain}`)).toContainText(inDomain.length > 0 ? String(inDomain.length) : language === "en" ? "no findings" : "sem achados");
+        const card = strip.locator(`.quality-mascot[data-domain="${domain.domain}"]`);
+        await press(page, card);
+        await expect(card).toHaveAttribute("aria-pressed", "true");
         await expect(cards).toHaveCount(CHECKS.filter((c) => ids.includes(c.id)).length);
-        await expect(findings).toHaveCount(FINDINGS.filter((f) => ids.includes(f.stageId)).length);
+        await expect(findings).toHaveCount(inDomain.length);
+        await press(page, card);
+        await expect(card).toHaveAttribute("aria-pressed", "false");
+        await expect(cards).toHaveCount(CHECKS.length);
+        await press(page, card);
+        await expect(cards).toHaveCount(CHECKS.filter((c) => ids.includes(c.id)).length);
         await press(page, page.getByRole("button", { name: language === "en" ? "Clear filter" : "Limpar filtro" }));
         await expect(cards).toHaveCount(CHECKS.length);
       }
 
-      // Exports and the agent copy are on the screen.
-      await expect(page.getByRole("button", { name: language === "en" ? "Export JSON" : "Exportar JSON" })).toBeVisible();
-      await expect(page.getByRole("button", { name: language === "en" ? "Export SARIF" : "Exportar SARIF" })).toBeVisible();
-      await expect(page.getByRole("button", { name: language === "en" ? "Copy for the agent" : "Copiar para o agente" })).toBeVisible();
+      // What to do now is in the verdict: the agent copy (the main action), the exports and the run folder as icons,
+      // and validating again.
+      const verdict = page.getByTestId("result-banner");
+      await expect(verdict.getByRole("button", { name: language === "en" ? "Export JSON" : "Exportar JSON" })).toBeVisible();
+      await expect(verdict.getByRole("button", { name: language === "en" ? "Export SARIF" : "Exportar SARIF" })).toBeVisible();
+      await expect(verdict.getByRole("button", { name: language === "en" ? "Copy for the agent" : "Copiar para o agente" })).toHaveClass(/primary/);
+      await expect(verdict.getByRole("button", { name: language === "en" ? "Open the run folder" : "Abrir a pasta da execução" })).toBeVisible();
+      await expect(verdict.getByRole("button", { name: language === "en" ? "Validate again" : "Validar de novo" })).toBeVisible();
+      // The JSON export still downloads the result.
+      const [file] = await Promise.all([page.waitForEvent("download"), press(page, verdict.getByRole("button", { name: language === "en" ? "Export JSON" : "Exportar JSON" }))]);
+      expect(file.suggestedFilename()).toBe(`${RUN_ID}.json`);
+      // The header: the title of the screen, the run, and the ASVS coverage of this validation as an icon.
+      const head = page.getByTestId("result-head");
+      await expect(head.getByRole("heading", { level: 1 })).toHaveText(language === "en" ? "Validation result" : "Resultado da validação");
+      await expect(head).toContainText(RUN_ID);
+      await expect(head.getByRole("link", { name: language === "en" ? "ASVS coverage of this validation" : "Cobertura ASVS desta validação" })).toHaveAttribute("href", `#/validations/coverage/asvs?run=${RUN_ID}`);
 
       const axe = await new AxeBuilder({ page }).analyze();
       expect(axe.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(" ")).join(", ")}`)).toEqual([]);
@@ -267,6 +321,19 @@ for (const language of ["pt-BR", "en"] as const) {
         const blocking = page.getByTestId("finding-cards").getByTestId("finding-card");
         await expect(blocking).toHaveCount(1);
         await expect(blocking.first().getByTestId("finding-rule")).toHaveText("jgates.python.weak-hash");
+        // On a wide screen a finding is one row under the names of the columns: the message, then where, then the
+        // actions, left to right on one line; on a narrow one the same finding stacks (checked by the screens' scans).
+        if ((page.viewportSize()?.width ?? 0) >= 900) {
+          await expect(page.locator(".res-findings-head").first()).toBeVisible();
+          const boxes = await blocking.first().evaluate((row) => {
+            const box = (testid: string) => row.querySelector(`[data-testid="${testid}"]`)!.getBoundingClientRect();
+            const [message, where, row0] = [box("finding-message"), box("finding-location"), row.getBoundingClientRect()];
+            return { messageLeft: message.left, messageRight: message.right, whereLeft: where.left, whereTop: where.top, rowTop: row0.top, rowBottom: row0.bottom };
+          });
+          expect(boxes.whereLeft, "the place sits to the right of the message").toBeGreaterThan(boxes.messageLeft);
+          expect(boxes.whereTop).toBeGreaterThanOrEqual(boxes.rowTop);
+          expect(boxes.whereTop).toBeLessThan(boxes.rowBottom);
+        }
         const section = page.getByTestId("informational-findings");
         await expect(section.getByRole("heading", { name: en ? "Informational findings (2)" : "Achados informativos (2)" })).toBeVisible();
         await expect(section).toContainText(en ? "does not block the validation" : "não bloqueia a validação");
@@ -416,6 +483,12 @@ for (const width of [1280, 375]) {
       await expect(page.locator('tr[data-step="ruff#lint"]')).toBeVisible({ timeout: 30_000 });
       await expect(page.getByTestId("result-banner")).toBeVisible();
 
+      // The header says how the run ended and opens its result; each step's state is an icon and a word.
+      await expect(page.getByTestId("run-head").getByRole("heading", { level: 1 })).toHaveText("Validação concluída");
+      await expect(page.getByTestId("run-open-result")).toHaveAttribute("href", `#/validations/result/${RUN_ID}`);
+      await expect(page.locator('tr[data-step="ruff#lint"] .pill svg')).toHaveCount(1);
+      await expect(page.locator('tr[data-step="ruff#lint"] .pill')).toContainText("Concluída");
+
       // A summary first, then one step table; the checks are not listed a second time.
       await expect(page.getByTestId("run-state")).toBeVisible();
       await expect(page.getByTestId("check-cards")).toHaveCount(0);
@@ -465,14 +538,28 @@ test("the overview names the next step after a validation that did not pass, its
     await page.goto(`${base}#/overview`);
     await expect(page.getByTestId("last-run")).toBeVisible();
 
-    // The first step (after the environment's, when it has one) is to open the result.
+    // The first step (after the environment's, when it has one) is to open the result: in the list of the project's
+    // steps and, when the environment needs nothing, as the next step block with the page's one primary action.
     const step = page.locator('[data-testid="next-steps"] li[data-step="result"]');
-    await expect(step).toBeVisible();
+    await expect(step).toHaveCount(1);
     await expect(step).toContainText("Reprovado");
-    const open = step.getByRole("link", { name: "Abrir o resultado" });
-    await expect(open).toHaveAttribute("href", `#/validations/result/${RUN_ID}`);
+    await expect(step.locator('a[href="#/validations/result/' + RUN_ID + '"]')).toHaveCount(1);
     await expect(page.locator('[data-testid="next-steps"] li[data-step="03"]')).toHaveAttribute("data-pending", "false");
     await expect(page.getByText("Em dia", { exact: true })).toHaveCount(0);
+    const next = page.getByTestId("next-step");
+    await expect(next).toBeVisible();
+    const fromEnvironment = (await next.getAttribute("data-next")) === "readiness";
+    if (fromEnvironment) await page.getByTestId("overview-road").locator("summary").click();
+    const block = fromEnvironment ? step : next;
+    if (!fromEnvironment) {
+      await expect(next).toHaveAttribute("data-next", "result");
+      await expect(next).toContainText("Reprovado");
+      // A verdict never has a category mascot beside it: an icon instead.
+      await expect(next.locator("[data-mascot], [data-domain]")).toHaveCount(0);
+    }
+    const open = block.getByRole("link", { name: "Abrir o resultado" });
+    await expect(open).toBeVisible();
+    await expect(open).toHaveAttribute("href", `#/validations/result/${RUN_ID}`);
 
     // The tiles carry the name of the check and its state in words.
     for (const c of CHECKS) {

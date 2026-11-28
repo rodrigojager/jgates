@@ -1,51 +1,16 @@
-/* The Stepper: a numbered list of steps; the current one is marked, finished ones show a check, blocked ones are inert. */
-.stepper {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  counter-reset: stepper-step;
-}
-.stepper li {
-  counter-increment: stepper-step;
-}
-.stepper button {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  border: 1px solid var(--line, #d9e0dc);
-  border-radius: 999px;
-  background: var(--surface, #fff);
-  color: inherit;
-  padding: 6px 14px;
-  font: inherit;
-  cursor: pointer;
-}
-.stepper button:disabled {
-  cursor: default;
-  opacity: 0.6;
-}
-.stepper button::before {
-  content: counter(stepper-step);
-  display: inline-grid;
-  place-items: center;
-  width: 1.4em;
-  height: 1.4em;
-  border-radius: 50%;
-  background: var(--mint, #e6efe7);
-  font-size: 0.85em;
-  font-weight: 600;
-}
-.stepper button[data-state="done"]::before {
-  content: "\2713";
-}
-.stepper button[aria-current="step"] {
-  border-color: var(--accent, #20674f);
-  font-weight: 600;
-}
-.stepper button[aria-current="step"]::before {
-  background: var(--accent, #20674f);
-  color: var(--surface, #fff);
-}
+/* The Stepper: the steps of one screen (buttons). It has the look of FlowSteps (page.css), the steps of a task across
+   screens: numbered marks joined by a line, a check when done, the current one outlined, blocked ones inert. */
+.stepper { display: flex; flex-wrap: wrap; align-items: center; gap: 0; list-style: none; margin: 0; padding: 0; counter-reset: stepper-step; }
+.stepper li { counter-increment: stepper-step; display: flex; align-items: center; }
+.stepper li + li::before { content: ""; width: 22px; height: 1.5px; background: var(--line, #d9e0dc); margin: 0 2px; }
+.stepper button { display: inline-flex; align-items: center; gap: 8px; border: 1px solid transparent; border-radius: 999px; background: transparent; color: var(--muted); padding: 5px 12px 5px 5px; font: inherit; font-size: 13px; cursor: pointer; }
+.stepper button:not([aria-current="step"]) { transition: background-color .15s, border-color .15s; }
+.stepper button:hover:not(:disabled) { background: var(--mint, #e6efe7); color: var(--ink); }
+/* A step not reachable yet: inert, with a dashed mark; its name keeps the muted colour at full strength (readable). */
+.stepper button:disabled, .stepper button[aria-disabled="true"] { cursor: default; }
+.stepper button:disabled::before, .stepper button[aria-disabled="true"]::before { border-style: dashed; }
+.stepper button::before { content: counter(stepper-step) / ""; display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; border: 1.5px solid var(--line, #d9e0dc); background: var(--surface, #fff); font-size: 12px; font-weight: 650; flex: none; }
+.stepper button[data-state="done"]::before { content: "\2713" / ""; background: var(--mint, #e6efe7); border-color: transparent; color: var(--accent, #20674f); }
+.stepper button[aria-current="step"] { border-color: var(--accent, #20674f); background: var(--surface, #fff); color: var(--accent, #20674f); font-weight: 650; }
+.stepper button[aria-current="step"]::before { background: var(--accent, #20674f); border-color: var(--accent, #20674f); color: var(--surface, #fff); }
+@media (prefers-reduced-motion: reduce) { .stepper button { transition: none; } }

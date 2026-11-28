@@ -1,12 +1,29 @@
 # JGates: a interface local
 
-`jgates ui` abre a interface do JGates só neste computador (`127.0.0.1`; o link de entrada está em [primeiros passos](getting-started.pt-BR.md#a-interface)). Esta página percorre o que aparece ali: a configuração guiada, a escolha do motor de contêineres, as telas de configuração, o editor de YAML, a execução e o resultado. Tudo o que a interface faz tem um comando equivalente, mostrado ao lado.
+`jgates ui` abre a interface do JGates só neste computador (`127.0.0.1`; o link de entrada está em [primeiros passos](getting-started.pt-BR.md#a-interface)). Esta página percorre o que aparece ali: a configuração guiada, a escolha do motor de contêineres, as telas de configuração, o editor de YAML, a execução e o resultado. O assistente mostra comandos de terminal para os passos principais. Para outros fluxos, consulte **Ajuda e CLI** ou a ajuda do comando. Muitas operações de edição e consulta também estão disponíveis pelo `jgates api`.
 
 A interface segue o idioma escolhido em Preferências (Português do Brasil ou English). Telas longas vêm agrupadas e recolhidas com contagens, todo controle desativado diz por que está desativado, todo diálogo começa no primeiro campo, e toda tela também funciona com 375 px de largura e só com o teclado.
 
+## Início, Workspace e Ambiente
+
+**Início** mostra o workspace ativo e sugere o próximo passo. O cartão do médico mostra os pré-requisitos que precisam de atenção, e os resultados recentes levam aos relatórios. O seletor permite abrir ou trocar o workspace.
+
+A linha da jornada marca onde o projeto está, a partir do que o Início leu:
+
+- **Preparar o ambiente** enquanto o motor, a imagem de ferramentas ou as dependências não estão prontos.
+- **Validar** quando ainda não há validação, quando uma está em andamento, quando a última não terminou (incompleta, inválida, cancelada ou interrompida) ou quando o commit do projeto já não é o que ela analisou.
+- **Revisar com IA** quando a última validação foi aprovada e nenhuma revisão por IA veio depois dela.
+- **Corrigir e repetir** quando a última validação foi reprovada ou a revisão por IA que veio depois pede ajustes.
+
+Nenhuma etapa fica marcada enquanto esses fatos estão carregando ou não puderam ser lidos, nem quando a última validação e a revisão depois dela aprovaram.
+
+O ambiente está pronto quando o motor, a imagem de ferramentas e as dependências estão. Dados de vulnerabilidades antigos ou ausentes são um aviso, não um pré-requisito em falta: o Início os mostra como "desatualizados" e diz que a validação ainda roda, mas as verificações que usam esses dados terminam incompletas, e eles nunca são o próximo passo sugerido. Quando o ambiente não pode ser lido, o cartão diz isso e oferece tentar de novo; ele não aparece como pronto.
+
+**Projeto > Workspace** tem duas abas. **Componentes** lista os componentes detectados e declarados com evidências e controles para declarar ou corrigir componentes. **Detecção e escopo** ajusta a descoberta e as regras de inclusão e exclusão. Abra **Ambiente** pelo Workspace ou pelo Início para conferir o motor, a imagem de ferramentas, as bases de vulnerabilidades, as dependências e o CodeQL. Os textos nomeiam o motor de contêineres em uso (Docker, Podman ou o executável que você escolheu). Os dados de vulnerabilidades listam cada banco com a idade e o número de dias a partir do qual ele conta como antigo, com **Atualizar agora**. As ações mostram o progresso quando há preparação disponível. No terminal, use `jgates discover`, `jgates status` e `jgates setup`.
+
 ## A configuração guiada
 
-Um projeto sem configuração do JGates abre na **Configuração guiada** (a visão geral a mostra até a configuração terminar). Um projeto já configurado a mantém fechada: **Abrir o assistente** (na tela Workspace, com uma lista do passo em que começar) a reabre em `#/setup` com os valores atuais, sem tomar o lugar da visão geral. O indicador de passos no topo mostra os seis passos; um passo ainda travado diz o que o libera.
+Um projeto sem configuração do JGates abre na **Configuração guiada** (a visão geral a mostra até a configuração terminar). Para reabri-la num projeto já configurado, vá a **Projeto > Workspace** e selecione **Refazer a configuração guiada**, escolha em `#/setup` o passo inicial e selecione **Abrir o assistente**. O assistente abre com os valores atuais e mantém o Início disponível. O indicador de passos no topo mostra os seis passos; um passo ainda travado diz o que o libera.
 
 ### 1. Docker
 
@@ -41,7 +58,7 @@ Cada componente encontrado pela descoberta é descrito em palavras: onde fica, a
 
 Escolha **Essencial**, **Equilibrado** ou **Rigoroso** (e qualquer perfil que você criar), cada cartão com quantas verificações rodam neste projeto. A faixa de mascotes de qualidade acompanha a seleção.
 
-O editor de perfil de Configuração > Perfil está dentro do passo: as categorias se abrem em capacidades e ferramentas, e cada chave muda as contagens na hora. **Criar perfil a partir deste** pede um nome e uma descrição e o acrescenta aos cartões. Até você confirmar, tudo é gravado num rascunho guardado na pasta de dados, nunca no projeto: **Desfazer as mudanças** descarta o rascunho, e **Ver o arquivo antes de salvar** mostra exatamente o que vai ser gravado. **Salvar e continuar** grava `jgates.yml` e `.jgates/profiles.yml` (numa configuração que já existe, só os arquivos que mudaram).
+O editor de perfil de **Projeto > Regras e configuração** está dentro do passo: as categorias se abrem em capacidades e ferramentas, e cada chave muda as contagens na hora. **Criar perfil a partir deste** pede um nome e uma descrição e o acrescenta aos cartões. Até você confirmar, tudo é gravado num rascunho guardado na pasta de dados, nunca no projeto: **Desfazer as mudanças** descarta o rascunho, e **Ver o arquivo antes de salvar** mostra exatamente o que vai ser gravado. **Salvar e continuar** grava `jgates.yml` e `.jgates/profiles.yml` (numa configuração que já existe, só os arquivos que mudaram).
 
 ### 5. Dependências
 
@@ -56,9 +73,9 @@ Uma linha por unidade de instalação: o gerenciador, o lockfile, a linguagem, o
 
 **Executar a primeira validação** a inicia (ou **Executar assim que estiver pronto** enquanto algo está sendo preparado).
 
-## Telas de configuração
+## Regras e configuração
 
-A área Configuração tem uma tela por arquivo ou assunto: Perfil, Ferramentas, Execução, Workspace, Dados pessoais, Política, Dependências, Imagem de extensão, Templates, Arquitetura, Serviços e os arquivos YAML.
+**Projeto > Regras e configuração** abre o editor de perfil e os cartões de Ferramentas, Templates, Execução, Serviços, Dependências, Imagem de extensão, Revisão por IA, Arquitetura, Política de CI, Dados pessoais e Arquivos YAML. **Projeto > Ferramentas** abre o mesmo catálogo de ferramentas diretamente.
 
 ### Como os formulários funcionam
 
@@ -79,12 +96,11 @@ Os perfis do projeto, as categorias do selecionado e, para cada perfil, o editor
 
 **Ferramentas em uso neste projeto** lista o que o plano executa, por categoria, com um link para a página de cada ferramenta; as suas instâncias aparecem à parte. O catálogo mostra primeiro as ferramentas deste projeto (pelas linguagens dele), pode mostrar todas, e uma busca ordena pelo nome. Cada cartão diz uma vez de onde a ferramenta vem: incluída na imagem de ferramentas (com versão e licença), sua, ou fornecida pelo projeto. **Adicionar ferramenta** já vem com a linguagem do projeto selecionada e segue para as configurações da nova instância.
 
-Toda página de ferramenta mostra o formulário de configurações dela, também para uma ferramenta que um template traz, além da memória, das CPUs e do limite de tempo que valem, com a origem de cada um. Uma ferramenta própria pode ser editada nos mesmos seis passos que a criaram e testada com **Testar agora** (veja [suas próprias ferramentas](extension.pt-BR.md)).
+Toda página de ferramenta mostra o formulário de configurações dela, também para uma ferramenta que um template traz, além da memória, das CPUs e do limite de tempo que valem, com a origem de cada um. Uma ferramenta que só um template declara, sem entrada própria no `.jgates/tools.yml`, mostra os mesmos limites e o comando dela. Um limite de tempo definido para a própria ferramenta (`timeoutSeconds` na chave dela no `tools.yml`) vale mais que `execution.timeoutSeconds`, e a página diz qual dos dois vale. Uma ferramenta própria pode ser editada nos mesmos seis passos que a criaram e testada com **Testar agora** (veja [suas próprias ferramentas](extension.pt-BR.md)).
 
-### Execução, Workspace, Dados pessoais, Política, Dependências, Imagem de extensão
+### Execução, Dados pessoais, Política, Dependências, Imagem de extensão
 
 - **Execução**: toda chave de `execution:` no `jgates.yml` (limites, idade dos dados, parar na primeira falha, imagem de extensão, confiança em resultados autodeclarados) como controles; as mudanças ficam num rascunho até **Revisar e salvar** mostrar a diferença e gravá-las juntas.
-- **Workspace**: os componentes; **Mais campos** em cada componente declarado edita a entrada inteira (tipo, ativo, incluir e excluir, dependências, grupos), a chave da descoberta fica na aba de escopo, e o caminho de um componente declarado vem de um seletor de pastas.
 - **Dados pessoais** (`#/tools/builtin-pii`): a tabela de entidades mais o formulário do `.jgates/pii.yml` (severidade, ferramentas, correção, modo do hook).
 - **Política** (`#/policy`): o formulário do `.jgates/policy.yml`, criado quando falta; só leitura, com o motivo, quando uma política de CI governa o projeto.
 - **Dependências** (`#/config/dependencies`): os gerenciadores de pacotes que o JGates encontrou e o formulário do `.jgates/dependencies.yml` (registries privados dão o nome do segredo, nunca o token).
@@ -105,6 +121,16 @@ Toda página de ferramenta mostra o formulário de configurações dela, também
 - Um arquivo de configuração que ainda não existe (arquitetura, dados pessoais, dependências, política) aparece como **Não criado**, com **Criar**: ele começa de um modelo válido.
 - Se o arquivo mudou no disco depois que você o abriu, salvar é recusado até você olhar a versão atual: nada é sobrescrito.
 
+## Nova validação e plano
+
+Abra **Validar > Nova validação**. Em **O que validar**, escolha os gates, o alvo e o perfil. Personalize as verificações para esta execução ou salve as escolhas como perfil ou padrão do projeto quando a tela oferecer essas ações. **Plano** mostra o que vai rodar, os bloqueios, as ações de preparação e as dispensas. Use o comando mostrado no plano para repetir a seleção no terminal, ou use `jgates plan` para inspecioná-la e `jgates run` para validar.
+
+## Histórico e sequências
+
+**Validar > Histórico** permite filtrar os resultados, abrir uma execução ou comparar duas selecionadas. Uma validação que faz parte de uma sequência traz a marca **Sequência de gates** (**Sequência esperando você** enquanto ela espera o avanço), que abre a tela da sequência; o resultado e a tela de execução dessa validação também levam a ela. Ali você também pode definir ou limpar a linha de base e preservar ou deixar de preservar execuções. No terminal, consulte `jgates help history` e `jgates help baseline`.
+
+Quando uma validação pede os dois gates, a tela da sequência mostra as duas execuções, a decisão da transição e os links de cada uma. A revisão por IA só começa após uma validação aprovada, completa, atual e sem redução. Se o avanço manual foi selecionado, avance pela tela da sequência ou use `jgates run --advance <seq_id>`. A tela também permite cancelar uma sequência ativa. Cada execução mantém o próprio resultado.
+
 ## Executar e ler o resultado
 
 A tela da execução mostra as cinco fases (sincronização, dependências, serviços, verificações, desligar os serviços), cada uma com o log fechado até você abrir, e as verificações uma vez, conforme terminam. Quando a execução termina, o estado dela diz a decisão (uma execução reprovada nunca aparece só como "concluída") e **Abrir o resultado** leva a ele. O resultado também se abre pelo Histórico (`#/validations`) e pela visão geral, cujo próximo passo depois de uma execução é o resultado.
@@ -120,10 +146,22 @@ A tela do resultado:
 - **Exportar JSON**, **Exportar SARIF** e **Copiar para o agente** (um resumo seguro para colar num agente; nada é enviado);
 - com o que a execução rodou (versão do JGates, imagem de ferramentas, idade dos dados de segurança, chaves das dependências, serviços).
 
-O resultado Semantic (`#/semantic/results/<execução>`) tem ações próprias: cada achado `needs-validation` de um método que lê o código tem **Tentar reproduzir**, e a lista tem **Tentar reproduzir todos (N)**. Antes, uma confirmação mostra quantos achados serão tentados, o máximo de chamadas ao modelo que pode gastar e que roda os testes do projeto em um contêiner sem rede; nada começa antes de **Confirmar e iniciar**. Depois, o achado mostra **Confirmado por execução**, com um link para a execução da reprodução e o teste com a saída mascarada, ou **Reprodução tentada** com o motivo, ainda precisando de validação. A ação fica desabilitada, com o motivo, quando nenhum executor de testes aceito roda o arquivo do achado, quando não há motor de contêineres pronto ou quando as dependências não estão preparadas (com **Preparar dependências**). Veja [o gate semântico](semantic-gate.pt-BR.md#tentar-reproduzir-um-achado).
+O relatório de uma revisão por IA (`#/semantic/results/<execução>`) tem ações próprias: cada achado `needs-validation` de um método que lê o código tem **Tentar reproduzir**, e a lista tem **Tentar reproduzir todos (N)**. Antes, uma confirmação mostra quantos achados serão tentados, o máximo de chamadas ao modelo que pode gastar e que roda os testes do projeto em um contêiner sem rede; nada começa antes de **Confirmar e iniciar**. Depois, o achado mostra **Confirmado por execução**, com um link para a execução da reprodução e o teste com a saída mascarada, ou **Reprodução tentada** com o motivo, ainda precisando de validação. A ação fica desabilitada, com o motivo, quando nenhum executor de testes aceito roda o arquivo do achado, quando não há motor de contêineres pronto ou quando as dependências não estão preparadas (com **Preparar dependências**). Veja [o gate semântico](semantic-gate.pt-BR.md#tentar-reproduzir-um-achado).
 
 Uma verificação que não pode rodar diz por quê e o que fazer (veja os [códigos de motivo](troubleshooting.pt-BR.md#códigos-de-motivo)). O teste de mutação, por exemplo, não se aplica enquanto os testes do próprio projeto falham, e roda quando eles passam.
 
+## Revisões por IA e ASVS
+
+Use **Revisar com IA > Nova revisão** para escolher o provedor, o escopo e os métodos e ver a prévia. **Revisar com IA > Histórico** abre revisões e relatórios anteriores. **Revisar com IA > Provedores e chaves** gerencia padrões e conexões do usuário. Veja [como configurar a revisão por IA](semantic-gate.pt-BR.md). **Validar > Cobertura ASVS** mostra as evidências coletadas para cada requisito. Veja [o guia de cobertura ASVS](asvs-coverage.pt-BR.md).
+
+## Preferências, Armazenamento e Sobre
+
+**Preferências** define o idioma e o tema da interface para este usuário. Ali, abra **Armazenamento** para consultar o uso e a retenção, religar um workspace ou ver a prévia da limpeza. Veja [armazenamento e limpeza](storage.pt-BR.md). **Sobre** mostra a versão, o modo e a documentação e permite procurar atualizações. Entre os comandos de terminal estão `jgates gc --dry-run` e `jgates update --check`.
+
+## Ajuda e CLI
+
+**Ajuda e CLI** reúne comandos para copiar e respostas sobre perfis, cache, dispensas, ASVS e modo governado. Rode `jgates help` para listar comandos ou `jgates <command> --help` para ver o uso e as opções de um comando.
+
 ## Mascotes
 
-O médico acompanha o estado da máquina (passo 1 do assistente, a tela Ambiente e a visão geral), a faixa de mascotes de qualidade acompanha as categorias de um perfil (passo 4 do assistente, Perfil, Templates, o catálogo de ferramentas), e a revisão Semântica tem seis mascotes 3D estáticos, um por fase (veja [mascotes do Semantic](semantic-mascots.pt-BR.md)).
+O médico acompanha o estado da máquina (passo 1 do assistente, a tela Ambiente e a visão geral), a faixa de mascotes de qualidade acompanha as categorias de um perfil (passo 4 do assistente, Perfil, Templates, o catálogo de ferramentas), e a revisão por IA tem seis mascotes 3D estáticos, um por fase (veja [mascotes do Semantic](semantic-mascots.pt-BR.md)).

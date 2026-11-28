@@ -39,7 +39,7 @@ function planCargoAudit(input: ExternalPlanInput): ExternalPlan {
   if (probe.problem === "not_found") availability = { status: "unavailable", reason: t("cargo-audit_missing", { detail: probe.detail }) };
   else if (probe.problem === "no_answer") availability = { status: "unavailable", reason: t("cargo-audit_probe_failed", { path: probe.detail }) };
   else if (probe.version !== null && satisfiesRange(probe.version, cargoAuditManifest.toolVersionRange) !== true) {
-    availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: cargoAuditManifest.toolName, version: probe.version, range: cargoAuditManifest.toolVersionRange, what: ADAPTER_ID }) };
+    availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: cargoAuditManifest.toolName, version: probe.version, range: cargoAuditManifest.toolVersionRange, what: ADAPTER_ID }), code: "VERSION_OUT_OF_RANGE" };
   } else if (!fs.existsSync(path.join(scanDir, "Cargo.lock"))) availability = { status: "unavailable", reason: t("cargo-audit_no_lockfile") };
   else availability = { status: "available", reason: null };
 

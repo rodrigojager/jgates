@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { createGateFixture, openApp, openGroups, pageGet, startGateServer, type GateFixture, type UiServer } from "./support";
+import { createGateFixture, openApp, openGroups, pageGet, startGateServer, toolsTab, type GateFixture, type UiServer } from "./support";
 
 // The Quality side of V2 in the browser: the standard catalog offers the new integrations in the tools screen, the
 // customer-supplied ones declare their setup (the matrix behind the screens), the six Quality mascot domains show their
@@ -34,6 +34,7 @@ test("a fresh standard installation lists the new integrations in the catalog, w
     await page.goto(`${base}#/tools`);
     await expect(page.getByRole("heading", { name: "Ferramentas", level: 1 })).toBeVisible();
     // The whole catalogue is under "Todas"; "Deste projeto" (the default) keeps the project's languages first.
+    await toolsTab(page, "catalog");
     await page.getByTestId("tools-scope").getByRole("radio", { name: "Todas" }).check();
     await openGroups(page);
     for (const adapter of NEW_INTEGRATIONS) await expect(page.locator(`[data-testid="catalog-card"][data-adapter="${adapter}"]`), adapter).toBeVisible();
@@ -71,6 +72,7 @@ test("customer-supplied tools declare their setup: state, prerequisites and dist
     const entry = catalog.adapters.find((a: any) => a.adapter === "codeql");
     expect(entry.supportLevel).toBe("editable-file");
     expect(entry.limitations.join(" ")).toMatch(/customer-supplied: JGates never bundles CodeQL/);
+    await toolsTab(page, "catalog");
     await openGroups(page);
     await expect(page.locator('[data-testid="catalog-card"][data-adapter="codeql"]')).toContainText("Arquivo editável");
 
@@ -97,14 +99,22 @@ test("the six Quality domains show coverage subdimensions and no AI stage", asyn
     await expect(strip).toBeVisible({ timeout: 60_000 });
     const domains = await strip.locator(".quality-mascot[data-domain]").evaluateAll((els) => els.map((e) => e.getAttribute("data-domain")));
     expect(domains.sort()).toEqual([...DOMAINS].sort());
-    // Subdimensions are listed per domain; one that has no selected check says it is not covered.
+    // Nova validação shows the compact strip: a category card opens its checks and, right below, its subdimensions; one
+    // that has no selected check says it is not covered.
+    await expect(strip).toHaveAttribute("data-variant", "compact");
     for (const domain of DOMAINS) {
+      const card = strip.locator(`.quality-mascot[data-domain="${domain}"]`);
+      await card.click();
+      await expect(card, domain).toHaveAttribute("aria-expanded", "true");
+      await expect(strip.locator(".quality-mascot-evidence"), domain).toHaveCount(1);
       const subs = page.getByTestId(`quality-mascot-subs-${domain}`);
       await expect(subs, domain).toHaveCount(1);
       expect(await subs.locator("li[data-sub]").count(), domain).toBeGreaterThan(0);
+      const uncovered = subs.locator('li[data-sub][data-covered="false"]');
+      if ((await uncovered.count()) > 0) await expect(uncovered.first()).toContainText("sem cobertura");
+      await card.click();
+      await expect(subs, domain).toHaveCount(0);
     }
-    const uncovered = strip.locator('li[data-sub][data-covered="false"]');
-    if ((await uncovered.count()) > 0) await expect(uncovered.first()).toContainText("sem cobertura");
     // Quality panels never carry a Semantic/AI element.
     await expect(strip.locator('[data-mascot], .sem3d')).toHaveCount(0);
     expect(await strip.innerText()).not.toMatch(/semantic|semântic|\bIA\b/i);
@@ -131,6 +141,7 @@ test("the create dialog closes with Escape and returns the focus, and the tools 
     await expect(open).toBeFocused();
 
     // A catalog card's own action opens the dialog for that adapter, and Escape closes it again.
+    await toolsTab(page, "catalog");
     await openGroups(page);
     const card = page.locator('[data-testid="catalog-card"][data-adapter="zizmor"]');
     await card.getByRole("button", { name: /Criar instância|Usar/ }).focus();
@@ -140,12 +151,15 @@ test("the create dialog closes with Escape and returns the focus, and the tools 
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(card.getByRole("button", { name: /Criar instância|Usar/ })).toBeFocused();
 
-    // Light and dark.
+    // Light and dark, on each of the three lists.
     const problems: string[] = [];
     for (const scheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme: scheme });
       await page.evaluate((s) => document.documentElement.setAttribute("data-theme", s), scheme);
-      problems.push(...(await serious(page, `tools ${scheme}`)));
+      for (const list of ["effective", "instances", "catalog"] as const) {
+        await toolsTab(page, list);
+        problems.push(...(await serious(page, `tools ${list} ${scheme}`)));
+      }
     }
     expect(problems).toEqual([]);
 
@@ -154,6 +168,7 @@ test("the create dialog closes with Escape and returns the focus, and the tools 
     await page.reload();
     await expect(page.getByRole("heading", { name: "Ferramentas", level: 1 })).toBeVisible();
     // Measure after the distribution blocks (with their long setup links) have rendered.
+    await toolsTab(page, "catalog");
     await openGroups(page);
     await expect(page.locator('[data-testid="catalog-card"][data-adapter="codeql"] [data-testid="catalog-setup-guidance"]')).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);

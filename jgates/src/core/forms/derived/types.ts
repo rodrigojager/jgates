@@ -209,7 +209,17 @@ export interface FormFile {
   revision: string | null;
   /** False in governed mode, for a generated file (the lock) or when the file cannot be parsed. */
   editable: boolean;
+  /** Why `editable` is false (null when it is true), so the screen gives the real reason instead of a generic one. */
+  readOnlyReason: FormReadOnlyReason | null;
+  /** The policy folder (its name) that governs the project, when `readOnlyReason` is "governed". */
+  governedBy: string | null;
 }
+
+/**
+ * Why a configuration file cannot be written from a form: the project is governed by a CI policy, the file is generated
+ * by JGates (the lock), it does not parse, or it does not exist and has no starting content to create it from.
+ */
+export type FormReadOnlyReason = "governed" | "generated" | "unparsable" | "no-seed";
 
 export interface DerivedForm {
   schemaVersion: 1;

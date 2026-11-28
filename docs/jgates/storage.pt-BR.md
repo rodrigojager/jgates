@@ -59,9 +59,9 @@ jgates clean --workspace <id> --dry-run
 - `--orphans`: os objetos de workspaces cuja pasta sumiu;
 - `--runs`: só a retenção das execuções.
 
-A interface faz o mesmo: cada linha da tela Armazenamento tem Remover, Limpar ou Atualizar, toda ação mostra antes a lista e o total, e há o botão "Limpar o que não está em uso".
+Em **Preferências**, abra **Armazenamento** para ver o espaço por workspace e categoria, religar um workspace movido ou remover, após conferir a prévia, os artefatos guardados de um workspace cuja pasta não existe mais. A limpeza geral mostra o que removeria antes da confirmação. A seção de retenção mostra os limites atuais, as variáveis de ambiente em uso e a limpeza prevista. Configure os limites com as variáveis listadas no [guia da pasta de dados](data-folder.pt-BR.md) ou passe opções de limite a `jgates gc` para uma única limpeza.
 
-A imagem do sidecar do quality gate antigo (`jgates/quality-sidecar:latest`) foi construída à mão e não tem rótulo do JGates, então nunca é removida por padrão. Ela é listada à parte, e `jgates clean --legacy-sidecar --yes` a remove.
+Depois de atualizar o JGates, rode `jgates setup` para preparar a imagem de ferramentas correspondente. A imagem do sidecar do quality gate independente antigo (`jgates/quality-sidecar:latest`) foi construída à mão e não tem rótulo do JGates, então nunca é removida por padrão. Ela é listada à parte, e `jgates clean --legacy-sidecar --yes` a remove.
 
 ## Remover tudo o que o JGates criou
 

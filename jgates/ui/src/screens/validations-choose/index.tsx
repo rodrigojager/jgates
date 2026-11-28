@@ -1,4 +1,3 @@
-import { QualityMascotStrip } from "../../components/QualityMascotStrip";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../../api";
 import { ErrorNotice, Loading, Pill, useAsync } from "../../components/common";
@@ -10,12 +9,39 @@ import { t, tOr } from "../../i18n";
 import type { ScreenMeta } from "../../registry";
 import { EMPTY_REQUEST, readRequest, writeRequest, type ValidationRequest } from "../validations-review/request";
 import { CapabilityRow, capabilityStates, countStates, summaryText, type StateContext } from "../validations-review/capability-states";
-import { GateTargetChoice, savedRequest, targetProblem, type ChooseSelection } from "../validations-review/gate-target";
+import { GateTargetChoice, SaveDefaultButton, savedRequest, targetProblem, useDefaultSaver, type ChooseSelection } from "../validations-review/gate-target";
+import { PlanMascots } from "../validations-review/plan-mascots";
+import { ActionBar, FlowSteps, Fold, PageHeader } from "../../components/page";
+import { qualitySteps } from "../../components/flows";
+import { readScope, writeScope, type ScopeChoices } from "../semantic-setup/choices";
+import "./choose.css";
 
 export const screen: ScreenMeta = { id: "validations-choose", path: "/validations/choose", area: "validations", navLabel: "vch_nav", navPath: "/validations/choose", order: 31, icon: "sliders" };
 
 const capLabel = (cap: string): string => tOr(`vrev_cap_${cap.replace(/[^a-z0-9]+/gi, "_")}`, cap);
 const catLabel = (cat: string | null): string => (cat ? tOr(`vrev_cat_${cat}`, cat) : t("vrev_cat_none"));
+
+/**
+ * The starting scope of the AI review for a target chosen here (the same correspondence as the core's
+ * semanticScopeFromQuality): a folder is the selected subject, a commit range is an incremental scope with its two
+ * references, the whole workspace is the full scope. The rest of the stored scope (exclusions, uncommitted files) stays
+ * as the person left it in the setup. The setup reads it with readScope() when it opens.
+ */
+export function semanticScopeOf(request: ValidationRequest, current: ScopeChoices): ScopeChoices {
+  switch (request.target) {
+    case "paths":
+      return { ...current, mode: "selected", subjects: request.path.trim(), subsystems: "" };
+    case "changed":
+      return { ...current, mode: "incremental", base: request.base.trim(), target: "" };
+    case "last-commit":
+      return { ...current, mode: "incremental", base: "HEAD~1", target: "HEAD" };
+    case "compare":
+    case "pr":
+      return { ...current, mode: "incremental", base: request.base.trim(), target: request.head.trim() };
+    default:
+      return { ...current, mode: "full" };
+  }
+}
 
 interface CapRow {
   capability: string;
@@ -45,6 +71,10 @@ function rowsOf(plan: any): Array<[string | null, CapRow[]]> {
 
 function Customize({ profile, skip, onSkip, onSaved }: { profile: any; skip: string[]; onSkip: (next: string[]) => void; onSaved: (id: string | null) => void }) {
   const toast = useToast();
+  const { info } = useShell();
+  // Governed mode: the server refuses to write the profiles; both saves say why before the click. Switching a check
+  // off for this run only is not a write and stays available.
+  const governed = info?.mode === "governed";
   // The plan of the chosen profile as it is, to know what the profile asks for; not kept as the last plan.
   const base = useAsync(() => api("POST", "/api/plans", { profile: profile.ref, scope: "full", preview: true }), `choose-base:${profile.ref}`);
   const [naming, setNaming] = useState(false);
@@ -89,11 +119,8 @@ function Customize({ profile, skip, onSkip, onSaved }: { profile: any; skip: str
   }
 
   return (
-    <details className="card flat" data-testid="customize">
-      <summary>
-        <strong>{t("vch_customize_title")}</strong>
-      </summary>
-      <div className="stack" style={{ marginTop: 12 }}>
+    <Fold summary={t("vch_customize_title")} icon="edit" testId="customize">
+      <div className="stack">
         <p className="muted">{t("vch_customize_lead", { profile: profile.label ?? profile.id })}</p>
         {base.loading ? <p className="spinner-text" role="status">{t("plan_building")}</p> : null}
         {base.error ? <ErrorNotice error={base.error} onRetry={base.reload} /> : null}
@@ -146,9 +173,11 @@ function Customize({ profile, skip, onSkip, onSaved }: { profile: any; skip: str
                 <input value={newId} onChange={(e) => setNewId(e.target.value)} pattern="[a-z0-9][a-z0-9._-]*" aria-describedby="vch-id-help" />
               </label>
               <button type="button" className="btn primary" disabled={busy || newId.trim() === ""} onClick={() => save("create")}>
+                <Icon name="plus" />
                 {t("vch_save_create")}
               </button>
               <button type="button" className="btn" onClick={() => setNaming(false)}>
+                <Icon name="x" />
                 {t("vch_cancel")}
               </button>
               <span id="vch-id-help" className="muted small">
@@ -157,18 +186,26 @@ function Customize({ profile, skip, onSkip, onSaved }: { profile: any; skip: str
             </>
           ) : (
             <>
-              <button type="button" className="btn" disabled={skip.length === 0 || busy} onClick={() => setNaming(true)}>
+              <button type="button" className="btn" disabled={skip.length === 0 || busy || governed} onClick={() => setNaming(true)} aria-describedby={governed ? "vch-governed-save" : undefined} data-testid="save-as-profile">
+                <Icon name="plus" />
                 {t("vch_save_as_profile")}
               </button>
-              <button type="button" className="btn" disabled={skip.length === 0 || busy || profile.origin !== "project"} onClick={() => save("update")}>
+              <button type="button" className="btn" disabled={skip.length === 0 || busy || governed || profile.origin !== "project"} onClick={() => save("update")} aria-describedby={governed ? "vch-governed-save" : undefined} data-testid="save-in-current">
+                <Icon name="check" />
                 {t("vch_save_in_current")}
               </button>
-              {profile.origin !== "project" && skip.length > 0 ? <span className="muted small">{t("vch_builtin_note")}</span> : null}
+              {governed ? (
+                <span className="muted small" id="vch-governed-save" data-testid="governed-save-note">
+                  {t("vch_governed_save", { policy: info?.governed?.policy ?? "" })}
+                </span>
+              ) : profile.origin !== "project" && skip.length > 0 ? (
+                <span className="muted small">{t("vch_builtin_note")}</span>
+              ) : null}
             </>
           )}
         </div>
       </div>
-    </details>
+    </Fold>
   );
 }
 
@@ -201,31 +238,72 @@ export default function ChooseScreen() {
   const git = info?.git ?? null;
   // A folder target without a folder (or a pull request without its two branches) cannot be reviewed; it is refused here.
   const pathMissing = targetProblem(request) !== null;
+  // "Salvar como padrão do projeto" sits in the ActionBar; the choice above shares its state (and its note).
+  const saver = useDefaultSaver(request, () => setVersion((n) => n + 1));
 
+  // Semantic alone uses no Quality profile, check or criteria: those controls are hidden, with the reason, and only the
+  // target travels on (as the starting scope of the AI review's setup).
+  const semanticOnly = request.gates === "semantic";
+  const canContinue = (semanticOnly || selected !== null) && !pathMissing;
+
+  /**
+   * "Continuar" and the "Plano" step: the same validation (a folder or the two references of a pull request are needed)
+   * and the same storage of the request, so the next screen opens with what was chosen here.
+   */
   function review() {
+    if (!canContinue) {
+      const problem = targetProblem(request);
+      document.getElementById(problem === "path" ? "vch-path" : problem === "refs" ? (request.base.trim() === "" ? "vch-pr-base" : "vch-pr-head") : "vch-continue")?.focus();
+      return;
+    }
     writeRequest(request);
-    // Semantic only has its own setup (scope, methods, rigor) and needs no Quality profile or history.
-    navigate(request.gates === "semantic" ? "/semantic/setup" : "/validations/review");
+    if (semanticOnly) {
+      // Semantic only has its own setup (scope, methods, rigor) and needs no Quality profile or history.
+      writeScope(semanticScopeOf(request, readScope()));
+      navigate("/semantic/setup");
+      return;
+    }
+    navigate("/validations/review");
   }
+  const steps = qualitySteps().map((step) => (step.id === "plan" ? { ...step, onSelect: review } : step));
+
+  const profileName = selected ? String(selected.label ?? selected.id) : "-";
 
   return (
     <div className="stack">
-      <div>
-        <h1>{t("vch_title")}</h1>
-        <p>{t("vch_lead")}</p>
-      </div>
+      <PageHeader icon="play" title={t("vch_title")} purpose={t("vch_lead")} />
+      <FlowSteps steps={steps} current="choose" label={t("flow_quality_label")} />
       {data.loading ? <Loading /> : null}
       {data.error ? <ErrorNotice error={data.error} onRetry={data.reload} /> : null}
 
-      <section className="card flat stack" aria-labelledby="vch-workspace">
-        <h2 id="vch-workspace">{t("vch_workspace_title")}</h2>
-        <dl className="kv">
-          <dt>{t("vch_workspace_path")}</dt>
-          <dd>{info?.workspace.path ?? "-"}</dd>
-          <dt>{t("vch_workspace_branch")}</dt>
-          <dd>{git ? (git.detached ? t("vch_detached") : (git.branch ?? "-")) : t("vch_no_git")}</dd>
-          <dt>{t("vch_workspace_commit")}</dt>
-          <dd>{git?.commit ? git.commit.slice(0, 12) : "-"}</dd>
+      <section className="vch-workspace" aria-labelledby="vch-workspace">
+        <h2 id="vch-workspace" className="eyebrow">
+          {t("vch_workspace_title")}
+        </h2>
+        <dl className="vch-facts">
+          <div className="vch-fact">
+            <dt>
+              <Icon name="folder" />
+              {t("vch_workspace_path")}
+            </dt>
+            <dd>{info?.workspace.path ?? "-"}</dd>
+          </div>
+          <div className="vch-fact">
+            <dt>
+              <Icon name="branch" />
+              {t("vch_workspace_branch")}
+            </dt>
+            <dd>{git ? (git.detached ? t("vch_detached") : (git.branch ?? "-")) : t("vch_no_git")}</dd>
+          </div>
+          <div className="vch-fact">
+            <dt>
+              <Icon name="flag" />
+              {t("vch_workspace_commit")}
+            </dt>
+            <dd>
+              <code>{git?.commit ? git.commit.slice(0, 12) : "-"}</code>
+            </dd>
+          </div>
         </dl>
         {git?.dirty ? (
           <div className="notice warn" role="status" data-testid="dirty-warning">
@@ -235,72 +313,99 @@ export default function ChooseScreen() {
         ) : null}
       </section>
 
-      <GateTargetChoice request={request} set={set} data={choose as ChooseSelection | null} git={git} idPrefix="vch" onSaved={() => setVersion((n) => n + 1)} />
+      <GateTargetChoice request={request} set={set} data={choose as ChooseSelection | null} git={git} idPrefix="vch" onSaved={() => setVersion((n) => n + 1)} layout="cards" saver={saver} />
 
-      <section className="stack" aria-labelledby="vch-profiles">
-        <h2 id="vch-profiles">{t("vch_profiles_title")}</h2>
-        <ul className="grid" style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }} data-testid="profile-cards">
-          {profiles.map((p) => {
-            const active = selected?.ref === p.ref;
-            return (
-              <li key={p.ref}>
-                <label className="card flat stack" style={{ height: "100%", cursor: "pointer", borderColor: active ? "var(--accent)" : undefined }} data-profile={p.id}>
-                  <span className="row">
-                    <input type="radio" name="vch-profile" value={p.id} checked={active} onChange={() => set({ profile: p.ref, skip: [] })} />
-                    <strong>{p.label ?? p.id}</strong>
-                    {p.isDefault ? <Pill tone="green">{t("vch_default")}</Pill> : null}
-                  </span>
-                  <span className="muted small">{p.description ?? t("vch_profile_no_description")}</span>
-                  <span className="muted small">
-                    {p.id}
-                    {p.extends ? ` · ${t("vch_extends", { base: p.extends })}` : ""}
-                  </span>
-                </label>
-              </li>
-            );
-          })}
-        </ul>
-      </section>
-
-      {choose ? (
-        <section className="card flat stack" aria-labelledby="vch-criteria" data-testid="criteria">
-          <div className="between wrap">
-            <h2 id="vch-criteria">{t("vch_criteria_title")}</h2>
-            <a href="#/config">{t("vch_criteria_adjust")}</a>
-          </div>
-          {choose.criteria.present ? (
-            <>
-              <p>{t("vch_criteria_summary", { rules: choose.criteria.rules.length, evidence: choose.criteria.requiredEvidence, exceptions: choose.criteria.exceptions })}</p>
-              {choose.criteria.rules.length > 0 ? (
-                <ul style={{ margin: 0, paddingLeft: 18 }}>
-                  {(choose.criteria.rules as any[]).map((r) => (
-                    <li key={r.rule}>
-                      <code>{r.rule}</code>
-                      {r.threshold !== null ? ` · ${t("vch_criteria_threshold", { value: r.threshold })}` : ""}
-                      {r.severity ? ` · ${t("vch_criteria_severity", { value: r.severity })}` : ""}
-                      {r.locked ? ` · ${t("vch_criteria_locked")}` : ""}
-                      {!r.enabled ? ` · ${t("vch_criteria_off")}` : ""}
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-            </>
-          ) : (
-            <p>{t("vch_criteria_default")}</p>
-          )}
-        </section>
+      {semanticOnly ? (
+        <div className="notice" role="status" data-testid="semantic-only-note">
+          <Icon name="info" />
+          <span>{t("vch_semantic_only_note")}</span>
+        </div>
       ) : null}
 
-      <QualityMascotStrip snapshot={(mascotPreview.data as any)?.mascots} loading={mascotPreview.loading} />
-      {selected ? <Customize key={selected.ref} profile={selected} skip={request.skip} onSkip={(skip) => set({ skip })} onSaved={(id) => { setVersion((n) => n + 1); set({ skip: [], ...(id ? { profile: id } : {}) }); }} /> : null}
+      {semanticOnly ? null : <PlanMascots snapshot={(mascotPreview.data as any)?.mascots} loading={mascotPreview.loading} />}
 
-      <div className="row wrap">
-        <button type="button" className="btn primary" onClick={review} disabled={!selected || pathMissing} aria-describedby={targetProblem(request) === "path" ? "vch-path-problem" : undefined}>
-          <Icon name="plan" />
-          {t(request.gates === "semantic" ? "vch_review_semantic" : "vch_review")}
-        </button>
-        {request.skip.length > 0 ? <span className="muted small">{t(request.skip.length === 1 ? "vch_skip_count_one" : "vch_skip_count", { count: request.skip.length })}</span> : null}
-      </div>
+      {semanticOnly ? null : (
+      <Fold summary={t("vch_profile_fold", { profile: profileName })} icon="sliders" testId="profile-fold">
+        <section className="stack" aria-labelledby="vch-profiles">
+          <h2 id="vch-profiles">{t("vch_profiles_title")}</h2>
+          <ul className="grid" style={{ listStyle: "none", padding: 0, margin: 0, display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }} data-testid="profile-cards">
+            {profiles.map((p) => {
+              const active = selected?.ref === p.ref;
+              return (
+                <li key={p.ref}>
+                  <label className="card flat stack" style={{ height: "100%", cursor: "pointer", borderColor: active ? "var(--accent)" : undefined }} data-profile={p.id}>
+                    <span className="row">
+                      <input type="radio" name="vch-profile" value={p.id} checked={active} onChange={() => set({ profile: p.ref, skip: [] })} />
+                      <strong>{p.label ?? p.id}</strong>
+                      {p.isDefault ? <Pill tone="green">{t("vch_default")}</Pill> : null}
+                    </span>
+                    <span className="muted small">{p.description ?? t("vch_profile_no_description")}</span>
+                    <span className="muted small">
+                      {p.id}
+                      {p.extends ? ` · ${t("vch_extends", { base: p.extends })}` : ""}
+                    </span>
+                  </label>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+
+        {choose ? (
+          <section className="stack" aria-labelledby="vch-criteria" data-testid="criteria">
+            <div className="between wrap">
+              <h2 id="vch-criteria">{t("vch_criteria_title")}</h2>
+              <a className="btn" href="#/policy">
+                <Icon name="sliders" />
+                {t("vch_criteria_adjust")}
+              </a>
+            </div>
+            {choose.criteria.present ? (
+              <>
+                <p>{t("vch_criteria_summary", { rules: choose.criteria.rules.length, evidence: choose.criteria.requiredEvidence, exceptions: choose.criteria.exceptions })}</p>
+                {choose.criteria.rules.length > 0 ? (
+                  <ul style={{ margin: 0, paddingLeft: 18 }}>
+                    {(choose.criteria.rules as any[]).map((r) => (
+                      <li key={r.rule}>
+                        <code>{r.rule}</code>
+                        {r.threshold !== null ? ` · ${t("vch_criteria_threshold", { value: r.threshold })}` : ""}
+                        {r.severity ? ` · ${t("vch_criteria_severity", { value: r.severity })}` : ""}
+                        {r.locked ? ` · ${t("vch_criteria_locked")}` : ""}
+                        {!r.enabled ? ` · ${t("vch_criteria_off")}` : ""}
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
+              </>
+            ) : (
+              <p>{t("vch_criteria_default")}</p>
+            )}
+          </section>
+        ) : null}
+      </Fold>
+      )}
+
+      {selected && !semanticOnly ? <Customize key={selected.ref} profile={selected} skip={request.skip} onSkip={(skip) => set({ skip })} onSaved={(id) => { setVersion((n) => n + 1); set({ skip: [], ...(id ? { profile: id } : {}) }); }} /> : null}
+
+      <ActionBar
+        secondary={<SaveDefaultButton saver={saver} idPrefix="vch" label={t("gtc_save_project_default")} />}
+        primary={
+          <>
+            {semanticOnly ? null : (
+              <span className="muted small" data-testid="choose-profile">
+                {t("vch_profile_line", { profile: profileName })}{" "}
+                <a href="#/config">{t("vch_profile_change")}</a>
+              </span>
+            )}
+            {request.skip.length > 0 && !semanticOnly ? <span className="muted small">{t(request.skip.length === 1 ? "vch_skip_count_one" : "vch_skip_count", { count: request.skip.length })}</span> : null}
+            <button type="button" id="vch-continue" className="btn primary" onClick={review} disabled={!canContinue} aria-describedby={targetProblem(request) === "path" ? "vch-path-problem" : undefined}>
+              <Icon name="arrow" />
+              {t(request.gates === "semantic" ? "vch_review_semantic" : "vch_review")}
+            </button>
+          </>
+        }
+      />
     </div>
   );
 }
+

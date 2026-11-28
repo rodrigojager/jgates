@@ -38,8 +38,10 @@ test("V2-29: an incremental deep review shows reconnaissance, coverage planning,
 
     // Every phase is present for the region, each in its own context(s).
     const stages = Object.fromEntries(investigation.stages.map((s) => [s.id, s]));
-    assert.deepEqual(investigation.stages.map((s) => s.id), ["reconnaissance", "coverage-planning", "hunting", "coverage-critic", "refutation", "verification"]);
+    assert.deepEqual(investigation.stages.map((s) => s.id), ["reconnaissance", "coverage-planning", "hunting", "coverage-critic", "coverage-pass", "refutation", "verification"]);
     for (const s of investigation.stages) assert.equal(s.state, "completed", `${s.id}: ${s.reason ?? ""}`);
+    // The region's only subject was read by the earlier stages: the coverage pass has nothing to read and calls no model.
+    assert.deepEqual([stages["coverage-pass"].contexts.length, stages["coverage-pass"].reason], [0, "every subject the method examines was already read"]);
     assert.deepEqual(stages.reconnaissance.contexts.map((c) => c.label), ["reconnaissance"]);
     assert.deepEqual(stages["coverage-planning"].contexts.map((c) => c.label), ["coverage-planning"]);
     assert.deepEqual(stages.refutation.contexts.map((c) => c.label), ["refutation:C1"]);
@@ -110,6 +112,7 @@ test("V2-29: an incremental deep review shows reconnaissance, coverage planning,
       "security-audit/coverage-planning:completed",
       "security-audit/hunting:completed",
       "security-audit/coverage-critic:completed",
+      "security-audit/coverage-pass:completed",
       "security-audit/refutation:completed",
       "security-audit/verification:completed",
     ]);

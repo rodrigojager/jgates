@@ -205,19 +205,58 @@ setEngineReadCache({
 setGitReadCache({ readSync: (key, probe) => serveSync(gitCache, key, probe) });
 
 /**
+ * Thrown to a computation that was still waiting for its turn when whoever asked for it left (the browser aborted the
+ * request, the screen was closed): the computation never starts, so the ones behind it do not wait for an answer
+ * nobody reads.
+ */
+export class ClientGone extends Error {
+  constructor() {
+    super("the client left before the computation started");
+    this.name = "ClientGone";
+  }
+}
+
+/** The signal of the request a computation runs for (see withClientSignal); nothing outside a request. */
+const clients = new AsyncLocalStorage<AbortSignal>();
+
+/**
+ * Runs `work` on behalf of a client that may leave: every withEngineFacts started inside it (at any depth, across
+ * awaits) gives up its place in the queue of computations once `signal` aborts. The local server wraps each route
+ * handler in it with a signal tied to the connection, so no route has to pass the signal along.
+ */
+export function withClientSignal<T>(signal: AbortSignal, work: () => T): T {
+  return clients.run(signal, work);
+}
+
+/**
  * The synchronous part of the server's computations takes turns: one at a time, each after the event loop had its turn.
  * Several screens whose facts arrive together (they waited on the same probe) would otherwise compute back to back and
  * hold every other request for the sum of their times; this way a cheap request waits for one computation at most.
+ *
+ * A turn whose client is gone is dropped (ClientGone) instead of computed: before the event loop's turn, so the next
+ * computation starts at once, and again after it, because that turn is when a closed connection is noticed. A
+ * computation that already started is never interrupted (it is synchronous), and what it learned stays in the cache.
  */
 let lane: Promise<unknown> = Promise.resolve();
 
-function inTurn<T>(work: () => T): Promise<T> {
-  const next = lane.then(() => new Promise<void>((resolve) => setImmediate(resolve))).then(work);
+function inTurn<T>(work: () => T, signal?: AbortSignal): Promise<T> {
+  const unlessGone = (): void => {
+    if (signal?.aborted) throw new ClientGone();
+  };
+  const next = lane
+    .then(() => {
+      unlessGone();
+      return new Promise<void>((resolve) => setImmediate(resolve));
+    })
+    .then(() => {
+      unlessGone();
+      return work();
+    });
   lane = next.catch(() => undefined);
   return next;
 }
 
-async function settle<T>(scope: Scope, compute: () => T | Promise<T>): Promise<T> {
+async function settle<T>(scope: Scope, compute: () => T | Promise<T>, signal?: AbortSignal): Promise<T> {
   for (let round = 1; ; round++) {
     scope.misses.clear();
     let outcome: { value: T } | { error: unknown };
@@ -226,7 +265,7 @@ async function settle<T>(scope: Scope, compute: () => T | Promise<T>): Promise<T
       const started = { result: undefined as T | Promise<T> | undefined };
       await inTurn(() => {
         started.result = scopes.run(scope, compute);
-      });
+      }, signal);
       outcome = { value: await (started.result as T | Promise<T>) };
     } catch (error) {
       outcome = { error };
@@ -280,6 +319,11 @@ export interface FactsOptions {
   prime?: PrimeOptions;
   /** An explicit "check again": every engine and Git answer is asked anew (and kept for the next requests). */
   fresh?: boolean;
+  /**
+   * Whoever waits for the answer: once it aborts, a round of the computation still waiting for its turn is dropped
+   * and the call rejects with ClientGone. Default: the signal of the request being served (withClientSignal), if any.
+   */
+  signal?: AbortSignal;
 }
 
 /**
@@ -289,12 +333,14 @@ export interface FactsOptions {
 export async function withEngineFacts<T>(compute: () => T | Promise<T>, options: FactsOptions = {}): Promise<T> {
   // Inside another computation: its rounds take care of what this one misses.
   if (scopes.getStore()) return compute();
+  // Read once, here: the probes the rounds start are shared by every request and never belong to one client.
+  const signal = options.signal ?? clients.getStore();
   const scope: Scope = { known: new Map(), misses: new Map(), asOf: null, freshSince: options.fresh ? Date.now() : null };
   if (options.prime) {
     const prime = options.prime;
-    await settle(scope, () => primeReads(prime)).catch(() => undefined);
+    await settle(scope, () => primeReads(prime), signal).catch(() => undefined);
   }
-  return settle(scope, compute);
+  return settle(scope, compute, signal);
 }
 
 /** Inside withEngineFacts: when the oldest engine or Git answer the computation used was read (ISO 8601); null otherwise. */
@@ -313,7 +359,9 @@ let warmedAt = 0;
 export function warmEngineFacts(options: PrimeOptions): void {
   if (engineCache.size > 0 || warming || Date.now() - warmedAt < STALE_MS) return;
   warmedAt = Date.now();
-  warming = withEngineFacts(() => undefined, { prime: options })
+  // Outside the request that happened to trigger it: the warm-up serves the next screens, whoever asked first.
+  warming = clients
+    .exit(() => withEngineFacts(() => undefined, { prime: options }))
     .catch(() => undefined)
     .finally(() => {
       warming = null;

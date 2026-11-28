@@ -42,10 +42,12 @@ function validationText(ctx: CommandContext, v: ValidationRecord): void {
 
 export const command: CommandModule = {
   name: "regressions",
-  description: t("regressions_description"),
+  subcommands: SUBCOMMANDS,
+  subcommandArgs: { show: "<ref>", validate: "<ref>", incorporate: "<ref>" },
+  get description() { return t("regressions_description"); },
   options: [
-    { name: "cwd", type: "string", description: t("regressions_option_cwd") },
-    { name: "approve", type: "boolean", description: t("regressions_option_approve") },
+    { name: "cwd", type: "string", get description() { return t("regressions_option_cwd"); } },
+    { name: "approve", type: "boolean", get description() { return t("regressions_option_approve"); } },
   ],
   async run(ctx) {
     const usage = (code: string, key: string, params: Record<string, string> = {}): number => reportError(ctx, ctx.json, code, t(key, params), t(`${key}_fix`, params), EXIT_USAGE);

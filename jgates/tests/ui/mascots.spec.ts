@@ -88,9 +88,18 @@ test("six transparent mascots follow real checks, replay and frozen historical e
     // Change the current configuration; the stored run must continue showing its original checks.
     fs.writeFileSync(path.join(fixture.dir, ".jgates", "profiles.yml"), JSON.stringify({ schemaVersion: 1, profiles: { mascots: { checks: { "capability:lint": { enabled: false } } } } }));
     await page.goto(`${base}#/validations/result/${resultId}`);
-    await expect(page.getByRole("heading", { name: "Detalhes da validação", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Resultado da validação", exact: true })).toBeVisible();
+    // On the result the categories are cards tinted by the outcome, with the state in words and the count of findings.
+    await expect(strip).toHaveAttribute("data-variant", "cards");
     await expect(quality).toHaveAttribute("data-status", "failed");
-    await expect(quality).toContainText("2 de 2");
+    await expect(quality).toHaveAttribute("data-tone", "bad");
+    await expect(quality).toContainText("Problemas encontrados");
+    await expect(strip.getByTestId("mascot-count-quality")).toBeVisible();
+    // The card selects its category and opens the checks of the stored run, not the ones of the configuration changed since.
+    await quality.click();
+    await expect(quality).toHaveAttribute("aria-pressed", "true");
+    await expect(strip.locator(".quality-mascot-evidence")).toContainText("first");
+    await expect(strip.locator(".quality-mascot-evidence")).toContainText("second");
     await expect(strip.locator("canvas")).toHaveAttribute("data-animating", "false");
     await strip.screenshot({ path: testInfo.outputPath("result-historical.png") });
     expect(errors).toEqual([]);
@@ -137,19 +146,27 @@ test("configuration saves refresh selection, and review/cancellation retain the 
     await expect(quality).toHaveAttribute("data-selection", "partial");
     await page.goto(`${base}#/validations/choose`);
     await expect(strip).toHaveCount(1);
-    await page.getByRole("button", { name: "Revisar o plano", exact: true }).click();
-    await expect(page.getByRole("heading", { name: "Revisar a validação", exact: true })).toBeVisible();
+    // Nova validação and its plan show the compact strip; a category card opens its checks right below.
+    await expect(strip).toHaveAttribute("data-variant", "compact");
+    await page.getByRole("button", { name: "Continuar: ver o plano", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Plano da validação", exact: true })).toBeVisible();
+    await expect(strip).toHaveAttribute("data-variant", "compact");
+    await quality.click();
+    await expect(strip.locator(".quality-mascot-evidence")).toBeVisible();
+    await expect(page.getByTestId("quality-mascot-subs-quality")).toBeVisible();
+    await quality.click();
+    await expect(strip.locator(".quality-mascot-evidence")).toHaveCount(0);
     await expect(quality).toHaveAttribute("data-selection", "partial");
     // Enabling a whole category also requires its uncovered capabilities. Preserve that
     // blocker, then restore the fixture's intentionally lint-only profile before running.
     await expect(quality).toHaveAttribute("data-status", "blocked");
-    await expect(page.getByRole("button", { name: "Executar", exact: true })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Executar", exact: true }).first()).toBeDisabled();
     fs.writeFileSync(path.join(fixture.dir, ".jgates", "profiles.yml"), JSON.stringify({ schemaVersion: 1, profiles: { mascots: { checks: { "capability:lint": { enabled: true }, "tool:off-dup": { enabled: false } } } } }));
     await page.getByRole("button", { name: "Atualizar plano", exact: true }).click();
     await expect(quality).toHaveAttribute("data-status", "waiting");
-    await page.getByRole("button", { name: "Executar", exact: true }).click();
+    await page.getByRole("button", { name: "Executar", exact: true }).first().click();
     await expect(quality).toHaveAttribute("data-status", "processing");
-    await page.getByRole("button", { name: "Interromper", exact: true }).click();
+    await page.getByRole("button", { name: "Cancelar", exact: true }).click();
     await expect(page.getByTestId("run-state")).toHaveAttribute("data-state", "cancelled");
     await expect(quality).not.toHaveAttribute("data-status", "processing");
     await expect(page.getByTestId("result-banner")).toBeVisible();

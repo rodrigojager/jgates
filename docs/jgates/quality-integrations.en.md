@@ -60,9 +60,9 @@ The Quality Gate can run the Go race detector on a project's tests. For example,
 function update the same variable without synchronization, the detector can flag the conflicting accesses.
 Only code exercised by the selected tests can produce a race report. The Strict profile (`builtin:strict`)
 and profiles that extend it enable race detection for the Go unit and integration tests they run.
-The Minimal and Standard profiles leave it off unless an instance enables it.
+The Essential and Balanced profiles leave it off unless an instance enables it.
 
-In the UI, open **Configuration → Tools**, select the Go test instance, and set **Race detection**. Or add the
+In the UI, open **Project > Tools**, select the Go test instance, and set **Race detection**. Or add the
 setting to the existing instance in `.jgates/tools.yml`. The standard Go template provides separate instances for
 unit and integration tests. Set `raceDetection: false` on either instance to override the Strict default.
 
@@ -142,10 +142,16 @@ The Security subdimensions are also the second way to read the [ASVS coverage ma
 requirement names its subdimensions, and the rules of the bundled Semgrep pack, the Gitleaks, ZAP and dependency checks
 feed the map only when they really ran. The map says what was examined, never that a project meets the standard.
 
+## The time limit of a tool
+
+Every tool runs under `execution.timeoutSeconds` of `jgates.yml` (30 minutes when it is not set). A `timeoutSeconds`
+under a tool's own key in `.jgates/tools.yml` is applied by the external adapters: it wins over the global value for
+that tool, appears as the limit of its items in the plan and takes part in the plan hash. The tool's page shows the
+limit that applies and where it comes from: the tool, `jgates.yml` or the JGates default.
+
 ## Limitations
 
 - A row marked `customer-setup-required` is not proven here; the matrix says so instead of hiding it.
 - macOS was not tested on real hardware.
-- A per-instance `timeoutSeconds` in `tools.yml` is ignored by external adapters.
 - Official Semgrep registry rules are under a license that does not allow redistribution, so they are never shipped.
 - The offline OSV data covers npm, PyPI, Go, crates.io and NuGet only; Trivy uses its embedded checks; Playwright e2e runs Chromium only (see [limitations](limitations.en.md)).

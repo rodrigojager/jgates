@@ -115,7 +115,7 @@ function planEslint(input: ExternalPlanInput): ExternalPlan {
   if (probe.problem === "not_found") availability = { status: "unavailable", reason: t("eslint_missing", { detail: probe.detail }) };
   else if (probe.problem === "no_version") availability = { status: "unavailable", reason: t("eslint_no_version", { path: probe.detail }) };
   else if (probe.version !== null && satisfiesRange(probe.version, eslintManifest.toolVersionRange) !== true) {
-    availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: eslintManifest.toolName, version: probe.version, range: eslintManifest.toolVersionRange, what: ADAPTER_ID }) };
+    availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: eslintManifest.toolName, version: probe.version, range: eslintManifest.toolVersionRange, what: ADAPTER_ID }), code: "VERSION_OUT_OF_RANGE" };
   } else if (config.file === null) {
     availability = { status: "unavailable", reason: governed ? translator("governed")("governed_eslint_no_policy_config", { tool: input.tool }) : t("eslint_no_config", { tool: input.tool }) };
   } else availability = { status: "available", reason: null };

@@ -58,7 +58,7 @@ Um perfil escolhe as capacidades que contam. Os três embutidos se herdam:
 | `standard` (Equilibrado, o padrão do `init`) | mais SAST, dependências, duplicação, IaC e dados pessoais | `minimal` |
 | `strict` (Rigoroso) | mais testes unitários e cobertura, obrigatórios; e todas as outras verificações para as quais existe ferramenta, no modo "onde houver ferramenta" (abaixo) | `standard` |
 
-O [catálogo de ferramentas](tools.pt-BR.md) lista os templates implícitos, suas evidências e suas faixas de perfis. A faixa básica entra a partir do Essencial, a principal a partir do Equilibrado e a estendida a partir do Rigoroso, conforme a capacidade e os arquivos encontrados. Em `jgates config`, escolha o perfil e alterne ferramentas individuais. Para selecionar uma ferramenta em uma execução, use `--only tool:<id>`. Depois de uma atualização, o indicador **Verificações novas** identifica as ferramentas adicionadas ao catálogo instalado.
+O [catálogo de ferramentas](tools.pt-BR.md) lista os templates implícitos, suas evidências e suas faixas de perfis. A faixa básica entra a partir do Essencial, a principal a partir do Equilibrado e a estendida a partir do Rigoroso, conforme a capacidade e os arquivos encontrados. Em **Projeto > Regras e configuração**, escolha o perfil e alterne ferramentas individuais. No terminal, use `jgates profiles set-default <id>` para definir o padrão ou edite o perfil em `.jgates/profiles.yml`. Use `jgates config resolve` para consultar o resultado. Para selecionar uma ferramenta em uma execução, use `--only tool:<id>`. Depois de uma atualização, o indicador **Verificações novas** identifica as ferramentas adicionadas ao catálogo instalado.
 
 ### Obrigatória, onde houver ferramenta ou desligada
 
@@ -86,7 +86,7 @@ jgates profiles create rapido --from standard --skip capability:duplication
 jgates profiles set-default rapido
 ```
 
-`profiles delete <id>` apaga um perfil, e recusa o que é o padrão (`PROFILE_IN_USE`: troque o padrão antes). Cada comando grava por emenda no YAML, preservando comentários, e aceita `--if-match <sha256>` para recusar a gravação se o arquivo mudou desde que você o leu (`REVISION_CONFLICT`). No modo governado, onde a política vem de fora do projeto, os perfis e os limites não são afrouxados: a interface mostra os campos travados.
+Na interface, use **Renomear** para alterar o identificador de um perfil do projeto. No terminal, use `jgates profiles rename <id> <new-id>`. Consulte `jgates help profiles` para ver as demais ações e suas opções. `profiles delete <id>` apaga um perfil, e recusa o que é o padrão (`PROFILE_IN_USE`: troque o padrão antes). Cada comando grava por emenda no YAML, preservando comentários, e aceita `--if-match <sha256>` para recusar a gravação se o arquivo mudou desde que você o leu (`REVISION_CONFLICT`). No modo governado, onde a política vem de fora do projeto, os perfis e os limites não são afrouxados: a interface mostra os campos travados.
 
 ## Seleção granular
 

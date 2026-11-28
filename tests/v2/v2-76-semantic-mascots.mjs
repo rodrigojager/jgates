@@ -33,9 +33,10 @@ test("V2-76: one mascot per Cloudflare phase, other methods on the closest phase
   // The six phases, by their stage ids (the two host phases have their own ids when a module names them).
   const phase = { reconnaissance: "atlas", hunting: "trace", refutation: "verdict", "structured-output": "fit", verification: "seal", reporting: "folio" };
   for (const [id, mascot] of Object.entries(phase)) assert.equal(core.mascotForStage({ id: `security-audit/${id}` }), mascot, id);
-  // The real Cloudflare module: planning belongs to reconnaissance and the coverage critic to the hunting wave.
+  // The real Cloudflare module: planning belongs to reconnaissance, and the coverage critic and the coverage pass
+  // (which reads what the wave left unread) to the hunting wave.
   const S = cloudflare.SECURITY_AUDIT_STAGES;
-  const expected = { [S.recon]: "atlas", [S.plan]: "atlas", [S.hunt]: "trace", [S.critic]: "trace", [S.refute]: "verdict", [S.verify]: "seal" };
+  const expected = { [S.recon]: "atlas", [S.plan]: "atlas", [S.hunt]: "trace", [S.critic]: "trace", [S.coverage]: "trace", [S.refute]: "verdict", [S.verify]: "seal" };
   for (const s of cloudflare.securityAuditModule().stages) assert.equal(core.mascotForStage({ id: `security-audit/${s.id}`, role: s.role, verify: s.verify }), expected[s.id], s.id);
 
   // General review and the context/review steps: the same rules as the four roles had.

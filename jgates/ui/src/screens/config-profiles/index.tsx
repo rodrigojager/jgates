@@ -2,18 +2,87 @@ import { QualityMascotStrip } from "../../components/QualityMascotStrip";
 import { useState } from "react";
 import { api } from "../../api";
 import { ErrorNotice, Loading, Updating, useAsync } from "../../components/common";
-import { Icon } from "../../components/icons";
+import { Icon, type IconName } from "../../components/icons";
+import { HubCard, HubGrid, PageHeader } from "../../components/page";
 import { t } from "../../i18n";
 import type { ScreenMeta } from "../../registry";
 import { DerivedForm } from "../../forms/derived/DerivedForm";
+import { GovernedNotice } from "../../components/GovernedNotice";
+import { useGoverned } from "../../components/useGoverned";
 import { ConfigDiagnostics, diagnosticsOf } from "./diagnostics";
 import { ProfileEditor, type ScrollRequest } from "./editor";
-import { ProfileCards, type Card, type Starter, type WriteAnswer } from "./profiles";
+import { CreateDialog, ProfileCards, standardRefOf, type Card, type Starter, type WriteAnswer } from "./profiles";
 import { Protect, type CategoryView, type SelectorGroup } from "./protect";
 import "./config-profiles.css";
 
-// Configuração > Perfil. The first screen of the Configuração area (its path is the area's own).
+// Regras e configuração: the profiles first, then the index of every configuration screen (they are no longer in the
+// menu), then the editor of the profile on screen. Its path is the configuration area's own.
 export const screen: ScreenMeta = { id: "config-profiles", path: "/config", area: "config", navLabel: "cfgp_nav", navPath: "/config", order: 40, icon: "sliders" };
+
+interface Area {
+  id: string;
+  icon: IconName;
+  href: string;
+  title: string;
+  text: string;
+}
+
+/** The configuration screens by subject; each card opens the screen at its own route (see each screen's `export const screen`). */
+const indexGroups = (): Array<{ id: string; title: string; areas: Area[] }> => [
+  {
+    id: "what",
+    title: t("cfgp_hub_group_what"),
+    areas: [
+      { id: "tools", icon: "tools", href: "#/tools", title: t("cfgp_hub_tools_title"), text: t("cfgp_hub_tools_text") },
+      { id: "templates", icon: "plan", href: "#/config/templates", title: t("cfgp_hub_templates_title"), text: t("cfgp_hub_templates_text") },
+    ],
+  },
+  {
+    id: "how",
+    title: t("cfgp_hub_group_how"),
+    areas: [
+      { id: "execution", icon: "play", href: "#/config/execution", title: t("cfgp_hub_execution_title"), text: t("cfgp_hub_execution_text") },
+      { id: "services", icon: "server", href: "#/config/services", title: t("cfgp_hub_services_title"), text: t("cfgp_hub_services_text") },
+      { id: "dependencies", icon: "package", href: "#/config/dependencies", title: t("cfgp_hub_dependencies_title"), text: t("cfgp_hub_dependencies_text") },
+      { id: "image", icon: "terminal", href: "#/config/image", title: t("cfgp_hub_image_title"), text: t("cfgp_hub_image_text") },
+      { id: "semantic", icon: "spark", href: "#/semantic/config", title: t("cfgp_hub_semantic_title"), text: t("cfgp_hub_semantic_text") },
+    ],
+  },
+  {
+    id: "rules",
+    title: t("cfgp_hub_group_rules"),
+    areas: [
+      { id: "architecture", icon: "layers", href: "#/config/architecture", title: t("cfgp_hub_architecture_title"), text: t("cfgp_hub_architecture_text") },
+      { id: "pii", icon: "lock", href: "#/tools/builtin-pii", title: t("cfgp_hub_pii_title"), text: t("cfgp_hub_pii_text") },
+      { id: "policy", icon: "shield", href: "#/policy", title: t("cfgp_hub_policy_title"), text: t("cfgp_hub_policy_text") },
+    ],
+  },
+  {
+    id: "advanced",
+    title: t("cfgp_hub_group_advanced"),
+    // The YAML screen always opens on a file (a bare address is never linked): the project's own, with the list beside it.
+    areas: [
+      { id: "yaml", icon: "doc", href: "#/config/yaml?file=jgates.yml", title: t("cfgp_hub_yaml_title"), text: t("cfgp_hub_yaml_text") },
+      // The guided form of any configuration file or tool (screen config-form), the controls the YAML screen lacks.
+      { id: "form", icon: "sliders", href: "#/config/form", title: t("cfgp_hub_form_title"), text: t("cfgp_hub_form_text") },
+    ],
+  },
+];
+
+/** Every configuration screen, one click away: the menu lists only this screen. */
+function ConfigIndex() {
+  return (
+    <div className="cfgp-index" role="region" aria-label={t("cfgp_index_label")} data-testid="config-index">
+      {indexGroups().map((group) => (
+        <HubGrid key={group.id} title={group.title} testId={`config-index-${group.id}`}>
+          {group.areas.map((area) => (
+            <HubCard key={area.id} icon={area.icon} title={area.title} text={area.text} href={area.href} testId={`config-hub-${area.id}`} />
+          ))}
+        </HubGrid>
+      ))}
+    </div>
+  );
+}
 
 const nameOfView = (cards: Card[], ref: string): string => {
   const card = cards.find((c) => c.ref === ref);
@@ -23,10 +92,13 @@ const nameOfView = (cards: Card[], ref: string): string => {
 export default function ConfigProfilesScreen() {
   const [revision, setRevision] = useState(0);
   const [selected, setSelected] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
   const [scrollRequest, setScrollRequest] = useState<ScrollRequest | null>(null);
   const refresh = () => setRevision((n) => n + 1);
   // Writes made outside the editor form (the tree, the cards): the form reads its file again so its revision is the current one.
   const [writes, setWrites] = useState(0);
+  // A project governed by a CI policy: every write of the profiles is refused by the server, so nothing here offers one.
+  const governed = useGoverned("cfgp_governed_notice");
 
   const list = useAsync(() => api("GET", "/api/profiles"), `profiles:${revision}`);
   const query = selected ? `?profile=${encodeURIComponent(selected)}` : "";
@@ -34,6 +106,14 @@ export default function ConfigProfilesScreen() {
   // What the plan says about each capability here and the mascots: asked next to the view, never holding the screen.
   const availability = useAsync(() => api("GET", `/api/config/profile/plan${query}`), `plan:${selected ?? "-"}:${revision}`);
   const planPart = (availability.data as any) ?? null;
+  // A write of a form (the profile editor, the project defaults: parent, intensity, scope, selection...) changes what the
+  // plan says, but not the plan's request key: the list, the view and the plan are all asked again, so the availability
+  // and the mascots never stay on the plan of before the save or the undo.
+  const reloadAfterForm = () => {
+    list.reload();
+    view.reload();
+    availability.reload();
+  };
 
   // A write answers with the updated list and view (ADR-0010): they go in place of the requests; only the plan part is asked.
   const applyAnswer = (answer: WriteAnswer | null, next?: string | null) => {
@@ -65,10 +145,7 @@ export default function ConfigProfilesScreen() {
   if (diagnostics) {
     return (
       <div className="stack">
-        <div>
-          <h1>{t("cfgp_title")}</h1>
-          <p>{t("cfgp_lead")}</p>
-        </div>
+        <PageHeader icon="sliders" title={t("cfgp_title")} purpose={t("cfgp_lead")} />
         <ConfigDiagnostics
           diagnostics={diagnostics}
           onRetry={() => {
@@ -76,6 +153,8 @@ export default function ConfigProfilesScreen() {
             view.reload();
           }}
         />
+        {/* The other configuration screens stay reachable while the profile cannot be resolved. */}
+        <ConfigIndex />
         <div className="notice ok">
           <Icon name="info" />
           <p className="small">{t("cfgp_files_note")}</p>
@@ -94,11 +173,19 @@ export default function ConfigProfilesScreen() {
 
   return (
     <div className="stack" aria-busy={list.reloading || view.reloading}>
-      <div>
-        <h1>{t("cfgp_title")}</h1>
-        <p>{t("cfgp_lead")}</p>
-      </div>
+      <PageHeader
+        icon="sliders"
+        title={t("cfgp_title")}
+        purpose={t("cfgp_lead")}
+        actions={
+          <button type="button" className="btn" disabled={governed.governed} onClick={() => setCreating(true)}>
+            <Icon name="plus" />
+            {t("cfgp_create_button")}
+          </button>
+        }
+      />
       <Updating active={list.reloading || view.reloading} />
+      <GovernedNotice reason={governed.reason} />
 
       {/* A key written by hand that the schema refuses: the profile is still shown as the files hold it. */}
       {((v.diagnostics ?? []) as any[]).length > 0 ? (
@@ -129,22 +216,36 @@ export default function ConfigProfilesScreen() {
         </div>
       ) : null}
 
-      <ProfileCards cards={cards} starters={starters} selected={current} followsDefault={selected === null} onSelect={(ref) => { setSelected(ref); setScrollRequest((r) => ({ ref, n: (r?.n ?? 0) + 1 })); }} onChanged={applyAnswer} />
+      <ProfileCards cards={cards} starters={starters} selected={current} followsDefault={selected === null} locked={governed.governed} onSelect={(ref) => { setSelected(ref); setScrollRequest((r) => ({ ref, n: (r?.n ?? 0) + 1 })); }} onChanged={applyAnswer} />
 
-      <QualityMascotStrip snapshot={planPart?.profile === current ? planPart.mascots : null} loading={availability.loading} />
+      {creating ? (
+        <CreateDialog
+          cards={cards}
+          starters={starters}
+          from={standardRefOf(cards)}
+          onClose={() => setCreating(false)}
+          onCreated={(id, answer) => {
+            setCreating(false);
+            applyAnswer(answer, id);
+          }}
+        />
+      ) : null}
+
+      <QualityMascotStrip variant="compact" snapshot={planPart?.profile === current ? planPart.mascots : null} loading={availability.loading} />
+
+      <ConfigIndex />
+
       <ProfileEditor
         profile={current}
         id={v.profile.id as string}
         name={nameOfView(cards, current)}
         file={v.profile.file as string}
         writes={writes}
-        editable={v.profile.editable === true}
+        editable={v.profile.editable === true && !governed.governed}
+        lockedReason={v.profile.editable === true ? governed.reason : null}
         request={scrollRequest}
         onHandled={() => setScrollRequest(null)}
-        onChanged={() => {
-          list.reload();
-          view.reload();
-        }}
+        onChanged={reloadAfterForm}
       />
       <Protect
         categories={v.categories as CategoryView[]}
@@ -152,7 +253,8 @@ export default function ConfigProfilesScreen() {
         universe={v.universe as { components: string[]; tools: string[] }}
         plan={planPart?.profile === current ? (planPart.plan ?? null) : null}
         profile={current}
-        editable={v.profile.editable === true}
+        editable={v.profile.editable === true && !governed.governed}
+        lockedReason={governed.reason}
         onChanged={applyView}
       />
       {/* The project's own defaults in jgates.yml (scope, paths, gates... of a validation that names nothing) and the
@@ -165,10 +267,7 @@ export default function ConfigProfilesScreen() {
           key={`defaults:${writes}`}
           source={{ file: "jgates.yml" }}
           include={(f) => (f.path[0] === "selection" && f.path[1] !== "profile") || f.path[0] === "extends"}
-          onWrite={() => {
-            list.reload();
-            view.reload();
-          }}
+          onWrite={reloadAfterForm}
         />
       </section>
 

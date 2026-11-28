@@ -16,8 +16,8 @@ jgates run --gates semantic --dry-run
 ```
 
 `--dry-run` prints the sequence plan without running anything: which gates run, where each choice came from and, for
-Semantic after Quality, whether the Quality prerequisite would hold. The interface shows the same plan in the validation
-screens (gate choice) and the sequence overview.
+Semantic after Quality, whether the Quality prerequisite would hold. The interface shows the same plan in a new validation (the gates
+are chosen in **What to validate**, and **Plan** shows the plan of both) and in the sequence overview.
 
 ## Run identity and sequences
 
@@ -66,7 +66,7 @@ jgates semantic report <run_id>
   method shown once, and the reviews that did not conclude with their reason. `--format markdown` or `--format json`
   gives it as a document, and `--agent-context` gives the safe text for a coding agent (fix the code, never the
   criteria; findings marked as data). It is what the queue screen shows when it ends, in the same words.
-- Add `--events-jsonl` to stream events as JSON lines, `--run-id` to pick a run and `--quality <run_id|latest>` to attach
+- Add `--events-jsonl <file>` to stream events as JSON lines, `--run-id` to pick a run and `--quality <run_id|latest>` to attach
   a Quality run as evidence.
 
 ### Scope
@@ -76,11 +76,13 @@ silently widened.
 
 | Mode | Flags | Meaning |
 | --- | --- | --- |
-| `full-recommended` | `--scope full-recommended` | The recommended whole-project review. |
+| `full` | `--scope full` | The recommended whole-project review. |
 | `selected` | `--scope selected --path <p> --subsystem <s> --exclude <p>` | Only the paths or subsystems you name. |
-| `incremental` | `--scope incremental --base <ref> --target <ref> --dirty --baseline` | What changed between two refs, with or without uncommitted changes; `--baseline` inherits the coverage of an earlier clean run. |
+| `incremental` | `--scope incremental --base <ref> --target <ref> --dirty none` | What changed between two refs, with or without uncommitted changes. |
 
-Without `--baseline`, inherited coverage is reported as `NO_BASELINE`. Scope completion is reported separately from
+For a whole-project preview, use `jgates semantic plan --scope full`. To preview an incremental review with all uncommitted changes and inherited coverage, use `jgates semantic plan --scope incremental --base <ref> --target <ref> --dirty all --baseline latest`.
+
+Use `--dirty all` to include all uncommitted changes or repeat `--dirty <path>` for selected changes. `--dirty none` is the default. Add `--baseline latest` or `--baseline <sem_id>` to inherit coverage from an eligible earlier clean run. Without a baseline, inherited coverage is reported as `NO_BASELINE`. Scope completion is reported separately from
 repository coverage.
 
 ### Context, methods, rigor and budget
@@ -89,7 +91,7 @@ repository coverage.
   `--allow-context <path>` control how far the review may read beyond the subjects. Every refusal and expansion is
   recorded.
 - The methods are the only choice of what runs: `--method <id>[,<id>]` (see [the Semantic methods](semantic-methods.en.md)).
-  The screens offer them as checkboxes, General review checked by default, at least one required; each selected method
+  The **Methods** step of a new review offers them as checkboxes, General review checked by default, at least one required; each selected method
   runs as its own review, in order. `--purpose general-review|security` is only a shortcut that selects that purpose's
   methods (`--purpose security` is `--method security-audit`); when both are given, the methods win.
 - `--rigor quick|standard|deep` sets how much of the budget is reserved for validation before hunting.
@@ -110,9 +112,11 @@ jgates regressions list
 `jgates regressions show <id>` and `jgates regressions validate <id>` inspect and validate one proposal in a sandbox;
 `jgates regressions incorporate <id> --approve` adds it to the checks of the project's Quality gate, and only with `--approve`.
 
-## The Semantic area and its mascots
+## The AI review area and its mascots
 
-`jgates ui` has a separate Semantic area (history, configuration, setup, run and results screens) and six AI mascots, one per phase:
+`jgates ui` keeps the AI review in its own area, **Review with AI** in the menu (New review, History, Providers and
+keys). A new review goes through the steps Who reviews, What to review, Methods, Preview, Run and Report. The area has
+six AI mascots, one per phase:
 reconnaissance, coverage-led hunting, candidate validation, structured output, independent verification and reporting;
 like Quality's, each is titled with what it does and shows its status under it. Quality's six mascots never show AI work and the AI mascots never show a
 Quality domain. See [the Semantic mascots](semantic-mascots.en.md).

@@ -76,14 +76,16 @@ function viewText(w: WaiverView): string {
 
 export const command: CommandModule = {
   name: "waivers",
-  description: t("waivers_description"),
+  subcommands: SUBCOMMANDS,
+  subcommandArgs: { remove: "<id> [<id> ...]" },
+  get description() { return t("waivers_description"); },
   options: [
-    { name: "cwd", type: "string", description: t("waivers_option_cwd") },
-    { name: "finding", type: "string", description: t("waivers_option_finding") },
-    { name: "run", type: "string", description: t("waivers_option_run") },
-    { name: "until", type: "string", description: t("waivers_option_until") },
-    { name: "reason", type: "string", description: t("waivers_option_reason") },
-    { name: "yes", type: "boolean", description: t("waivers_option_yes") },
+    { name: "cwd", type: "string", get description() { return t("waivers_option_cwd"); } },
+    { name: "finding", type: "string", get description() { return t("waivers_option_finding"); } },
+    { name: "run", type: "string", get description() { return t("waivers_option_run"); } },
+    { name: "until", type: "string", get description() { return t("waivers_option_until"); } },
+    { name: "reason", type: "string", get description() { return t("waivers_option_reason"); } },
+    { name: "yes", type: "boolean", get description() { return t("waivers_option_yes"); } },
   ],
   async run(ctx) {
     const usage = (code: string, key: string, params: Record<string, string | number> = {}): number => reportError(ctx, ctx.json, code, t(key, params), t(`${key}_fix`, params), EXIT_USAGE);

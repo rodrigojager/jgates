@@ -84,9 +84,11 @@ test("Configure for migration-drift, performance and playwright opens Options wi
 test("Escolher with target Diretório and an empty path cannot continue and says why", async ({ page }) => {
   await withServer(page, null, async ({ base }) => {
     await page.goto(`${base}#/validations/choose`);
-    await expect(page.getByRole("heading", { name: "Escolher a validação", level: 1 }).or(page.locator("h1").first())).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Nova validação", level: 1 }).or(page.locator("h1").first())).toBeVisible();
+    // The folder is one of the rarer targets: one click away, in "Mais alvos".
+    await page.getByTestId("more-targets").locator("summary").click();
     await page.getByRole("radio", { name: /^Diretório/ }).check();
-    const next = page.getByRole("button", { name: "Revisar o plano" });
+    const next = page.getByRole("button", { name: "Continuar: ver o plano" });
     await expect(next).toBeDisabled();
     const why = page.getByTestId("path-problem");
     await expect(why).toContainText("Informe o diretório");
@@ -166,7 +168,7 @@ test("#/plan has a title in the breadcrumb and never shows an unsaved-document b
     await page.reload();
     await expect(page.getByText("Montando o plano...")).toHaveCount(0, { timeout: 60_000 });
     await expect(page.locator("h1").first()).toBeVisible();
-    await expect(page.getByRole("navigation", { name: /Caminho|Navegação estrutural|Trilha/ }).or(page.locator("nav.breadcrumb"))).toContainText("Validações");
+    await expect(page.getByRole("navigation", { name: /Caminho|Navegação estrutural|Trilha/ }).or(page.locator("nav.breadcrumb"))).toContainText("Plano da validação");
     await expect(page.getByText("Documento com alterações não salvas")).toHaveCount(0);
     expect(await page.evaluate(() => (window as unknown as { __sawUnsaved: boolean }).__sawUnsaved)).toBe(false);
   });

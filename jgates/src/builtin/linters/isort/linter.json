@@ -85,7 +85,7 @@
       "needs": "Nothing beyond the tools image: no network and no project dependencies."
     },
     "pt-BR": {
-      "label": "isort (Python imports)",
+      "label": "isort (imports de Python)",
       "purpose": "Verifica se os imports dos arquivos Python estão ordenados e agrupados como o isort os escreveria. Só reporta o arquivo; nunca o reescreve.",
       "limitation": "Reporta os arquivos cujos imports diferem, não as linhas; sem uma configuração do projeto usa o perfil black (como o MegaLinter rodava, com --profile black), e as regras I do ruff vêm desligadas por padrão.",
       "needs": "Nada além da imagem de ferramentas: sem rede e sem as dependências do projeto."

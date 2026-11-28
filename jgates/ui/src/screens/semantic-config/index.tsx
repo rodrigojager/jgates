@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api } from "../../api";
 import { ErrorNotice, Loading, Pill, useAsync } from "../../components/common";
 import { Icon } from "../../components/icons";
+import { ActionBar, IconButton, PageHeader } from "../../components/page";
 import { useToast } from "../../components/Toast";
 import { t } from "../../i18n";
 import type { ScreenMeta } from "../../registry";
@@ -16,6 +17,8 @@ export const screen: ScreenMeta = { id: "semantic-config", path: "/semantic/conf
 export default function SemanticConfigScreen() {
   const toast = useToast();
   const [choices, setChoices] = useState<RunChoices>(() => readChoices());
+  // The choices as last kept in this browser, apart from the form being edited below.
+  const [kept, setKept] = useState<RunChoices>(() => readChoices());
   const options = useAsync(() => api<SemanticOptions>("GET", "/api/semantic/options"), "semantic-options");
   const data = options.data;
   const semantic = useSemanticInfo();
@@ -24,21 +27,26 @@ export default function SemanticConfigScreen() {
 
   function keep() {
     writeChoices(choices);
+    setKept(choices);
     toast(t("semcfg_kept"), "ok");
   }
 
   return (
     <div className="stack">
-      <div className="between wrap">
-        <div>
-          <h1>{t("semcfg_title")}</h1>
-          <p>{t("semcfg_lead")}</p>
-        </div>
-        <a className="btn primary" href="#/semantic/setup">
-          <Icon name="play" />
-          {t("semcfg_to_setup")}
-        </a>
-      </div>
+      <PageHeader
+        icon="sliders"
+        title={t("semcfg_title")}
+        purpose={t("semcfg_lead")}
+        actions={
+          <>
+            <IconButton icon="back" label={t("nav_rules")} href="#/config" testId="semcfg-back-config" />
+            <a className="btn" href="#/semantic/setup">
+              <Icon name="play" />
+              {t("semcfg_to_setup")}
+            </a>
+          </>
+        }
+      />
       {options.loading && !data ? <Loading /> : null}
       {options.error ? <ErrorNotice error={options.error} onRetry={options.reload} /> : null}
       {data ? (
@@ -68,10 +76,6 @@ export default function SemanticConfigScreen() {
               <dd>{data.settings.limits ? t("semcfg_limits_value", { calls: data.settings.limits.maxCalls, seconds: data.settings.limits.timeoutSeconds, chars: data.settings.limits.maxContextChars }) : "-"}</dd>
               <dt>{t("semcfg_cost")}</dt>
               <dd>{data.settings.costPerCall !== null ? String(data.settings.costPerCall) : t("semres_usage_cost_unreported")}</dd>
-              <dt>{t("semcfg_modules")}</dt>
-              <dd data-testid="semcfg-modules">
-                {choices.methods.length > 0 ? choices.methods.map((id) => methodLabel(data.catalog?.find((m) => m.id === id) ?? { id })).join(", ") : "-"}
-              </dd>
             </dl>
             {data.settings.problems.length > 0 ? (
               <div className="notice error" role="alert">
@@ -122,17 +126,26 @@ export default function SemanticConfigScreen() {
               <Pill tone="blue">{t("semcfg_run_badge")}</Pill>
             </div>
             <p className="muted small">{t("semcfg_run_lead")}</p>
+            {/* What this browser keeps for the next review (not jgates.yml): it changes only with Keep, never as boxes are ticked. */}
+            <dl className="kv">
+              <dt>{t("semcfg_kept_methods")}</dt>
+              <dd data-testid="semcfg-modules">{kept.methods.length > 0 ? kept.methods.map((id) => methodLabel(data.catalog?.find((m) => m.id === id) ?? { id })).join(", ") : "-"}</dd>
+            </dl>
             <RunChoicesForm options={data} choices={choices} onChange={setChoices} />
-            <div className="row wrap">
-              <button type="button" className="btn primary" onClick={keep} disabled={choices.methods.length === 0}>
-                <Icon name="check" />
-                {t("semcfg_keep")}
-              </button>
-              <button type="button" className="btn" onClick={() => setChoices(DEFAULT_CHOICES)}>
-                <Icon name="refresh" />
-                {t("semcfg_reset")}
-              </button>
-            </div>
+            <ActionBar
+              secondary={
+                <button type="button" className="btn" onClick={() => setChoices(DEFAULT_CHOICES)}>
+                  <Icon name="refresh" />
+                  {t("semcfg_reset")}
+                </button>
+              }
+              primary={
+                <button type="button" className="btn primary" onClick={keep} disabled={choices.methods.length === 0}>
+                  <Icon name="check" />
+                  {t("semcfg_keep")}
+                </button>
+              }
+            />
           </section>
         </>
       ) : null}

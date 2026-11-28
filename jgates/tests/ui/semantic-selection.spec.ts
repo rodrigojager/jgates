@@ -30,8 +30,10 @@ async function serious(page: Page, label: string): Promise<string[]> {
 /** Starts the general review and the Security audit together and returns the ID of the queue the start lands on. */
 async function startTwoMethods(page: Page, base: string): Promise<string> {
   await page.goto(`${base}#/semantic/setup`);
-  await page.getByRole("radio", { name: /Projeto inteiro/ }).check();
-  await page.getByRole("button", { name: "Avançar" }).click();
+  const full = page.getByTestId("semsetup-modes").getByRole("button", { name: /Projeto inteiro/ });
+  await full.click();
+  await expect(full).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Continuar: escolher os métodos" }).click();
   await page.getByTestId("semcfg-methods").locator('[data-method="security-audit"] input').check();
   await page.getByTestId("semsetup-show-preview").click();
   await expect(page.getByTestId("semsetup-methods").locator("[data-method]")).toHaveCount(2, { timeout: 60_000 });
@@ -62,9 +64,25 @@ test("two methods started together land on one queue screen that follows each re
     const panel = page.getByTestId("semsel-panel");
     await expect(panel).toHaveAttribute("data-run", "report");
     await expect(page.getByTestId("semsel-report-row")).toHaveAttribute("aria-current", "true");
+    await expect(page.getByRole("heading", { name: "Relatório final da revisão por IA", level: 1 })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Passos da revisão por IA" }).locator('li[data-state="current"]')).toHaveAttribute("data-step", "report");
     const report = panel.getByTestId("semfin-report");
     await expect(report.getByTestId("semfin-verdict")).not.toBeEmpty();
     await expect(page.getByTestId("semsel-meta")).toContainText("2 revisões");
+    // The verdict has no mascot beside it (an icon says the outcome); the six phases come right under it as cards, each
+    // counted over the two reviews that ran.
+    const verdict = report.locator(".sem-verdict");
+    await expect(verdict.locator(".sem-verdict-icon svg.icon")).toBeVisible();
+    await expect(verdict.locator("canvas, img, .sem3d")).toHaveCount(0);
+    const phases = report.getByTestId("semfin-phases");
+    await expect(phases).toHaveAttribute("data-variant", "cards");
+    await expect(phases.locator("li[data-mascot]")).toHaveCount(6);
+    expect(await phases.locator("li[data-mascot]").evaluateAll((els) => els.map((e) => e.getAttribute("data-mascot")))).toEqual(["atlas", "trace", "verdict", "fit", "seal", "folio"]);
+    for (const card of await phases.locator("li[data-mascot]").all()) {
+      await expect(card).toContainText(/\d de 2 revisões/);
+      await expect(card).toHaveAttribute("data-state", /^(done|incomplete)$/);
+      await expect(card.locator("img.phase-card-picture")).toHaveCount(1);
+    }
     const tiles = await Promise.all(["passed", "failed", "open", "not_applicable"].map((id) => report.getByTestId(`semfin-tile-${id}`).locator("dd").innerText()));
     expect(tiles.map(Number).reduce((a, b) => a + b, 0)).toBe(2);
     // The hand-over: a text for a coding agent (never sent anywhere) and the report as a document.
@@ -80,15 +98,75 @@ test("two methods started together land on one queue screen that follows each re
     const [json] = await Promise.all([page.waitForEvent("download"), report.getByTestId("semfin-json").click()]);
     expect(json.suggestedFilename()).toBe(`${selectionId}.json`);
 
+    // A finding that still waits for validation can be tried from the report, with the action of the review that found
+    // it: what it may cost comes first, and nothing starts without a confirmation. The finding, a review whose method
+    // reads source code, a ready environment and the cost are put into the answers here (no model is asked anything).
+    const title = "Fixture finding that waits for validation";
+    const routes: Array<[string, (route: import("@playwright/test").Route) => Promise<void>]> = [
+      ["**/api/semantic/selections/*/final-report", async (route) => {
+        const response = await route.fetch();
+        const body = await response.json();
+        body.report.findings = [...body.report.findings, { key: `fixture|${title.toLowerCase()}`, severity: "suggestion", confirmation: "needs-validation", category: "fixture", title, detail: "Detail.", locations: [{ path: "src/a.py", line: 3 }], sources: [{ method: "general-review", runId: selectionId }], records: 1, safe: { title, detail: "Detail." } }];
+        await route.fulfill({ response, json: body });
+      }],
+      [`**/api/semantic/runs/${selectionId}/report`, async (route) => {
+        const response = await route.fetch();
+        const body = await response.json();
+        Object.assign(body.report, { reproducible: true, lifecycle: "settled", reproduction: { reproduces: null, counts: { confirmed: 0, attempted: 0, none: 1 }, runs: [] } });
+        body.report.findings = [...body.report.findings, { severity: "suggestion", confirmation: "needs-validation", category: "fixture", message: `${title}: Detail.`, path: "src/a.py", line: 3, candidateId: "C9", reproducible: { runner: "pytest", code: null }, reproduction: { state: "none", reason: null, detail: null, reproductionRunId: null, record: null, proposal: null } }];
+        await route.fulfill({ response, json: body });
+      }],
+      ["**/api/environment/state*", (route) => route.fulfill({ json: { schemaVersion: 1, status: "OK", ready: true, notReady: [], reasons: [], sections: {} } })],
+      ["**/api/semantic/plan?*", (route) => route.fulfill({ json: { schemaVersion: 1, status: "OK", plan: { reproduction: { seedRun: selectionId, findingsToTry: 1, budget: { maxCalls: 24 }, execution: { network: "none" } }, blockers: [] } } })],
+    ];
+    for (const [url, handler] of routes) await page.route(url, handler);
+    await page.reload();
+    const waiting = page.getByTestId("semfin-finding").filter({ hasText: title });
+    await expect(waiting).toBeVisible({ timeout: 60_000 });
+    const tryIt = waiting.getByTestId("semfin-repro").getByTestId("repro-try");
+    await expect(tryIt).toHaveText("Tentar reproduzir");
+    await expect(tryIt).toBeEnabled();
+    // A confirmed finding has no such action.
+    await expect(page.locator('[data-testid="semfin-finding"][data-confirmation="confirmed"]').getByTestId("repro-try")).toHaveCount(0);
+    await tryIt.click();
+    const confirm = waiting.getByTestId("repro-confirm");
+    await expect(confirm.getByTestId("repro-cost-findings")).toHaveAttribute("data-count", "1");
+    await expect(confirm.getByTestId("repro-cost-calls")).toHaveAttribute("data-calls", "24");
+    await expect(confirm.getByTestId("repro-confirm-start")).toBeEnabled();
+    await confirm.getByTestId("repro-confirm-cancel").click();
+    await expect(confirm).toHaveCount(0);
+    await expect(tryIt).toBeFocused();
+    expect(fixture.runFolders("semantic-runs"), "the cancelled attempt started nothing").toHaveLength(2);
+    for (const [url] of routes) await page.unroute(url);
+    await page.reload();
+    await expect(panel.getByTestId("semfin-report")).toBeVisible({ timeout: 60_000 });
+
     // Each row opens its own review in the panel, with the result of that run.
     for (const index of [0, 1]) {
       await rows.nth(index).click();
       const runId = (await rows.nth(index).getAttribute("data-run")) as string;
       await expect(panel).toHaveAttribute("data-run", runId);
       await expect(rows.nth(index)).toHaveAttribute("aria-current", "true");
+      // A settled review: its verdict without a mascot, then its phases as still cards.
+      await expect(panel.getByTestId("semres-verdict")).toBeVisible();
+      await expect(panel.getByTestId("semres-verdict").locator("canvas, img, .sem3d")).toHaveCount(0);
       await expect(panel.getByTestId("semantic-mascots")).toBeVisible();
+      await expect(panel.getByTestId("semantic-mascots")).toHaveAttribute("data-variant", "cards");
       await expect(panel.getByTestId("semantic-results")).toBeVisible();
+      // A row says its state with an icon; the name of a state that needs no attention is not written out, but read.
+      const state = rows.nth(index).getByTestId("semsel-row-state");
+      await expect(state.locator("svg.icon")).toBeVisible();
+      if ((await rows.nth(index).getAttribute("data-state")) === "passed") {
+        await expect(state).toHaveAttribute("title", "aprovada");
+        await expect(state.locator(".sr-only")).toHaveText("aprovada");
+      }
     }
+    // From one review, one click goes back to the final report.
+    await panel.getByTestId("semsel-back-to-report").click();
+    await expect(panel).toHaveAttribute("data-run", "report");
+    await expect(page.getByTestId("semsel-report-row")).toBeFocused();
+    await rows.nth(1).click();
+    await expect(panel).toHaveAttribute("data-run", (await rows.nth(1).getAttribute("data-run")) as string);
 
     // Folded, the queue is one compact block with the overall progress; the choice survives a reload.
     await page.getByTestId("semsel-fold").click();
@@ -147,6 +225,18 @@ test("a live queue shows the running review with its heartbeat, lets the person 
       await expect(page.getByTestId("semsel-overall")).toHaveText("0 de 2 revisões concluídas");
 
       // The screen follows the review that is running: its panel, its mascots and the run's heartbeat.
+      await expect(page.getByRole("heading", { name: "Revisão por IA em andamento", level: 1 })).toBeVisible();
+      await expect(page.getByRole("navigation", { name: "Passos da revisão por IA" }).locator('li[data-state="current"]')).toHaveAttribute("data-step", "run");
+      // A state that needs attention is written out beside its icon.
+      await expect(rows.nth(0).getByTestId("semsel-row-state")).toContainText("rodando");
+      // What runs turns its icon the way the mascot at work does: in the queue row and beside the panel's title. A
+      // review waiting its turn stands still.
+      const turning = (target: import("@playwright/test").Locator) => target.evaluate((el) => getComputedStyle(el).animationName);
+      expect(await turning(rows.nth(0).getByTestId("semsel-row-state").locator("svg.icon"))).toBe("mascot-status-pulse");
+      expect(await turning(rows.nth(1).getByTestId("semsel-row-state").locator("svg.icon"))).toBe("none");
+      const titleIcon = panel.getByTestId("semsel-state-icon").first();
+      await expect(titleIcon).toHaveAttribute("data-turning", "true");
+      expect(await turning(titleIcon.locator("svg.icon"))).toBe("mascot-status-pulse");
       await expect(follow).toHaveAttribute("data-follow", "on");
       await expect(panel).toHaveAttribute("data-state", "running");
       await expect(panel.getByTestId("semantic-mascots")).toHaveAttribute("data-running", "true");

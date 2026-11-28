@@ -2,11 +2,13 @@ import { useState } from "react";
 import { api } from "../../api";
 import { Dialog, ErrorNotice, Pill, Spinner, useAsync } from "../../components/common";
 import { Icon } from "../../components/icons";
+import { IconButton } from "../../components/page";
 import { loadForm } from "../../forms/derived/api";
 import { useToast } from "../../components/Toast";
 import { t, tOr } from "../../i18n";
 import { ComponentFields } from "./component-fields";
 import { DeclareDialog, type Vocabulary } from "./declare-dialog";
+import { lockedControl } from "./lock";
 
 export interface Classification {
   id: string;
@@ -119,15 +121,21 @@ export function ComponentsTab({
   templates,
   settings,
   configFile,
+  locked,
   onChanged,
 }: {
   classifications: Classification[];
   templates: Record<string, string[]>;
   settings: { revision: string | null; components: Declared[] };
   configFile: string | null;
+  /** The governed mode: declaring, correcting and removing write .jgates/workspace.yml, which the server refuses. */
+  locked: boolean;
   onChanged: () => void;
 }) {
   const toast = useToast();
+  // Each button that ends in a write of the file: disabled, and described by the notice at the top of the screen. The
+  // "more fields" of a declared component are a derived form, which locks itself and gives the policy as the reason.
+  const lock = lockedControl(locked);
   const [why, setWhy] = useState<Classification | null>(null);
   const [declare, setDeclare] = useState<{ title: string; initial: Declared } | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -180,7 +188,8 @@ export function ComponentsTab({
     <div className="stack">
       <div className="between">
         <h2>{t("ws_components_title")}</h2>
-        <button type="button" className="btn" onClick={() => setDeclare({ title: t("ws_declare_title"), initial: { id: "", path: "" } })}>
+        <button type="button" className="btn" onClick={() => setDeclare({ title: t("ws_declare_title"), initial: { id: "", path: "" } })} {...lock}>
+          <Icon name="plus" />
           {t("ws_new_component")}
         </button>
       </div>
@@ -225,26 +234,26 @@ export function ComponentsTab({
               {c.classificationStatus === "explicit" && form.data?.available && settings.components.some((d) => d.id === c.id) ? (
                 <ComponentFields id={c.id} index={settings.components.findIndex((d) => d.id === c.id)} form={form.data} reload={form.reload} onWrite={onChanged} />
               ) : null}
-              <div className="row">
-                <button type="button" className="btn" onClick={() => setWhy(c)}>
-                  <Icon name="info" />
-                  {t("ws_why")}
-                </button>
+              <div className="row ws-card-actions">
                 {c.classificationStatus === "explicit" ? (
                   <>
-                    <button type="button" className="btn" onClick={() => setDeclare({ title: t("ws_correct_title", { name: c.id }), initial: { ...fromCard(c), ...(settings.components.find((d) => d.id === c.id) ?? {}) } })}>
+                    <button type="button" className="btn" onClick={() => setDeclare({ title: t("ws_correct_title", { name: c.id }), initial: { ...fromCard(c), ...(settings.components.find((d) => d.id === c.id) ?? {}) } })} {...lock}>
+                      <Icon name="edit" />
                       {t("ws_correct")}
                     </button>
-                    <button type="button" className="btn" disabled={removing !== null} onClick={() => remove(c)} {...(removing === c.id ? { "aria-busy": true } : {})}>
-                      {removing === c.id ? <Spinner /> : null}
+                    <button type="button" className="btn" disabled={removing !== null} onClick={() => remove(c)} {...(removing === c.id ? { "aria-busy": true } : {})} {...lock}>
+                      {removing === c.id ? <Spinner /> : <Icon name="trash" />}
                       {t("ws_remove_declared")}
                     </button>
                   </>
                 ) : (
-                  <button type="button" className="btn" onClick={() => setDeclare({ title: c.classificationStatus === "ambiguous" ? t("ws_correct_title", { name: c.id }) : t("ws_declare_title"), initial: fromCard(c) })}>
+                  <button type="button" className="btn" onClick={() => setDeclare({ title: c.classificationStatus === "ambiguous" ? t("ws_correct_title", { name: c.id }) : t("ws_declare_title"), initial: fromCard(c) })} {...lock}>
+                    <Icon name={c.classificationStatus === "ambiguous" ? "edit" : "plus"} />
                     {c.classificationStatus === "ambiguous" ? t("ws_correct") : t("ws_declare")}
                   </button>
                 )}
+                {/* A rare look behind the detection: an icon with its tooltip, after the card's actions. */}
+                <IconButton icon="info" label={t("ws_why")} onClick={() => setWhy(c)} testId="ws-why" />
               </div>
             </article>
           );

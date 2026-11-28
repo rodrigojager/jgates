@@ -112,7 +112,7 @@
   "pk_addkey_submit": "Save in the key store",
   "pk_nav": "Providers and keys",
   "pk_defaults_badge": "Defaults for every project",
-  "pk_project_note": "Which provider reviews this project is chosen in the Semantic setup and saved in its jgates.yml; it wins over these defaults.",
+  "pk_project_note": "Which provider reviews this project is chosen when an AI review is set up and saved in its jgates.yml; it wins over these defaults.",
   "pk_project_link": "Choose this project's provider",
   "pk_cli_path": "Executable:",
   "pk_cli_model_follow": "{name}'s own default",

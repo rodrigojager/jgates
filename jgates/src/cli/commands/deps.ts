@@ -198,10 +198,11 @@ async function clean(ctx: CommandContext, target: Target, onlyOne: boolean): Pro
 
 export const command: CommandModule = {
   name: "deps",
-  description: t("deps_cmd_description"),
+  subcommands: SUBCOMMANDS,
+  get description() { return t("deps_cmd_description"); },
   options: [
-    { name: "cwd", type: "string", description: t("deps_cmd_option_cwd") },
-    { name: "component", type: "string", description: t("deps_cmd_option_component") },
+    { name: "cwd", type: "string", get description() { return t("deps_cmd_option_cwd"); } },
+    { name: "component", type: "string", get description() { return t("deps_cmd_option_component"); } },
   ],
   async run(ctx) {
     const sub = ctx.args[0];

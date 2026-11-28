@@ -106,7 +106,7 @@ function planCargoTest(input: ExternalPlanInput): ExternalPlan {
   if (probe.problem === "not_found") availability = { status: "unavailable", reason: t("cargo-test_missing", { detail: probe.detail }) };
   else if (probe.problem === "no_answer") availability = { status: "unavailable", reason: t("cargo-test_probe_failed", { path: probe.detail }) };
   else if (probe.version !== null && satisfiesRange(probe.version, cargoTestManifest.toolVersionRange) !== true) {
-    availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: cargoTestManifest.toolName, version: probe.version, range: cargoTestManifest.toolVersionRange, what: ADAPTER_ID }) };
+    availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: cargoTestManifest.toolName, version: probe.version, range: cargoTestManifest.toolVersionRange, what: ADAPTER_ID }), code: "VERSION_OUT_OF_RANGE" };
   } else if (!fs.existsSync(path.join(scanDir, "Cargo.toml"))) availability = { status: "unavailable", reason: t("cargo-test_no_manifest") };
   else availability = { status: "available", reason: null };
   const coverageProblem = coverageWanted && !llvmCov.available ? tt("test_missing", { tool: "cargo-llvm-cov", detail: llvmCov.detail }) : null;

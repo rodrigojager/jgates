@@ -49,12 +49,18 @@ function Heading({ level, id, children }: { level: number; id: string; children:
   return <h6 id={id}>{children}</h6>;
 }
 
+/** Why the file cannot be written: the CI policy when the server says the project is governed, else the file itself. */
+function fileReason(form: DerivedFormData): string {
+  return form.file.readOnlyReason === "governed" ? ft("df_reason_governed", { policy: form.file.governedBy ?? "" }) : ft("df_reason_file");
+}
+
 interface RenderContext {
   form: DerivedFormData;
   editor: KeyEditor;
   readOnly: boolean;
   fields: DerivedField[];
   groups: DerivedGroup[];
+  unavailable?: (field: DerivedField) => string | null;
 }
 
 /** The value of a field a `showWhen` names (an overlay's field name inside the same section). */
@@ -78,7 +84,9 @@ function FieldRow({ field, ctx, level }: { field: DerivedField; ctx: RenderConte
   const pending = edit !== undefined && !editIsNoop(field, edit);
   const writable = !ctx.readOnly && form.file.editable && form.available;
   const disabled = !writable || field.widget === "readonly";
-  const reason = ctx.readOnly ? ft("df_reason_readonly") : !form.file.editable ? ft("df_reason_file") : !form.available ? ft("df_reason_unavailable") : ft("df_reason_fixed");
+  const reason = ctx.readOnly ? ft("df_reason_readonly") : !form.file.editable ? fileReason(form) : !form.available ? ft("df_reason_unavailable") : ft("df_reason_fixed");
+  // A control that can be edited and saved but that nothing reads yet says so with the same mark as a disabled one.
+  const notRead = disabled ? null : (ctx.unavailable?.(field) ?? null);
   const failure = editor.failures.get(field.id);
   const children = ctx.fields.filter((f) => f.group === field.id);
   const inherited = field.state === "inherited";
@@ -104,7 +112,7 @@ function FieldRow({ field, ctx, level }: { field: DerivedField; ctx: RenderConte
         {field.state === "custom" ? ft("df_custom_help") : (field.help ?? "")}
       </p>
       {/* The reason a control is disabled belongs to it (the mark of unavailable) and does not change the layout. */}
-      <div className="df-control" style={{ display: "contents" }} {...(disabled ? { "data-control-unavailable": reason } : {})}>
+      <div className="df-control" style={{ display: "contents" }} {...(disabled ? { "data-control-unavailable": reason } : notRead ? { "data-control-unavailable": notRead } : {})}>
         <FieldControl
           field={field}
           id={id}
@@ -229,16 +237,18 @@ export interface DerivedFormViewProps {
   include?: (field: DerivedField) => boolean;
   readOnly?: boolean;
   headingLevel?: 2 | 3 | 4;
+  /** The reason a field's value has no effect yet (the control stays editable and carries the mark); null: it has. */
+  unavailable?: (field: DerivedField) => string | null;
 }
 
 /** The form for data already loaded (the screen owns the request); see DerivedForm for the usual case. */
-export function DerivedFormView({ form, editor, reload, under, include, readOnly, headingLevel }: DerivedFormViewProps) {
+export function DerivedFormView({ form, editor, reload, under, include, readOnly, headingLevel, unavailable }: DerivedFormViewProps) {
   const ctx = useMemo<RenderContext>(() => {
     const prefix = under ?? (form.section as KeyPath | undefined) ?? [];
     const fields = form.fields.filter((f) => startsWith(f.path, prefix) && (!include || include(f)));
     const groups = form.groups.filter((g) => startsWith(g.path, prefix) && g.path.length > 0);
-    return { form, editor, readOnly: readOnly === true, fields, groups };
-  }, [form, editor, under, include, readOnly]);
+    return { form, editor, readOnly: readOnly === true, fields, groups, ...(unavailable ? { unavailable } : {}) };
+  }, [form, editor, under, include, readOnly, unavailable]);
   // The top of the tree: the group at the prefix when there is one, else whatever has no shown parent.
   const ids = new Set([...ctx.groups.map((g) => g.id), ...ctx.fields.map((f) => f.id)]);
   const prefix = pathText(under ?? (form.section as KeyPath | undefined) ?? []);
@@ -253,6 +263,12 @@ export function DerivedFormView({ form, editor, reload, under, include, readOnly
         <code>{form.file.file}</code>
         {!form.file.exists ? <Pill tone="blue">{ft("df_file_missing")}</Pill> : null}
         {!editable ? <Pill>{ft("df_read_only")}</Pill> : null}
+        {/* Locked by the CI policy: said once on the file, so the person does not read it as a fault of the file. */}
+        {!readOnly && form.file.readOnlyReason === "governed" ? (
+          <span className="small muted" data-testid="df-governed">
+            {fileReason(form)}
+          </span>
+        ) : null}
       </div>
       {!form.available ? (
         <div className="notice error" role="alert" data-testid="df-unavailable">

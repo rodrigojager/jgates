@@ -27,6 +27,8 @@ export interface CatalogEntry {
   limitations: string[];
 }
 
+const OWN_TOOL_ADAPTER = "generic-command";
+
 export function toolCatalog(): CatalogEntry[] {
   const manifests = builtinManifests();
   const creatable = new Set(instanceAdapters());
@@ -44,7 +46,9 @@ export function toolCatalog(): CatalogEntry[] {
       runners: ["container"] as Array<"local" | "container">,
       supportLevel: supportLevelFor(m.id, true, manifests),
       platformSupported: m.platforms.includes(process.platform),
-      instantiable: creatable.has(m.id),
+      // The generic command is an own tool: it needs a command, a report and capabilities, which only the own-tool
+      // dialog (or `jgates tools add-custom`) collects. A bare catalogue instance of it would be written unusable.
+      instantiable: creatable.has(m.id) && m.id !== OWN_TOOL_ADAPTER,
       executesProjectCode: m.effects.executesProjectCode === true,
       limitations: m.limitations ?? [],
     }))

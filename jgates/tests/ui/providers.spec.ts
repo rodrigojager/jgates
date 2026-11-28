@@ -406,7 +406,9 @@ test("Preferências links to Provedores e chaves, now under Semântica (IA); the
     await expect.poll(() => new URL(page.url()).hash).toBe("#/semantic/providers");
     const nav = page.getByRole("navigation", { name: "Navegação principal" });
     await expect(nav.getByRole("link", { name: "Provedores e chaves" })).toHaveAttribute("aria-current", "page");
-    await expect(nav.getByRole("link", { name: "Revisão semântica" })).toHaveAttribute("aria-current", "page");
+    // It is an item of the AI group of the menu, the only current one.
+    await expect(nav.getByRole("list", { name: "Revisar com IA" }).getByRole("link", { name: "Provedores e chaves" })).toBeVisible();
+    await expect(nav.locator('a[aria-current="page"]')).toHaveCount(1);
     await expect(page.getByText("Padrões para todos os projetos", { exact: true })).toBeVisible();
     await expect(page.getByTestId("providers-project-link")).toHaveAttribute("href", "#/semantic/setup?step=provider");
     // The old address redirects (replacing it in the history).

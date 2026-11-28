@@ -166,10 +166,16 @@ export interface RetentionPlan {
   freedBytes: number;
 }
 
-function isProtected(run: RunInfo, now: number): boolean {
-  if (run.marks.baseline || run.marks.preserved || run.alive) return true;
+export function isRunActive(run: RunInfo, now: number = Date.now()): boolean {
+  if (run.alive) return true;
   // A run still writing its result.json (or whose result is not there yet) is not touched for an hour.
-  return run.partial && now - run.time < ACTIVE_WINDOW_MS && now - fs.lstatSync(run.dir).mtimeMs < ACTIVE_WINDOW_MS;
+  if (!run.partial || now - run.time >= ACTIVE_WINDOW_MS) return false;
+  const stat = fs.lstatSync(run.dir, { throwIfNoEntry: false });
+  return stat !== undefined && now - stat.mtimeMs < ACTIVE_WINDOW_MS;
+}
+
+function isProtected(run: RunInfo, now: number): boolean {
+  return run.marks.baseline || run.marks.preserved || isRunActive(run, now);
 }
 
 /** Applies the registry links: the entry a relinked workspace now belongs to. */
@@ -252,6 +258,51 @@ export interface RetentionApplied {
 function inside(parent: string, child: string): boolean {
   const rel = path.relative(parent, child);
   return rel !== "" && !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+
+/** Resolves only existing workspace folders directly under the data folder. */
+export function workspaceArtifactFolders(home: string, ids: readonly string[]) {
+  const base = path.join(fs.realpathSync(home), "workspaces");
+  const skipped: RetentionApplied["skipped"] = [];
+  const folders: Array<{ id: string; target: string; real: string }> = [];
+
+  for (const id of ids) {
+    const target = workspaceDir(home, id);
+    try {
+      const stat = fs.lstatSync(target);
+      const real = fs.realpathSync(target);
+      if (!stat.isDirectory() || path.dirname(real) !== base || path.basename(real) !== id) {
+        skipped.push({ path: target, reason: "unsafe" });
+      } else {
+        folders.push({ id, target, real });
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") skipped.push({ path: target, reason: "unsafe" });
+    }
+  }
+  return { folders, skipped };
+}
+
+/** Removes the reviewed workspace folders and drops their registry entries only after every folder is gone. */
+export function removeWorkspaceArtifacts(home: string, ids: readonly string[]) {
+  const { folders, skipped } = workspaceArtifactFolders(home, ids);
+  const removedFolders: string[] = [];
+  let freedBytes = 0;
+  // Check the whole lineage before removing any folder, so a refused path cannot cause a partial deletion.
+  if (skipped.length === 0) {
+    for (const { target, real } of folders) {
+      const bytes = dirBytes(real);
+      try {
+        fs.rmSync(real, { recursive: true });
+        removedFolders.push(target);
+        freedBytes += bytes;
+      } catch {
+        skipped.push({ path: target, reason: "remove-failed" });
+      }
+    }
+    if (skipped.length === 0) removeRegistryEntries(home, [...ids]);
+  }
+  return { removedFolders, freedBytes, skipped };
 }
 
 /** Deletes what a plan lists, and only inside <home>/workspaces; anything else is skipped and reported. */

@@ -19,7 +19,7 @@ It also flags the settings that reach your machine, so the review can show them 
 
 ## Configure
 
-In the interface, open **Configuration > Services** (`#/config/services`). The screen lists the compose files (the order is the order of use), the services found with their suggested roles, the application under test (service, port, base path and health path), the effects each service has on your machine, and a **Test start-up** button that starts the services, waits for them, shows the logs and shuts everything down. **Preview changes** shows what will change in `jgates.yml` before it is saved. The wizard offers the same choice in its Project step.
+In the interface, open **Project > Rules and configuration**, then **Services** (`#/config/services`). The screen lists the Compose files in override order, the services and their roles, the application under test, and effects on your machine. **Test start-up** starts the listed services in an isolated project and reports the logs and whether cleanup succeeded. **Preview changes** shows changes to `jgates.yml` and any affected tool settings. Save requires the reviewed files to have the same revisions. The wizard offers service configuration in its Project step.
 
 By hand, the section is optional and lives in `jgates.yml`:
 
@@ -41,13 +41,19 @@ services:
 
 A runtime check can name its target as `service:<name>:<port>` (with an optional path) instead of a URL: `service:api:8000` or `service:api:8000/v1`. The `target` setting of the ZAP, Schemathesis and Playwright instances accepts it, and JGates resolves it on the run's own network (`http://api:8000`). A mistyped target is reported, never taken for a URL.
 
+Omit `compose` to discover files automatically. A list uses the files in the given order, and `compose: []` selects no files. Omit `start` to let JGates choose from the application and check targets, or from services in the active Compose configuration when there are no named targets. A nonempty list starts the named services and their dependencies. `start: []` starts none.
+
+Changing only other settings in the form keeps the saved selection modes. Editing the files saves their explicit order. Editing the roles saves the selected service roots.
+
+When upgrading an existing `jgates.yml`, remove `compose: []` if it relied on automatic discovery. If `start: []` previously started all eligible services, remove it to use automatic selection. To keep starting the same set even when a check names a target, list the desired services explicitly.
+
 ## What happens in a run
 
 1. Before the first step that needs services, JGates starts the selected services with `docker compose` under a project of its own (`jgates-<workspace>-<run>`), with its labels added through an override file that lives in the run folder, never in your project.
 2. Compose builds an image only with `build: allow`; the review then says how many images will be built from your Dockerfiles (that runs the project's Dockerfile).
 3. The steps that need services join the run's internal network and reach them by name. Ports are not published to your machine, so a run never collides with the stack you are running.
 4. JGates waits for the compose healthchecks and for the `health` path of the target. If they do not answer within the time limit, the dependent steps are `incomplete` with the reason `SERVICES_NOT_READY` and the logs of the services are attached.
-5. At the end, always (also on cancellation and failure), everything of the run is removed, including the volumes that belong to the run's project.
+5. At the end, including on cancellation and failure, JGates attempts to remove the run's Compose project and its volumes. A container engine failure can leave resources behind.
 
 ## Effects on your machine
 

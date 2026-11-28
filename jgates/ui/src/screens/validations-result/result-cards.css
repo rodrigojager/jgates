@@ -19,4 +19,61 @@
 .res-finding[data-severity="medium"] { border-left-color: var(--gold); }
 .res-finding[data-severity="low"] { border-left-color: var(--blue); }
 .res-finding-message { font-weight: 600; }
+/* A finding: its pills on the left, its actions as icons on the right of the same line. */
+.res-finding-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+.res-finding-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.res-finding-details { border-top: 1px solid var(--line); padding-top: 8px; }
 @media (max-width: 520px) { .res-cards { grid-template-columns: 1fr; } }
+
+/* The verdict: the icon in a square, the decision and its numbers, and what to do now on the right (below on a phone). */
+.vres-verdict { flex-wrap: wrap; align-items: center; gap: 12px 16px; padding: 14px 18px; }
+.vres-verdict-icon { width: 44px; height: 44px; border-radius: 12px; background: var(--surface); display: grid; place-items: center; flex: none; align-self: flex-start; }
+.vres-verdict-icon svg.icon { width: 22px; height: 22px; }
+.vres-verdict-icon[data-tone="green"] { color: var(--accent); }
+.vres-verdict-icon[data-tone="red"] { color: var(--red); }
+.vres-verdict-icon[data-tone="gold"] { color: var(--gold); }
+.vres-verdict-icon[data-tone="blue"] { color: var(--blue); }
+.vres-verdict-text { flex: 1 1 320px; min-width: 0; }
+.vres-verdict-text > strong { font-size: 17px; }
+.vres-verdict-spread { font-weight: 600; }
+.vres-verdict-actions { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.vres-actions-row { gap: 8px; align-items: center; }
+.vres-actions > p { margin: 0; max-width: 46ch; }
+
+/* The search box of the findings: the icon inside the line of the filters. */
+.vres-search { gap: 6px; color: var(--muted); }
+.vres-search input { min-width: min(240px, 60vw); }
+
+/* Icon tooltips near the right edge open towards the left, so they never push the page sideways. */
+
+
+/* The findings of a result: one row each on a wide screen (severity, the finding with its tool and rule, where, the
+   actions as icons), under the names of the columns; whatever else a finding has (its requirements, waiver, remedy,
+   details) opens under its row. On a narrow screen a row stacks into a card. The markup is the same in both. */
+.res-findings-head { display: none; }
+.res-cards.res-findings { display: flex; flex-direction: column; gap: 0; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+/* Only the widths change: the colour of the left edge stays the severity's (the rules above). */
+.res-findings > .res-finding { border-width: 0 0 1px 4px; border-radius: 0; padding: 12px 14px; }
+.res-findings > .res-finding:last-child { border-bottom-width: 0; }
+.res-finding-where { font-size: 12px; }
+.res-finding-where a { color: var(--accent); font-weight: 600; text-decoration: none; }
+.res-finding-where a:hover { text-decoration: underline; }
+.res-finding-where-label { color: var(--muted); font-size: 11px; }
+@media (min-width: 900px) {
+  .res-findings-head, .res-findings > .res-finding { display: grid; grid-template-columns: 168px minmax(0, 1fr) minmax(150px, 24%) 78px; column-gap: 16px; }
+  .res-findings-head { align-items: center; padding: 9px 14px 9px 18px; border: 1px solid var(--line); border-bottom: 0; border-radius: 12px 12px 0 0; background: var(--surface); color: var(--muted); font-size: 11px; font-weight: 650; }
+  /* The names sit on the list they name (the section spaces its children; this pair is one table). */
+  .res-findings-head + .res-findings { margin-top: -18px; border-top: 1px solid var(--line); border-radius: 0 0 12px 12px; }
+  .res-findings > .res-finding { row-gap: 3px; align-items: start; }
+  .res-findings > .res-finding > * { grid-column: 2 / 4; }
+  .res-findings .res-card-head { display: contents; }
+  .res-findings .res-finding-pills { grid-column: 1; grid-row: 1 / span 2; }
+  .res-findings .res-finding-actions { grid-column: 4; grid-row: 1 / span 2; margin-left: 0; justify-content: flex-end; }
+  .res-findings > .res-finding > .res-finding-message { grid-column: 2; grid-row: 1; }
+  .res-findings > .res-finding > .res-card-facts { grid-column: 2; grid-row: 2; gap: 0 5px; font-family: var(--mono); color: var(--muted); }
+  /* "tool: rule" under the message; the names of the two facts are read, not shown, in a row. */
+  .res-findings .res-card-facts dt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .res-findings .res-card-facts > div:first-child dd::after { content: ":"; }
+  .res-findings > .res-finding > .res-finding-where { grid-column: 3; grid-row: 1 / span 2; align-self: center; }
+  .res-findings .res-finding-where-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+}

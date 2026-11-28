@@ -41,7 +41,7 @@ function planGovulncheck(input: ExternalPlanInput): ExternalPlan {
   else if (probe.problem === "no_answer") availability = { status: "unavailable", reason: t("govulncheck_probe_failed", { path: probe.detail }) };
   else if (probe.problem === "no_go") availability = { status: "unavailable", reason: t("govulncheck_no_go", { detail: probe.detail }) };
   else if (probe.version !== null && satisfiesRange(probe.version, govulncheckManifest.toolVersionRange) !== true) {
-    availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: govulncheckManifest.toolName, version: probe.version, range: govulncheckManifest.toolVersionRange, what: ADAPTER_ID }) };
+    availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: govulncheckManifest.toolName, version: probe.version, range: govulncheckManifest.toolVersionRange, what: ADAPTER_ID }), code: "VERSION_OUT_OF_RANGE" };
   } else if (!fs.existsSync(path.join(scanDir, "go.mod"))) availability = { status: "unavailable", reason: t("govulncheck_no_module") };
   else availability = { status: "available", reason: null };
 

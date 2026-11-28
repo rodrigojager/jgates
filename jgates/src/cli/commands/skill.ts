@@ -19,11 +19,11 @@ export function skillFile(): string {
  */
 export const command: CommandModule = {
   name: "skill",
-  description: t("skill_description"),
+  get description() { return t("skill_description"); },
   options: [
-    { name: "path", type: "boolean", description: t("skill_option_path") },
-    { name: "install", type: "string", description: t("skill_option_install") },
-    { name: "force", type: "boolean", description: t("skill_option_force") },
+    { name: "path", type: "boolean", get description() { return t("skill_option_path"); } },
+    { name: "install", type: "string", get description() { return t("skill_option_install"); } },
+    { name: "force", type: "boolean", get description() { return t("skill_option_force"); } },
   ],
   run(ctx) {
     const extra = ctx.args[0];

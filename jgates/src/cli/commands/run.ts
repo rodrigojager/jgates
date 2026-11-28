@@ -65,6 +65,16 @@ function qualityFlags(ctx: CommandContext): QualityPlanRequest {
   };
 }
 
+/**
+ * The profile a received plan was built with (`selection.request.profile`); undefined when the plan asked for none
+ * (the project's default applied) or the document is not a plan. `--profile` cannot be given next to `--plan`, so this
+ * is where a run of a received plan learns which profile's gates and sequence policy apply.
+ */
+export function planRequestProfile(doc: unknown): string | undefined {
+  const profile = (doc as { selection?: { request?: { profile?: unknown } } } | null | undefined)?.selection?.request?.profile;
+  return typeof profile === "string" && profile !== "" ? profile : undefined;
+}
+
 /** --purpose and --rigor of the Semantic gate, validated. */
 function semanticFlags(ctx: CommandContext): { ok: true; value: SemanticPlanChoices } | { ok: false; code: string; key: string; params: Record<string, string> } {
   const purpose = str(ctx, "purpose");
@@ -215,43 +225,43 @@ const tr = translator("run");
 
 export const command: CommandModule = {
   name: "run",
-  description: tr("run_description"),
+  get description() { return tr("run_description"); },
   options: [
-    { name: "cwd", type: "string", description: tr("run_option_cwd") },
-    { name: "profile", type: "string", description: tr("run_option_profile") },
-    { name: "scope", type: "string", description: tr("run_option_scope") },
-    { name: "path", type: "string", description: tr("run_option_path") },
-    { name: "base", type: "string", description: tr("run_option_base") },
-    { name: "head", type: "string", description: tr("run_option_head") },
-    { name: "skip", type: "string", description: tr("run_option_skip") },
-    { name: "only", type: "string", description: tr("run_option_only") },
-    { name: "template", type: "string", description: tr("run_option_template") },
-    { name: "plan", type: "string", description: tr("run_option_plan") },
-    { name: "bridge-mode", type: "string", description: tr("run_option_bridge_mode") },
-    { name: "enable-pii", type: "boolean", description: tr("run_option_enable_pii") },
-    { name: "enable-secrets", type: "boolean", description: tr("run_option_enable_secrets") },
-    { name: "disable-iac", type: "boolean", description: tr("run_option_disable_iac") },
-    { name: "run-project-tests", type: "boolean", description: tr("run_option_run_project_tests") },
-    { name: "enable-coverage", type: "boolean", description: tr("run_option_enable_coverage") },
-    { name: "semantic", type: "boolean", description: tr("run_option_semantic") },
-    { name: "no-cache", type: "boolean", description: tr("run_option_no_cache") },
-    { name: "waiver", type: "string", description: tr("run_option_waiver") },
-    { name: "no-waivers", type: "boolean", description: tr("run_option_no_waivers") },
-    { name: "fail-fast", type: "boolean", description: tr("run_option_fail_fast") },
-    { name: "events-jsonl", type: "string", description: tr("run_option_events_jsonl") },
-    { name: "ci", type: "boolean", description: tr("run_option_ci") },
-    { name: "no-interactive", type: "boolean", description: tr("run_option_no_interactive") },
-    { name: "plain", type: "boolean", description: tr("run_option_plain") },
-    { name: "pretty", type: "boolean", description: tr("run_option_pretty") },
-    { name: "gates", type: "string", description: tr("run_option_gates") },
-    { name: "dry-run", type: "boolean", description: tr("run_option_dry_run") },
-    { name: "manual-advance", type: "boolean", description: tr("run_option_manual_advance") },
-    { name: "advance", type: "string", description: tr("run_option_advance") },
-    { name: "reuse-quality", type: "boolean", description: tr("run_option_reuse_quality") },
-    { name: "sequence-id", type: "string", description: tr("run_option_sequence_id") },
-    { name: "quality", type: "string", description: tr("run_option_quality") },
-    { name: "purpose", type: "string", description: tr("run_option_purpose") },
-    { name: "rigor", type: "string", description: tr("run_option_rigor") },
+    { name: "cwd", type: "string", get description() { return tr("run_option_cwd"); } },
+    { name: "profile", type: "string", get description() { return tr("run_option_profile"); } },
+    { name: "scope", type: "string", get description() { return tr("run_option_scope"); } },
+    { name: "path", type: "string", get description() { return tr("run_option_path"); } },
+    { name: "base", type: "string", get description() { return tr("run_option_base"); } },
+    { name: "head", type: "string", get description() { return tr("run_option_head"); } },
+    { name: "skip", type: "string", get description() { return tr("run_option_skip"); } },
+    { name: "only", type: "string", get description() { return tr("run_option_only"); } },
+    { name: "template", type: "string", get description() { return tr("run_option_template"); } },
+    { name: "plan", type: "string", get description() { return tr("run_option_plan"); } },
+    { name: "bridge-mode", type: "string", get description() { return tr("run_option_bridge_mode"); } },
+    { name: "enable-pii", type: "boolean", get description() { return tr("run_option_enable_pii"); } },
+    { name: "enable-secrets", type: "boolean", get description() { return tr("run_option_enable_secrets"); } },
+    { name: "disable-iac", type: "boolean", get description() { return tr("run_option_disable_iac"); } },
+    { name: "run-project-tests", type: "boolean", get description() { return tr("run_option_run_project_tests"); } },
+    { name: "enable-coverage", type: "boolean", get description() { return tr("run_option_enable_coverage"); } },
+    { name: "semantic", type: "boolean", get description() { return tr("run_option_semantic"); } },
+    { name: "no-cache", type: "boolean", get description() { return tr("run_option_no_cache"); } },
+    { name: "waiver", type: "string", get description() { return tr("run_option_waiver"); } },
+    { name: "no-waivers", type: "boolean", get description() { return tr("run_option_no_waivers"); } },
+    { name: "fail-fast", type: "boolean", get description() { return tr("run_option_fail_fast"); } },
+    { name: "events-jsonl", type: "string", get description() { return tr("run_option_events_jsonl"); } },
+    { name: "ci", type: "boolean", get description() { return tr("run_option_ci"); } },
+    { name: "no-interactive", type: "boolean", get description() { return tr("run_option_no_interactive"); } },
+    { name: "plain", type: "boolean", get description() { return tr("run_option_plain"); } },
+    { name: "pretty", type: "boolean", get description() { return tr("run_option_pretty"); } },
+    { name: "gates", type: "string", get description() { return tr("run_option_gates"); } },
+    { name: "dry-run", type: "boolean", get description() { return tr("run_option_dry_run"); } },
+    { name: "manual-advance", type: "boolean", get description() { return tr("run_option_manual_advance"); } },
+    { name: "advance", type: "string", get description() { return tr("run_option_advance"); } },
+    { name: "reuse-quality", type: "boolean", get description() { return tr("run_option_reuse_quality"); } },
+    { name: "sequence-id", type: "string", get description() { return tr("run_option_sequence_id"); } },
+    { name: "quality", type: "string", get description() { return tr("run_option_quality"); } },
+    { name: "purpose", type: "string", get description() { return tr("run_option_purpose"); } },
+    { name: "rigor", type: "string", get description() { return tr("run_option_rigor"); } },
   ],
   async run(ctx) {
     // A run that ended for lack of a tool offers to install it and, when it did, to run again (D7).
@@ -357,6 +367,19 @@ async function runOnce(ctx: CommandContext, holder: { result: RunResult | null }
     const planFlags = PLAN_OPTIONS.filter((name) => ctx.options[name] !== undefined);
     const legacyFlags = LEGACY_OPTIONS.filter((name) => ctx.options[name] !== undefined);
     const plannedRun = planFile !== undefined || planFlags.length > 0 || fs.existsSync(path.join(workspacePath, ROOT_FILE));
+    // The plan file is read once, here: its profile decides the gate selection below, before the path that validates
+    // and runs the plan is known. A file that cannot be read is reported by that path, in its usual order of checks.
+    let planDoc: { doc: unknown } | { unreadable: string } | null = null;
+    if (planFile !== undefined) {
+      try {
+        planDoc = { doc: readPlanFile(planFile) };
+      } catch (error) {
+        planDoc = { unreadable: error instanceof Error ? error.message : String(error) };
+      }
+    }
+    // The profile of this run: --profile, or the one the received plan was built with (the two never come together).
+    // Without it a plan made with another profile would run with the default profile's gates and sequence policy.
+    const selectionProfile = str(ctx, "profile") ?? (planDoc && "doc" in planDoc ? planRequestProfile(planDoc.doc) : undefined);
 
     // A commit that cannot be written as a snapshot stops the run before anything starts (no run is left).
     const execute = async (options: RunOptions): Promise<RunResult | number> => {
@@ -385,7 +408,7 @@ async function runOnce(ctx: CommandContext, holder: { result: RunResult | null }
       return runAdvance(ctx, workspacePath, advanceId, style);
     }
     const choseGates = gatesOverride !== undefined || sequenceFlags.length > 0 || fs.existsSync(path.join(workspacePath, ROOT_FILE));
-    const selection = choseGates ? resolveGateSelection(workspacePath, { ...(str(ctx, "profile") !== undefined ? { profile: str(ctx, "profile") as string } : {}), ...(gatesOverride ? { gates: gatesOverride } : {}) }) : null;
+    const selection = choseGates ? resolveGateSelection(workspacePath, { ...(selectionProfile !== undefined ? { profile: selectionProfile } : {}), ...(gatesOverride ? { gates: gatesOverride } : {}) }) : null;
     const gates: GateKind[] = selection?.gates ?? ["quality"];
     if (ctx.options["dry-run"] === true || gates.includes("semantic")) {
       if (ctx.options.semantic === true) return usage("OPTION_NOT_SUPPORTED", "run_semantic_flag_with_gates", { name: "--semantic" });
@@ -399,14 +422,10 @@ async function runOnce(ctx: CommandContext, holder: { result: RunResult | null }
           : sequenceFlags.filter((n) => n !== "dry-run");
       if (misplaced.length > 0) return usage("OPTION_NOT_SUPPORTED", "run_option_not_for_gates", { name: `--${misplaced[0]}`, gates: gates.join(",") });
       let receivedPlan: Plan | undefined;
-      if (planFile !== undefined) {
+      if (planFile !== undefined && planDoc) {
         if (planFlags.length > 0) return usage("PLAN_WITH_FLAGS", "run_plan_with_flags", { name: `--${planFlags[0]}` });
-        let doc: unknown;
-        try {
-          doc = readPlanFile(planFile);
-        } catch (error) {
-          return usage("PLAN_UNREADABLE", "run_plan_unreadable", { path: path.resolve(planFile), detail: error instanceof Error ? error.message : String(error) });
-        }
+        if ("unreadable" in planDoc) return usage("PLAN_UNREADABLE", "run_plan_unreadable", { path: path.resolve(planFile), detail: planDoc.unreadable });
+        const doc = planDoc.doc;
         const check = validateLegacyPlan(doc, workspacePath, { version: ctx.version }) ?? validatePlanAgainstWorkspace(doc, workspacePath, { version: ctx.version });
         if (!check.ok) return usage(check.code ?? "PLAN_INVALID", "run_plan_unreadable", { path: path.resolve(planFile), detail: check.message ?? "" });
         receivedPlan = doc as Plan;
@@ -417,7 +436,8 @@ async function runOnce(ctx: CommandContext, holder: { result: RunResult | null }
         workspacePath,
         version: ctx.version,
         ...(gatesOverride ? { gates: gatesOverride } : {}),
-        ...(str(ctx, "profile") !== undefined ? { profile: str(ctx, "profile") as string } : {}),
+        // With a received plan this profile only resolves the selection: the Quality plan is the received one.
+        ...(selectionProfile !== undefined ? { profile: selectionProfile } : {}),
         quality: qualityFlags(ctx),
         ...(receivedPlan ? { qualityPlan: receivedPlan } : {}),
         legacySelection,
@@ -479,14 +499,10 @@ async function runOnce(ctx: CommandContext, holder: { result: RunResult | null }
 
       let plan: Plan;
       let source: "built" | "file" = "built";
-      if (planFile !== undefined) {
+      if (planFile !== undefined && planDoc) {
         source = "file";
-        let doc: unknown;
-        try {
-          doc = readPlanFile(planFile);
-        } catch (error) {
-          return usage("PLAN_UNREADABLE", "run_plan_unreadable", { path: path.resolve(planFile), detail: error instanceof Error ? error.message : String(error) });
-        }
+        if ("unreadable" in planDoc) return usage("PLAN_UNREADABLE", "run_plan_unreadable", { path: path.resolve(planFile), detail: planDoc.unreadable });
+        const doc = planDoc.doc;
         const check = validateLegacyPlan(doc, workspacePath, { version: ctx.version }) ?? validatePlanAgainstWorkspace(doc, workspacePath, { version: ctx.version });
         if (!check.ok) {
           const code = check.code ?? "PLAN_INVALID";

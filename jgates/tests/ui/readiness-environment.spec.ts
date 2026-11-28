@@ -94,7 +94,9 @@ const EXPECTED: Record<Variant, Expected> = {
   // Everything but the dependencies (nothing was prepared for this project yet).
   ready: { engine: "ready", image: "ready", data: "fresh", first: { id: "dependencies", action: "Preparar as dependências" } },
   missing: { engine: "ready", image: "missing", data: "missing", first: { id: "image", action: "Baixar as ferramentas" } },
-  stale: { engine: "ready", image: "ready", data: "stale", first: { id: "data", action: "Atualizar os dados de segurança" } },
+  // Stale data is a warning, never the first step: the server's definition of ready leaves it out, so what comes first is
+  // the one thing that is really not ready (the dependencies), the same as in the "ready" variant.
+  stale: { engine: "ready", image: "ready", data: "stale", first: { id: "dependencies", action: "Preparar as dependências" } },
   stopped: { engine: "stopped", image: "unknown", data: "missing", first: { id: "engine", action: "Ver o Docker" } },
 };
 
@@ -110,22 +112,50 @@ for (const width of [1280, 375]) {
         const base = await openApp(page, server);
         await page.goto(`${base}#/overview`);
 
-        // The overview: one pill per element, and the first next step is the first pill that is not ready.
+        // The overview: one pill per element, and the first next step is the first pill that is not ready. Something
+        // required is missing, so the doctor's card is open (not folded) and the doctor leads the next step block.
         const readiness = page.getByTestId("readiness");
         await expect(readiness).toBeVisible();
+        await expect(page.getByTestId("overview-env")).toHaveAttribute("open", "");
         for (const id of ["engine", "image", "data", "dependencies"]) await expect(readiness.locator(`[data-readiness="${id}"]`)).toHaveCount(1);
         await expect(readiness.locator('[data-readiness="services"]')).toHaveCount(0);
         const first = page.getByTestId("next-steps").locator("li").first();
+        const next = page.getByTestId("next-step");
         if (expected.first) {
           await expect(first).toHaveAttribute("data-step", "readiness");
           await expect(first).toHaveAttribute("data-readiness", expected.first.id);
           await expect(readiness.locator(`[data-readiness="${expected.first.id}"]`)).toHaveAttribute("data-ready", "false");
           await expect(first.getByTestId("readiness-action")).toHaveText(expected.first.action);
+          await expect(next).toHaveAttribute("data-next", "readiness");
+          await expect(next).toHaveAttribute("data-readiness", expected.first.id);
+          await expect(next.locator('[data-mascot="doctor"]')).toHaveCount(1);
+          await expect(next.getByTestId("next-step-action")).toHaveText(expected.first.action);
+          await expect(next.getByTestId("next-step-action")).toHaveClass(/primary/);
+          // The journey is at its first step: the environment.
+          await expect(page.getByTestId("journey").locator('[aria-current="step"]')).toContainText("Preparar o ambiente");
+        }
+        if (variant === "stale") {
+          // The data pill is ready by the server's definition and carries a warning; the warning is on screen, not a step.
+          const data = readiness.locator('[data-readiness="data"]');
+          await expect(data).toHaveAttribute("data-ready", "true");
+          await expect(data).toHaveAttribute("data-warning", "true");
+          await expect(page.getByTestId("data-warning")).toBeVisible();
+          await expect(page.getByTestId("next-steps").locator('[data-step="readiness"][data-readiness="data"]')).toHaveCount(0);
+        } else {
+          // With the engine stopped the data cannot be read: it is "not checked", never called stale.
+          await expect(readiness.locator('[data-readiness="data"]')).toHaveAttribute("data-warning", variant === "missing" ? "true" : "false");
+          if (variant === "stopped") {
+            for (const id of ["image", "data"]) await expect(readiness.locator(`[data-readiness="${id}"]`)).toHaveAttribute("data-ready", "unknown");
+            await expect(page.getByTestId("data-warning")).toHaveCount(0);
+            // One Doctor and one sentence for the engine: the list under it has the items and their actions only.
+            await expect(page.getByTestId("overview").locator('[data-mascot="doctor"]')).toHaveCount(1);
+            await expect(page.getByTestId("prerequisites")).toHaveAttribute("data-plain", "true");
+          }
         }
         if (width === 375) await noSidewaysScroll(page, "overview");
 
-        // The action of that first step leads to its section of Ambiente.
-        await press(page, first.getByTestId("readiness-action"));
+        // The action of that first step (the next step block's primary button) leads to its section of Ambiente.
+        await press(page, next.getByTestId("next-step-action"));
         await expect(page.getByRole("heading", { name: "Ambiente", level: 1 })).toBeVisible();
         await expect(page.locator(`#env-h-${expected.first?.id}`)).toBeFocused();
         if (width === 375) await noSidewaysScroll(page, "ambiente");
@@ -159,10 +189,29 @@ for (const width of [1280, 375]) {
           await expect(section(page, "dependencies")).toHaveAttribute("data-state", "not-ready");
           await press(page, action(page, "dependencies").getByRole("button", { name: "Preparar" }));
           await expect(section(page, "dependencies")).toHaveAttribute("data-state", "ready", { timeout: 120_000 });
+          // The fixture's PATH is empty on purpose, so Git is reported missing (an essential item, which keeps the doctor's
+          // card open). The machine of a person who reached "ready" has Git: the list answers without that one item.
+          await page.route(/\/api\/prerequisites(\?|$)/, async (route) => {
+            // A request still on its way when the test ends meets a stopped server: it is dropped, not a failure.
+            const response = await route.fetch().catch(() => null);
+            if (!response) return route.abort().catch(() => undefined);
+            const body = (await response.json()) as { items: Array<{ id: string }>; notReady?: unknown[]; ready?: boolean };
+            // The item of the missing Git runtime (id "manual:runtime:git"); without it nothing is missing.
+            body.items = body.items.filter((i) => !/(^|:)git$/.test(i.id));
+            if (body.items.length === 0 && (body.notReady?.length ?? 0) === 0) body.ready = true;
+            await route.fulfill({ response, json: body });
+          });
           // The overview no longer has a readiness step.
           await page.goto(`${base}#/overview`);
           await expect(page.getByTestId("readiness").locator("[data-ready='false']")).toHaveCount(0);
           await expect(page.getByTestId("next-steps").locator("li").first()).not.toHaveAttribute("data-step", "readiness");
+          await expect(page.getByTestId("next-step")).not.toHaveAttribute("data-next", "readiness");
+          // Nothing required is missing: the doctor's card folds into one line, which still opens everything it had.
+          const card = page.getByTestId("overview-env");
+          await expect(card).not.toHaveAttribute("open", "");
+          await expect(card.locator("summary")).toContainText("Ambiente pronto");
+          await press(page, card.locator("summary"));
+          await expect(page.getByTestId("readiness")).toBeVisible();
         }
 
         if (variant === "missing") {

@@ -522,6 +522,12 @@ function buildPlanFrom(source: string, workspaceDir: string, options: BuildPlanO
 
   // Tool instances of the adapters that run their own process (not the composite bridge): planned before the items.
   const toolsConfig = isPlainObject(config.tools) ? config.tools : {};
+  /** The time limit of a tool: its own `tools.<id>.timeoutSeconds` when set, else the global `execution.timeoutSeconds`. */
+  const timeoutOf = (toolId: string): number => {
+    const body = toolsConfig[toolId];
+    const own = isPlainObject(body) ? body.timeoutSeconds : undefined;
+    return typeof own === "number" && Number.isFinite(own) && own >= 1 ? own : timeoutSeconds;
+  };
   const externals = new Map<string, { adapter: ExternalAdapter; plan: ExternalPlan }>();
   /** The image.json name of an item's tool (the adapter manifest's toolName). */
   const imageToolOf = (i: PlanItem): string => externals.get(i.tool)?.plan.imageTool ?? externals.get(i.tool)?.adapter.manifest.toolName ?? i.versions.tool ?? i.tool;
@@ -539,7 +545,7 @@ function buildPlanFrom(source: string, workspaceDir: string, options: BuildPlanO
       tool: tool.id,
       capability: first.capability,
       componentRoot,
-      timeoutSeconds,
+      timeoutSeconds: timeoutOf(tool.id),
       config: effective.config,
       selection: selEff,
       // Under a CI policy the discovery settings are the policy's: an adapter discovers the project's own way itself.
@@ -713,7 +719,7 @@ function buildPlanFrom(source: string, workspaceDir: string, options: BuildPlanO
         workspaceWrites: bridge ? [...(qualityBridgeManifest.redirection?.unavoidableWorkspaceWrites ?? [])] : [],
         ...(ext?.plan.effects ?? {}),
       },
-      limits: { timeoutSeconds },
+      limits: { timeoutSeconds: ext ? timeoutOf(p.tool.id) : timeoutSeconds },
       output: ext ? ext.plan.output : { format: "json", schema: bridge ? "bridge-response.schema.json" : null },
       dependsOn: [],
       availability: !executable

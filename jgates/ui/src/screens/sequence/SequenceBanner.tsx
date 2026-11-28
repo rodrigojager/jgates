@@ -1,27 +1,42 @@
 import { useEffect, useState } from "react";
 import { api } from "../../api";
+import { Icon } from "../../components/icons";
 import { t } from "../../i18n";
 
-/** A link to the sequence a run belongs to, shown on that run's own screen (nothing when it is not part of a sequence). */
+interface Found {
+  sequenceId: string;
+  status: string;
+}
+
+/**
+ * A link to the sequence a run belongs to, shown on that run's own screens (the run and its result; nothing when it is
+ * not part of a sequence). A sequence that waits for the person (Quality approved, AI review not started) says so, since
+ * the overview is the only place to advance or cancel it.
+ */
 export function SequenceBanner({ runId }: { runId: string }) {
-  const [sequenceId, setSequenceId] = useState<string | null>(null);
+  const [found, setFound] = useState<Found | null>(null);
   useEffect(() => {
-    let stopped = false;
-    setSequenceId(null);
+    setFound(null);
     if (!/^(run|sem)_/.test(runId)) return;
-    api<{ sequences: Array<{ sequenceId: string; record: { runs: Array<{ runId: string }> } }> }>("GET", "/api/sequences?limit=200")
+    const abort = new AbortController();
+    api<{ sequences: Array<{ sequenceId: string; record: { status: string; runs: Array<{ runId: string }> } }> }>("GET", "/api/sequences?limit=200", undefined, abort.signal)
       .then((r) => {
-        if (!stopped) setSequenceId(r.sequences.find((s) => s.record.runs.some((x) => x.runId === runId))?.sequenceId ?? null);
+        if (abort.signal.aborted) return;
+        const s = r.sequences.find((x) => x.record.runs.some((run) => run.runId === runId));
+        setFound(s ? { sequenceId: s.sequenceId, status: s.record.status } : null);
       })
+      // The banner is a shortcut: without an answer the screen simply has none.
       .catch(() => undefined);
-    return () => {
-      stopped = true;
-    };
+    return () => abort.abort();
   }, [runId]);
-  if (!sequenceId) return null;
+  if (!found) return null;
+  const waiting = found.status === "awaiting-advancement";
   return (
-    <p className="muted small" data-testid="sequence-banner">
-      {t("seq_banner")} <a href={`#/sequence/${sequenceId}`}>{t("seq_banner_open")}</a>
+    <p className={waiting ? "notice" : "muted small"} data-testid="sequence-banner" data-sequence={found.sequenceId} data-status={found.status}>
+      {waiting ? <Icon name="info" /> : null}
+      <span>
+        {t(waiting ? "seq_banner_waiting" : "seq_banner")} <a href={`#/sequence/${found.sequenceId}`}>{t("seq_banner_open")}</a>
+      </span>
     </p>
   );
 }

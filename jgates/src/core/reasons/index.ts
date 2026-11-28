@@ -81,16 +81,37 @@ export function isReasonCode(code: string): boolean {
   return Object.prototype.hasOwnProperty.call(REASONS, code);
 }
 
-/** Text and action of a code in a language (default: the process language). Throws for a code with no entry. */
+/**
+ * The name a person reads for the container engine that was checked: `docker` is "Docker", `podman` is "Podman", any
+ * other executable (a custom one, maybe with a full path) is its file name without the extension.
+ */
+export function engineLabel(runtime: string | null | undefined): string {
+  const base = (runtime ?? "").split(/[\\/]/).pop()?.replace(/\.(exe|cmd|bat|cjs|js)$/i, "") ?? "";
+  if (base === "" || base === "-" || base.toLowerCase() === "docker") return "Docker";
+  return base.toLowerCase() === "podman" ? "Podman" : base;
+}
+
+/** The codes whose text and instructions are about the engine: they name it, and only Docker's carry Docker's own help. */
+const ENGINE_TEXT_CODES = new Set(["ENGINE_NOT_INSTALLED", "ENGINE_STOPPED", "ENGINE_LOW_MEMORY", "ENGINE_LOST", "UNSUPPORTED_PLATFORM"]);
+
+/**
+ * Text and action of a code in a language (default: the process language). Throws for a code with no entry.
+ * The engine codes take `engine` (the name from `engineLabel`, "Docker" when not given); for any engine but Docker the
+ * action of the code (a Docker page to open) does not apply, so it becomes a plain "check <engine>" without a link.
+ */
 export function resolveReason(code: string, params: Params = {}, locale?: string): ResolvedReason {
   const found = isReasonCode(code) ? REASONS[code] : undefined;
   if (!found) throw new Error(`no entry in the reasons catalogue for ${code}`);
   const t = translator("reasons", locale ?? getLocale());
   const { kind, command, url, route } = found.action;
+  const named = ENGINE_TEXT_CODES.has(code) && params.engine === undefined ? { ...params, engine: "Docker" } : params;
+  const notDocker = ENGINE_TEXT_CODES.has(code) && named.engine !== "Docker";
   return {
     code,
-    message: t(found.textKey, params),
-    action: { kind, ...(command !== undefined ? { command } : {}), ...(url !== undefined ? { url } : {}), ...(route !== undefined ? { route } : {}), label: t(found.actionLabelKey, params) },
+    message: t(found.textKey, named),
+    action: notDocker
+      ? { kind: "none", label: t("reason_ENGINE_OTHER_action", named) }
+      : { kind, ...(command !== undefined ? { command } : {}), ...(url !== undefined ? { url } : {}), ...(route !== undefined ? { route } : {}), label: t(found.actionLabelKey, named) },
   };
 }
 

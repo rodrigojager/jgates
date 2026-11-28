@@ -1,0 +1,7 @@
+/* The coverage of the category opened in the compact mascot strip. Tokens from theme.css (light and dark). */
+.plan-coverage { align-items: flex-start; }
+.plan-coverage-subs { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 14px; font-size: 13px; }
+.plan-coverage-subs li { display: inline-flex; align-items: center; gap: 5px; }
+.plan-coverage-subs li[data-covered="true"] svg.icon { color: var(--accent); }
+.plan-coverage-subs li[data-covered="false"] { color: var(--muted); }
+.plan-coverage-subs svg.icon { width: 14px; height: 14px; }

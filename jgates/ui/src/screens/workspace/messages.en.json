@@ -89,8 +89,9 @@
   "ws_language_unsupported_notice": "JGates recognizes {name} but has no stack for it: the component shows in the inventory and the checks that work on any project run on it. There is no lint, type check, tests or dependency check for {name}.",
   "ws_language_unsupported_notice_pack": "JGates recognizes {name} but has no stack for it: the component shows in the inventory, the checks that work on any project run on it, and the JGates Semgrep rules for {name} run when SAST is on. There is no lint, type check, tests or dependency check for {name}.",
   "ws_language_unknown_notice": "JGates does not know this language: the component shows in the inventory and only the checks that work on any project run on it.",
-  "ws_framework_none": "None (use the detected one)",
-  "ws_help_framework": "Turns on the framework's own templates. With “None (use the detected one)”, any framework that detection finds in the folder still applies.",
+  "ws_framework_detect": "Detect from the folder",
+  "ws_framework_none": "None",
+  "ws_help_framework": "Turns on the framework's own templates. “Detect from the folder” uses the framework that detection finds, if any; “None” records that the component has no framework, even when detection finds one.",
   "ws_help_framework_all": "Turns on the framework's own templates. Pick the language to see only its frameworks.",
   "ws_help_framework_none_known": "JGates knows no frameworks for {name}. If the component uses one, enter it under “Other…”.",
   "ws_field_framework_other": "Which framework?",
@@ -148,6 +149,7 @@
   "ws_discard": "Discard changes",
   "ws_state_saved": "Saved to .jgates/workspace.yml",
   "ws_state_unsaved": "Unsaved changes",
+  "ws_state_preview": "Preview only: in governed mode these patterns are not saved",
   "ws_state_absent": "Nothing written: default values (the file does not exist)",
   "ws_state_conflict": "Conflict: .jgates/workspace.yml changed outside this screen",
   "ws_conflict_reload": "Reload the file",
@@ -157,5 +159,6 @@
   "ws_offer_later": "Not now",
   "ws_fields_summary": "More fields of {name}",
   "ws_fields_lead": "Kind, activation, includes and excludes, and the dependency manager of the component. Each field is written alone, with the change to the file in view.",
-  "ws_discovery_title": "Automatic detection"
+  "ws_discovery_title": "Automatic detection",
+  "ws_governed": "Governed mode: the project's configuration follows the policy {policy}, outside the repository, and .jgates/workspace.yml does not change here. Declaring, correcting and removing components, the detection mode and the scope are locked. Detecting again and trying patterns in the scope preview still work; nothing is written."
 }

@@ -33,6 +33,6 @@
   "about_updates_install_running": "Instalando...",
   "about_updates_install_done": "Atualização instalada",
   "about_updates_install_failed": "A atualização falhou",
-  "about_updates_restart": "Feche esta aba e rode jgates ui de novo para abrir a versão nova. Se você usa a imagem do sidecar de qualidade, refaça a partir de um clone.",
+  "about_updates_restart": "Feche esta aba e rode jgates ui de novo para abrir a versão nova. Depois rode jgates setup para preparar a imagem de ferramentas da versão nova.",
   "about_updates_failed_note": "O npm terminou com saída {code}. A versão anterior continua instalada."
 }

@@ -77,19 +77,19 @@ function printText(ctx: CommandContext, plan: Plan, savedTo: string, outFile: st
 
 export const command: CommandModule = {
   name: "plan",
-  description: tr("plan_description"),
+  get description() { return tr("plan_description"); },
   options: [
-    { name: "cwd", type: "string", description: tr("plan_option_cwd") },
-    { name: "profile", type: "string", description: tr("plan_option_profile") },
-    { name: "scope", type: "string", description: tr("plan_option_scope") },
-    { name: "path", type: "string", description: tr("plan_option_path") },
-    { name: "base", type: "string", description: tr("plan_option_base") },
-    { name: "head", type: "string", description: tr("plan_option_head") },
-    { name: "skip", type: "string", description: tr("plan_option_skip") },
-    { name: "only", type: "string", description: tr("plan_option_only") },
-    { name: "template", type: "string", description: tr("plan_option_template") },
-    { name: "out", type: "string", description: tr("plan_option_out") },
-    { name: "no-interactive", type: "boolean", description: tr("plan_option_no_interactive") },
+    { name: "cwd", type: "string", get description() { return tr("plan_option_cwd"); } },
+    { name: "profile", type: "string", get description() { return tr("plan_option_profile"); } },
+    { name: "scope", type: "string", get description() { return tr("plan_option_scope"); } },
+    { name: "path", type: "string", get description() { return tr("plan_option_path"); } },
+    { name: "base", type: "string", get description() { return tr("plan_option_base"); } },
+    { name: "head", type: "string", get description() { return tr("plan_option_head"); } },
+    { name: "skip", type: "string", get description() { return tr("plan_option_skip"); } },
+    { name: "only", type: "string", get description() { return tr("plan_option_only"); } },
+    { name: "template", type: "string", get description() { return tr("plan_option_template"); } },
+    { name: "out", type: "string", get description() { return tr("plan_option_out"); } },
+    { name: "no-interactive", type: "boolean", get description() { return tr("plan_option_no_interactive"); } },
   ],
   run(ctx) {
     const t = tr;

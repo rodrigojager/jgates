@@ -3,6 +3,7 @@ import { api, ApiError } from "../../api";
 import { ErrorNotice, Loading, Pill, useAsync, Spinner } from "../../components/common";
 import { PROVIDER_STEP_HREF } from "../semantic-setup/provider-model";
 import { Icon } from "../../components/icons";
+import { ActionBar, PageHeader } from "../../components/page";
 import { useToast } from "../../components/Toast";
 import { t } from "../../i18n";
 import type { ScreenMeta } from "../../registry";
@@ -109,15 +110,20 @@ function AddConnection({ revision, reserved, onDone, onCancel }: { revision: str
         </label>
       ) : null}
       {error ? <ErrorNotice error={error} /> : null}
-      <div className="row wrap">
-        <button type="submit" className="btn primary" disabled={busy || name === "" || nameProblem !== null || draft.baseUrl.trim() === ""}>
-          <Icon name="check" />
-          {t("pk_add_submit")}
-        </button>
-        <button type="button" className="btn" onClick={onCancel}>
-          {t("pk_cancel")}
-        </button>
-      </div>
+      <ActionBar
+        secondary={
+          <button type="button" className="btn" onClick={onCancel}>
+            <Icon name="x" />
+            {t("pk_cancel")}
+          </button>
+        }
+        primary={
+          <button type="submit" className="btn primary" disabled={busy || name === "" || nameProblem !== null || draft.baseUrl.trim() === ""}>
+            <Icon name="check" />
+            {t("pk_add_submit")}
+          </button>
+        }
+      />
     </form>
   );
 }
@@ -178,15 +184,20 @@ function AddKey({ known, onDone, onCancel }: { known: string[]; onDone: () => vo
         <input ref={field} id={`${id}-value`} className="input pk-secret" type="password" autoComplete="off" spellCheck={false} data-testid="add-key-value" onInput={(e) => setFilled((e.target as HTMLInputElement).value.trim() !== "")} />
       </div>
       {error ? <ErrorNotice error={error} /> : null}
-      <div className="row wrap">
-        <button type="submit" className="btn primary" disabled={busy || trimmed === "" || problem !== null || !filled}>
-          <Icon name="check" />
-          {t("pk_addkey_submit")}
-        </button>
-        <button type="button" className="btn" onClick={onCancel}>
-          {t("pk_cancel")}
-        </button>
-      </div>
+      <ActionBar
+        secondary={
+          <button type="button" className="btn" onClick={onCancel}>
+            <Icon name="x" />
+            {t("pk_cancel")}
+          </button>
+        }
+        primary={
+          <button type="submit" className="btn primary" disabled={busy || trimmed === "" || problem !== null || !filled}>
+            <Icon name="check" />
+            {t("pk_addkey_submit")}
+          </button>
+        }
+      />
     </form>
   );
 }
@@ -249,13 +260,11 @@ export default function ProvidersScreen() {
 
   return (
     <div className="stack" data-testid="providers-screen">
-      <div>
-        <div className="row wrap">
-          <h1>{t("pk_title")}</h1>
+      <PageHeader icon="key" title={t("pk_title")} purpose={t("pk_lead")}>
+        <div>
           <Pill tone="blue">{t("pk_defaults_badge")}</Pill>
         </div>
-        <p>{t("pk_lead")}</p>
-      </div>
+      </PageHeader>
       <div className="notice" data-testid="providers-project">
         <Icon name="info" />
         <p className="small">
@@ -344,7 +353,7 @@ export default function ProvidersScreen() {
           </div>
           {writable && adding !== "key" ? (
             <button type="button" className="btn" onClick={() => setAdding("key")}>
-              <Icon name="lock" />
+              <Icon name="key" />
               {t("pk_addkey_open")}
             </button>
           ) : null}

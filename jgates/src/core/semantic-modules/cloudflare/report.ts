@@ -5,7 +5,7 @@
 // the host re-checks every evidence reference of every record against the current source (fresh verification of
 // references). Prose never changes a verdict, a severity, a blocker or a demonstrated impact.
 import type { Candidate, ModuleFinalizeInput, ModuleFinalizeOutput } from "../../semantic-executor/index.js";
-import { planOf, recordOf, STAGE, type CriticValue, type HuntValue } from "./checks.js";
+import { planOf, recordOf, STAGE, type CoverageValue, type CriticValue, type HuntValue } from "./checks.js";
 import { validateLedger, type LedgerUnit, type UnitState } from "./ledger.js";
 import { AUDIT_DIR, FINDINGS_FILE, fingerprintsOf, LEDGER_FILE } from "./prior.js";
 import { recordFiles, type EvidenceEntry, type TraceEntry } from "./records.js";
@@ -15,7 +15,8 @@ import { buildLedger } from "./state.js";
 export const PHASES = [
   { phase: "Reconnaissance", stages: [STAGE.recon] },
   { phase: "Coverage planning", stages: [STAGE.plan] },
-  { phase: "Hunting", stages: [STAGE.hunt, STAGE.critic] },
+  // The coverage pass reads what the wave left unread: it is part of the hunting phase, not a seventh phase.
+  { phase: "Hunting", stages: [STAGE.hunt, STAGE.critic, STAGE.coverage] },
   { phase: "Independent refutation", stages: [STAGE.refute] },
   { phase: "Fresh verification", stages: [STAGE.verify] },
   { phase: "Reporting", stages: [] as string[] },
@@ -104,6 +105,12 @@ export function finalizeAudit(input: ModuleFinalizeInput): ModuleFinalizeOutput 
   else if (notDone.length > 0) incompleteReason = `required_stage_incomplete: ${notDone.map((s) => `${s.id} (${s.state})`).join(", ")}`;
   else if (unvalidated.length > 0) incompleteReason = "candidates_without_final_disposition";
   else if (refs.invalid.length > 0) incompleteReason = "evidence_reference_invalid";
+  // The coverage pass: what its contexts read, and the files of the audit's subject that nobody read.
+  const passContexts = input.stages.find((s) => s.id === STAGE.coverage)?.contexts ?? [];
+  const passValues = passContexts.map((c) => c.accepted as unknown as CoverageValue | undefined).filter((v): v is CoverageValue => !!v);
+  const passRead = [...new Set(passValues.flatMap((v) => v.examined.map((e) => e.path)))].sort();
+  const unread = [...(input.unread ?? [])];
+  if (!incompleteReason && unread.length > 0) incompleteReason = "subjects_not_read";
   const runStatus = incompleteReason ? "incomplete" : "complete";
 
   const counts = (state: UnitState): number => ledger.filter((u) => u.state === state).length;
@@ -132,6 +139,8 @@ export function finalizeAudit(input: ModuleFinalizeInput): ModuleFinalizeOutput 
     run_status: runStatus,
     ...(incompleteReason ? { incomplete_reason: incompleteReason } : {}),
     unvalidated: unvalidated.map((c) => ({ fingerprint: fpOf(c), candidate: c.id, reason: c.reason ?? "not validated" })),
+    coverage_pass: { state: stageState(STAGE.coverage) ?? "not-run", contexts: passContexts.length, files_read: passRead },
+    subjects_not_read: unread,
     phases,
     ledger_validation: { ok: ledgerProblems.length === 0, problems: ledgerProblems },
     reference_check: refs,
@@ -143,6 +152,8 @@ export function finalizeAudit(input: ModuleFinalizeInput): ModuleFinalizeOutput 
   const hunt = input.accepted[STAGE.hunt] as unknown as HuntValue | undefined;
   const critic = input.accepted[STAGE.critic] as unknown as CriticValue | undefined;
   const partial = res.mode !== "full" || input.rigor === "quick" || runStatus === "incomplete" || counts("pending") > 0;
+  const hardening = [...(hunt?.hardening ?? []), ...passValues.flatMap((v) => v.hardening)];
+  const shown = (paths: string[]): string => `${paths.slice(0, 20).join(", ")}${paths.length > 20 ? `, and ${paths.length - 20} more` : ""}`;
 
   const report: string[] = [
     "# Security audit report",
@@ -192,13 +203,15 @@ export function finalizeAudit(input: ModuleFinalizeInput): ModuleFinalizeOutput 
     "",
     "## 6. Hardening notes",
     "",
-    ...(hunt?.hardening.length ? hunt.hardening.map((h) => `- ${md(h)}`) : ["- none"]),
+    ...(hardening.length > 0 ? hardening.map((h) => `- ${md(h)}`) : ["- none"]),
     "",
     "## 7. Coverage",
     "",
     `- Ledger: ${ledger.length} unit(s): ${counts("examined")} examined, ${counts("pending")} pending, ${counts("unsupported")} unsupported, ${counts("not-applicable")} not applicable, ${counts("out-of-scope")} out of scope (${Object.entries(byStatus).map(([k, v]) => `${k} ${v}`).join(", ")}).`,
     ...ledger.filter((u) => u.state !== "examined").map((u) => `- ${u.state}: ${u.attack_class} at ${u.surface} (${u.coverage_id}): ${u.unresolved.join("; ")}`),
     `- Final coverage critic: ${critic ? (critic.missing_units.length === 0 && critic.reassign_ids.length === 0 ? "no further work proposed" : `${critic.missing_units.length} missing unit(s) and ${critic.reassign_ids.length} reassignment(s), deferred to the next run`) : `did not run to completion (${stageState(STAGE.critic) ?? "not-run"}); no clean-coverage claim is made`}.`,
+    ...(passContexts.length > 0 ? [`- Coverage pass (the files the earlier stages left unread): ${passRead.length} file(s) read${passRead.length > 0 ? ` (${md(shown(passRead))})` : ""}.`] : []),
+    ...(unread.length > 0 ? [`- Not read (${unread.length}): ${md(shown(unread))}. No claim is made about these files.`] : []),
     ...(rejected.length > 0 ? [`- Rejected claims (kept so later runs do not repeat them): ${rejected.map((r) => md(r.fingerprint)).join(", ")}.`] : []),
     `- Evidence references re-checked against the current source: ${refs.checked}, invalid: ${refs.invalid.length}.`,
     "",

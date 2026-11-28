@@ -181,7 +181,7 @@ function planZap(input: ExternalPlanInput): ExternalPlan {
   } else if (settings.target === null) availability = { status: "unavailable", reason: t("zap_no_target") };
   else if (probe.problem !== null) availability = { status: "unavailable", reason: translator("security")("security_not_in_image", { tool: zapManifest.displayName, instance: input.tool, runtime: probe.runtimeName, image: probe.image ?? "-", detail: probe.detail }) };
   else if (probe.version === null || satisfiesRange(probe.version, zapManifest.toolVersionRange) !== true) {
-    availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: zapManifest.toolName, version: probe.version ?? "?", range: zapManifest.toolVersionRange, what: ADAPTER_ID }) };
+    availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: zapManifest.toolName, version: probe.version ?? "?", range: zapManifest.toolVersionRange, what: ADAPTER_ID }), code: "VERSION_OUT_OF_RANGE" };
   } else if (specFile && !fs.existsSync(specFile)) availability = { status: "unavailable", reason: t("zap_spec_missing", { spec: settings.spec ?? "" }) };
   else availability = { status: "available", reason: null };
 

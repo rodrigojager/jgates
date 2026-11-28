@@ -113,6 +113,7 @@ test("artifacts: only a valid JSON artifact counts; evidence must have been read
   assert.equal(exec.parseArtifactText("all good").code, "malformed-output");
   assert.equal(exec.parseArtifactText("[1]").code, "not-an-object");
   assert.deepEqual(exec.parseArtifactText('```json\n{"a":1}\n```').value, { a: 1 });
+  assert.equal("droppedTail" in exec.parseArtifactText('{"a":1}'), false, "a clean answer drops nothing");
   const verdict = exec.validateArtifact({ kind: "verdict" }, { candidateId: "C1", confirmation: "confirmed", reason: "r", evidence: [{ path: "src/other.js", line: 2 }] }, ctx);
   assert.equal(verdict.ok, false);
   assert.ok(verdict.problems.some((p) => /never read/.test(p)));
@@ -124,6 +125,53 @@ test("artifacts: only a valid JSON artifact counts; evidence must have been read
   assert.equal(exploration.ok, true);
   assert.deepEqual(exploration.value.examined, ["src/app.js"]);
   assert.equal("policy" in exploration.value, false, "fields outside the contract are never taken");
+});
+
+// The two answers of a real ASVS review (sem_20261127T091807Z_0dea332c, requirement-validation:C2, Codex CLI): the
+// first ends with `"}` after its object, and the answer to the repair request with `]}`. Copied from the run's logs.
+const REAL_VERDICT =
+  '{"candidateId":"C2","confirmation":"needs-validation","reason":"The source confirms that HELLO_GREETING is returned without validation and passed from the CLI to greeting logic. The domain tests confirm that the domain does not read the environment directly, but this does not establish that the application enforces input validation at a trusted service layer. This source review is only a lead for human validation.","evidence":[{"path":"hello/infrastructure/config.py","line":6,"note":"greeting_override reads HELLO_GREETING and returns its supplied non-empty value without validation."},{"path":"hello/cli.py","line":28,"note":"The CLI passes the override into greet."},{"path":"tests/test_greeting.py","line":42,"note":"The test states that the domain does not read HELLO_GREETING; it does not show validation at a trusted service layer."}]}';
+const REAL_FIRST_ANSWER = `${REAL_VERDICT}"}\n`;
+const REAL_REPAIR_ANSWER = `${REAL_VERDICT}]}\n`;
+
+test("artifacts: one complete object followed only by stray closing characters is read; anything else after or before it is refused", () => {
+  const expected = JSON.parse(REAL_VERDICT);
+  // The two real answers: the object is read and the tail is reported, so the evidence can say what was dropped.
+  const first = exec.parseArtifactText(REAL_FIRST_ANSWER);
+  assert.deepEqual(first.value, expected);
+  assert.equal(first.droppedTail, '"}');
+  const repair = exec.parseArtifactText(REAL_REPAIR_ANSWER);
+  assert.deepEqual(repair.value, expected);
+  assert.equal(repair.droppedTail, "]}");
+  // What validates is the object, like any other answer.
+  const seen = new Set(["hello/infrastructure/config.py", "hello/cli.py", "tests/test_greeting.py"]);
+  const check = exec.validateArtifact({ kind: "verdict" }, first.value, { seen, candidate: { id: "C2", path: "hello/cli.py" }, readable: () => true, lines: () => 100 });
+  assert.equal(check.ok, true, JSON.stringify(check.problems));
+  assert.equal(exec.validateArtifact({ kind: "verdict" }, first.value, { seen, candidate: { id: "C1", path: "hello/cli.py" }, readable: () => true, lines: () => 100 }).ok, false, "the content is checked as before");
+  // The tolerated tail: closing punctuation and whitespace, at most MAX_STRAY_TAIL characters, also inside a fence.
+  assert.equal(exec.MAX_STRAY_TAIL, 8);
+  for (const tail of ["}", "]", '"', "'", ")", "```", "}\n}", ' "} ', "}]})`'\"}"]) {
+    const r = exec.parseArtifactText(`{"a":{"b":[1,"}"]}}${tail}`);
+    assert.deepEqual(r.value, { a: { b: [1, "}"] } }, JSON.stringify(tail));
+    assert.equal(r.droppedTail, tail.trimEnd(), JSON.stringify(tail));
+  }
+  assert.equal(exec.parseArtifactText('```json\n{"a":1}}\n```').droppedTail, "}");
+  // A brace, a bracket or an escaped quote inside a string never ends the object.
+  assert.deepEqual(exec.parseArtifactText('{"a":"x\\"}]","b":2}"}').value, { a: 'x"}]', b: 2 });
+  // Nothing else is tolerated.
+  const refused = [
+    `${REAL_VERDICT}${REAL_VERDICT}`, // a second object
+    `${REAL_VERDICT}\n{"candidateId":"C3"}`,
+    `Here is the verdict: ${REAL_VERDICT}`, // text before the object
+    `${REAL_VERDICT} I hope this helps.`, // text after the object
+    `${REAL_VERDICT}]}]}]}]}]}`, // closing characters, but more than the bound
+    `${REAL_VERDICT},`,
+    `${REAL_VERDICT}{`,
+    REAL_VERDICT.slice(0, -1), // an object that never closes
+    '{"a":1]}', // brackets that do not match
+  ];
+  for (const text of refused) assert.equal(exec.parseArtifactText(text).code, "malformed-output", text.slice(-40));
+  assert.equal(exec.parseArtifactText('[1]"}').code, "malformed-output", "only an object is looked for");
 });
 
 /** A local fake provider: answers each request with the next scripted body and records what it received. */
@@ -392,11 +440,30 @@ test("resume: a run that stopped after a completed stage is continued by a new r
     assert.deepEqual(reportOf(first.result.runId).resume, { available: true, completed: [first.investigation.stages[0].id], remaining: [first.investigation.stages[1].id] });
     assert.equal(reportOf(first.result.runId).resumedFrom, null);
     assert.deepEqual(reportOf(second.result.runId).resumedFrom, { runId: first.result.runId, stages: [first.investigation.stages[0].id], calls: first.investigation.usage.calls });
-    assert.deepEqual(reportOf(second.result.runId).resume, { available: false, code: "RESUME_RUN_COMPLETE" });
+    // A run that cannot be resumed carries the reason and the next step as sentences, for the result screen to show.
+    const refusedResume = reportOf(second.result.runId).resume;
+    assert.equal(refusedResume.available, false);
+    assert.equal(refusedResume.code, "RESUME_RUN_COMPLETE");
+    assert.equal(typeof refusedResume.message, "string");
+    assert.ok(refusedResume.message.includes(second.result.runId), refusedResume.message);
+    assert.ok(typeof refusedResume.fix === "string" && refusedResume.fix.length > 0, String(refusedResume.fix));
     const start = semanticRunRoutes().find((r) => r.method === "POST" && r.path === "/api/semantic/runs");
     assert.throws(() => start.handler({ body: { resume: "sem_20200101T000000Z_00000000" }, server }), (e) => e.code === "RESUME_RUN_NOT_FOUND" && e.status === 404);
     assert.throws(() => start.handler({ body: { resume: second.result.runId }, server }), (e) => e.code === "RESUME_RUN_COMPLETE" && e.status === 409);
     assert.throws(() => start.handler({ body: { resume: first.result.runId, rigor: "deep" }, server }), (e) => e.code === "RESUME_WITH_CHOICES");
+    // The rebuilt plan is checked before a child starts: kept choices that no longer plan (here a Quality run that is
+    // gone) are refused with their blockers, instead of answering with a run ID that would never come to exist.
+    const requestFile = path.join(first.result.runDir, "request.json");
+    const keptRequest = fs.readFileSync(requestFile, "utf8");
+    fs.writeFileSync(requestFile, JSON.stringify({ ...JSON.parse(keptRequest), quality: "run_20200101T000000Z_00000000" }));
+    try {
+      assert.throws(
+        () => start.handler({ body: { resume: first.result.runId }, server }),
+        (e) => e.code === "SEMANTIC_NOT_READY" && e.status === 422 && Array.isArray(e.details?.blockers) && e.details.blockers.some((b) => b.code === "QUALITY_RUN_NOT_FOUND"),
+      );
+    } finally {
+      fs.writeFileSync(requestFile, keptRequest);
+    }
 
     // The command: --resume comes alone, names a run that can be resumed, and the new run decides whether the
     // completed stages still apply. Here the recorded method is not the one that ran, so nothing is sent.
@@ -471,8 +538,9 @@ test("a final answer that is not valid JSON gets one repair request; the repaire
   try {
     const read = { toolCalls: [{ name: "read_file", arguments: { path: "src/app.js" } }, { name: "read_file", arguments: { path: "jgates.yml" } }], usage: usage(10, 5) };
     const valid = JSON.stringify({ summary: "Clean.", examined: ["src/app.js", "jgates.yml"] });
-    // The model drops a brace, as a real one did on a long answer; asked once, it returns the same answer as valid JSON.
-    const { script, requests } = recordingScript({ hunt: [read, { text: `${valid}"}`, usage: usage(10, 5) }], "hunt:repair": [{ text: valid, usage: usage(10, 5) }] });
+    // The model leaves the object open, as a real one did on a long answer; asked once, it returns the same answer as
+    // valid JSON.
+    const { script, requests } = recordingScript({ hunt: [read, { text: valid.slice(0, -1), usage: usage(10, 5) }], "hunt:repair": [{ text: valid, usage: usage(10, 5) }] });
     const r = await runInvestigation(ws, { script });
     assert.equal(r.outcome.state, "completed", JSON.stringify(r.outcome.reason));
     const context = r.investigation.stages[0].contexts[0];
@@ -484,6 +552,22 @@ test("a final answer that is not valid JSON gets one repair request; the repaire
     assert.match(sent, /was not valid JSON/);
     assert.match(sent, /What the JSON parser reported/);
     assert.ok(sent.includes("Clean."), "the rejected answer goes back to the model");
+
+    // A complete object followed by stray closing characters (what a real answer ended with) is read as it is: no
+    // repair call is spent, and the context's notes say what was dropped.
+    const stray = recordingScript({ hunt: [read, { text: `${valid}"}`, usage: usage(10, 5) }], "hunt:repair": [{ text: "never asked", usage: usage(10, 5) }] });
+    const tolerated = await runInvestigation(ws, { script: stray.script });
+    assert.equal(tolerated.outcome.state, "completed", JSON.stringify(tolerated.outcome.reason));
+    assert.equal(tolerated.investigation.usage.calls, 2, "no repair request");
+    assert.equal(stray.requests.some((q) => q.contextLabel === "hunt:repair"), false);
+    const strayContext = tolerated.investigation.stages[0].contexts[0];
+    assert.equal(strayContext.artifact.valid, true);
+    assert.deepEqual(strayContext.notes, ['the final answer was one complete JSON object followed by 2 stray closing character(s) ("\\"}"); they were dropped and the object was read']);
+    // The repaired answer may carry the same slip (the real repair did): it is read the same way.
+    const twice = recordingScript({ hunt: [read, { text: "not json at all", usage: usage(10, 5) }], "hunt:repair": [{ text: `${valid}]}`, usage: usage(10, 5) }] });
+    const repairedStray = await runInvestigation(ws, { script: twice.script });
+    assert.equal(repairedStray.outcome.state, "completed", JSON.stringify(repairedStray.outcome.reason));
+    assert.ok(repairedStray.investigation.stages[0].contexts[0].notes.some((n) => /2 stray closing character\(s\) \("\]}"\)/.test(n)), JSON.stringify(repairedStray.investigation.stages[0].contexts[0].notes));
 
     // A repair that gives no valid JSON either leaves the artifact invalid, as before: nothing is accepted.
     const again = recordingScript({ hunt: [read, { text: "not json at all", usage: usage(10, 5) }], "hunt:repair": [{ text: "still not json", usage: usage(10, 5) }] });
@@ -526,6 +610,46 @@ test("a targeted method is complete when its own work is done; the files it did 
     } finally {
       setLocale(before);
     }
+  } finally {
+    ws.cleanup();
+  }
+});
+
+test("a coverage stage has fresh contexts read what the method must read and nobody read; a focus rule says what that is", async () => {
+  const ws = setupWorkspace("jg-exec-coverage", { "src/app.js": "exports.answer = () => 42;\n", "src/util.js": "exports.twice = (n) => n * 2;\n", "docs/guide.md": "# Guide\n" });
+  try {
+    const { INVESTIGATION_MODULE } = exec;
+    const { executeSemanticRun, buildSemanticPlan } = await load("core/semantic/index.js");
+    const [hunt, validate] = INVESTIGATION_MODULE.stages;
+    // The built-in module with a pass between its two stages, and a focus that leaves the documentation out.
+    const module = { ...INVESTIGATION_MODULE, focus: "the code and the settings", inFocus: ({ path: p }) => !p.endsWith(".md"), stages: [hunt, { ...hunt, id: "cover", label: "Coverage pass", contexts: "coverage", reportsCandidates: false }, validate] };
+    const asked = (request) => {
+      const lines = request.messages[0].text.split("\n");
+      const out = [];
+      for (const l of lines.slice(lines.findIndex((x) => x.startsWith("Files to read (")) + 1)) {
+        const m = /^ {2}- (.+)$/.exec(l);
+        if (!m) break;
+        out.push(m[1]);
+      }
+      return out;
+    };
+    const { script, requests } = recordingScript({
+      hunt: [{ toolCalls: [{ name: "read_file", arguments: { path: "src/app.js" } }], usage: usage(10, 5) }, { text: JSON.stringify({ summary: "Clean.", examined: ["src/app.js"] }), usage: usage(10, 5) }],
+      cover: [(request) => ({ toolCalls: asked(request).map((p) => ({ name: "read_file", arguments: { path: p } })), usage: usage(10, 5) }), (request) => ({ text: JSON.stringify({ summary: "Read.", examined: asked(request) }), usage: usage(10, 5) })],
+    });
+    const plan = buildSemanticPlan({ workspacePath: ws.dir, home: ws.home, env: ws.env, scope: null });
+    const result = await executeSemanticRun({ workspacePath: ws.dir, home: ws.home, env: ws.env, version: "0.0.0-test", plan, cancelPollMs: 50, investigation: { module, deps: { script } } });
+    const investigation = result.semanticRun.outcome.investigation;
+    assert.equal(investigation.complete, true, JSON.stringify(result.semanticRun.outcome.reason));
+    assert.equal(result.decision, "passed");
+    const cover = investigation.stages[1];
+    assert.deepEqual([cover.id, cover.state, cover.contexts.map((c) => c.label)], ["cover", "completed", ["cover:1"]]);
+    const first = requests.find((q) => q.contextLabel === "cover:1");
+    assert.equal(first.messages.length, 1, "a fresh context");
+    assert.deepEqual(asked(first).sort(), ["jgates.yml", "src/util.js"], "only what nobody read, and nothing outside the focus");
+    assert.equal(first.messages[0].text.includes("Subjects to examine"), false, "the pass is not sent over the whole scope again");
+    assert.deepEqual([...investigation.coverage.pass.read].sort(), ["jgates.yml", "src/util.js"]);
+    assert.deepEqual(investigation.coverage.gaps.filter((g) => g.path).map((g) => [g.code, g.path]), [["OUT_OF_METHOD_FOCUS", "docs/guide.md"]]);
   } finally {
     ws.cleanup();
   }

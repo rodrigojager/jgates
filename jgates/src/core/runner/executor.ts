@@ -219,18 +219,29 @@ function settleOrAbandon<T>(work: Promise<T>, signal: AbortSignal | undefined, g
   if (!signal) return work;
   return new Promise<T>((resolve, reject) => {
     let timer: NodeJS.Timeout | null = null;
+    let settled = false;
+    // The wait starts once the cancellation was handed to every process, not at the instant of the abort: stopping a
+    // process tree is done in place (on Windows a process table and a taskkill per process, each a blocking call), and
+    // with several steps running that alone can outlast the grace. A timer started at the abort would then fire before
+    // the exits of processes that did end were even read, and a step that stopped correctly would be recorded as one
+    // that never did, without its process record.
     const onAbort = (): void => {
-      timer = setTimeout(() => reject(new Error("the step did not stop after the cancellation")), graceMs * 2 + 2000);
+      setImmediate(() => {
+        if (settled) return;
+        timer = setTimeout(() => reject(new Error("the step did not stop after the cancellation")), graceMs * 2 + 2000);
+      });
     };
     if (signal.aborted) onAbort();
     else signal.addEventListener("abort", onAbort, { once: true });
     work.then(
       (value) => {
+        settled = true;
         if (timer) clearTimeout(timer);
         signal.removeEventListener("abort", onAbort);
         resolve(value);
       },
       (error: unknown) => {
+        settled = true;
         if (timer) clearTimeout(timer);
         signal.removeEventListener("abort", onAbort);
         reject(error);

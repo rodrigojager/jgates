@@ -85,7 +85,7 @@ function alive(pid: number): boolean {
 async function startFromPlan(page: Page, base: string) {
   await page.goto(`${base}#/plan`);
   await expect(page.getByTestId("plan-hash")).toHaveText(/^\S{16,}$/, { timeout: 60_000 });
-  await page.getByRole("button", { name: "Executar" }).click();
+  await page.getByRole("button", { name: "Executar" }).first().click();
   await expect(page.getByTestId("run-state")).toBeVisible({ timeout: 30_000 });
 }
 
@@ -108,7 +108,9 @@ test("cancel from the UI stops the step processes, says that no approval was iss
       expect(new Set(seqs).size).toBe(seqs.length);
       expect(seqs.length).toBeGreaterThan(0);
 
-      await page.getByRole("button", { name: "Interromper" }).click();
+      // The run's header says it is running and holds the cancel action.
+      await expect(page.getByRole("heading", { name: "Validação em andamento", level: 1 })).toBeVisible();
+      await page.getByTestId("run-head").getByRole("button", { name: "Cancelar", exact: true }).click();
       try {
         await expect(page.getByTestId("run-state")).toHaveAttribute("data-state", "cancelled", { timeout: 60_000 });
       } catch (error) {
@@ -117,6 +119,7 @@ test("cancel from the UI stops the step processes, says that no approval was iss
       }
       await expect(page.getByText("Nenhuma aprovação foi emitida.")).toBeVisible();
       await expect(page.getByTestId("result-banner")).toHaveAttribute("data-kind", "partial");
+      await expect(page.getByRole("heading", { name: "Validação cancelada", level: 1 })).toBeVisible();
       await expect.poll(() => alive(pid), { timeout: 20_000 }).toBe(false);
       const after = await page.getByRole("log", { name: "Eventos" }).locator("li").evaluateAll((els) => els.map((e) => e.getAttribute("data-seq")));
       expect(new Set(after).size).toBe(after.length);
@@ -133,8 +136,14 @@ test("a finished run lists its steps translated and the agent context of the but
     await startFromPlan(page, base);
     await expect(page.getByTestId("run-state")).toHaveAttribute("data-state", "finished", { timeout: 120_000 });
     await expect(page.getByRole("heading", { name: "Resultado", level: 2 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Validação concluída", level: 1 })).toBeVisible();
     const runId = (await page.locator("dd code").filter({ hasText: /^run_/ }).first().textContent()) ?? "";
     expect(runId).toMatch(/^run_/);
+    // The run is the third step of the validation; the result, now that it exists, is the fourth and opens.
+    const flow = page.getByRole("navigation", { name: "Passos da validação" });
+    await expect(flow.locator('[data-step="run"] [aria-current="step"]')).toBeVisible();
+    await expect(flow.locator('[data-step="result"] a')).toHaveAttribute("href", `#/validations/result/${runId}`);
+    await expect(page.getByTestId("run-open-result")).toHaveAttribute("href", `#/validations/result/${runId}`);
 
     // The steps and decisions come translated: no raw contract words in the visible text.
     const visible = await uiText(page);
@@ -218,6 +227,16 @@ test("a reduced approval has its own badge, the list of what was turned off, and
     await page.goto(`${base}#/validations/result/${RUN_ID}`);
     const banner = page.getByTestId("result-banner");
     await expect(banner).toHaveAttribute("data-kind", "passed-reduced");
+    // The header names the screen and the run (id, date, profile); the result is the last step of the validation.
+    const head = page.getByTestId("result-head");
+    await expect(head.getByRole("heading", { name: "Resultado da validação", level: 1 })).toBeVisible();
+    await expect(head).toContainText(RUN_ID);
+    await expect(head).toContainText("perfil Essencial");
+    await expect(page.getByRole("navigation", { name: "Passos da validação" }).locator('[data-step="result"] [aria-current="step"]')).toBeVisible();
+    // What to do now is in the verdict; there is no separate "Ações" section any more.
+    await expect(banner.getByRole("button", { name: "Copiar para o agente" })).toBeVisible();
+    await expect(banner.getByRole("button", { name: "Validar de novo" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Ações", exact: true })).toHaveCount(0);
     await expect(page.getByTestId("result-banner-title")).toHaveText("Aprovado com 1 verificação desligada nesta execução");
     await expect(page.getByTestId("reduced-list")).toContainText("pytest#unit");
     await expect(page.getByTestId("metric-coverage.lines")).toHaveText(/não medida/);

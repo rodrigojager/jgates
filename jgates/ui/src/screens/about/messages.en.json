@@ -33,6 +33,6 @@
   "about_updates_install_running": "Installing...",
   "about_updates_install_done": "Update installed",
   "about_updates_install_failed": "The update failed",
-  "about_updates_restart": "Close this tab and run jgates ui again to open the new version. If you use the quality sidecar image, rebuild it from a clone.",
+  "about_updates_restart": "Close this tab and run jgates ui again to open the new version. Then run jgates setup to prepare the tools image that matches the new version.",
   "about_updates_failed_note": "npm ended with exit {code}. The previous version stays installed."
 }

@@ -1,7 +1,7 @@
 {
-  "vch_nav": "Choose",
-  "vch_title": "Choose the validation",
-  "vch_lead": "Say what to validate and with which profile. Nothing is written on this screen, except when you ask to save a profile.",
+  "vch_nav": "New validation",
+  "vch_title": "New validation",
+  "vch_lead": "Say what to validate. Nothing runs before you check the plan.",
   "vch_workspace_title": "Workspace",
   "vch_workspace_path": "Path",
   "vch_workspace_branch": "Branch",
@@ -56,8 +56,8 @@
   "vch_builtin_note": "The starter profiles are not changed; use Save as profile.",
   "vch_saved_new": "Profile {id} created in .jgates/profiles.yml.",
   "vch_saved_current": "Profile {id} updated in .jgates/profiles.yml.",
-  "vch_review": "Review the plan",
-  "vch_review_semantic": "Set up the semantic review",
+  "vch_review": "Continue: see the plan",
+  "vch_review_semantic": "Continue: set up the AI review",
   "vch_gates_title": "Which checks to run",
   "vch_gates_lead": "Quality is deterministic and spends no tokens. Semantic is an AI review with its own run, history and decision. Choosing both creates two separate runs, one after the other.",
   "vch_gates_quality": "Quality",
@@ -69,5 +69,10 @@
   "vch_gates_manual": "Pause after the Quality approval",
   "vch_gates_manual_hint": "Semantic waits until you advance it from the sequence overview",
   "vch_skip_count": "{count, plural, one {# check turned off} other {# checks turned off}} for this run only",
-  "vch_skip_count_one": "1 check turned off for this run only"
+  "vch_skip_count_one": "1 check turned off for this run only",
+  "vch_profile_fold": "Profile and criteria: {profile}",
+  "vch_profile_line": "Profile: {profile}",
+  "vch_profile_change": "change",
+  "vch_governed_save": "Governed mode: profiles follow the policy {policy} and are not saved from here. Turning checks off for this run only is still available.",
+  "vch_semantic_only_note": "The AI review uses no Quality profile, checks or criteria. The target above becomes its starting scope; methods, rigor and budget are chosen in the review's setup."
 }

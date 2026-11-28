@@ -21,13 +21,15 @@ export interface SetupView {
   /** Opened again on purpose (#/setup) once the project had its configuration: the overview stays the overview. */
   reopened?: boolean;
   configured: boolean;
+  /** The project is governed by a CI policy (its folder name): the server refuses the steps, which write the project. */
+  governed?: { policy: string } | null;
   setup: {
     step: StepId;
     completed: boolean;
     steps: Array<{ id: StepId; index: number; state: "done" | "skipped" | "current" | "pending"; reachable: boolean }>;
-    choices: { components: Array<{ id: string; language?: string; framework?: string; manager?: string }>; services: { use: boolean; compose: string[] } | null; profile: string | null };
+    choices: { components: Array<{ id: string; language?: string; framework?: string | null; manager?: string }>; services: { use: boolean; compose: string[]; disableConfirmed?: true } | null; profile: string | null };
     jobs: { pull: JobRef | null; data: JobRef | null; dependencies: JobRef | null };
-    dependencies: "idle" | "queued" | "started" | "skipped";
+    dependencies: "idle" | "queued" | "started" | "skipped" | "retry";
     run: string | null;
   };
 }

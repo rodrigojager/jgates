@@ -40,7 +40,7 @@ const PT: Texts = {
   matched: /dispensou 1 achado na última validação/,
   unmatched: "não encontrou nada na última validação",
   openFile: /^Abrir \.jgates\/waivers\.json/,
-  reviewTitle: "Revisar a validação",
+  reviewTitle: "Plano da validação",
 };
 
 const EN: Texts = {
@@ -53,7 +53,7 @@ const EN: Texts = {
   matched: /waived 1 finding in the last validation/,
   unmatched: "found nothing in the last validation",
   openFile: /^Open \.jgates\/waivers\.json/,
-  reviewTitle: "Review the validation",
+  reviewTitle: "Validation plan",
 };
 
 function setLanguage(fixture: Fixture, language: "pt-BR" | "en"): void {

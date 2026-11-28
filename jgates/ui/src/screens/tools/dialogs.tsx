@@ -151,7 +151,7 @@ export function CreateDialog({ adapters, components, initialAdapter, existing, o
   );
 }
 
-export function RenameDialog({ id, onClose, onDone }: { id: string; onClose: () => void; onDone: (to: string, references: string[]) => void }) {
+export function RenameDialog({ id, onClose, onDone }: { id: string; onClose: () => void; onDone: (to: string, references: string[], updated: string[]) => void }) {
   const [name, setName] = useState(id);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -160,8 +160,8 @@ export function RenameDialog({ id, onClose, onDone }: { id: string; onClose: () 
     setBusy(true);
     setError(null);
     try {
-      const r = await api<{ renamed: { id: string; references: string[] } }>("PUT", `/api/tools/${encodeURIComponent(id)}`, { name });
-      onDone(r.renamed.id, r.renamed.references);
+      const r = await api<{ renamed: { id: string; references: string[]; updated?: string[] } }>("PUT", `/api/tools/${encodeURIComponent(id)}`, { name });
+      onDone(r.renamed.id, r.renamed.references, r.renamed.updated ?? []);
     } catch (err) {
       setError(err);
     } finally {

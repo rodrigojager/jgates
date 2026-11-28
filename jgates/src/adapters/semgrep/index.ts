@@ -222,7 +222,7 @@ function planSemgrep(input: ExternalPlanInput): ExternalPlan {
   } else if (probe.problem === "not_found") availability = { status: "unavailable", reason: t("semgrep_missing", { detail: probe.detail }) };
   else if (probe.problem === "no_answer") availability = { status: "unavailable", reason: t("semgrep_probe_failed", { path: probe.detail }) };
   else if (probe.version !== null && satisfiesRange(probe.version, semgrepManifest.toolVersionRange) !== true) {
-    availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: semgrepManifest.toolName, version: probe.version, range: semgrepManifest.toolVersionRange, what: ADAPTER_ID }) };
+    availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: semgrepManifest.toolName, version: probe.version, range: semgrepManifest.toolVersionRange, what: ADAPTER_ID }), code: "VERSION_OUT_OF_RANGE" };
   } else availability = { status: "available", reason: null };
   const preparedFiles = usePrepared && lockRead.exists ? [{ file: LOCK_FILE, sha256: lockRead.sha256 }] : [];
   return {

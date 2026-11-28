@@ -80,12 +80,7 @@ The semantic gate is optional, stays on the host and is described in [semantic g
 
 ## Controls marked as unavailable in the interface
 
-Some controls write the value to the file, but the engine does not read it yet. The interface does not hide them: it marks each one with the `data-control-unavailable` attribute and shows the reason in the field. They are:
-
-- `execution.runner` (Configuration, Execution): each instance's runner comes from the tool binding, and the plan has no place to receive a default without changing the hash.
-- The four `execution.budgets.*` limits (Configuration, Execution): written, not applied.
-- `security.block-from` (Configuration, Profiles, policy): blocking by severity is decided in the quality-gate bridge, which does not read this rule.
-- `missing-check.block` (Configuration, Profiles, policy): the same for blocking on a missing check.
+The four `execution.budgets.*` controls under **Execution** in **Project > Rules and configuration** save their limits in the file. The engine does not apply these limits. Each control carries the `data-control-unavailable` attribute and shows the reason in the field.
 
 What already works: `execution.failFast` (acts as `--fail-fast`), `execution.dataMaxAgeDays` and `coverage.minimum`, with a minimum per component. Without a `coverage.minimum`, the component's own `fail_under` (`.coveragerc`, `pyproject.toml`, `setup.cfg` or `tox.ini`) is the minimum.
 
@@ -107,10 +102,10 @@ What already works: `execution.failFast` (acts as `--fail-fast`), `execution.dat
 
 ## Adapters
 
-- **Bridge (quality-bridge).** The bridge no longer takes part in the plans of `jgates run`; it serves `jgates ci`. Its capabilities are `declared` (declared, no proof) in the matrix.
+- **Bridge (quality-bridge).** Ordinary workspace plans use individual adapters. Governed `jgates ci` uses the bridge for selected checks with trusted configuration. The [compatibility matrix](compatibility.en.md) shows the evidence for each bridge capability.
 - **ESLint in a monorepo.** The ESLint from the templates runs at the workspace root, not in each component's folder.
 - **Go, Rust and .NET** have partial support; the list of what is not covered is in the [compatibility](compatibility.en.md) matrix.
-- **Your own tools** are never counted as validated capabilities, and a per-instance `timeoutSeconds` is ignored by some external adapters.
+- **Your own tools** are never counted as validated capabilities, whatever they check. A per-instance `timeoutSeconds` in `.jgates/tools.yml` is applied by the external adapters, within the limit of `execution.timeoutSeconds`.
 
 ## Related
 

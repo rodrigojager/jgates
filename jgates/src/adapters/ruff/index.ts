@@ -39,7 +39,7 @@ const cachePath = (): NonNullable<ReturnType<typeof outputPathFor>> => {
 
 function versionAvailability(version: string | null): ExternalPlan["availability"] | null {
   if (version !== null && satisfiesRange(version, ruffManifest.toolVersionRange) !== true) {
-    return { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: ruffManifest.toolName, version, range: ruffManifest.toolVersionRange, what: ADAPTER_ID }) };
+    return { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: ruffManifest.toolName, version, range: ruffManifest.toolVersionRange, what: ADAPTER_ID }), code: "VERSION_OUT_OF_RANGE" };
   }
   return null;
 }

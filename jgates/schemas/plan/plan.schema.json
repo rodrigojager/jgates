@@ -559,7 +559,7 @@
           "type": "object",
           "additionalProperties": false,
           "required": ["status", "reason"],
-          "properties": { "status": { "enum": ["available", "unavailable", "not_executable"] }, "reason": { "type": ["string", "null"] } }
+          "properties": { "status": { "enum": ["available", "unavailable", "not_executable"] }, "reason": { "type": ["string", "null"] }, "code": { "enum": ["VERSION_OUT_OF_RANGE"] } }
         },
         "bridge": {
           "anyOf": [

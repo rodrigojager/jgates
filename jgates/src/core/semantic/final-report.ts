@@ -11,6 +11,7 @@ import { INVESTIGATION_RECORD } from "../semantic-executor/index.js";
 import type { Explanation } from "./report-text.js";
 import { selectionView, type SelectionEntryState, type SemanticSelection } from "./selection.js";
 import { readSemanticRun, type SemanticRunView } from "./store.js";
+import { reproductionIndex, runReproduction, type FindingReproductionView, type RunReproduction } from "./reproduction.js";
 
 type Rec = Record<string, unknown>;
 const isRec = (v: unknown): v is Rec => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -41,7 +42,11 @@ export function explanationOf(outcome: Rec | null, investigation: Rec | null): S
     const budget = isRec(investigation?.budget) ? investigation.budget : null;
     const exhausted = isRec(budget?.exhausted) ? budget.exhausted : null;
     const pending = list(investigation?.candidates).filter(isRec).filter((c) => c.status === "unresolved" || c.status === "open").length;
-    return { kind: "budget", dimension: text(exhausted?.dimension), stage: text(exhausted?.stage), pending };
+    // A coverage pass that the budget stopped: the files it did not get to read are part of the answer.
+    const coverage = isRec(investigation?.coverage) ? investigation.coverage : null;
+    const stoppedPass = isRec(coverage?.pass) && coverage.pass.stopped === "budget";
+    const unread = stoppedPass ? list(coverage?.gaps).filter(isRec).filter((g) => g.code === "NOT_EXAMINED").map((g) => text(g.path)).filter((p): p is string => p !== null) : [];
+    return { kind: "budget", dimension: text(exhausted?.dimension), stage: text(exhausted?.stage), pending, ...(unread.length > 0 ? { unread } : {}) };
   }
   if (outcome.reason === "cancelled") return { kind: "cancelled" };
   return null;
@@ -180,20 +185,50 @@ export interface SemanticFinalReport {
   usage: { calls: number; durationMs: number };
 }
 
-function recordsOf(view: SemanticRunView, method: string): FindingRecord[] {
+/** One concluded finding of a run with its confirmation resolved against the reproduction runs that tried it. */
+export interface ResolvedFinding {
+  /** The finding as the run's conclusion recorded it. */
+  finding: Rec;
+  /** Its candidate ID in the run's investigation (null when the conclusion and the candidates do not line up). */
+  candidateId: string | null;
+  /** What the run recorded (never rewritten). */
+  recorded: string;
+  /** What every view shows: confirmed once a reproduction confirmed it by execution, else what was recorded. */
+  confirmation: string;
+  /** The reproduction state of the finding, when a reproduction run concerned it. */
+  link: FindingReproductionView | null;
+}
+
+/**
+ * The findings of a run's conclusion, each with its confirmation as the result of the run shows it: the conclusion
+ * lists the candidates that were not rejected, in order, which is how a finding gets its candidate ID (when the counts
+ * agree), and so the reproduction that confirmed it. One resolution for the detail view, the final report and its
+ * exports, so they never disagree about a finding.
+ */
+export function resolvedFindings(view: SemanticRunView, reproduction: RunReproduction | null): ResolvedFinding[] {
   const conclusion: unknown = (view.result?.semanticRun?.outcome as { conclusion?: unknown } | undefined)?.conclusion;
-  return list(isRec(conclusion) ? conclusion.findings : null)
-    .filter(isRec)
-    .map((f) => ({
-      method,
-      runId: view.runId,
-      severity: String(f.severity ?? "unknown"),
-      confirmation: typeof f.confirmation === "string" ? f.confirmation : "needs-validation",
-      category: String(f.category ?? "general"),
-      message: String(f.message ?? ""),
-      path: typeof f.path === "string" ? f.path : null,
-      line: typeof f.line === "number" ? f.line : null,
-    }));
+  const concluded = list(isRec(conclusion) ? conclusion.findings : null).filter(isRec);
+  const live = list(investigationRecordOf(view)?.candidates).filter(isRec).filter((c) => c.status !== "rejected");
+  const idAt = (i: number): string | null => (live.length === concluded.length && typeof live[i]?.id === "string" ? String(live[i]?.id) : null);
+  return concluded.map((finding, i) => {
+    const recorded = typeof finding.confirmation === "string" ? finding.confirmation : "needs-validation";
+    const candidateId = idAt(i);
+    const link = candidateId ? (reproduction?.findings.find((r) => r.candidateId === candidateId) ?? null) : null;
+    return { finding, candidateId, recorded, confirmation: link?.state === "confirmed" ? "confirmed" : recorded, link };
+  });
+}
+
+function recordsOf(view: SemanticRunView, method: string, reproduction: RunReproduction | null): FindingRecord[] {
+  return resolvedFindings(view, reproduction).map(({ finding: f, confirmation }) => ({
+    method,
+    runId: view.runId,
+    severity: String(f.severity ?? "unknown"),
+    confirmation,
+    category: String(f.category ?? "general"),
+    message: String(f.message ?? ""),
+    path: typeof f.path === "string" ? f.path : null,
+    line: typeof f.line === "number" ? f.line : null,
+  }));
 }
 
 function stateOfRun(view: SemanticRunView): SelectionEntryState {
@@ -203,7 +238,16 @@ function stateOfRun(view: SemanticRunView): SelectionEntryState {
   return decision === "passed" || decision === "failed" || decision === "invalid" || decision === "cancelled" ? decision : "incomplete";
 }
 
-function assemble(kind: SemanticFinalReport["kind"], id: string, live: boolean, entries: Array<{ method: string; runId: string | null; state: SelectionEntryState; view: SemanticRunView | null }>, times: { startedAt: string | null; finishedAt: string | null }): SemanticFinalReport {
+function assemble(
+  kind: SemanticFinalReport["kind"],
+  id: string,
+  live: boolean,
+  entries: Array<{ method: string; runId: string | null; state: SelectionEntryState; view: SemanticRunView | null }>,
+  times: { startedAt: string | null; finishedAt: string | null },
+  where: { home: string; workspaceId: string },
+): SemanticFinalReport {
+  // The reproduction runs of the workspace, read once: a finding they confirmed is confirmed here too.
+  const index = reproductionIndex(where.home, where.workspaceId);
   const records: FindingRecord[] = [];
   const reviews: FinalReview[] = [];
   const counts: Record<SelectionEntryState, number> = { waiting: 0, running: 0, passed: 0, failed: 0, incomplete: 0, invalid: 0, cancelled: 0, "not-applicable": 0, "not-run": 0 };
@@ -212,7 +256,7 @@ function assemble(kind: SemanticFinalReport["kind"], id: string, live: boolean, 
     counts[entry.state] += 1;
     const view = entry.view;
     const outcome: unknown = view?.result?.semanticRun?.outcome ?? null;
-    const own = view ? recordsOf(view, entry.method) : [];
+    const own = view ? recordsOf(view, entry.method, runReproduction(view, index)) : [];
     records.push(...own);
     if (view && !first) first = view;
     reviews.push({
@@ -254,7 +298,7 @@ export function selectionFinalReport(home: string, workspaceId: string, selectio
   const view = selectionView(home, workspaceId, selection, working);
   const entries = view.entries.map((e) => ({ method: e.method, runId: e.runId, state: e.state, view: readSemanticRun(home, workspaceId, e.runId) }));
   const started = entries.map((e) => e.view?.startedAt ?? null).find((s) => s !== null) ?? (selection.createdAt || null);
-  return assemble("selection", selection.selectionId, view.live, entries, { startedAt: started, finishedAt: selection.finishedAt ?? null });
+  return assemble("selection", selection.selectionId, view.live, entries, { startedAt: started, finishedAt: selection.finishedAt ?? null }, { home, workspaceId });
 }
 
 /** The same report for one run on its own; null when the run does not exist. */
@@ -262,5 +306,5 @@ export function runFinalReport(home: string, workspaceId: string, runId: string)
   const view = readSemanticRun(home, workspaceId, runId);
   if (!view) return null;
   const state = stateOfRun(view);
-  return assemble("run", runId, state === "running", [{ method: view.methods[0] ?? "", runId, state, view }], { startedAt: view.startedAt, finishedAt: view.finishedAt });
+  return assemble("run", runId, state === "running", [{ method: view.methods[0] ?? "", runId, state, view }], { startedAt: view.startedAt, finishedAt: view.finishedAt }, { home, workspaceId });
 }

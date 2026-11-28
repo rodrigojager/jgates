@@ -147,7 +147,11 @@ export interface PlanItem {
   limits: { timeoutSeconds: number };
   output: { format: string; schema: string | null };
   dependsOn: string[];
-  availability: { status: "available" | "unavailable" | "not_executable"; reason: string | null };
+  /**
+   * `code` says why in a form a program can read; the reason is text for people. Set today for a tool whose version is
+   * outside the range its adapter supports (VERSION_OUT_OF_RANGE).
+   */
+  availability: { status: "available" | "unavailable" | "not_executable"; reason: string | null; code?: "VERSION_OUT_OF_RANGE" };
   /**
    * Bridge only: what a "skipped" answer means, and whether the bridge process runs the subcheck at all. For a scanner
    * whose configuration file can be chosen (gitleaks, trivy, osv-scanner), effectiveCommand is the argv the sidecar

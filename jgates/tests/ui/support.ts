@@ -379,3 +379,13 @@ export function wizardFixture(language: "pt-BR" | "en"): Fixture {
 export async function openGroups(page: import("@playwright/test").Page): Promise<void> {
   await page.evaluate(() => document.querySelectorAll("main details:not(.capst-more)").forEach((d) => ((d as HTMLDetailsElement).open = true)));
 }
+
+/**
+ * Ferramentas shows its three lists as tabs: in use in this project (the first one), the person's own tools and the
+ * catalogue. Opens one of them by its tab, as a person does, and waits until it is the selected one.
+ */
+export async function toolsTab(page: import("@playwright/test").Page, list: "effective" | "instances" | "catalog"): Promise<void> {
+  const tab = page.getByTestId(`tools-tab-${list}`);
+  await tab.click();
+  await page.waitForFunction((id) => document.querySelector(`[data-testid="tools-tab-${id}"]`)?.getAttribute("aria-selected") === "true" && document.getElementById(`tools-panel-${id}`) !== null, list);
+}

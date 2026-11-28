@@ -10,8 +10,10 @@ import { REPO, createFixture, createGateFixture, openApp, simulateHostDisk, star
 //     named by what is checked; what will not run is a list with the tool in bold, the reason, a suggestion and buttons
 //     that work (a check that cannot apply has none); a Preparação block has one button per pending item, and the step
 //     says exactly what it waits for; its network line agrees with the preparation steps; nothing says "Máquina local";
-//   - Escolher uses the same controls: branch changes name their base, branch, tag and commit selects instead of typed
-//     references, a folder picker for the folder, "Usar como padrão do projeto" saves the choice in jgates.yml.
+//   - Nova validação (Escolher) uses the same controls: the gates as three cards that are radios named by their title,
+//     the three common targets in sight and comparison, pull request and folder in "Mais alvos" (open by itself when one
+//     of them is the choice), branch changes name their base, branch, tag and commit selects instead of typed references,
+//     a folder picker for the folder, and "Salvar como padrão do projeto" in the ActionBar saves the choice in jgates.yml.
 // Keyboard only, at desktop width in Portuguese and at 375 px in English.
 
 const FAKE = path.join(REPO, "jgates", "tests", "docker", "fake-docker.cjs");
@@ -36,6 +38,8 @@ interface Texts {
   waiting: string;
   network: string;
   saveDefault: string;
+  /** The same action in Nova validação, where it is the ActionBar's secondary button. */
+  saveDefaultChoose: string;
   saved: string;
   preparation: string;
   noTool: string;
@@ -59,6 +63,7 @@ const PT: Texts = {
   waiting: "a instalação das dependências do projeto",
   network: "A preparação usa a rede para:",
   saveDefault: "Usar como padrão do projeto",
+  saveDefaultChoose: "Salvar como padrão do projeto",
   saved: "Padrão salvo em jgates.yml",
   preparation: "Preparação",
   noTool: "sem ferramenta",
@@ -82,6 +87,7 @@ const EN: Texts = {
   waiting: "the installation of the project's dependencies",
   network: "The preparation uses the network for:",
   saveDefault: "Use as the project default",
+  saveDefaultChoose: "Save as the project's default",
   saved: "Default saved in jgates.yml",
   preparation: "Preparation",
   noTool: "no tool",
@@ -341,13 +347,24 @@ test("Escolher uses the same controls: gate radios, target radios naming the bas
   try {
     const base = await openApp(page, server);
     await page.goto(`${base}#/validations/choose`);
-    await expect(page.getByRole("heading", { name: "Escolher a validação", level: 1 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Nova validação", level: 1 })).toBeVisible();
+    // The first step of the validation; the ActionBar names the profile and links to where it is changed.
+    await expect(page.getByRole("navigation", { name: "Passos da validação" }).locator('[data-step="choose"] [aria-current="step"]')).toBeVisible();
+    await expect(page.getByTestId("choose-profile")).toContainText("Perfil:");
+    await expect(page.getByTestId("choose-profile").getByRole("link", { name: "trocar", exact: true })).toHaveAttribute("href", "#/config");
     const gates = page.getByTestId("gate-choice");
     const targets = page.getByTestId("target-choice");
-    // Semantic is configured here: all three gates are chosen from the radios.
+    // Semantic is configured here: all three gates are chosen from the cards, which are radios named by their title.
     await expect(gates.getByRole("radio")).toHaveCount(3);
     for (const radio of await gates.getByRole("radio").all()) await expect(radio).toBeEnabled();
+    await expect(gates.getByRole("radio", { name: "Quality", exact: true })).toBeChecked();
+    await expect(gates.locator('[data-gate="quality"]')).toHaveAttribute("data-checked", "true");
     await expect(gates.getByTestId("semantic-off")).toHaveCount(0);
+    // The three common targets are in sight; comparison, pull request and folder are one click away.
+    await expect(targets.getByRole("radio")).toHaveCount(3);
+    const more = targets.getByTestId("more-targets");
+    await expect(more).not.toHaveAttribute("open", "");
+    await more.locator("summary").click();
     await expect(targets.getByRole("radio")).toHaveCount(6);
     await expect(targets.getByRole("radio", { name: PT.fullWorkspace })).toBeChecked();
 
@@ -382,7 +399,7 @@ test("Escolher uses the same controls: gate radios, target radios naming the bas
     await targets.getByRole("radio", { name: /^Diretório/ }).check();
     const folder = targets.locator('[data-picker="project-folder"] select');
     await expect(folder).toBeVisible();
-    const review = page.getByRole("button", { name: "Revisar o plano" });
+    const review = page.getByRole("button", { name: "Continuar: ver o plano" });
     await expect(review).toBeDisabled();
     await expect(page.getByTestId("path-problem")).toContainText("Informe o diretório");
     await folder.selectOption("src");
@@ -391,10 +408,13 @@ test("Escolher uses the same controls: gate radios, target radios naming the bas
 
     // The choice (both gates, the folder) is saved as the default of the project, and preselected the next time.
     await gates.getByRole("radio", { name: PT.both }).check();
-    const save = targets.getByRole("button", { name: PT.saveDefault });
+    await expect(gates.locator('[data-gate="both"]')).toHaveAttribute("data-checked", "true");
+    const actions = page.locator(".action-bar");
+    const save = actions.getByRole("button", { name: PT.saveDefaultChoose });
+    await expect(save).toHaveAttribute("data-testid", "save-default");
     await expect(save).toBeEnabled();
     await press(page, save);
-    await expect(targets.getByTestId("default-saved")).toContainText(PT.saved);
+    await expect(actions.getByTestId("default-saved")).toContainText(PT.saved);
     const yml = fs.readFileSync(path.join(fixture.dir, "jgates.yml"), "utf8");
     expect(yml).toMatch(/scope: paths/);
     expect(yml).toMatch(/- semantic/);
@@ -402,14 +422,16 @@ test("Escolher uses the same controls: gate radios, target radios naming the bas
     await page.evaluate(() => window.sessionStorage.clear());
     await page.reload();
     await expect(page.getByTestId("gate-choice").getByRole("radio", { name: PT.both })).toBeChecked();
+    // The saved folder is a rarer target: "Mais alvos" opened by itself to show it.
+    await expect(page.getByTestId("more-targets")).toHaveAttribute("open", "");
     await expect(page.getByTestId("target-choice").getByRole("radio", { name: /^Diretório/ })).toBeChecked();
     await expect(page.getByTestId("target-choice").locator('[data-picker="project-folder"] select')).toHaveValue("src");
     // A target that names commits cannot be a default.
     await page.getByTestId("target-choice").getByRole("radio", { name: /^Último commit/ }).check();
-    await expect(page.getByTestId("target-choice").getByRole("button", { name: PT.saveDefault })).toBeDisabled();
+    await expect(page.locator(".action-bar").getByRole("button", { name: PT.saveDefaultChoose })).toBeDisabled();
     // The last commit goes to the review as a plan of what the commit changed.
-    await page.getByTestId("gate-choice").getByRole("radio", { name: PT.quality }).check();
-    await page.getByRole("button", { name: "Revisar o plano" }).click();
+    await page.getByTestId("gate-choice").getByRole("radio", { name: "Quality", exact: true }).check();
+    await page.getByRole("button", { name: "Continuar: ver o plano" }).click();
     await expect(page.getByTestId("plan-hash")).toHaveText(/^\S{16,}$/, { timeout: 90_000 });
     await expect(page.getByTestId("review-network")).toContainText("Nenhuma verificação usa a rede");
     await expect(page.locator("dt").filter({ hasText: /^Execução$/ })).toHaveCount(0);
@@ -431,11 +453,14 @@ test("Escolher at 375 px in English: the gate and the target stay usable and the
     await expect(page.getByTestId("gate-choice")).toBeVisible();
     // This project has no Semantic provider: the gate says so and offers the way to set it up.
     await expect(page.getByTestId("semantic-off")).toContainText("not set up yet");
-    await expect(page.getByTestId("gate-choice").getByRole("radio", { name: EN.semantic })).toBeDisabled();
+    await expect(page.getByTestId("gate-choice").getByRole("radio", { name: "Semantic", exact: true })).toBeDisabled();
+    await expect(page.getByTestId("gate-choice").getByRole("radio", { name: "Quality, then Semantic", exact: true })).toBeDisabled();
     await expect(page.getByTestId("gate-choice").getByRole("link", { name: EN.semanticAction })).toBeVisible();
     await noSidewaysScroll(page, "Escolher");
     // Not a Git repository: only the workspace and a folder, and the reason is said once.
     await expect(page.getByTestId("target-choice")).toContainText("not a Git repository");
+    // The folder is in "More targets": opened, the arrow keys reach it from the whole workspace.
+    await page.getByTestId("more-targets").locator("summary").click();
     await tabTo(page, page.getByTestId("target-choice").getByRole("radio", { name: EN.fullWorkspace }));
     await page.keyboard.press("ArrowDown");
     await expect(page.getByTestId("target-choice").getByRole("radio", { name: /^Directory/ })).toBeChecked();

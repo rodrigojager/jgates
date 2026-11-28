@@ -10,7 +10,7 @@ each mascot is titled with what it does (its phase), with its status under it.
 | Mascot | Phase | Stages it shows |
 |---|---|---|
 | Atlas (compass) | Reconnaissance: map the code, its surfaces and trust boundaries, and plan the coverage | `reconnaissance`, `coverage-planning`, `semantic-context` |
-| Trace (serpent magnifier) | Coverage-led hunting: hunt for candidates and find the coverage gaps | `hunting`, `coverage-critic`, `hunt`, `semantic-review` |
+| Trace (serpent magnifier) | Coverage-led hunting: hunt for candidates and find the coverage gaps | `hunting`, `coverage-critic`, `coverage-pass`, `hunt`, `semantic-review` |
 | Verdict (gavel) | Candidate validation: try to refute each candidate against the source | `refutation`, `validate` |
 | Fit (shape sorter) | Structured output: schema-shaped records and the ledger check | `structured-output`, or none (done by JGates) |
 | Seal (rubber stamp) | Independent verification: re-check the final records in a fresh context | `verification` |

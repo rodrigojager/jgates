@@ -38,7 +38,7 @@ Each instance shows how much JGates understands the tool:
 | Level | Means |
 | --- | --- |
 | full integration | Assisted configuration plus the preview of the effective configuration; only when the adapter declares both and has tests for them. |
-| assisted configuration | The editable file plus a form that writes to the file (today Ruff and pytest). |
+| assisted configuration | Additional guided settings for the tool’s own configuration. All tool instances have a derived settings form. |
 | editable file | JGates knows the configuration file and edits it as text, with validation when the format allows. |
 | unavailable, incompatible | The tool was not found, or the version is outside the range the adapter declares. The step comes out blocked, never approved. |
 
@@ -64,9 +64,9 @@ jgates tools prepare --instance <instance> --no-interactive
 
 The Semgrep adapter can also run the JGates rule pack (`tools.<id>.rulePack: jgates`, the default of the base template): original rules for JavaScript, TypeScript, Python, Go, C#, Rust, Java and PHP. Its plan item names the languages the pack covers and, when discovery found a language the pack has no rule for, says so as a limitation. The Semgrep stage of the result carries `scannedLanguages`, the number of files of each language the scan covered. For Java and PHP, which have no stack, the pack is the only language-specific check.
 
-### The quality bridge is retired
+### Where the quality bridge is used
 
-The quality gate's bridge (MegaLinter and its sidecar image) no longer takes part in the plans. Each scanner is an instance of its own adapter, run in the tools image: Semgrep (`sast`), Gitleaks (`secrets`), OSV-Scanner and Trivy (`dependencies`), Trivy and Checkov (`iac`), jscpd (`duplication`) and file-size (`file-size`) come from the base template; lint comes from the linter of each stack (Ruff, ESLint, golangci-lint, Clippy, the .NET analyzers, ShellCheck, Hadolint) and tests and coverage from the test runner of each stack. No MegaLinter or sidecar image is ever started.
+Ordinary workspace validations use individual adapters. Each scanner is an instance of its own adapter, run in the tools image: Semgrep (`sast`), Gitleaks (`secrets`), OSV-Scanner and Trivy (`dependencies`), Trivy and Checkov (`iac`), jscpd (`duplication`) and file-size (`file-size`) come from the base template; lint comes from the linter of each stack (Ruff, ESLint, golangci-lint, Clippy, the .NET analyzers, ShellCheck, Hadolint) and tests and coverage from the test runner of each stack.
 
 - A `.jgates/tools.yml` that still declares an instance of the `quality-bridge` adapter is read as the individual instances that cover the same capabilities; the file on disk is not rewritten, and the overview shows a notice that names the instances. The checks of a profile that name `tool:quality-bridge.<subcheck>` are read as the selector of the instance that took the subcheck over.
 - `jgates ci` (governed mode) keeps reading the bridge's subchecks of the legacy quality gate with its packaged, trusted configuration; the scanners of the individual adapters that read configuration from the analyzed tree are not allowed under a policy.

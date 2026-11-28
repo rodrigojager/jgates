@@ -31,7 +31,8 @@ async function open(page: Page, fixture: Fixture, body: () => Promise<void>) {
   const server = await startServer(fixture);
   try {
     await page.goto(server.bootstrapUrl);
-    await expect(page.getByRole("heading", { name: "Seu código, sob controle.", level: 1 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Início", level: 1 })).toBeVisible();
+    await expect(page.getByText("Seu código, sob controle: o que fazer agora e como está o projeto.")).toBeVisible();
     await body();
   } finally {
     await server.stop();
@@ -63,11 +64,18 @@ test("after a run the Overview shows real counts, the profile and one segment pe
     expect(blocked).toBeTruthy();
     await expect(page.locator(`li[data-stage="${blocked.id}"]`)).toContainText("Bloqueada");
     await expect(page.getByTestId("last-run")).toContainText(result.decision === "failed" ? "Reprovado" : "Incompleto");
-    await expect(page.getByRole("link", { name: "Ver resultado" })).toHaveAttribute("href", `#/validations/result/${result.runId}`);
+    await expect(page.getByTestId("last-run").getByRole("link", { name: "Resultado", exact: true })).toHaveAttribute("href", `#/validations/result/${result.runId}`);
+    await expect(page.getByTestId("last-run").getByRole("link", { name: "Histórico", exact: true })).toHaveAttribute("href", "#/validations");
     await expect(page.getByTestId("new-run")).toHaveAttribute("href", "#/validations/choose");
     await expect(page.getByTestId("hero-review")).toHaveAttribute("href", "#/validations/review");
-    // One primary action on the page: "Nova validação".
+    // The project card: its rules and configuration.
+    await expect(page.getByTestId("overview-project").getByRole("link", { name: "Regras e configuração" })).toHaveAttribute("href", "#/config");
+    // One primary action on the page: the next step's ("Nova validação" in the header is a normal button).
     await expect(page.locator(".btn.primary")).toHaveCount(1);
+    await expect(page.getByTestId("next-step").locator(".btn.primary")).toHaveCount(1);
+    await expect(page.getByTestId("new-run")).not.toHaveClass(/primary/);
+    // Where the project is in its journey.
+    await expect(page.getByRole("navigation", { name: "Onde o projeto está" }).locator('[aria-current="step"]')).toHaveCount(1);
 
     const axe = await new AxeBuilder({ page }).analyze();
     expect(axe.violations).toEqual([]);

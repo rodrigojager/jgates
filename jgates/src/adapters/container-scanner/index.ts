@@ -269,7 +269,7 @@ function imageAvailability(probe: ScannerImageProbe, manifest: AdapterManifest, 
       return { status: "unavailable", reason: t("security_not_in_image", params) };
     default:
       if (probe.version === null || satisfiesRange(probe.version, manifest.toolVersionRange) !== true) {
-        return { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: manifest.toolName, version: probe.version ?? "?", range: manifest.toolVersionRange, what: manifest.id }) };
+        return { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: manifest.toolName, version: probe.version ?? "?", range: manifest.toolVersionRange, what: manifest.id }), code: "VERSION_OUT_OF_RANGE" };
       }
       return { status: "available", reason: null };
   }

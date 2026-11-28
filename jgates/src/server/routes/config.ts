@@ -428,6 +428,9 @@ export const routes: RouteDefinition[] = [
   },
   {
     // Policy controls. In governed mode the policy is fixed outside the checkout, so nothing here writes it.
+    // No screen calls this route any more: the Policy screen edits `.jgates/policy.yml` through its derived form. It is
+    // reached only through `jgates api` (a scripted client), and the `policy` block of the profile view that feeds it
+    // stays for the same reason.
     method: "PUT",
     path: "/api/config/policy",
     body: {

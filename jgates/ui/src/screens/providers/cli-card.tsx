@@ -137,6 +137,7 @@ function CliPrefsForm({ entry, cli, modelsLoading, revision, onSaved, onCancel }
           {t("pk_save")}
         </button>
         <button type="button" className="btn" onClick={onCancel}>
+          <Icon name="x" />
           {t("pk_cancel")}
         </button>
       </div>

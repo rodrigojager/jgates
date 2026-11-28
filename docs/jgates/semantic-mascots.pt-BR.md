@@ -11,7 +11,7 @@ Quality, cada mascote tem como título o que faz (a sua fase), com o seu status 
 | Mascote | Fase | Etapas que mostra |
 |---|---|---|
 | Atlas (bússola) | Reconhecimento: mapear o código, suas superfícies e fronteiras de confiança, e planejar a cobertura | `reconnaissance`, `coverage-planning`, `semantic-context` |
-| Trace (lupa-serpente) | Caça guiada pela cobertura: caçar candidatos e achar as lacunas de cobertura | `hunting`, `coverage-critic`, `hunt`, `semantic-review` |
+| Trace (lupa-serpente) | Caça guiada pela cobertura: caçar candidatos e achar as lacunas de cobertura | `hunting`, `coverage-critic`, `coverage-pass`, `hunt`, `semantic-review` |
 | Verdict (martelo de juiz) | Validação dos candidatos: tentar refutar cada candidato pelo código-fonte | `refutation`, `validate` |
 | Fit (caixa de encaixe) | Saída estruturada: registros no formato do esquema e a conferência do registro de cobertura | `structured-output`, ou nenhuma (feita pelo JGates) |
 | Seal (carimbo) | Verificação independente: reconferir os registros finais em contexto novo | `verification` |

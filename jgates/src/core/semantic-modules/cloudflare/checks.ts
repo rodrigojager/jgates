@@ -9,7 +9,7 @@ import { analyzePrior, type PriorAnalysis } from "./prior.js";
 import { checkRecord, CONFIRMED_SHAPE, materialChange, NEEDS_VALIDATION_SHAPE, recordFiles, recordLocation, recordSeverity, REJECTED_SHAPE, toConfirmation, VERDICTS, type EvidenceEntry, type Verdict } from "./records.js";
 import { companionCompanions, type VendoredMaterial } from "./source.js";
 
-export const STAGE = { recon: "reconnaissance", plan: "coverage-planning", hunt: "hunting", critic: "coverage-critic", refute: "refutation", verify: "verification" } as const;
+export const STAGE = { recon: "reconnaissance", plan: "coverage-planning", hunt: "hunting", critic: "coverage-critic", coverage: "coverage-pass", refute: "refutation", verify: "verification" } as const;
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const text = (v: unknown, max = 2000): string => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : "");
@@ -22,7 +22,9 @@ const REF = `{"path": "workspace-relative path you read", "line": 12}`;
 export const RECON_SHAPE = `{"summary": "...", "product": {"type": "...", "users": "...", "trust_sensitive_actions": ["..."], "stack": ["..."], "deployment_models": ["..."], "comparable": "source-grounded comparable or null"}, "subsystems": [{"name": "...", "paths": ["..."]}], "principals": [{"principal": "...", "actions": "..."}], "trust_boundaries": [{"boundary": "...", "control": ${REF}, "source_visible": true, "description": "..."}], "entry_surfaces": [{"surface": "...", "kind": "http|rpc|file|cli|plugin|ci|cloud|model|mobile|ipc|other", "path": "...", "line": 12, "sinks": [{"path": "...", "line": 12, "operation": "..."}]}], "dangerous_operations": [{"path": "...", "line": 12, "operation": "..."}], "local_validation": {"fixtures": [{"path": "...", "use": "..."}], "prohibited_commands": ["..."]}, "deployment_facts_unavailable": ["..."], "assumptions": ["..."], "omissions": [{"area": "...", "reason": "..."}], "companions": [{"file": "COMPANION.md", "reason": "source fact that requires it"}]}`;
 const UNIT_SHAPE = `{"canonical_refs": {"surface": "src/router.ts#POST /users/:id", "boundary": "src/authz.ts#requireOwner", "subsystem": "packages/api", "attack_class": "ATTACK-CLASSES.md#Access control", "lifecycle": "optional"}, "surface": "label", "boundary": "label", "subsystem": "label", "attack_class": "label", "lifecycle": "optional label", "starting_paths": ["workspace-relative path"], "selected_companion_blocks": ["FILE.md#Class name"], "excluded_blocks": [{"block": "FILE.md#...", "reason": "source fact that excludes it"}]`;
 export const PLAN_SHAPE = `{"architecture": "markdown summary, about 1,000 words at most", "companion_selection": [{"file": "COMPANION.md", "selected": true, "reason": "..."}], "units": [${UNIT_SHAPE}, "status": "planned|not_applicable|out_of_scope|unsupported", "reason": "required unless planned", "priority": 1, "priority_rationale": "..."}]}`;
-export const HUNT_SHAPE = `{"summary": "...", "units": [{"coverage_id": "one assigned ID", "disposition": "covered|candidate|blocked", "reviewed_paths": ["files you read"], "checks": [{"reviewed_paths": ["files this check read"], "invariant": "specific control checked", "method": "source", "result": "what the source established", "artifact": null}], "candidate_fingerprints": [], "unresolved": []}], "candidates": [{"proposed_verdict": "confirmed", ...${CONFIRMED_SHAPE.slice(1)}, {"proposed_verdict": "needs_validation", ...${NEEDS_VALIDATION_SHAPE.slice(1)}], "hardening": ["concrete non-finding note"], "uncovered": [{"surface": "...", "boundary": "...", "subsystem": "...", "attack_class": "FILE.md#block", "starting_paths": ["..."], "reason": "why this needs its own coverage unit"}]}`;
+const CANDIDATES_SHAPE = `[{"proposed_verdict": "confirmed", ...${CONFIRMED_SHAPE.slice(1)}, {"proposed_verdict": "needs_validation", ...${NEEDS_VALIDATION_SHAPE.slice(1)}]`;
+export const HUNT_SHAPE = `{"summary": "...", "units": [{"coverage_id": "one assigned ID", "disposition": "covered|candidate|blocked", "reviewed_paths": ["files you read"], "checks": [{"reviewed_paths": ["files this check read"], "invariant": "specific control checked", "method": "source", "result": "what the source established", "artifact": null}], "candidate_fingerprints": [], "unresolved": []}], "candidates": ${CANDIDATES_SHAPE}, "hardening": ["concrete non-finding note"], "uncovered": [{"surface": "...", "boundary": "...", "subsystem": "...", "attack_class": "FILE.md#block", "starting_paths": ["..."], "reason": "why this needs its own coverage unit"}]}`;
+export const COVERAGE_SHAPE = `{"summary": "what the files of this pass are and what you concluded", "examined": [{"path": "a file of the list that you read", "note": "what it holds that matters to the audit, or that it holds nothing"}], "candidates": ${CANDIDATES_SHAPE}, "hardening": ["concrete non-finding note"], "unread": [{"path": "a file of the list you could not read", "reason": "why"}]}`;
 export const CRITIC_SHAPE = `{"summary": "...", "missing_units": [${UNIT_SHAPE}, "reason": "source-backed coverage gap"}], "reassign_ids": ["existing coverage_id that did not close"], "resolved_prior_leads": [{"fingerprint": "...", "reason": "..."}], "stop": false}`;
 export const REFUTE_SHAPE = `{"decision": "confirmed|needs_validation|rejected", "record": <the record of that branch: confirmed ${CONFIRMED_SHAPE} | needs_validation ${NEEDS_VALIDATION_SHAPE} | rejected ${REJECTED_SHAPE}>}`;
 export const VERIFY_SHAPE = `{"decision": "verified", "fingerprint": "...", "reason": "what you re-checked"} or {"decision": "replace", "reason": "...", "record": {"verdict": "confirmed|needs_validation|rejected", ...the complete record of that branch}}`;
@@ -56,6 +58,15 @@ export interface HuntValue {
   candidates: Array<Record<string, unknown>>;
   hardening: string[];
   uncovered: Array<{ surface: string; boundary: string; subsystem: string; attack_class: string; starting_paths: string[]; reason: string }>;
+}
+
+export interface CoverageValue {
+  summary: string;
+  agent: string;
+  examined: Array<{ path: string; note: string }>;
+  candidates: Array<Record<string, unknown>>;
+  hardening: string[];
+  unread: Array<{ path: string; reason: string }>;
 }
 
 export interface CriticValue {
@@ -362,6 +373,58 @@ export function checkCoveragePlan(material: VendoredMaterial) {
 
 export const planOf = (accepted: ArtifactCheckContext["accepted"]): PlanValue | null => (accepted?.[STAGE.plan] as unknown as PlanValue | undefined) ?? null;
 
+/**
+ * The candidate records of an exploring context (hunting, the coverage pass), by fingerprint: each one names its
+ * proposed verdict and satisfies that branch with references the context read. `refused` says why a fingerprint is not
+ * taken (a record carried from a prior run, one another stage already reported); what is dropped goes to `problems`.
+ */
+function candidateRecords(raw: unknown, ctx: ArtifactCheckContext, problems: string[], refused: (fingerprint: string) => string | null): Map<string, Record<string, unknown>> {
+  const records = new Map<string, Record<string, unknown>>();
+  for (const [i, item] of list(raw).entries()) {
+    if (!isObj(item)) {
+      problems.push(`candidates[${i}] is not an object`);
+      continue;
+    }
+    const proposed = String(item.proposed_verdict ?? "");
+    if (proposed !== "confirmed" && proposed !== "needs_validation") {
+      problems.push(`candidates[${i}]: proposed_verdict must be confirmed or needs_validation`);
+      continue;
+    }
+    const { proposed_verdict: _p, ...body } = item;
+    const r = checkRecord(body, proposed, { seen: ctx.seen, lines: ctx.lines });
+    if ("problems" in r) {
+      problems.push(`candidates[${i}] is dropped: ${r.problems.join("; ")}`);
+      continue;
+    }
+    const fp = String(r.record.fingerprint);
+    const why = refused(fp);
+    if (why) {
+      problems.push(`candidates[${i}]: ${fp} ${why}`);
+      continue;
+    }
+    if (records.has(fp)) {
+      problems.push(`candidates[${i}]: duplicate fingerprint ${fp} consolidated`);
+      continue;
+    }
+    records.set(fp, r.record);
+  }
+  return records;
+}
+
+/** The executor's candidate of an accepted record (its structured record travels in `details`). */
+function candidateOf(record: Record<string, unknown>, coverageIds: string[], reportedBy: string): ArtifactCandidate {
+  const loc = recordLocation(record);
+  return {
+    title: text(record.title, 200),
+    path: loc.path,
+    line: loc.line,
+    severity: recordSeverity(record),
+    category: "security",
+    rationale: text(`${String(record.description)} Impact: ${String(record.impact ?? "")}`, 1000),
+    details: { proposed_verdict: record.verdict, record, coverage_ids: coverageIds, reported_by: reportedBy },
+  };
+}
+
 export function checkHunting() {
   return (value: Record<string, unknown>, ctx: ArtifactCheckContext): ArtifactCheck => {
     const problems: string[] = [];
@@ -370,34 +433,7 @@ export function checkHunting() {
     const agent = ctx.agentId ?? "hunting";
     const assigned = new Set(plan.units.filter((u) => u.status === "planned" && !u.carried).map((u) => u.coverage_id));
     const excluded = new Set(plan.exclusions.map((e) => e.fingerprint));
-    const records = new Map<string, Record<string, unknown>>();
-    for (const [i, raw] of list(value.candidates).entries()) {
-      if (!isObj(raw)) {
-        problems.push(`candidates[${i}] is not an object`);
-        continue;
-      }
-      const proposed = String(raw.proposed_verdict ?? "");
-      if (proposed !== "confirmed" && proposed !== "needs_validation") {
-        problems.push(`candidates[${i}]: proposed_verdict must be confirmed or needs_validation`);
-        continue;
-      }
-      const { proposed_verdict: _p, ...body } = raw;
-      const r = checkRecord(body, proposed, { seen: ctx.seen, lines: ctx.lines });
-      if ("problems" in r) {
-        problems.push(`candidates[${i}] is dropped: ${r.problems.join("; ")}`);
-        continue;
-      }
-      const fp = String(r.record.fingerprint);
-      if (excluded.has(fp)) {
-        problems.push(`candidates[${i}]: ${fp} is a carried or unchanged prior record; it is not re-reported`);
-        continue;
-      }
-      if (records.has(fp)) {
-        problems.push(`candidates[${i}]: duplicate fingerprint ${fp} consolidated`);
-        continue;
-      }
-      records.set(fp, r.record);
-    }
+    const records = candidateRecords(value.candidates, ctx, problems, (fp) => (excluded.has(fp) ? "is a carried or unchanged prior record; it is not re-reported" : null));
     const units: HuntUnit[] = [];
     const seenIds = new Set<string>();
     for (const [i, raw] of list(value.units).entries()) {
@@ -468,16 +504,7 @@ export function checkHunting() {
     for (const [fp, record] of records) {
       const linked = units.filter((u) => u.candidate_fingerprints.includes(fp)).map((u) => u.coverage_id);
       if (linked.length === 0) problems.push(`candidate ${fp} is linked to no candidate unit`);
-      const loc = recordLocation(record);
-      candidates.push({
-        title: text(record.title, 200),
-        path: loc.path,
-        line: loc.line,
-        severity: recordSeverity(record),
-        category: "security",
-        rationale: text(`${String(record.description)} Impact: ${String(record.impact ?? "")}`, 1000),
-        details: { proposed_verdict: record.verdict, record, coverage_ids: linked, reported_by: agent },
-      });
+      candidates.push(candidateOf(record, linked, agent));
     }
     const uncovered = list(value.uncovered)
       .filter(isObj)
@@ -531,6 +558,51 @@ export function checkCritic(material: VendoredMaterial) {
     if (stop && (missing.length > 0 || reassign.length > 0)) problems.push("stop is true while the critic proposes work; the host follows the proposed work");
     const out: CriticValue = { summary: text(value.summary, 4000), agent: ctx.agentId ?? "coverage-critic", missing_units: missing, reassign_ids: reassign, resolved_prior_leads: resolved, stop };
     return { ok: true, problems, value: out as unknown as Record<string, unknown> };
+  };
+}
+
+// ---- coverage pass ------------------------------------------------------------------------------------------------
+
+/**
+ * The coverage pass (a JGates stage, not an upstream phase): a context reads files of the audit's subject that no
+ * earlier stage read. A file counts only when this context read it; its candidates are records like the hunter's and
+ * wait for the same independent refutation and verification. They belong to no coverage unit: the ledger is about
+ * attack classes at boundaries, the pass about files nobody opened.
+ */
+export function checkCoveragePass() {
+  return (value: Record<string, unknown>, ctx: ArtifactCheckContext): ArtifactCheck => {
+    const problems: string[] = [];
+    const summary = text(value.summary, 4000);
+    if (!summary) return { ok: false, problems: ["summary is required"] };
+    const agent = ctx.agentId ?? "coverage-pass";
+    const examined = new Map<string, string>();
+    for (const [i, raw] of list(value.examined).entries()) {
+      const given = isObj(raw) ? raw.path : raw;
+      const p = typeof given === "string" ? normalizeScopePath(given) : null;
+      if (!p || !ctx.seen.has(p)) {
+        problems.push(`examined[${i}]: ${String(given).slice(0, 120)} is dropped: this context never read it`);
+        continue;
+      }
+      if (!examined.has(p)) examined.set(p, isObj(raw) ? text(raw.note, 500) : "");
+    }
+    const carried = new Set((planOf(ctx.accepted)?.exclusions ?? []).map((e) => e.fingerprint));
+    const hunted = new Set(((ctx.accepted?.[STAGE.hunt] as unknown as HuntValue | undefined)?.candidates ?? []).map((r) => String(r.fingerprint)));
+    const records = candidateRecords(value.candidates, ctx, problems, (fp) =>
+      carried.has(fp) ? "is a carried or unchanged prior record; it is not re-reported" : hunted.has(fp) ? "was already reported by the hunting stage; it is not re-reported" : null,
+    );
+    const unread = list(value.unread)
+      .filter(isObj)
+      .map((u) => ({ path: (typeof u.path === "string" ? normalizeScopePath(u.path) : null) ?? "", reason: text(u.reason, 500) }))
+      .filter((u) => u.path !== "" && u.reason !== "");
+    const out: CoverageValue = { summary, agent, examined: [...examined].map(([path, note]) => ({ path, note })), candidates: [...records.values()], hardening: strings(value.hardening), unread };
+    return {
+      ok: true,
+      problems,
+      value: out as unknown as Record<string, unknown>,
+      candidates: [...records.values()].map((record) => candidateOf(record, [], agent)),
+      examined: [...examined.keys()],
+      gaps: unread.map((u) => ({ path: u.path, reason: `coverage pass: ${u.reason}` })),
+    };
   };
 }
 

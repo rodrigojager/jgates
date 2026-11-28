@@ -23,6 +23,8 @@ export { matchesPathOrParent, matchesExactly } from "./glob.js";
 export { DETECTOR_TABLES, buildVocabulary, labelOf, type DetectorTables, type DiscoveryVocabulary, type VocabularyFramework, type VocabularyLanguage } from "./vocabulary.js";
 
 export const WORKSPACE_FILE = ".jgates/workspace.yml";
+/** An explicit override for a component whose framework must stay unset. */
+export const NO_FRAMEWORK = "none";
 
 export const DEFAULT_SETTINGS: WorkspaceSettings = { mode: "auto", components: [], include: [], exclude: [], configFile: null };
 
@@ -97,6 +99,7 @@ export function discoverWithSettings(projectDir: string, settings: WorkspaceSett
     const root = normalizeRoot(decl.path);
     declaredPaths.add(root);
     const same = found.filter((c) => c.root === root && c.status !== "unsupported" && c.detectedBy !== "vendor-policy");
+    const matchingLanguage = same.find((c) => !decl.language || c.language === decl.language);
     const exists = root === "." || tree.files.some((f) => isUnder(f, root)) || tree.vendorDirs.includes(root);
     if (!exists) inconsistencies.push({ code: "DECLARED_PATH_MISSING", componentRoot: root, id: decl.id });
     else if (decl.language && same.length > 0 && !same.some((c) => c.language === decl.language)) {
@@ -108,7 +111,7 @@ export function discoverWithSettings(projectDir: string, settings: WorkspaceSett
       id: decl.id,
       enabled: decl.enabled !== false,
       language: decl.language ?? same[0]?.language ?? null,
-      framework: decl.framework ?? same[0]?.framework ?? null,
+      framework: decl.framework === NO_FRAMEWORK ? null : decl.framework ?? matchingLanguage?.framework ?? null,
       packageManager: same[0]?.packageManager ?? null,
       kind: decl.kind ?? null,
       detectedBy: "workspace-config",

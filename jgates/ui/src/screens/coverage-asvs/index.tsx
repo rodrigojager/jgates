@@ -10,6 +10,7 @@ import { useShell } from "../../app/shell-context";
 import { currentQuery } from "../../app/route";
 import { ErrorNotice, Loading, Pill, Updating, useAsync } from "../../components/common";
 import { Icon, type IconName } from "../../components/icons";
+import { PageHeader } from "../../components/page";
 import { getLocale, t, tOr } from "../../i18n";
 import type { ScreenMeta } from "../../registry";
 import { NotApplicableDialog, type Target } from "./NotApplicableDialog";
@@ -107,8 +108,16 @@ export interface AsvsMap {
   warnings: Array<{ code: string; message: string }>;
   decisions: { file: string; exists: boolean; revision: string; level: number | null; notApplicable: number; problem: string | null };
   totals: Totals;
-  chapters: Array<{ id: string; name: string; totals: Totals; suggestion?: Suggestion; sections: Array<{ id: string; name: string; totals: Totals; suggestion?: Suggestion }> }>;
+  chapters: Array<AsvsGroup & { sections: AsvsGroup[] }>;
   requirements: Row[];
+}
+
+interface AsvsGroup {
+  id: string;
+  name: string;
+  totals: Totals;
+  suggestion?: Suggestion;
+  decision?: { id: string; reason: string; recorded: string };
 }
 
 interface UndoInfo {
@@ -215,13 +224,17 @@ export default function CoverageAsvsScreen() {
 
   return (
     <div className="stack" data-testid="asvs-screen">
-      <div>
-        <div className="crumbs">
-          <a href="#/validations">{t("asvs_back")}</a>
-        </div>
-        <h1>{t("asvs_title")}</h1>
-        <p data-testid="asvs-statement">{map?.statement ?? t("asvs_statement")}</p>
-      </div>
+      <PageHeader
+        icon="shield"
+        title={t("asvs_title")}
+        purpose={<span data-testid="asvs-statement">{map?.statement ?? t("asvs_statement")}</span>}
+        actions={
+          <a className="btn" href="#/validations">
+            <Icon name="back" />
+            {t("asvs_back")}
+          </a>
+        }
+      />
 
       {loaded.loading && !map ? <Loading /> : null}
       {loaded.error ? <ErrorNotice error={loaded.error} onRetry={loaded.reload} /> : null}
@@ -243,6 +256,7 @@ export default function CoverageAsvsScreen() {
                 {/* aria-disabled, not disabled, while a write runs: the pressed button keeps the keyboard focus. */}
                 {LEVELS.map((level) => (
                   <button type="button" key={level} className="btn" aria-pressed={map.level === level} aria-disabled={busy || undefined} data-testid={`asvs-level-${level}`} onClick={() => !busy && chooseLevel(level)}>
+                    <Icon name="shield" />
                     {t("asvs_level", { level })}
                   </button>
                 ))}
@@ -323,6 +337,7 @@ export default function CoverageAsvsScreen() {
                 <>
                   {" "}
                   <button type="button" className="btn" onClick={() => setFilter(null)} data-testid="asvs-filter-clear">
+                    <Icon name="x" />
                     {t("asvs_filter_clear")}
                   </button>
                 </>
@@ -336,6 +351,7 @@ export default function CoverageAsvsScreen() {
               <div className="grow row wrap">
                 <strong>{undo.what}</strong>
                 <button type="button" className="btn" disabled={busy} onClick={doUndo} data-testid="asvs-undo">
+                  <Icon name="back" />
                   {t("asvs_undo")}
                 </button>
               </div>
@@ -351,8 +367,9 @@ export default function CoverageAsvsScreen() {
                   <h2 id={`asvs-ch-${chapter.id}`}>
                     {chapter.id} {chapter.name}
                   </h2>
-                  <NaButton id={chapter.id} label={`${chapter.id} ${chapter.name}`} kind="chapter" governed={governed} busy={busy} onOpen={setTarget} />
+                  <GroupDecision group={chapter} kind="chapter" governed={governed} busy={busy} onOpen={setTarget} onRemove={removeDecision} />
                 </div>
+                {chapter.decision ? <p className="small muted">{t("asvs_decision", { id: chapter.id, date: chapter.decision.recorded, reason: chapter.decision.reason })}</p> : null}
                 {chapter.suggestion ? <SuggestionLine id={chapter.id} label={`${chapter.id} ${chapter.name}`} kind="chapter" suggestion={chapter.suggestion} governed={governed} busy={busy} onOpen={setTarget} /> : null}
                 {chapter.sections.map((section) => {
                   const list = sections.get(section.id);
@@ -363,8 +380,9 @@ export default function CoverageAsvsScreen() {
                         <h3 id={`asvs-sec-${section.id}`}>
                           {section.id} {section.name}
                         </h3>
-                        <NaButton id={section.id} label={`${section.id} ${section.name}`} kind="section" governed={governed} busy={busy} onOpen={setTarget} />
+                        <GroupDecision group={section} kind="section" governed={governed} busy={busy} onOpen={setTarget} onRemove={removeDecision} />
                       </div>
+                      {section.decision ? <p className="small muted">{t("asvs_decision", { id: section.id, date: section.decision.recorded, reason: section.decision.reason })}</p> : null}
                       {section.suggestion && !chapter.suggestion ? <SuggestionLine id={section.id} label={`${section.id} ${section.name}`} kind="section" suggestion={section.suggestion} governed={governed} busy={busy} onOpen={setTarget} /> : null}
                       <ul className="asvs-rows">
                         {list.map((row) => (
@@ -402,11 +420,15 @@ export default function CoverageAsvsScreen() {
   );
 }
 
-function NaButton({ id, label, kind, governed, busy, onOpen }: { id: string; label: string; kind: Target["kind"]; governed: boolean; busy: boolean; onOpen: (t: Target) => void }) {
+function GroupDecision({ group, kind, governed, busy, onOpen, onRemove }: { group: AsvsGroup; kind: "chapter" | "section"; governed: boolean; busy: boolean; onOpen: (target: Target) => void; onRemove: (id: string) => void }) {
+  const { id, name, decision } = group;
+  const label = `${id} ${name}`;
+  const action = t(decision ? "asvs_applicable" : "asvs_na");
   return (
     <span className="asvs-na">
-      <button type="button" className="btn" disabled={governed || busy} aria-label={`${t("asvs_na")}: ${label}`} {...(governed ? { "aria-describedby": "asvs-governed-note" } : {})} data-testid={`asvs-na-${id}`} onClick={() => onOpen({ id, label, kind })}>
-        {t("asvs_na")}
+      <button type="button" className="btn" disabled={governed || busy} aria-label={`${action}: ${label}`} {...(governed ? { "aria-describedby": "asvs-governed-note" } : {})} data-testid={`asvs-${decision ? "applicable" : "na"}-${id}`} onClick={() => decision ? onRemove(id) : onOpen({ id, label, kind })}>
+        <Icon name={decision ? "refresh" : "info"} />
+        {action}
       </button>
     </span>
   );
@@ -471,6 +493,7 @@ function SuggestionAction({ id, label, kind, suggestion, governed, busy, onOpen 
   return (
     <span className="asvs-na">
       <button type="button" className="btn" disabled={governed || busy} aria-label={`${t("asvs_suggestion_action")}: ${label}`} {...(governed ? { "aria-describedby": why } : {})} data-testid={`asvs-suggestion-action-${id}`} onClick={() => onOpen({ id, label, kind, reason: suggestion.reason })}>
+        <Icon name="spark" />
         {t("asvs_suggestion_action")}
       </button>
       {governed ? (
@@ -527,10 +550,12 @@ function RequirementRow({ row, governed, busy, onNotApplicable, onRemove, focuse
         <span className="asvs-na">
           {row.state === "not-applicable" && own ? (
             <button type="button" className="btn" disabled={governed || busy} onClick={() => onRemove(row.id)} data-testid={`asvs-applicable-${row.id}`}>
+              <Icon name="refresh" />
               {t("asvs_applicable")}
             </button>
           ) : (
             <button type="button" className="btn" disabled={governed || busy || row.state === "not-applicable"} aria-label={`${t("asvs_na")}: ${row.id}`} {...(governed ? { "aria-describedby": "asvs-governed-note" } : {})} data-testid={`asvs-na-${row.id}`} onClick={() => onNotApplicable({ id: row.id, label: row.id, kind: "requirement" })}>
+              <Icon name="info" />
               {t("asvs_na")}
             </button>
           )}

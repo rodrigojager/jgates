@@ -79,7 +79,7 @@ test.beforeAll(async ({ browser }) => {
   base = page.url().split("#")[0]!;
   await page.goto(`${base}#/plan`);
   await expect(page.getByTestId("plan-hash")).toHaveText(/^\S{16,}$/, { timeout: 60_000 });
-  await page.getByRole("button", { name: "Executar" }).click();
+  await page.getByRole("button", { name: "Executar" }).first().click();
   await expect(page.getByTestId("run-state")).toHaveAttribute("data-state", "finished", { timeout: 120_000 });
   resultHash = new URL(page.url()).hash;
 });
@@ -130,20 +130,42 @@ test("the doctor is on Ambiente and the overview; the quality strip is on Perfil
   await look(1280, "light");
   await open("#/environment");
   await expect(page.getByTestId("env-head").locator('[data-mascot="doctor"]')).toHaveCount(1);
-  // The overview has the Doctor once: in the prerequisites bar while it shows, in the readiness card once it leaves.
+  // The overview's prerequisites card has the Doctor once on view: in its folded line, in the prerequisites bar while it
+  // shows, in the readiness pills once it leaves. The next step has him too, big, only when it is the environment's.
   await open("#/overview");
-  await expect.poll(() => page.locator('main [data-mascot="doctor"]').count(), { timeout: 30_000 }).toBe(1);
+  const card = page.getByTestId("overview-env");
+  await expect.poll(() => card.locator('[data-mascot="doctor"]:visible').count(), { timeout: 30_000 }).toBe(1);
+  const next = page.getByTestId("next-step");
+  await expect(next).toBeVisible({ timeout: 30_000 });
+  const fromEnvironment = (await next.getAttribute("data-next")) === "readiness";
+  await expect(next.locator('[data-mascot="doctor"]')).toHaveCount(fromEnvironment ? 1 : 0);
+  await expect.poll(() => page.locator('main [data-mascot="doctor"]:visible').count(), { timeout: 30_000 }).toBe(fromEnvironment ? 2 : 1);
   for (const hash of ["#/config", "#/config/templates", "#/tools"]) {
     await open(hash);
     await expect(strip(), hash).toBeVisible({ timeout: 90_000 });
     await expect(strip().locator("[data-domain]"), hash).toHaveCount(6);
   }
-  // On the tools catalogue the strip is also the category filter: a category in it lists that category's tools.
+  // Each row of the tools lists shows the mascot of its category in miniature: an echo of the strip's animated model
+  // (the same picture, copied from the one gallery; no second graphics context, no still image).
+  const echo = page.locator('[data-testid="effective-tool"] canvas[data-mascot-echo]').first();
+  await expect(echo).toHaveAttribute("data-painted", "true", { timeout: 60_000 });
+  const drawn = await echo.evaluate((c: HTMLCanvasElement) => {
+    const data = c.getContext("2d")!.getImageData(0, 0, c.width, c.height).data;
+    let n = 0;
+    for (let i = 3; i < data.length; i += 4) if ((data[i] as number) > 0) n += 1;
+    return n;
+  });
+  expect(drawn, "the echo has the mascot drawn in it").toBeGreaterThan(50);
+  expect(await page.locator("main canvas.quality-mascots-canvas").count(), "one gallery draws them all").toBe(1);
+  // On the tools catalogue the strip (small cards there) is also the category filter: a category in it lists that
+  // category's tools and is marked as the one chosen.
   const category = page.locator("main select").first();
-  await strip().locator('[data-domain="quality"] .quality-mascot-details').click();
+  await strip().locator('[data-domain="quality"]').click();
   await expect(category).toHaveValue("quality");
-  await strip().locator('[data-domain="quality"] .quality-mascot-details').click();
+  await expect(strip().locator('[data-domain="quality"]')).toHaveAttribute("aria-pressed", "true");
+  await strip().locator('[data-domain="quality"]').click();
   await expect(category).toHaveValue("");
+  await expect(strip().locator('[data-domain="quality"]')).toHaveAttribute("aria-pressed", "false");
   // The own-tool step "O que verifica" shows it too.
   await open("#/tools?custom=1");
   const own = page.getByTestId("custom-tool-dialog");
@@ -167,9 +189,12 @@ test("the strip's states do not look like buttons, and it holds its room while i
     await look(width, "light");
     await open("#/config");
     await expect(strip()).toBeVisible({ timeout: 90_000 });
+    // On Perfil the strip is the small cards: a card is the control that opens its category, and the state inside it is
+    // a line of text with its icon, never a control of its own.
     const status = await strip().locator(".quality-mascot-status").first().evaluate((el) => {
       const s = getComputedStyle(el);
-      return { border: s.borderTopWidth, radius: s.borderTopLeftRadius, background: s.backgroundColor, cursor: s.cursor, button: el.closest("button, a, [role=button]") !== null };
+      const control = el.closest("button, a, [role=button]");
+      return { border: s.borderTopWidth, radius: s.borderTopLeftRadius, background: s.backgroundColor, cursor: s.cursor, button: control !== null && !control.classList.contains("mascot-card") };
     });
     expect(status, `at ${width} px`).toEqual({ border: "0px", radius: "0px", background: "rgba(0, 0, 0, 0)", cursor: "default", button: false });
     // Escolher: the preview of the plan arrives late; the button under the strip stays where it is.
@@ -198,7 +223,11 @@ const DIALOGS: Array<{ id: string; hash: string; open: (p: Page) => Promise<void
     },
   },
   { id: "create a profile", hash: "#/config", open: (p) => p.getByRole("button", { name: /^Criar perfil/ }).first().click() },
-  { id: "rename a tool", hash: "#/tools", open: (p) => p.getByRole("button", { name: /^Renomear / }).first().click() },
+  { id: "rename a tool", hash: "#/tools", open: async (p) => {
+      await p.getByTestId("tools-tab-instances").click();
+      await p.getByRole("button", { name: /^Renomear / }).first().click();
+    },
+  },
   { id: "add a tool", hash: "#/tools", open: (p) => p.getByRole("button", { name: "Adicionar ferramenta", exact: true }).click() },
   { id: "own tool", hash: "#/tools?custom=1", open: async () => undefined },
   { id: "create a template", hash: "#/config/templates", open: (p) => p.getByRole("button", { name: "Criar template" }).click() },

@@ -106,7 +106,11 @@ export function scanAll(): Scan {
 
   const root = document.documentElement;
   const extra = Math.max(root.scrollWidth - root.clientWidth, document.body.scrollWidth - root.clientWidth);
-  const primary = [...document.querySelectorAll<HTMLElement>("main .btn.primary")].filter((b) => b.checkVisibility() && !b.closest("dialog")).map(describe);
+  // One primary action per screen. A long step may repeat that same action in the bar that closes the page (the plan's
+  // "Executar": in the header, and again for who read the whole plan); a repeat is the same action, not a second one.
+  const primaries = [...document.querySelectorAll<HTMLElement>("main .btn.primary")].filter((b) => b.checkVisibility() && !b.closest("dialog"));
+  const nameOf = (b: HTMLElement) => (b.textContent ?? "").replace(/\s+/g, " ").trim();
+  const primary = primaries.filter((b) => !(b.closest(".action-bar") && primaries.some((other) => other !== b && !other.closest(".action-bar") && nameOf(other) === nameOf(b)))).map(describe);
   const wide = extra > 0 ? [...document.querySelectorAll<HTMLElement>("body *")].filter((e) => e.getBoundingClientRect().right > root.clientWidth + 1 && getComputedStyle(e).position !== "fixed" && e.checkVisibility()).slice(0, 3).map(describe) : [];
   const title = document.querySelector<HTMLElement>("main h1");
   const layout = [...document.querySelectorAll<HTMLElement>("main [role=tablist], main .tabs")]

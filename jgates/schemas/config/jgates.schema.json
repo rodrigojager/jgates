@@ -118,9 +118,9 @@
       "additionalProperties": false,
       "description": "The project's compose services for integration, e2e, API contract, DAST and migration checks. A run starts them as its own compose project (labels, project folders mounted read-only, no published ports), the checks that need them join its network, and it is always taken down afterwards.",
       "properties": {
-        "compose": { "type": "array", "description": "Compose files, project-relative, in order; default: the files Compose itself finds.", "items": { "type": "string", "minLength": 1, "pattern": "^(?![/\\\\])(?![A-Za-z]:)(?!.*(^|[/\\\\])\\.\\.([/\\\\]|$)).+$" } },
+        "compose": { "type": "array", "description": "Compose files, project-relative, in order. Omit the key to use the files Compose itself finds; an empty list selects no file (no services); a non-empty list is used exactly as written.", "items": { "type": "string", "minLength": 1, "pattern": "^(?![/\\\\])(?![A-Za-z]:)(?!.*(^|[/\\\\])\\.\\.([/\\\\]|$)).+$" } },
         "profiles": { "type": "array", "uniqueItems": true, "items": { "type": "string", "minLength": 1 } },
-        "start": { "type": "array", "uniqueItems": true, "description": "Services to start; default: the target and the services the checks name.", "items": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$" } },
+        "start": { "type": "array", "uniqueItems": true, "description": "Services to start, with their dependencies. Omit the key to select automatically (the target and the services the checks name; when none is named, every service of the active profiles); an empty list starts no service; a non-empty list starts exactly those.", "items": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]*$" } },
         "target": {
           "type": "object",
           "additionalProperties": false,

@@ -2,12 +2,13 @@
 // (Revisar, Escolher, Configuração > Perfil): it will run (with which tools), it does not apply here (the plain reason
 // and the one action that would enable it, or "no tool for this stack yet"), it has no check and blocks, or it is off
 // (in the profile file, in a starter profile, or only for this run). Nothing of the catalog is left out silently.
-import { useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { api } from "../../api";
 import { currentQuery } from "../../app/route";
 import { ErrorNotice, Pill, Spinner } from "../../components/common";
 import { Icon } from "../../components/icons";
 import { useToast } from "../../components/Toast";
+import { useGoverned } from "../../components/useGoverned";
 import { adapterName, t, tOr } from "../../i18n";
 import "./capability-states.css";
 
@@ -225,6 +226,38 @@ function useRunner(ctx: StateContext) {
   return { busy, error, run };
 }
 
+/** The governed lock of a row's write actions: whether it applies, the sentence, and the id the button points at. */
+export interface CapabilityLock {
+  locked: boolean;
+  reason: string | null;
+  noteId: string;
+}
+
+/**
+ * The governed mode for the actions of a row that write the project (the profile's switches in .jgates/profiles.yml, a
+ * template in jgates.yml): the server refuses them (GOVERNED_LOCKED), so the button is disabled and the row says why
+ * before the click. Preparing a tool and "include in this run" write nothing of the project and stay open.
+ */
+export function useCapabilityLock(): CapabilityLock {
+  const governed = useGoverned("capst_governed_locked");
+  const noteId = useId();
+  return { locked: governed.governed, reason: governed.reason, noteId };
+}
+
+/** What a locked write button passes on: disabled, and described by the reason shown next to it. */
+export function lockedButton(lock: CapabilityLock): { disabled?: true; "aria-describedby"?: string } {
+  return lock.locked ? { disabled: true, "aria-describedby": lock.noteId } : {};
+}
+
+/** The reason next to a locked write button; nothing outside the governed mode. */
+export function CapabilityLockNote({ lock }: { lock: CapabilityLock }) {
+  return lock.reason ? (
+    <span className="small muted" id={lock.noteId} data-testid="capability-governed">
+      {lock.reason}
+    </span>
+  ) : null;
+}
+
 function ProfileOnly({ ctx }: { ctx: StateContext }) {
   return ctx.profile ? null : (
     <a className="small" href="#/config">
@@ -396,6 +429,9 @@ export function PrepareAction({ label, tools, toolName, docs, ctx, image = false
 /** The action of a "not applicable here": one control or link, or the plain sentence that no tool exists. */
 export function NaAction({ state, ctx }: { state: CapState; ctx: StateContext }) {
   const { busy, error, run } = useRunner(ctx);
+  const lock = useCapabilityLock();
+  // The control of this row writes the project (profile or template): the governed mode disables it and says why.
+  let writes = false;
   const na = state.na;
   const action = na.action ?? { kind: "none" };
   const tools: string[] = action.tools ?? [];
@@ -417,8 +453,10 @@ export function NaAction({ state, ctx }: { state: CapState; ctx: StateContext })
     );
   } else if (action.kind === "enable-check" || na.reasonCode === "CHECKS_DISABLED") {
     const selectors = tools.length > 0 ? tools.map((x) => `tool:${x}`) : [state.selector];
-    control = ctx.profile ? (
-      <button type="button" className="btn capst-btn" {...named(t("capst_enable_checks"))} disabled={busy} onClick={() => run(async () => (await enableInProfile(ctx.profile as string, selectors.map((selector) => ({ selector, enabled: true }))), t("capst_enabled_checks", { profile: ctx.profile as string })))}>
+    writes = true;
+    // Governed: the locked button and its reason, also for a starter profile (creating a project profile is refused too).
+    control = ctx.profile || lock.locked ? (
+      <button type="button" className="btn capst-btn" {...named(t("capst_enable_checks"))} disabled={busy} {...lockedButton(lock)} onClick={() => run(async () => (await enableInProfile(ctx.profile as string, selectors.map((selector) => ({ selector, enabled: true }))), t("capst_enabled_checks", { profile: ctx.profile as string })))}>
         {busy ? <Spinner /> : null}
         {t("capst_enable_checks")}
       </button>
@@ -427,8 +465,9 @@ export function NaAction({ state, ctx }: { state: CapState; ctx: StateContext })
     );
   } else if (templatePending) {
     const text = t(action.kind === "add-template" ? "capst_activate" : "capst_activate_template");
+    writes = true;
     control = (
-      <button type="button" className="btn capst-btn" {...named(text)} disabled={busy} onClick={() => run(async () => t("capst_template_added", { template: await activateTemplate(String(action.template)) }))}>
+      <button type="button" className="btn capst-btn" {...named(text)} disabled={busy} {...lockedButton(lock)} onClick={() => run(async () => t("capst_template_added", { template: await activateTemplate(String(action.template)) }))}>
         {busy ? <Spinner /> : null}
         {text}
       </button>
@@ -491,7 +530,8 @@ export function NaAction({ state, ctx }: { state: CapState; ctx: StateContext })
   return (
     <div className="capst-action" data-action={action.kind}>
       {control}
-      {hint ? <span className="small muted">{hint}</span> : null}
+      {/* Locked: the reason replaces the hint about what comes after the action, which cannot be taken here. */}
+      {writes && lock.locked ? <CapabilityLockNote lock={lock} /> : hint ? <span className="small muted">{hint}</span> : null}
       {docs[0] ? (
         <a className="small" href={docs[0]} target="_blank" rel="noopener noreferrer" {...named(t("capst_docs"))}>
           {t("capst_docs")}
@@ -505,6 +545,7 @@ export function NaAction({ state, ctx }: { state: CapState; ctx: StateContext })
 /** Turn on, in the profile, a capability the profile file switched off (Revisar, Escolher); on "when available". */
 function OffAction({ state, ctx }: { state: CapState; ctx: StateContext }) {
   const { busy, error, run } = useRunner(ctx);
+  const lock = useCapabilityLock();
   const off = state.off;
   if (!off) return null;
   if (off.by === "run") {
@@ -517,7 +558,8 @@ function OffAction({ state, ctx }: { state: CapState; ctx: StateContext }) {
     ) : null;
   }
   if (off.by === "policy") return null;
-  if (!ctx.profile) {
+  // Governed: the locked button and its reason, also for a starter profile (creating a project profile is refused too).
+  if (!ctx.profile && !lock.locked) {
     return (
       <div className="capst-action">
         <ProfileOnly ctx={ctx} />
@@ -531,12 +573,13 @@ function OffAction({ state, ctx }: { state: CapState; ctx: StateContext }) {
         className="btn capst-btn"
         aria-label={`${t("capst_turn_on")}: ${state.label}`}
         disabled={busy}
+        {...lockedButton(lock)}
         onClick={() => run(async () => (await enableInProfile(ctx.profile as string, [{ selector: state.selector, enabled: true, when: "available" }]), t("capst_turned_on", { name: state.label, profile: ctx.profile as string })))}
       >
         {busy ? <Spinner /> : null}
         {t("capst_turn_on")}
       </button>
-      <span className="small muted">{t("capst_turn_on_note")}</span>
+      {lock.locked ? <CapabilityLockNote lock={lock} /> : <span className="small muted">{t("capst_turn_on_note")}</span>}
       {error ? <ErrorNotice error={error} /> : null}
     </div>
   );

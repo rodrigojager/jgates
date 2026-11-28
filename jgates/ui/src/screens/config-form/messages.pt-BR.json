@@ -6,5 +6,6 @@
   "cff_files": "Arquivos de configuração",
   "cff_instances": "Ferramentas do projeto",
   "cff_file_new": "{file} (ainda não existe)",
-  "cff_pick_first": "Escolha acima o arquivo ou a ferramenta a configurar."
+  "cff_pick_first": "Escolha acima o arquivo ou a ferramenta a configurar.",
+  "cff_governed_reason": "Modo governado: os arquivos de configuração seguem a política {policy}, fora do repositório; os formulários só os mostram."
 }

@@ -4,15 +4,19 @@ import { translator } from "../../i18n/index.js";
 import { listWorkspaces, registerWorkspace, RelinkError, relinkWorkspace, resolveHome } from "../../core/home/index.js";
 
 const t = translator("workspaces");
+const ACTIONS = { list: "list", add: "add", relink: "relink" } as const;
 
 export const command: CommandModule = {
   name: "workspaces",
-  description: t("workspaces_description"),
-  options: [{ name: "cwd", type: "string", description: t("workspaces_option_cwd") }],
+  subcommands: Object.values(ACTIONS),
+  positionals: "[<subcommand>]",
+  subcommandArgs: { add: "<path>", relink: "<id> --cwd <path>" },
+  get description() { return t("workspaces_description"); },
+  options: [{ name: "cwd", type: "string", get description() { return t("workspaces_option_cwd"); } }],
   run(ctx) {
-    const action = ctx.args[0] ?? "list";
+    const action = ctx.args[0] ?? ACTIONS.list;
     const home = resolveHome();
-    if (action === "list") {
+    if (action === ACTIONS.list) {
       const workspaces = listWorkspaces(home);
       if (ctx.json) {
         writeJson(ctx, { schemaVersion: 1, status: "OK", tool: "jgates", version: ctx.version, home, workspaces });
@@ -22,7 +26,7 @@ export const command: CommandModule = {
       for (const w of workspaces) ctx.stdout(`${w.id}  ${w.name}  ${w.path}\n`);
       return 0;
     }
-    if (action === "add") {
+    if (action === ACTIONS.add) {
       const target = ctx.args[1];
       if (!target) return reportError(ctx, ctx.json, "MISSING_PATH", t("workspaces_missing_path"), t("workspaces_missing_path_fix"), EXIT_USAGE);
       let entry;
@@ -35,7 +39,7 @@ export const command: CommandModule = {
       else ctx.stdout(t("workspaces_registered", { id: entry.id, path: entry.path }) + "\n");
       return 0;
     }
-    if (action === "relink") {
+    if (action === ACTIONS.relink) {
       const oldId = ctx.args[1];
       if (!oldId) return reportError(ctx, ctx.json, "MISSING_ID", t("workspaces_relink_missing_id"), t("workspaces_relink_missing_id_fix"), EXIT_USAGE);
       const cwd = ctx.options.cwd;

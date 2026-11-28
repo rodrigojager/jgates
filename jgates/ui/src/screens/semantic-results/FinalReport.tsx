@@ -2,21 +2,26 @@
 // finding of every method in one list (the same problem found by more than one method once), what did not conclude
 // and why, and the hand-over to a coding agent. The queue screen shows it when the queue ends; the result of one run
 // offers the same hand-over.
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { api } from "../../api";
 import { ErrorNotice, Pill } from "../../components/common";
 import { formatDateTime } from "../../components/format";
-import { Icon } from "../../components/icons";
+import { Icon, type IconName } from "../../components/icons";
+import { IconButton } from "../../components/page";
 import { useToast } from "../../components/Toast";
 import { t, tOr } from "../../i18n";
-import { SemanticMascot } from "../../mascots/semantic/SemanticMascot";
+import { resolveSemanticMascot } from "../../mascots/semantic/catalog.js";
+import { PhaseCards, type SemanticMascotSnapshot } from "../semantic-run/SemanticMascotStrip";
+import { useActiveWork, type ActiveWork } from "./active";
+import { ReportReproduction } from "./ReportReproduction";
+import { newReviewWith } from "./Resume";
 import { agentText, confirmationName, locationText, markdownText, notConcluded, reviewReason, severityName, stateName, verdictOf, verdictRest, type FinalFinding, type FinalReport, type ReviewState } from "./handover";
 import { methodName } from "./method-name";
+import { Verdict } from "./Verdict";
 import "./final-report.css";
 
 const SEVERITY_TONE: Record<string, "red" | "gold" | "blue"> = { blocking: "red", important: "red", suggestion: "blue" };
 const STATE_TONE: Partial<Record<ReviewState, "green" | "gold" | "red">> = { passed: "green", failed: "red", incomplete: "gold", invalid: "red", cancelled: "gold" };
-const MASCOT_STATE: Record<"red" | "gold" | "green", string> = { red: "failed", gold: "incomplete", green: "done" };
 
 function download(filename: string, content: string, type: string): void {
   const url = URL.createObjectURL(new Blob([content], { type }));
@@ -34,6 +39,20 @@ function download(filename: string, content: string, type: string): void {
  * it, the result of one run asks for it at the click.
  */
 export function HandOver({ load }: { load: () => Promise<FinalReport> }) {
+  const handover = useHandOver(load);
+  return (
+    <div className="stack semfin-handover">
+      {handover.actions}
+      {handover.details}
+    </div>
+  );
+}
+
+/**
+ * The hand-over in two parts, so a verdict can hold its actions: `actions` (copy for the agent, the main one, and the
+ * two exports as icon buttons) and `details` (what the copy is, and the text to copy by hand when the browser refuses).
+ */
+function useHandOver(load: () => Promise<FinalReport>): { actions: ReactNode; details: ReactNode } {
   const toast = useToast();
   const [error, setError] = useState<unknown>(null);
   const [manual, setManual] = useState<string | null>(null);
@@ -64,35 +83,33 @@ export function HandOver({ load }: { load: () => Promise<FinalReport> }) {
       }
     });
 
-  return (
-    <div className="stack semfin-handover" data-testid="semfin-handover">
-      <div className="row wrap">
+  return {
+    actions: (
+      <div className="row wrap semfin-handover-actions" data-testid="semfin-handover">
         <button type="button" className="btn primary" onClick={copy} disabled={busy} data-testid="semfin-copy">
           <Icon name="copy" />
           {t("semfin_copy")}
         </button>
-        <button type="button" className="btn" onClick={() => run((report) => download(`${report.id}.md`, markdownText(report), "text/markdown"))} disabled={busy} data-testid="semfin-markdown">
-          <Icon name="file" />
-          {t("semfin_export_markdown")}
-        </button>
-        <button type="button" className="btn" onClick={() => run((report) => download(`${report.id}.json`, `${JSON.stringify(report, null, 2)}\n`, "application/json"))} disabled={busy} data-testid="semfin-json">
-          <Icon name="file" />
-          {t("semfin_export_json")}
-        </button>
+        <IconButton icon="download" label={t("semfin_export_markdown")} onClick={() => void run((report) => download(`${report.id}.md`, markdownText(report), "text/markdown"))} disabled={busy} testId="semfin-markdown" />
+        <IconButton icon="download" label={t("semfin_export_json")} onClick={() => void run((report) => download(`${report.id}.json`, `${JSON.stringify(report, null, 2)}\n`, "application/json"))} disabled={busy} testId="semfin-json" />
       </div>
-      <p className="muted small">{t("semfin_copy_hint")}</p>
-      {error ? <ErrorNotice error={error} /> : null}
-      {manual !== null ? (
-        <label className="stack" style={{ gap: 6 }}>
-          <span>{t("semfin_agent_label")}</span>
-          <textarea readOnly rows={14} value={manual} data-testid="semfin-agent-text" onFocus={(e) => e.currentTarget.select()} />
-        </label>
-      ) : null}
-    </div>
-  );
+    ),
+    details: (
+      <>
+        <p className="muted small">{t("semfin_copy_hint")}</p>
+        {error ? <ErrorNotice error={error} /> : null}
+        {manual !== null ? (
+          <label className="stack" style={{ gap: 6 }}>
+            <span>{t("semfin_agent_label")}</span>
+            <textarea readOnly rows={14} value={manual} data-testid="semfin-agent-text" onFocus={(e) => e.currentTarget.select()} />
+          </label>
+        ) : null}
+      </>
+    ),
+  };
 }
 
-function FindingCard({ finding, onOpenRun }: { finding: FinalFinding; onOpenRun?: ((runId: string) => void) | undefined }) {
+function FindingCard({ finding, onOpenRun, active }: { finding: FinalFinding; onOpenRun?: ((runId: string) => void) | undefined; active: ActiveWork | null }) {
   return (
     <li className="semfin-finding" data-testid="semfin-finding" data-severity={finding.severity} data-confirmation={finding.confirmation}>
       <div className="row wrap semfin-finding-top">
@@ -114,18 +131,22 @@ function FindingCard({ finding, onOpenRun }: { finding: FinalFinding; onOpenRun?
         </span>
         {onOpenRun
           ? finding.sources.map((s) => (
-              <button key={s.runId} type="button" className="linklike" onClick={() => onOpenRun(s.runId)}>
+              <button key={s.runId} type="button" className="btn semfin-open" onClick={() => onOpenRun(s.runId)}>
+                <Icon name="eye" />
                 {finding.sources.length > 1 ? t("semfin_open_review_of", { method: methodName(s.method) }) : t("semfin_open_review")}
               </button>
             ))
           : null}
       </div>
+      {/* A finding that waits for validation can be tried here, with the action of the review that found it; one that a
+          reproduction confirmed keeps the way to that evidence (a finding the review confirmed by itself shows nothing). */}
+      <ReportReproduction finding={finding} active={active} evidenceOnly={finding.confirmation === "confirmed"} />
     </li>
   );
 }
 
 /** The findings as one list from the most to the least serious, or under the method that found each. */
-function Findings({ report, onOpenRun }: { report: FinalReport; onOpenRun?: ((runId: string) => void) | undefined }) {
+function Findings({ report, onOpenRun, active }: { report: FinalReport; onOpenRun?: ((runId: string) => void) | undefined; active: ActiveWork | null }) {
   const [grouping, setGrouping] = useState<"severity" | "method">("severity");
   const [severity, setSeverity] = useState("all");
   const [confirmation, setConfirmation] = useState("all");
@@ -179,7 +200,7 @@ function Findings({ report, onOpenRun }: { report: FinalReport; onOpenRun?: ((ru
                 <h4 className="eyebrow">{g.title}</h4>
                 <ul className="semfin-findings">
                   {g.findings.map((f) => (
-                    <FindingCard key={f.key} finding={f} onOpenRun={onOpenRun} />
+                    <FindingCard key={f.key} finding={f} onOpenRun={onOpenRun} active={active} />
                   ))}
                 </ul>
               </div>
@@ -194,6 +215,7 @@ function Findings({ report, onOpenRun }: { report: FinalReport; onOpenRun?: ((ru
 function NotConcluded({ report, onOpenRun }: { report: FinalReport; onOpenRun?: ((runId: string) => void) | undefined }) {
   const rows = notConcluded(report);
   if (rows.length === 0) return null;
+  const notRun = rows.filter((r) => r.state === "not-run").map((r) => r.method);
   return (
     <section className="stack" aria-labelledby="semfin-open-title">
       <div>
@@ -249,6 +271,15 @@ function NotConcluded({ report, onOpenRun }: { report: FinalReport; onOpenRun?: 
           </tbody>
         </table>
       </div>
+      {/* Methods the queue never reached have no review to open: their way on is a new review with just them. */}
+      {notRun.length > 0 ? (
+        <div>
+          <button type="button" className="btn" data-testid="semfin-run-rest" onClick={() => newReviewWith(notRun)}>
+            <Icon name="spark" />
+            {t("semres_run_rest", { count: notRun.length })}
+          </button>
+        </div>
+      ) : null}
     </section>
   );
 }
@@ -267,40 +298,98 @@ export function reportMeta(report: FinalReport): string {
     .join(" · ");
 }
 
-const TILES: Array<{ id: string; states: ReviewState[] }> = [
-  { id: "passed", states: ["passed"] },
-  { id: "failed", states: ["failed"] },
-  { id: "open", states: ["incomplete", "invalid", "cancelled", "not-run"] },
-  { id: "not_applicable", states: ["not-applicable"] },
+const TILES: Array<{ id: string; icon: IconName; states: ReviewState[] }> = [
+  { id: "passed", icon: "check", states: ["passed"] },
+  { id: "failed", icon: "alert", states: ["failed"] },
+  { id: "open", icon: "hourglass", states: ["incomplete", "invalid", "cancelled", "not-run"] },
+  { id: "not_applicable", icon: "info", states: ["not-applicable"] },
 ];
 
 const tileCount = (report: FinalReport, states: ReviewState[]): number => states.reduce((sum, s) => sum + report.counts[s], 0);
 
+/** The reviews that ran (so they have phases to count); a review that did not apply or never ran has none. */
+const RAN: ReadonlySet<ReviewState> = new Set<ReviewState>(["passed", "failed", "incomplete", "invalid", "cancelled"]);
+const PHASES = ["atlas", "trace", "verdict", "fit", "seal", "folio"] as const;
+
+/**
+ * The six phases over the reviews of the report: a phase is done when it completed in every review that ran, and
+ * incomplete otherwise, with how many of them it completed in. Each run's phases are its mascots snapshot (GET
+ * /api/semantic/runs/:id/mascots, the one the run screen reads). The count is over the reviews that ran, answered or
+ * not: a run whose snapshot cannot be read leaves every phase it may have missed "unknown", never done. Null when no
+ * review ran; undefined until the snapshots came.
+ */
+function usePhaseTotals(report: FinalReport): Array<{ mascot: string; state: string; line: string }> | null | undefined {
+  const runs = report.reviews.filter((r) => r.runId !== null && RAN.has(r.state)).map((r) => r.runId as string);
+  // What the count depends on: a review of an ended queue changes when a resumed run or a reproduction settles.
+  const key = report.reviews.map((r) => `${r.runId ?? "-"}:${r.state}`).join("|");
+  // One place per review asked for: null where its snapshot did not come.
+  const [snapshots, setSnapshots] = useState<Array<SemanticMascotSnapshot | null> | null>(null);
+  useEffect(() => {
+    if (runs.length === 0) {
+      setSnapshots([]);
+      return;
+    }
+    const abort = new AbortController();
+    setSnapshots(null);
+    void Promise.allSettled(runs.map((id) => api<{ mascots: SemanticMascotSnapshot | null }>("GET", `/api/semantic/runs/${encodeURIComponent(id)}/mascots`, undefined, abort.signal))).then((answers) => {
+      if (abort.signal.aborted) return;
+      setSnapshots(answers.map((a) => (a.status === "fulfilled" && a.value.mascots ? a.value.mascots : null)));
+    });
+    return () => abort.abort();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+  // Undefined while the snapshots are on their way: the report holds the room of the cards, so nothing below jumps.
+  if (snapshots === null) return undefined;
+  if (snapshots.length === 0) return null;
+  return phaseTotals(snapshots);
+}
+
+/**
+ * The six phases over the reviews asked for (`null`: a review whose snapshot did not come). A phase is done only when
+ * every review answered and completed it; when it is not done in the reviews that answered it is incomplete; when it
+ * is done in all of them but some did not answer, it is unknown.
+ */
+export function phaseTotals(snapshots: Array<SemanticMascotSnapshot | null>): Array<{ mascot: string; state: string; line: string }> {
+  const total = snapshots.length;
+  const answered = snapshots.filter((s): s is SemanticMascotSnapshot => s !== null);
+  const missing = total - answered.length;
+  return PHASES.map((mascot) => {
+    const done = answered.filter((s) => s.mascots.some((m) => (resolveSemanticMascot(m.mascot) ?? m.mascot) === mascot && m.state === "done")).length;
+    const state = done === total ? "done" : done < answered.length ? "incomplete" : "unknown";
+    return { mascot, state, line: missing > 0 ? t("semres_phase_reviews_unknown", { done, total, missing }) : t("semres_phase_reviews", { done, total }) };
+  });
+}
+
 export function FinalReportView({ report, onOpenRun }: { report: FinalReport; onOpenRun?: (runId: string) => void }) {
   const verdict = verdictOf(report);
+  const handover = useHandOver(() => Promise.resolve(report));
+  const phases = usePhaseTotals(report);
+  // What the server runs now (another review): the reproduction actions of the findings wait for it.
+  const active = useActiveWork();
   return (
     <div className="stack semfin" data-testid="semfin-report" data-verdict={verdict.tone}>
-      <HandOver load={() => Promise.resolve(report)} />
-      <div className="semfin-verdict" data-tone={verdict.tone} role="status">
-        <SemanticMascot mascot="folio" state={MASCOT_STATE[verdict.tone]} label={t("semfin_mascot")} className="semfin-mascot" />
-        <div>
-          <strong data-testid="semfin-verdict">{verdict.text}</strong>
-          <p>{verdictRest(report, verdict)}</p>
-        </div>
-      </div>
+      <Verdict className="semfin-verdict" tone={verdict.tone} title={verdict.text} rest={verdictRest(report, verdict)} actions={handover.actions} titleTestId="semfin-verdict" />
+      {handover.details}
+      {phases === undefined ? <div className="phase-cards-reserved" aria-hidden="true" /> : phases ? <PhaseCards phases={phases} testId="semfin-phases" /> : null}
       <dl className="semfin-tiles">
         {TILES.map((tile) => (
-          <div key={tile.id} data-testid={`semfin-tile-${tile.id}`}>
-            <dd>{tileCount(report, tile.states)}</dd>
+          <div key={tile.id} data-testid={`semfin-tile-${tile.id}`} data-tile={tile.id}>
+            <dd>
+              <Icon name={tile.icon} />
+              {tileCount(report, tile.states)}
+            </dd>
             <dt>{t(`semfin_tile_${tile.id}`, { count: tileCount(report, tile.states) })}</dt>
           </div>
         ))}
-        <div data-testid="semfin-tile-findings">
-          <dd>{report.findings.length}</dd>
+        <div data-testid="semfin-tile-findings" data-tile="findings">
+          <dd>
+            <Icon name="search" />
+            {report.findings.length}
+          </dd>
           <dt>{t("semfin_tile_findings", { confirmed: verdict.confirmed })}</dt>
         </div>
       </dl>
-      <Findings report={report} onOpenRun={onOpenRun} />
+      <Findings report={report} onOpenRun={onOpenRun} active={active} />
       <NotConcluded report={report} onOpenRun={onOpenRun} />
       <p className="muted small">{t("semfin_usage", { calls: report.usage.calls, minutes: Math.max(1, Math.round(report.usage.durationMs / 60000)) })}</p>
     </div>

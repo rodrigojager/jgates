@@ -40,6 +40,8 @@ export const DEFAULT_CHOICES: RunChoices = { methods: ["general-review"], rigor:
 export const DEFAULT_SCOPE: ScopeChoices = { mode: "full", subjects: "", subsystems: "", exclusions: "", base: "", target: "", dirty: "none", dirtyPaths: "", baseline: false };
 
 const CHOICES_KEY = "jgates.semantic.choices";
+/** The method started only from a finding of an earlier run ("Try to reproduce"), never chosen for a new review. */
+const FINDING_ONLY_METHOD = "confirm-by-reproduction";
 const SCOPE_KEY = "jgates.semantic.scope";
 
 function read<T>(key: string, fallback: T): T {
@@ -63,7 +65,9 @@ function write(key: string, value: unknown): void {
 export const readChoices = (): RunChoices => {
   const c = read(CHOICES_KEY, DEFAULT_CHOICES);
   // Choices kept by an earlier version may have no methods (the purpose decided) or a purpose; anything that is not a list of IDs is dropped.
-  const methods = Array.isArray(c.methods) ? c.methods.filter((m): m is string => typeof m === "string" && /^[a-z][a-z0-9-]{1,63}$/.test(m)) : [];
+  // confirm-by-reproduction is never a method of a new review (it starts from a finding), so a choice kept before it
+  // left the method list is dropped too.
+  const methods = Array.isArray(c.methods) ? c.methods.filter((m): m is string => typeof m === "string" && /^[a-z][a-z0-9-]{1,63}$/.test(m) && m !== FINDING_ONLY_METHOD) : [];
   const { purpose: _legacyPurpose, ...rest } = c as RunChoices & { purpose?: unknown };
   return { ...rest, methods: methods.length > 0 ? methods : DEFAULT_CHOICES.methods };
 };

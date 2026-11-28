@@ -6,13 +6,15 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
+import { parseArgs } from "../dist/cli/args.js";
+import { scopeFlags } from "../dist/cli/commands/semantic.js";
+import { loadCommands } from "../dist/cli/loader.js";
 
 // The commands in the product documentation (docs/jgates/*.md) are real.
 //
-// The test scans every page in docs/jgates, takes the `jgates ...` lines of the fenced ```bash blocks and checks them
-// against the product:
-//   1. static: the command and every --flag exist in `jgates help --json`, and a subcommand is not rejected as unknown;
-//   2. executed: a command without placeholders runs against the main fixture (JGATES_HOME in a temp folder) and exits 0.
+// The static checks parse commands and validate navigation labels against the product. The fixture checks run
+// executable examples from Bash fences in docs/jgates with JGATES_HOME in a temp folder.
 // A page is extended by dropping a new docs/jgates/<name>.<locale>.md; nothing here lists the pages except PAGE_SETUP,
 // which says how a page starts (see below), and REQUIRED_PAGES, the pages every locale must have.
 
@@ -65,13 +67,8 @@ const NOT_EXECUTED = [
   (t) => t[0] === "tools" && t[1] === "prepare" && !t.includes("--dry-run"),
   (t) => t[0] === "tools" && ENGINE_TOOLS_SUBCOMMANDS.has(t[1]) && !(t[1] === "add-custom" && t.includes("--dry-run")),
   (t) => t[0] === "gc" && t.includes("--yes"),
+  (t) => t[0] === "doctor" && t.some((flag) => ["--fix", "--yes", "--include-optional"].includes(flag)),
 ];
-
-/** Commands that have subcommands: the first word after the command is probed, the rest is free. */
-/** Flags every command accepts (they are not in the per-command options of help --json). */
-const GLOBAL_FLAGS = new Set(["json", "help", "version", "locale"]);
-
-const WITH_SUBCOMMANDS = new Set(["config", "tools", "profiles", "workspaces", "baseline", "history", "deps"]);
 
 const homes = [];
 const dirs = [];
@@ -92,7 +89,7 @@ function jgates(args, { cwd, home } = {}) {
   return { code: r.status, out: r.stdout, err: r.stderr };
 }
 
-/** Splits a command line like a shell would for the simple cases the pages use (quotes, no expansion). */
+/** Splits examples at whitespace, keeping quoted arguments and documented placeholders together. */
 export function splitWords(line) {
   const words = [];
   let current = "";
@@ -100,8 +97,11 @@ export function splitWords(line) {
   let started = false;
   for (const ch of line) {
     if (quote) {
+      if (quote === ">" || ch !== quote) current += ch;
       if (ch === quote) quote = null;
-      else current += ch;
+    } else if (ch === "<") {
+      current += ch;
+      quote = ">";
     } else if (ch === '"' || ch === "'") {
       quote = ch;
       started = true;
@@ -137,8 +137,53 @@ const pages = fs
   .filter((f) => /\.(pt-BR|en)\.md$/.test(f))
   .sort();
 
-const help = JSON.parse(jgates(["help", "--json"], { home: os.tmpdir() }).out);
-const OPTIONS = new Map(help.commands.map((c) => [c.name, new Set(c.options.map((o) => o.name.replace(/^--/, "")))]));
+const CLI_COMMANDS = new Map((await loadCommands()).filter((c) => !c.hidden).map((c) => [c.name, c]));
+const optionsFor = (name) => CLI_COMMANDS.get(name)?.options ?? [];
+
+function checkCommand(source, line) {
+  const shell = line.replace(/^npx\s+/, "").replace(/\s+#.*$/, "");
+  // Usage blocks denote optional arguments with brackets. The parser sees the arguments inside them.
+  const words = splitWords(shell).slice(1).map((word) => word.replace(/^\[|\]$/g, ""));
+  // Use a known command for the documented generic command-help form in each language.
+  if (/^<(command|comando)>$/.test(words[0])) words[0] = "tools";
+  const parsed = parseArgs(words, optionsFor);
+  const context = `${source}: ${line}`;
+  assert.equal(parsed.problem, null, `${context}: ${parsed.problem?.kind} ${parsed.problem?.name}`);
+  const name = parsed.command;
+  if (name === null && (parsed.options.help || parsed.options.version)) return;
+  const command = CLI_COMMANDS.get(name);
+  assert.ok(command, `${context}: unknown command ${name}`);
+  if (name === "help" && parsed.args[0] && !/^<[^>]+>$/.test(parsed.args[0])) {
+    assert.ok(CLI_COMMANDS.has(parsed.args[0]), `${context}: unknown help topic`);
+  }
+  const [first, second] = parsed.args;
+  const action = name === "coverage" ? second : first;
+  if (name === "coverage" && first !== undefined) assert.equal(first, "asvs", `${context}: unknown coverage map`);
+  if (action && !/^<[^>]+>$/.test(action) && !(name === "api" && action === "METHOD") && command.subcommands?.length) {
+    for (const alternative of action.split("|")) {
+      assert.ok(command.subcommands.includes(alternative), `${context}: unknown ${name} action ${alternative}`);
+    }
+  }
+  if (name === "tools" && first === "config" && second) {
+    const actions = command.subcommandArgs.config.match(/^<([^>]+)>/)[1].split("|");
+    assert.ok(actions.includes(second), `${context}: unknown tools config action ${second}`);
+  }
+  if (name === "semantic" && /^(plan|run)(\|(plan|run))*$/.test(first)) {
+    const scope = scopeFlags(parsed);
+    assert.ok(scope.ok, `${context}: ${scope.code} ${JSON.stringify(scope.params)}`);
+  }
+}
+
+function checkMarkdownCommands(source, markdown) {
+  const text = markdown.replace(/\r\n/g, "\n");
+  const lines = text.replace(/\\\n/g, " ").split("\n");
+  const prose = text.replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1[ \t]*$/gm, "");
+  for (const match of prose.matchAll(/`([^`\n]+)`/g)) lines.push(match[1]);
+  for (const line of lines) {
+    const command = line.trim().match(/^(?:-\s+)?(?:run:\s+)?(?:printf\s.*?\s\|\s+)?((?:npx\s+)?jgates\s+.*)$/)?.[1];
+    if (command) checkCommand(source, command);
+  }
+}
 
 /** True when `text` appears in a file under jgates/src or jgates/ui/src (portable replacement for `grep -rlF`). */
 function isReadInSources(text) {
@@ -187,6 +232,34 @@ function makeProject(kind) {
 const pageName = (file) => file.replace(/\.(pt-BR|en)\.md$/, "");
 const localeOf = (file) => (file.endsWith(".en.md") ? "en" : "pt-BR");
 
+const UI = path.join(ROOT, "jgates", "ui", "src");
+const readJson = (file) => JSON.parse(fs.readFileSync(file, "utf8"));
+
+function navigationLabels(locale) {
+  const file = path.join(UI, "app", "areas.ts");
+  const source = ts.createSourceFile(file, fs.readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
+  const nav = source.statements.filter(ts.isVariableStatement)
+    .flatMap((statement) => [...statement.declarationList.declarations])
+    .find((declaration) => declaration.name.getText(source) === "NAV")?.initializer;
+  assert.ok(nav && ts.isArrayLiteralExpression(nav), "areas.ts must declare NAV as an array");
+  const catalog = readJson(path.join(UI, "i18n", `ui.${locale}.json`));
+  const property = (node, name) => node.properties.find((entry) => ts.isPropertyAssignment(entry) && entry.name.getText(source) === name)?.initializer;
+  const labels = new Set();
+  for (const group of nav.elements) {
+    const label = property(group, "label");
+    if (!label) continue;
+    const items = property(group, "items");
+    for (const item of items.elements) labels.add(`${catalog[label.text]} > ${catalog[property(item, "label").text]}`);
+  }
+  return labels;
+}
+
+function checkNavigation(source, markdown, labels) {
+  for (const [, route] of markdown.matchAll(/\*\*([^*\n]+ > [^*\n]+)\*\*/g)) {
+    assert.ok(labels.has(route), `${source}: the ${route} navigation path is absent from the UI`);
+  }
+}
+
 test("every required page exists in both languages", () => {
   for (const name of REQUIRED_PAGES) for (const locale of LOCALES) assert.ok(pages.includes(`${name}.${locale}.md`), `docs/jgates/${name}.${locale}.md is missing`);
 });
@@ -212,32 +285,8 @@ for (const file of pages) {
   const text = fs.readFileSync(path.join(DOCS, file), "utf8");
   const commands = extractCommands(text);
 
-  test(`${file}: every documented command and flag exists in help --json`, () => {
-    for (const { line, words } of commands) {
-      const [name, ...rest] = words;
-      assert.ok(OPTIONS.has(name), `${file}: unknown command in "${line}"`);
-      for (const word of rest) {
-        if (!word.startsWith("--")) continue;
-        const flag = word.slice(2).split("=")[0];
-        assert.ok(GLOBAL_FLAGS.has(flag) || OPTIONS.get(name).has(flag), `${file}: "${line}" uses --${flag}, which jgates ${name} does not have`);
-      }
-    }
-  });
-
-  test(`${file}: documented subcommands exist`, () => {
-    const { dir, home } = makeProject("init");
-    const probed = new Set();
-    for (const { line, words } of commands) {
-      const [name, sub] = words;
-      if (!WITH_SUBCOMMANDS.has(name) || !sub || sub.startsWith("--") || probed.has(`${name} ${sub}`)) continue;
-      probed.add(`${name} ${sub}`);
-      const path3 = name === "tools" && sub === "config" ? [name, sub, words[2] ?? ""] : [name, sub];
-      // A subcommand that touches the engine is probed with a folder that does not exist: the command refuses (BAD_CWD)
-      // after it has found the subcommand and before it does anything, and an unknown one is refused first.
-      const touchesEngine = name === "deps" || (name === "tools" && ENGINE_TOOLS_SUBCOMMANDS.has(sub));
-      const r = jgates([...path3.filter(Boolean), "--cwd", touchesEngine ? path.join(dir, "no-such-folder") : dir, "--json"], { home });
-      assert.ok(!/UNKNOWN_ACTION|UNKNOWN_SUBCOMMAND/.test(r.out + r.err), `${file}: "${line}" uses a subcommand jgates ${name} does not have`);
-    }
+  test(`${file}: documented CLI examples parse`, () => {
+    checkMarkdownCommands(file, text);
   });
 
   test(`${file}: the commands without placeholders run against the main fixture`, () => {
@@ -246,7 +295,7 @@ for (const file of pages) {
     const { dir, home } = makeProject(PAGE_SETUP[pageName(file)] ?? "init");
     for (const { line, words } of executable) {
       // Commands that work on the data folder (gc) have no --cwd; the others run against the fixture.
-      const args = words.includes("--cwd") || !OPTIONS.get(words[0])?.has("cwd") ? words : [...words, "--cwd", dir];
+      const args = words.includes("--cwd") || !optionsFor(words[0]).some((option) => option.name === "cwd") ? words : [...words, "--cwd", dir];
       const bodyFile = words[0] === "api" && words.includes("--body-file") ? words[words.indexOf("--body-file") + 1] : null;
       if (bodyFile) {
         const recipe = BODY_FILES[bodyFile];
@@ -302,7 +351,7 @@ const HOST_INSTALL = [
 ];
 
 function fencedShell(markdown) {
-  const fence = /^```(bash|sh|shell|powershell|cmd)\s*\n([\s\S]*?)^```/gm;
+  const fence = /^(`{3,}|~{3,})(?:bash|sh|shell|powershell|cmd)[ \t]*\r?\n([\s\S]*?)^\1[ \t]*\r?$/gm;
   const lines = [];
   let match;
   while ((match = fence.exec(markdown))) lines.push(...match[2].split("\n"));
@@ -317,8 +366,7 @@ test("no page tells you to install a scanner, a linter or a test runner on the h
   ];
   for (const { name, text } of sources) {
     for (const line of fencedShell(text)) for (const pattern of HOST_INSTALL) assert.doesNotMatch(line, pattern, `${name}: a command block tells you to install a tool on the host: ${line}`);
-    // Prose: the retired recipes (jgates doctor installing tools) must not come back.
-    assert.doesNotMatch(text, /doctor --fix|--include-optional|<JGATES_HOME>\/tools\/python/, `${name}: the host install recipes of jgates doctor no longer exist`);
+    assert.doesNotMatch(text, /<JGATES_HOME>\/tools\/python/, `${name}: the old local Python toolchain no longer exists`);
     assert.doesNotMatch(text, /\(s\)/, `${name}: write natural plurals, never "(s)"`);
   }
 });
@@ -363,25 +411,37 @@ test("README.md has a Portuguese and an English part with the same structure and
   assert.deepEqual(links(readmeEn), links(readmePt), "the links differ between the two parts");
 });
 
-test("README.md: every jgates command and flag exists in help --json, and every link and cited file exists", () => {
-  const commands = extractCommands(README);
-  assert.ok(commands.length >= 6, "the README should show the jgates commands");
-  for (const { line, words } of commands) {
-    const [name, ...rest] = words;
-    assert.ok(OPTIONS.has(name), `README.md: unknown command in "${line}"`);
-    for (const word of rest) {
-      if (!word.startsWith("--")) continue;
-      const flag = word.slice(2).split("=")[0];
-      assert.ok(GLOBAL_FLAGS.has(flag) || OPTIONS.get(name).has(flag), `README.md: "${line}" uses --${flag}, which jgates ${name} does not have`);
-    }
-  }
-  // Inline `jgates <command> ...` mentions too.
-  for (const m of README.matchAll(/`jgates ([a-z]+)((?: --?[a-zA-Z-]+)*)[^`]*`/g)) {
-    assert.ok(OPTIONS.has(m[1]), `README.md: unknown command in \`${m[0]}\``);
-    for (const flag of m[2].trim().split(/\s+/).filter(Boolean)) assert.ok(GLOBAL_FLAGS.has(flag.slice(2)) || OPTIONS.get(m[1]).has(flag.slice(2)), `README.md: ${flag} is not an option of jgates ${m[1]}`);
-  }
+test("README.md: CLI examples parse and links and cited files exist", () => {
+  assert.ok(extractCommands(README).length >= 6, "the README should show the jgates commands");
+  checkMarkdownCommands("README.md", README);
   for (const m of README.matchAll(/\]\(([^)#:]+)(?:#[^)]*)?\)/g)) assert.ok(fs.existsSync(path.join(ROOT, m[1])), `README.md links to ${m[1]}, which does not exist`);
   for (const m of README.matchAll(/`((?:docs|examples|jgates|quality-gate|semantic-gate|use-[a-z-]+)\/[A-Za-z0-9_./-]+)`/g)) assert.ok(fs.existsSync(path.join(ROOT, m[1])), `README.md cites ${m[1]}, which does not exist`);
+});
+
+test("the skills, CI examples and both Help catalogs use supported CLI commands", () => {
+  for (const file of ["jgates/skill/SKILL.md", "use-jgates-quality/SKILL.md", "use-jgates-semantic/SKILL.md"]) {
+    checkMarkdownCommands(file, fs.readFileSync(path.join(ROOT, file), "utf8"));
+  }
+  const ci = path.join(ROOT, "examples", "ci");
+  for (const file of fs.readdirSync(ci).filter((name) => /\.ya?ml$/.test(name))) {
+    checkMarkdownCommands(file, fs.readFileSync(path.join(ci, file), "utf8"));
+  }
+  for (const locale of LOCALES) {
+    const catalog = readJson(path.join(UI, "screens", "help", `messages.${locale}.json`));
+    for (const [key, line] of Object.entries(catalog)) {
+      if (key.startsWith("help_cmd_")) checkCommand(`${locale} Help ${key}`, line);
+    }
+  }
+});
+
+test("documented navigation paths match the sidebar labels in both languages", () => {
+  for (const locale of LOCALES) {
+    const labels = navigationLabels(locale);
+    checkNavigation(`README.md (${locale})`, locale === "en" ? readmeEn : readmePt, labels);
+    for (const file of pages.filter((name) => localeOf(name) === locale)) {
+      checkNavigation(file, fs.readFileSync(path.join(DOCS, file), "utf8"), labels);
+    }
+  }
 });
 
 test("the documentation carries no company, pilot, hosting or old-name material", () => {

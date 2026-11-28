@@ -18,7 +18,7 @@ import {
   type ProviderEntry,
   type ProviderPatch,
 } from "../../core/providers/index.js";
-import { cliProvidersStatus, type CliProviderStatus } from "../../core/providers/cli-status.js";
+import { CLI_PROVIDER_IDS, cliProvidersStatus, cliSpec, commandLineOf, type CliProviderStatus } from "../../core/providers/cli-status.js";
 import { resolveSecret, SECRET_MASK } from "../../core/secrets/index.js";
 import { loadModelLister } from "../../adapters/semantic-gate/index.js";
 import { emptyCounts, maskText, strictMaskRules } from "../../adapters/semantic-gate/mask.js";
@@ -82,13 +82,19 @@ function renderCli(s: CliProviderStatus): string {
 
 export const command: CommandModule = {
   name: "providers",
-  description: t("providers_cmd_description"),
+  subcommands: ACTIONS,
+  subcommandArgs: { set: "<provider|connection>", add: "<name>", remove: "<name>", test: "<provider|connection>" },
+  helpNote() {
+    const commands = CLI_PROVIDER_IDS.map((id) => commandLineOf(cliSpec(id)).display).join(", ");
+    return translator("cli")("help_provider_login", { commands });
+  },
+  get description() { return t("providers_cmd_description"); },
   options: [
-    { name: "base-url", type: "string", description: t("providers_option_base_url") },
-    { name: "model", type: "string", description: t("providers_option_model") },
-    { name: "key-env", type: "string", description: t("providers_option_key_env") },
-    { name: "header", type: "string", description: t("providers_option_header") },
-    { name: "allow-http", type: "boolean", description: t("providers_option_allow_http") },
+    { name: "base-url", type: "string", get description() { return t("providers_option_base_url"); } },
+    { name: "model", type: "string", get description() { return t("providers_option_model"); } },
+    { name: "key-env", type: "string", get description() { return t("providers_option_key_env"); } },
+    { name: "header", type: "string", get description() { return t("providers_option_header"); } },
+    { name: "allow-http", type: "boolean", get description() { return t("providers_option_allow_http"); } },
   ],
   async run(ctx: CommandContext) {
     const header = (action: Action): Record<string, unknown> => ({ schemaVersion: 1, tool: "jgates", version: ctx.version, command: `providers ${action}` });

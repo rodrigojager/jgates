@@ -1,0 +1,8 @@
+{
+  "run_control_cancel_process": "Cancelamento solicitado; a execução para em instantes.",
+  "run_control_cancel_sequence": "Esta execução faz parte da sequência {sequenceId}: a sequência recebeu o pedido de parar, e a execução para junto.",
+  "run_control_not_stoppable": "Esta execução é conduzida por outro processo (pid {pid}) que este servidor não tem permissão de parar.",
+  "run_control_not_stoppable_fix": "Pare-a onde ela foi iniciada (o terminal, o job de CI ou a sessão do outro usuário), ou espere ela terminar.",
+  "run_control_no_owner": "Esta execução não tem um processo que este servidor consiga identificar, então não pode ser parada daqui.",
+  "run_control_no_owner_fix": "Pare-a onde ela foi iniciada, ou espere: uma execução cujo processo sumiu aparece como interrompida em até meio minuto."
+}

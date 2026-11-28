@@ -26,9 +26,11 @@
   "pending_view_diff": "Draft changes",
   "pending_stale": "The file changed on disk after the draft: saving will ask for reconciliation.",
   "pending_invalid": "The draft has a syntax error: {message}",
+  "pending_invalid_at": "The draft has a syntax error: {message} (line {line})",
   "pending_continue": "Run with the choices",
   "pending_cancel": "Back to the plan",
   "pending_conflict": "The file changed on disk and the draft was not saved. Open the file in the tool area to reconcile.",
+  "pending_review_changed": "A draft or its file changed after these changes were shown, so nothing was saved. The list was read again: check the changes before saving.",
   "pending_other": "Drafts of documents the plan does not use are not run and stay as they are.",
   "pending_unresolved": "There are changes without a choice."
 }

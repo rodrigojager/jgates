@@ -3,12 +3,11 @@ import { formatSize } from "../../components/format";
 import { api } from "../../api";
 import { Dialog, ErrorNotice, Loading, Pill, useAsync } from "../../components/common";
 import { Icon } from "../../components/icons";
-import { useToast } from "../../components/Toast";
 import { t } from "../../i18n";
-import { formatLocale } from "../../i18n/locale";
 
 export interface CleanScope {
   images?: boolean;
+  toolsVersion?: string;
   data?: boolean;
   toolchains?: boolean;
   caches?: boolean;
@@ -40,8 +39,17 @@ interface Preview {
   totals: { remove: number; skipped: number; removeBytes: number };
   home?: { path: string; sizeBytes: number; removable: boolean };
   keyStore?: { path: string; exists: boolean };
-  applied?: { removed: number; inUse: number; failed: number; freedBytes: number; homeRemoved: boolean };
+  applied?: {
+    removed: number;
+    freedBytes: number;
+    homeRemoved: boolean;
+    keyStoreRemoved: boolean;
+    lines: Array<{ resource: string; id: string; outcome: "removed" | "in-use" | "failed" }>;
+  };
 }
+
+type CleanupOutcome = NonNullable<Preview["applied"]>["lines"][number]["outcome"] | "not-removed";
+type CleanupResult = NonNullable<Preview["applied"]> & { outcomes: Array<{ item: PreviewItem; outcome: CleanupOutcome }> };
 
 /** "2,4 GB": decimal units with the comma of the language. */
 export const sizeText = formatSize;
@@ -52,7 +60,6 @@ export const sizeText = formatSize;
  * to the button that opened it (Dialog does that).
  */
 export function CleanupDialog({ request, onClose, onDone }: { request: CleanupRequest; onClose: () => void; onDone: () => void }) {
-  const toast = useToast();
   const uninstall = request.mode === "uninstall";
   const preview = useAsync(() => api<Preview>("POST", "/api/storage/cleanup", { mode: request.mode, ...(request.scope ? { scope: request.scope } : {}), dryRun: true }), `cleanup:${request.mode}:${JSON.stringify(request.scope ?? {})}`);
   const [word, setWord] = useState("");
@@ -60,7 +67,7 @@ export function CleanupDialog({ request, onClose, onDone }: { request: CleanupRe
   const [keys, setKeys] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<Preview["applied"] | null>(null);
+  const [result, setResult] = useState<CleanupResult | null>(null);
   const data = preview.data;
   const removable = data?.items.filter((i) => i.action === "remove") ?? [];
   const skipped = data?.items.filter((i) => i.action === "skip") ?? [];
@@ -80,8 +87,14 @@ export function CleanupDialog({ request, onClose, onDone }: { request: CleanupRe
         confirm: uninstall ? word.trim() : "clean",
         ...(uninstall ? { keepConfigNotes: keepNotes, includeKeyStore: keys } : {}),
       });
-      setResult(r.applied ?? null);
-      toast(t("storage_cleanup_done", { count: r.applied?.removed ?? 0, size: sizeText(r.applied?.freedBytes ?? 0) }), "ok");
+      if (!r.applied) return;
+      const applied = new Map(r.applied.lines.map(({ resource, id, outcome }) => [`${resource}:${id}`, outcome]));
+      const nowInUse = new Set(r.items.filter((item) => item.action === "skip").map((item) => item.key));
+      const outcomes = removable.map((item): CleanupResult["outcomes"][number] => ({
+        item,
+        outcome: applied.get(item.key) ?? (nowInUse.has(item.key) ? "in-use" : "not-removed"),
+      }));
+      setResult({ ...r.applied, outcomes });
     } catch (e) {
       setError(e);
     } finally {
@@ -90,13 +103,14 @@ export function CleanupDialog({ request, onClose, onDone }: { request: CleanupRe
   };
 
   return (
-    <Dialog title={request.title} onClose={result ? onDone : onClose}>
+    <Dialog title={request.title} keepOpen={busy} onClose={() => { if (!busy) (result ? onDone : onClose)(); }}>
       <div className="stack">
         {preview.loading ? <Loading /> : null}
         {preview.error ? <ErrorNotice error={preview.error} /> : null}
         {data && !result ? (
           <>
-            {data.engine.state === "unavailable" ? <p className="small">{t("storage_cleanup_engine_off")}</p> : null}
+            {request.scope?.runs ? <p className="small">{t("storage_cleanup_retention_only")}</p> : null}
+            {!request.scope?.runs && data.engine.state === "unavailable" ? <p className="small">{t("storage_cleanup_engine_off")}</p> : null}
             <p data-testid="cleanup-summary" aria-live="polite">
               {removable.length === 0 ? t("storage_cleanup_nothing") : t("storage_cleanup_summary", { count: removable.length, size: sizeText(data.totals.removeBytes) })}
             </p>
@@ -123,7 +137,7 @@ export function CleanupDialog({ request, onClose, onDone }: { request: CleanupRe
             ) : null}
             {uninstall && data.home ? (
               <div className="stack tight">
-                <p className="small">{t("storage_uninstall_home", { path: data.home.path, size: sizeText(data.home.sizeBytes) })}</p>
+                <p className="small">{t(data.home.removable ? "storage_uninstall_home" : "storage_uninstall_home_unavailable", { path: data.home.path, size: sizeText(data.home.sizeBytes) })}</p>
                 <label className="row">
                   <input type="checkbox" checked={keepNotes} onChange={(e) => setKeepNotes(e.target.checked)} />
                   <span>{t("storage_uninstall_keep_notes")}</span>
@@ -144,10 +158,28 @@ export function CleanupDialog({ request, onClose, onDone }: { request: CleanupRe
           </>
         ) : null}
         {result ? (
-          <p role="status" data-testid="cleanup-result">
-            {t("storage_cleanup_done", { count: result.removed, size: sizeText(result.freedBytes) })}
-            {result.inUse + result.failed > 0 ? ` ${t("storage_cleanup_left", { count: result.inUse + result.failed })}` : ""}
-          </p>
+          <div role="status" data-testid="cleanup-result" className="stack tight">
+            <p>
+              {t("storage_cleanup_done", { count: result.removed, size: sizeText(result.freedBytes) })}
+            </p>
+            {result.outcomes.length > 0 ? (
+              <ul className="storage-list" tabIndex={0}>
+                {result.outcomes.map(({ item, outcome }) => (
+                  <li key={item.key}>
+                    <Pill tone={outcome === "removed" ? "green" : "gold"}>{t(`storage_cleanup_outcome_${outcome}`)}</Pill>{" "}
+                    <code>{item.name}</code>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {uninstall ? (
+              <>
+                <p>{t(result.homeRemoved ? (keepNotes ? "storage_uninstall_home_notes_kept" : "storage_uninstall_home_removed") : "storage_uninstall_home_left")}</p>
+                {keys ? <p>{t(result.keyStoreRemoved ? "storage_uninstall_keys_removed" : "storage_uninstall_keys_left")}</p> : null}
+                {!result.homeRemoved || (keys && !result.keyStoreRemoved) ? <p>{t("storage_uninstall_retry")}</p> : null}
+              </>
+            ) : null}
+          </div>
         ) : null}
         {error ? <ErrorNotice error={error} /> : null}
         <div className="row">
@@ -157,7 +189,8 @@ export function CleanupDialog({ request, onClose, onDone }: { request: CleanupRe
               {uninstall ? t("storage_uninstall_confirm") : t("storage_cleanup_confirm", { count: removable.length })}
             </button>
           ) : null}
-          <button type="button" className="btn" onClick={result ? onDone : onClose}>
+          <button type="button" className="btn" disabled={busy} onClick={result ? onDone : onClose}>
+            <Icon name={result ? "check" : "x"} />
             {result ? t("close") : t("storage_delete_cancel")}
           </button>
         </div>

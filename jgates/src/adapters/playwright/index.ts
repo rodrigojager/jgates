@@ -186,7 +186,7 @@ function planPlaywright(input: ExternalPlanInput): ExternalPlan {
   else if (runner === null || probe === null) availability = { status: "unavailable", reason: t("e2e_no_runner", { dir: root ?? "." }) };
   else if (probe.problem === "not_found") availability = { status: "unavailable", reason: t("e2e_missing", { runner, detail: probe.detail }) };
   else if (probe.version !== null && satisfiesRange(probe.version, playwrightManifest.toolVersionRange) !== true) {
-    availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: "playwright", version: probe.version, range: playwrightManifest.toolVersionRange, what: ADAPTER_ID }) };
+    availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: "playwright", version: probe.version, range: playwrightManifest.toolVersionRange, what: ADAPTER_ID }), code: "VERSION_OUT_OF_RANGE" };
   } else availability = { status: "available", reason: null };
 
   const urlEnv: Record<string, string> = target.url ? { BASE_URL: target.url } : {};

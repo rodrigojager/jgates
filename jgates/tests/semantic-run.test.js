@@ -471,6 +471,15 @@ test("the API starts, follows and cancels a Semantic run through the same servic
     const active = (await route("GET", "/api/semantic/active").handler({ server })).json.active;
     assert.deepEqual([active.runId, active.position, active.total], [runId, 1, 1]);
     assert.equal(typeof active.method, "string");
+    // The frame reports this review too (GET /api/shell), so the menu never says "no run in progress" while it runs.
+    // The same server object on purpose: the server knows its own children by it. policyMode only keeps the handler
+    // from reading the engine in the background, and is taken back right after.
+    const { routes: shellRoutes } = await load("server/routes/workspaces.js");
+    Object.assign(server, { projectDir: p.dir, policyMode: true, version: "0.0.0-test", runs: { active: null } });
+    const shell = await shellRoutes.find((r) => r.method === "GET" && r.path === "/api/shell").handler({ server, query: { git: "cached" } });
+    delete server.policyMode;
+    assert.equal(shell.json.runs.semantic.runId, runId);
+    assert.equal(shell.json.runs.active, null);
     const followed = await route("GET", "/api/semantic/runs/:id/events").handler({ params: { id: runId }, query: { cursor: "0" }, server });
     assert.equal(followed.json.events[0].type, "run-started");
     assert.equal(followed.json.live, true);

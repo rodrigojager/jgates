@@ -1,10 +1,14 @@
 import { useState } from "react";
 import { api } from "../../api";
 import { ErrorNotice, Loading, useAsync, Spinner } from "../../components/common";
+import { GovernedNotice } from "../../components/GovernedNotice";
 import { Icon } from "../../components/icons";
+import { PageHeader } from "../../components/page";
+import { useGoverned } from "../../components/useGoverned";
 import { t } from "../../i18n";
 import type { ScreenMeta } from "../../registry";
 import { ComponentsTab, type Classification } from "./components-tab";
+import { WS_LOCK_NOTE, WS_LOCK_REASON } from "./lock";
 import { ScopeTab } from "./scope-tab";
 import { WorkspaceTabs, rememberedTab, rememberTab, type WorkspaceTab } from "./tabs";
 import "./workspace.css";
@@ -68,7 +72,11 @@ export default function WorkspaceScreen() {
   const [changes, setChanges] = useState<Changes | null>(null);
   const [runError, setRunError] = useState<unknown>(null);
   // The result of "Detectar novamente" replaces the loaded inventory until the next reload.
-  const [fresh, setFresh] = useState<{ inventory: any; templates: Record<string, string[]> } | null>(null);
+  // Its diagnostics belong to the same read of the workspace, so they replace the loaded ones too.
+  const [fresh, setFresh] = useState<{ inventory: any; templates: Record<string, string[]>; diagnostics: any[] } | null>(null);
+  // A project governed by a CI policy: every write of .jgates/workspace.yml is refused by the server, so the tabs offer
+  // none. Detecting again and the scope preview only read, and stay.
+  const governed = useGoverned(WS_LOCK_REASON);
 
   const reloadAll = () => {
     setFresh(null);
@@ -81,7 +89,11 @@ export default function WorkspaceScreen() {
     setRunError(null);
     try {
       const result = await api("POST", "/api/workspace/discovery/run", {});
-      setFresh({ inventory: result.inventory, templates: result.templates });
+      setFresh({ inventory: result.inventory, templates: result.templates, diagnostics: Array.isArray(result.diagnostics) ? result.diagnostics : [] });
+      // The saved scope settings come from the same file: read them again (unsaved edits in the fields stay until the
+      // file's revision really changed).
+      settings.reload();
+      info.reload();
       setChanges(result.changes as Changes);
       setRuns((n) => n + 1);
     } catch (e) {
@@ -103,26 +115,36 @@ export default function WorkspaceScreen() {
   const inventory = (fresh?.inventory ?? data.inventory) as { mode: string; templatesActive: boolean; languages: string[]; classifications: Classification[] };
   const templates = fresh?.templates ?? (data.templates as Record<string, string[]>);
   const components = inventory.classifications.filter((c) => ["explicit", "detected", "ambiguous"].includes(c.classificationStatus));
-  const diagnostics: any[] = data.diagnostics ?? [];
+  const diagnostics: any[] = fresh?.diagnostics ?? data.diagnostics ?? [];
   const s = settings.data as any;
 
   return (
     <div className="stack">
-      <div className="between">
-        <div>
-          <h1>{t("ws_title")}</h1>
-          <p>{t("ws_lead")}</p>
-          <p className="small">
-            <a href="#/setup" data-testid="wizard-redo">
-              {t("wizard_redo")}
-            </a>
-          </p>
+      <PageHeader
+        icon="folder"
+        title={t("ws_title")}
+        purpose={t("ws_lead")}
+        actions={
+          <button type="button" className="btn" onClick={detectAgain} disabled={running}>
+            {running ? <Spinner /> : <Icon name="refresh" />}
+            {running ? t("ws_detecting") : t("ws_detect_again")}
+          </button>
+        }
+      >
+        <p className="small">
+          <a className="ws-link" href="#/setup" data-testid="wizard-redo">
+            <Icon name="edit" />
+            {t("wizard_redo")}
+          </a>
+        </p>
+      </PageHeader>
+
+      {/* Above the tabs, so it is read on both; the locked controls of either tab point at this wrapper. */}
+      {governed.governed ? (
+        <div id={WS_LOCK_NOTE}>
+          <GovernedNotice reason={governed.reason} />
         </div>
-        <button type="button" className="btn" onClick={detectAgain} disabled={running}>
-          {running ? <Spinner /> : <Icon name="refresh" />}
-          {running ? t("ws_detecting") : t("ws_detect_again")}
-        </button>
-      </div>
+      ) : null}
 
       <p className="small" data-testid="ws-summary" aria-label={t("ws_overview_aria")}>
         {t("ws_summary", { components: t(components.length === 1 ? "ws_summary_components_one" : "ws_summary_components", { count: components.length }), languages: t(inventory.languages.length === 1 ? "ws_summary_languages_one" : "ws_summary_languages", { count: inventory.languages.length }), mode: t(`ws_mode_${inventory.mode}`) })}
@@ -144,11 +166,12 @@ export default function WorkspaceScreen() {
           templates={templates}
           settings={{ revision: s.revision, components: s.components }}
           configFile={(info.data as any)?.configFile ?? null}
+          locked={governed.governed}
           onChanged={reloadAll}
         />
       </div>
       <div role="tabpanel" id="ws-panel-scope" aria-labelledby="ws-tab-scope" hidden={tab !== "scope"}>
-        <ScopeTab settings={s} refreshKey={runs} onChanged={reloadAll} />
+        <ScopeTab settings={s} refreshKey={runs} locked={governed.governed} onChanged={reloadAll} />
       </div>
     </div>
   );

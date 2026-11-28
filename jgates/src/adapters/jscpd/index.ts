@@ -92,7 +92,7 @@ function planJscpd(input: ExternalPlanInput): ExternalPlan {
   if (probe.problem === "not_found") availability = { status: "unavailable", reason: t("jscpd_missing", { detail: probe.detail }) };
   else if (probe.problem === "no_version") availability = { status: "unavailable", reason: t("jscpd_no_version", { path: probe.detail }) };
   else if (probe.version !== null && satisfiesRange(probe.version, jscpdManifest.toolVersionRange) !== true) {
-    availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: jscpdManifest.toolName, version: probe.version, range: jscpdManifest.toolVersionRange, what: ADAPTER_ID }) };
+    availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: jscpdManifest.toolName, version: probe.version, range: jscpdManifest.toolVersionRange, what: ADAPTER_ID }), code: "VERSION_OUT_OF_RANGE" };
   } else if (configRead && !configRead.ok) availability = { status: "unavailable", reason: t("jscpd_config_invalid", { file: config.file ?? "-", detail: configRead.problem }) };
   else availability = { status: "available", reason: null };
 

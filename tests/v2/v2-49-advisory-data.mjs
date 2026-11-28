@@ -127,7 +127,8 @@ test("V2-49: scanners run offline with the data volume read-only, stale data is 
   // 2. Fresh data: offline scanners with the volume read-only.
   const fresh = iso(Date.now() - DAY);
   seed({ trivy: fresh, osv: fresh, govulndb: fresh, rustsec: fresh });
-  const timestamps = (at) => ({ grype: null, kubescape: null, osv: at, trivy: at });
+  // Only the databases of the checks that will run (--only keeps osv-scanner and trivy; grype and kubescape are off).
+  const timestamps = (at) => ({ osv: at, trivy: at });
   const planned = planOf();
   assert.deepEqual(planned.plan.inputs.container.dataTimestamps, timestamps(fresh));
   for (const tool of ["osv-scanner", "trivy"]) {

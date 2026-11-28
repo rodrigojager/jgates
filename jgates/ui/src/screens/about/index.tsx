@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { api, ApiError } from "../../api";
 import { Pill } from "../../components/common";
+import { Icon } from "../../components/icons";
+import { PageHeader } from "../../components/page";
 import { t } from "../../i18n";
 import type { ScreenMeta } from "../../registry";
 import { useShell } from "../../app/shell-context";
@@ -100,6 +102,7 @@ function Updates() {
       <p className="small">{t("about_updates_note")}</p>
       <div className="row">
         <button type="button" className="btn" disabled={busy || running} onClick={runCheck} data-testid="update-check">
+          <Icon name="refresh" />
           {busy && !confirming ? t("about_updates_checking") : t("about_updates_check")}
         </button>
       </div>
@@ -134,9 +137,11 @@ function Updates() {
               <code className="small">{check.command?.join(" ")}</code>
               <div className="row">
                 <button type="button" className="btn primary" disabled={busy} onClick={runInstall} data-testid="update-install-confirm">
+                  <Icon name="download" />
                   {t("about_updates_install_confirm")}
                 </button>
                 <button type="button" className="btn" onClick={() => setConfirming(false)}>
+                  <Icon name="x" />
                   {t("about_updates_cancel")}
                 </button>
               </div>
@@ -145,6 +150,7 @@ function Updates() {
           {offerInstall && !confirming ? (
             <div className="row">
               <button type="button" className="btn primary" onClick={() => setConfirming(true)} data-testid="update-install">
+                <Icon name="download" />
                 {t("about_updates_install")}
               </button>
             </div>
@@ -169,10 +175,7 @@ export default function AboutScreen() {
   const { info } = useShell();
   return (
     <div className="stack">
-      <div>
-        <h1>{t("about_title")}</h1>
-        <p>{t("about_lead")}</p>
-      </div>
+      <PageHeader icon="info" title={t("about_title")} purpose={t("about_lead")} />
       <section className="card flat stack" aria-labelledby="about-facts">
         <h2 id="about-facts">{t("about_facts")}</h2>
         <dl className="kv">

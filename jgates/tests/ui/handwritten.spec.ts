@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { IN_IMAGE, PYTHON, REPO, RUFF, openApp, pageGet, removeDir, startServer, type Fixture, type UiServer } from "./support";
+import { IN_IMAGE, PYTHON, REPO, RUFF, openApp, pageGet, removeDir, startServer, toolsTab, type Fixture, type UiServer } from "./support";
 
 // A hand-written configuration on every guided screen (PLAN-config-editing.md section 6, V2-66). The project is a copy of
 // jgates/tests/fixtures/handwritten: a ZAP instance with a key its hand-written form does not know (auth), a zizmor
@@ -192,6 +192,8 @@ test("Ferramentas lists the hand-written instances and the tools the templates b
   for (const tool of ["dast", "workflows", "my-lint", "team-extras-check"]) {
     await expect(effective.locator(`[data-testid=effective-tool][data-tool="${tool}"] a`).first(), `${tool} listed`).toBeVisible();
   }
+  // The instances are on the tab of the person's own tools.
+  await toolsTab(page, "instances");
   for (const instance of ["dast", "workflows", "my-lint"]) await expect(page.locator(`[data-testid=tool-card][data-instance="${instance}"]`)).toBeVisible();
 });
 

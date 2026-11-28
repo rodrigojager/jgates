@@ -1,7 +1,7 @@
 {
-  "vch_nav": "Escolher",
-  "vch_title": "Escolher a validação",
-  "vch_lead": "Diga o que validar e com qual perfil. Nada é gravado nesta tela, a não ser quando você pede para salvar um perfil.",
+  "vch_nav": "Nova validação",
+  "vch_title": "Nova validação",
+  "vch_lead": "Diga o que validar. Nada roda antes de você conferir o plano.",
   "vch_workspace_title": "Workspace",
   "vch_workspace_path": "Caminho",
   "vch_workspace_branch": "Branch",
@@ -56,8 +56,8 @@
   "vch_builtin_note": "Os perfis iniciais não são alterados; use Salvar como perfil.",
   "vch_saved_new": "Perfil {id} criado em .jgates/profiles.yml.",
   "vch_saved_current": "Perfil {id} atualizado em .jgates/profiles.yml.",
-  "vch_review": "Revisar o plano",
-  "vch_review_semantic": "Configurar a revisão semântica",
+  "vch_review": "Continuar: ver o plano",
+  "vch_review_semantic": "Continuar: configurar a revisão por IA",
   "vch_gates_title": "Quais verificações executar",
   "vch_gates_lead": "Quality é determinística e não gasta tokens. Semantic é uma revisão por IA, com execução, histórico e decisão próprios. Escolher as duas cria duas execuções separadas, uma após a outra.",
   "vch_gates_quality": "Quality",
@@ -69,5 +69,10 @@
   "vch_gates_manual": "Pausar após a aprovação de Quality",
   "vch_gates_manual_hint": "Semantic espera até você avançar pela visão geral da sequência",
   "vch_skip_count": "{count, plural, one {# verificação desligada} other {# verificações desligadas}} só para esta execução",
-  "vch_skip_count_one": "1 verificação desligada só para esta execução"
+  "vch_skip_count_one": "1 verificação desligada só para esta execução",
+  "vch_profile_fold": "Perfil e critérios: {profile}",
+  "vch_profile_line": "Perfil: {profile}",
+  "vch_profile_change": "trocar",
+  "vch_governed_save": "Modo governado: os perfis seguem a política {policy} e não são gravados daqui. Desligar verificações só para esta execução continua disponível.",
+  "vch_semantic_only_note": "A revisão por IA não usa perfil, verificações nem critérios de Quality. O alvo acima vira o escopo inicial dela; métodos, rigor e orçamento são escolhidos na configuração da revisão."
 }

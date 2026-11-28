@@ -99,6 +99,8 @@
   "cft_w_capability_help": "The capability says what kind of proof the command gives (tests, lint, security...).",
   "cft_w_match_title": "Where the template applies",
   "cft_w_match_help": "Choose the languages and frameworks it matches. The project components with that stack start using it.",
+  "cft_w_match_edit": "The registration keeps its activation when you edit the label or command.",
+  "cft_w_review_again": "The form changed. Go back and review the current changes.",
   "cft_w_match_none": "Without a language or framework, the template only applies when someone asks for it.",
   "cft_w_match_some": "It applies to the components that have the chosen languages and frameworks.",
   "cft_w_command_title": "The command",

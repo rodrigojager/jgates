@@ -168,7 +168,7 @@ jgates coverage asvs undo <token>
 
 ## The screen
 
-**Validations > ASVS coverage map** shows the version and level (a three-way switch that records the project's choice),
+**Validate > ASVS coverage** shows the version and level (a three-way switch that records the project's choice),
 the runs it reads with links, the "deterministic only" switch, one counter per state (each is a filter, with no percentage
 and no pass mark), and the requirements grouped by chapter and section or by Security subdimension. Opening a row shows
 the checks (which ran, the basis, what each covers and misses, open findings that link to the result) or the kind of

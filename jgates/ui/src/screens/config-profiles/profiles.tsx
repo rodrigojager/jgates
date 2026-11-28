@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from "react";
 import { api } from "../../api";
 import { Dialog, ErrorNotice, Pill, Spinner } from "../../components/common";
-import { Icon } from "../../components/icons";
+import { Icon, type IconName } from "../../components/icons";
+import { IconButton } from "../../components/page";
 import { useToast } from "../../components/Toast";
 import { t } from "../../i18n";
 
@@ -265,12 +266,21 @@ function DeleteDialog({ card, viewQuery, onClose, onDone }: { card: Card; viewQu
 
 type Dialogs = { kind: "create"; from: string } | { kind: "rename"; card: Card } | { kind: "delete"; card: Card } | null;
 
-/** One card per profile of .jgates/profiles.yml, with the actions: edit, duplicate, rename, make default, delete. */
+/** The profile "Criar perfil" starts from: the project's standard, else its first profile. */
+export const standardRefOf = (cards: Card[]): string => cards.find((c) => c.id === "standard")?.ref ?? cards[0]?.ref ?? "builtin:standard";
+
+
+/**
+ * One card per profile of .jgates/profiles.yml. "Editar" is the card's button; duplicate, rename, make default and delete
+ * are icons. The default profile is highlighted and shows only the actions that apply to it, with the reason it cannot be
+ * deleted written on the card.
+ */
 export function ProfileCards({
   cards,
   starters,
   selected,
   followsDefault,
+  locked = false,
   onSelect,
   onChanged,
 }: {
@@ -279,6 +289,8 @@ export function ProfileCards({
   selected: string;
   /** The screen shows whichever profile is the default (no profile picked by hand). */
   followsDefault: boolean;
+  /** The governed mode: every action that writes .jgates/profiles.yml is disabled ("Editar" still shows the profile). */
+  locked?: boolean;
   onSelect: (id: string) => void;
   /** A write went through: its answer (list and view), and the profile to show next (undefined: the same; null: the default). */
   onChanged: (answer: WriteAnswer | null, next?: string | null) => void;
@@ -308,27 +320,27 @@ export function ProfileCards({
     const parent = cards.find((c) => c.ref === ref || c.id === ref || c.ref === `builtin:${ref}`);
     return parent ? nameOf(parent) : ref.replace(/^builtin:/, "");
   };
-  const standardRef = cards.find((c) => c.id === "standard")?.ref ?? cards[0]?.ref ?? "builtin:standard";
-
   return (
     <section className="stack" aria-labelledby="cfgp-profiles-title">
-      <div className="between wrap">
-        <div>
-          <h2 id="cfgp-profiles-title">{t("cfgp_profiles_title")}</h2>
-          <p className="small muted">{t("cfgp_profiles_lead")}</p>
-        </div>
-        <button type="button" className="btn primary" onClick={() => setDialog({ kind: "create", from: standardRef })}>
-          {t("cfgp_create_button")}
-        </button>
+      <div>
+        <h2 id="cfgp-profiles-title">{t("cfgp_profiles_title")}</h2>
+        <p className="small muted">{t("cfgp_profiles_lead")}</p>
       </div>
       {error ? <ErrorNotice error={error} /> : null}
       <div className="profile-grid" role="list">
         {cards.map((card) => (
-          <article key={card.ref} className={`card pad profile-card${selected === card.ref ? " selected" : ""}`} data-profile={card.id} data-testid="profile-card" role="listitem" aria-label={nameOf(card)}>
+          <article key={card.ref} className={`card pad profile-card${selected === card.ref ? " selected" : ""}${card.isDefault ? " is-default" : ""}`} data-profile={card.id} data-testid="profile-card" role="listitem" aria-label={nameOf(card)}>
             <div className="between wrap">
               <h3>{nameOf(card)}</h3>
               <span className="row wrap">
-                {card.isDefault ? <Pill tone="green">{t("cfgp_default_badge")}</Pill> : null}
+                {card.isDefault ? (
+                  <span title={t("cfgp_is_default")}>
+                    <Pill tone="green">
+                      <Icon name="star" />
+                      {t("cfgp_default_badge")}
+                    </Pill>
+                  </span>
+                ) : null}
                 {selected === card.ref ? <Pill tone="blue">{t("cfgp_editing_badge")}</Pill> : null}
               </span>
             </div>
@@ -362,46 +374,25 @@ export function ProfileCards({
                 </ul>
               )}
             </details>
-            <div className="row wrap profile-actions">
-              <button type="button" className="btn" aria-pressed={selected === card.ref} aria-label={t("cfgp_edit_aria", { name: nameOf(card) })} onClick={() => onSelect(card.ref)}>
-                <Icon name="sliders" />
+            <div className="profile-actions">
+              <button type="button" className={`btn${card.isDefault ? " primary" : ""}`} aria-pressed={selected === card.ref} aria-label={t("cfgp_edit_aria", { name: nameOf(card) })} onClick={() => onSelect(card.ref)}>
+                <Icon name="edit" />
                 {t("cfgp_edit")}
               </button>
-              <button type="button" className="btn" aria-label={t("cfgp_duplicate_aria", { name: nameOf(card) })} onClick={() => setDialog({ kind: "create", from: card.ref })}>
-                {t("cfgp_duplicate")}
-              </button>
-              <button type="button" className="btn" aria-label={t("cfgp_rename_aria", { name: nameOf(card) })} onClick={() => setDialog({ kind: "rename", card })}>
-                {t("cfgp_rename")}
-              </button>
-              <button type="button" className="btn" disabled={card.isDefault || defaulting !== null} title={card.isDefault ? t("cfgp_is_default") : undefined} aria-label={t("cfgp_make_default_aria", { name: nameOf(card) })} onClick={() => makeDefault(card)} {...busyProps(defaulting === card.id)}>
-                {defaulting === card.id ? <Spinner /> : null}
-                {t("cfgp_make_default")}
-              </button>
-              {(() => {
-                const reason = card.isDefault ? t("cfgp_delete_default_reason") : null;
-                const reasonId = `cfgp-delete-reason-${card.id.replace(/[^A-Za-z0-9_-]/g, "_")}`;
-                return (
-                  <>
-                    <button
-                      type="button"
-                      className="btn danger"
-                      disabled={reason !== null}
-                      title={reason ?? undefined}
-                      aria-describedby={reason ? reasonId : undefined}
-                      aria-label={t("cfgp_delete_aria", { name: nameOf(card) })}
-                      onClick={() => setDialog({ kind: "delete", card })}
-                    >
-                      {t("cfgp_delete")}
-                    </button>
-                    {reason ? (
-                      <span id={reasonId} className="small muted" data-testid="delete-disabled-reason">
-                        {reason}
-                      </span>
-                    ) : null}
-                  </>
-                );
-              })()}
+              <div className="profile-icon-actions">
+                <IconButton icon="copy" label={t("cfgp_duplicate_aria", { name: nameOf(card) })} disabled={locked} onClick={() => setDialog({ kind: "create", from: card.ref })} />
+                <IconButton icon="edit" label={t("cfgp_rename_aria", { name: nameOf(card) })} disabled={locked} onClick={() => setDialog({ kind: "rename", card })} />
+                {/* The default profile has nothing to make default: its "Padrão" mark says so (and its tooltip). */}
+                {card.isDefault ? null : <IconButton icon="star" label={t("cfgp_make_default_aria", { name: nameOf(card) })} busy={defaulting === card.id} disabled={locked || defaulting !== null} onClick={() => makeDefault(card)} />}
+                {/* The default profile cannot be deleted: no action, and the reason stays written on the card. */}
+                {card.isDefault ? null : <IconButton icon="trash" tone="danger" label={t("cfgp_delete_aria", { name: nameOf(card) })} disabled={locked} onClick={() => setDialog({ kind: "delete", card })} />}
+              </div>
             </div>
+            {card.isDefault ? (
+              <p className="small muted" data-testid="delete-disabled-reason">
+                <Icon name="info" /> {t("cfgp_delete_default_reason")}
+              </p>
+            ) : null}
           </article>
         ))}
       </div>

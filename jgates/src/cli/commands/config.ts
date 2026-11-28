@@ -188,12 +188,15 @@ function runGet(ctx: CommandContext, projectDir: string, t: Translator): number 
 
 export const command: CommandModule = {
   name: "config",
-  description: tr("config_description"),
+  subcommands: Object.keys(SUBCOMMANDS),
+  positionals: "[<subcommand>]",
+  subcommandArgs: { get: "<json-pointer>" },
+  get description() { return tr("config_description"); },
   options: [
-    { name: "cwd", type: "string", description: tr("config_option_cwd") },
-    { name: "profile", type: "string", description: tr("config_option_profile") },
-    { name: "explain", type: "boolean", description: tr("config_option_explain") },
-    { name: "skip", type: "string", description: tr("config_option_skip") },
+    { name: "cwd", type: "string", get description() { return tr("config_option_cwd"); } },
+    { name: "profile", type: "string", get description() { return tr("config_option_profile"); } },
+    { name: "explain", type: "boolean", get description() { return tr("config_option_explain"); } },
+    { name: "skip", type: "string", get description() { return tr("config_option_skip"); } },
   ],
   async run(ctx) {
     const t = tr;

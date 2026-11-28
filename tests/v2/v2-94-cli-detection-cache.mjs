@@ -70,7 +70,7 @@ test("V2-94: the provider step opened twice starts no CLI the second time; Detec
     // The provider step asks once per visit: ?models=1.
     const visit = async (query = { models: "1" }) => {
       const started = Date.now();
-      const answer = await status.handler({ query });
+      const answer = await status.handler({ query, server: { projectDir: root } });
       return { json: answer.json, ms: Date.now() - started };
     };
     const byId = (answer) => Object.fromEntries(answer.json.providers.map((p) => [p.id, p]));

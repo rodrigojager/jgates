@@ -277,7 +277,8 @@ test("V2-66 Ferramentas: the settings form, the own tool's six steps and a renam
   const { own } = await ok(server, "tools", "GET", "/api/tools/:instance/own", { params: { instance: "my-lint" } });
   const { id, image, ...rest } = own;
   const body = { id, ...(image ? { image } : {}), command: rest.command, args: rest.args, report: rest.report, capabilities: rest.capabilities, network: rest.network, timeoutSeconds: 300, replace: true };
-  await ok(server, "tools", "POST", "/api/tools/custom/save", { body });
+  const shown = await ok(server, "tools", "POST", "/api/tools/custom/preview", { body });
+  await ok(server, "tools", "POST", "/api/tools/custom/save", { body: { ...body, revisions: shown.revisions } });
   assertOnly(projectDir, before, ".jgates/tools.yml", [["    timeoutSeconds: 120\n", "    timeoutSeconds: 300\n"]], "own tool edit");
 
   before = snapshot(projectDir);
@@ -327,6 +328,8 @@ test("V2-66 Arquitetura, Serviços, Workspace and Dados pessoais write one key e
   await ok(server, "services", "PUT", "/api/services", {
     body: {
       compose: services.selected,
+      // As the screen sends it while files and roles are as loaded: the start list the file has (null: automatic).
+      start: services.config.start,
       roles: services.roles,
       target: { port: target.port, ...(target.path !== "/" ? { path: target.path } : {}), ...(target.health ? { health: target.health } : {}) },
       build: services.config.build,
@@ -348,6 +351,7 @@ test("V2-66 Arquitetura, Serviços, Workspace and Dados pessoais write one key e
   await ok(server, "services", "PUT", "/api/services", {
     body: {
       compose: again.selected,
+      start: again.config.start,
       roles: again.roles,
       target: { port: target.port, health: target.health },
       build: again.config.build,

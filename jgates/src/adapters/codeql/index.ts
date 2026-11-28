@@ -115,7 +115,7 @@ function planCodeql(input: ExternalPlanInput): ExternalPlan {
   } else if (probe.problem === "not_found") availability = { status: "unavailable", reason: codeqlSetupGuidance(probe.detail) };
   else if (probe.problem === "no_answer") availability = { status: "unavailable", reason: t("codeql_probe_failed", { path: probe.detail, range: codeqlManifest.toolVersionRange }) };
   else if (probe.version !== null && satisfiesRange(probe.version, codeqlManifest.toolVersionRange) !== true) {
-    availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: codeqlManifest.toolName, version: probe.version, range: codeqlManifest.toolVersionRange, what: ADAPTER_ID }) };
+    availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: codeqlManifest.toolName, version: probe.version, range: codeqlManifest.toolVersionRange, what: ADAPTER_ID }), code: "VERSION_OUT_OF_RANGE" };
   } else availability = { status: "available", reason: null };
 
   return {

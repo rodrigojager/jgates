@@ -1,11 +1,13 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
+import type { MascotDomain, MascotSnapshot } from "../../../../src/core/mascots/index";
 import { categoryRank, sortCategories } from "../../components/categories";
 import { api } from "../../api";
 import { currentQuery } from "../../app/route";
 import { useShell } from "../../app/shell-context";
 import { ErrorNotice, Loading, Pill, Updating, useAsync } from "../../components/common";
 import { Icon } from "../../components/icons";
-import { ProjectMascotStrip } from "../../components/ProjectMascotStrip";
+import { IconButton, PageHeader } from "../../components/page";
+import { MascotEcho, QualityMascotStrip } from "../../components/QualityMascotStrip";
 import { adapterName, getLocale, t, tOr } from "../../i18n";
 import type { ScreenMeta } from "../../registry";
 import { ConfigDiagnostics, type ConfigDiagnostic } from "../config-profiles/diagnostics";
@@ -14,6 +16,7 @@ import { CustomToolDialog } from "./custom-dialog";
 import { CreateDialog, RemoveDialog, RenameDialog, type CatalogAdapter } from "./dialogs";
 import { EditOwnTool } from "./edit-own";
 import { OwnTest } from "./own-test";
+import "./tools.css";
 
 export const screen: ScreenMeta = { id: "tools", path: "/tools", area: "config", navLabel: "nav_tools", navPath: "/tools", order: 41.5, icon: "tools" };
 
@@ -25,7 +28,15 @@ const SUPPORT_TONE: Record<string, "green" | "gold" | "red" | "blue"> = {
   incompatible: "red",
 };
 
+/** Where a catalogue tool comes from, as the server decides it (originOf in srv/routes/tools.ts). */
+interface ServerOrigin {
+  kind: "image" | "own" | "customer" | "prepared" | "project";
+  version: string | null;
+  installRequired: boolean;
+}
+
 interface CatalogEntry extends CatalogAdapter {
+  origin?: ServerOrigin;
   toolName: string;
   languages: string[];
   categories: string[];
@@ -95,13 +106,26 @@ interface Origins {
 }
 
 /** The origin row of a catalog entry or of an instance: JGates image (with the tool version), own tool or customer supplied. */
-export function OriginRow({ kind, version, untested, spdx }: { kind: "shipped" | "own" | "customer" | "prepared"; version?: string | null; untested?: boolean; spdx?: string | null }) {
-  const text = kind === "shipped" ? (version ? t("tools_origin_shipped_version", { version }) : t("tools_origin_shipped")) : kind === "own" ? t("tools_origin_own") : kind === "customer" ? t("tools_origin_customer") : t("tools_origin_prepared");
+export function OriginRow({ kind, version, untested, spdx }: { kind: "shipped" | "own" | "customer" | "prepared" | "project" | "unknown"; version?: string | null; untested?: boolean; spdx?: string | null }) {
+  const text =
+    kind === "shipped"
+      ? version
+        ? t("tools_origin_shipped_version", { version })
+        : t("tools_origin_shipped")
+      : kind === "own"
+        ? t("tools_origin_own")
+        : kind === "customer"
+          ? t("tools_origin_customer")
+          : kind === "project"
+            ? t("tools_origin_project")
+            : kind === "unknown"
+              ? t("tools_origin_unknown")
+              : t("tools_origin_prepared");
   return (
     <div className="row wrap" data-testid="origin-row" data-origin={kind}>
       <span className="small">{t("tools_origin_label")}</span>
       {/* The text wraps inside the pill: "Incluída nas ferramentas do JGates (versão x)" is wider than a card at 375 px. */}
-      <Pill tone={kind === "customer" ? "gold" : kind === "own" ? "blue" : "green"}>
+      <Pill tone={kind === "customer" || kind === "unknown" ? "gold" : kind === "own" || kind === "project" ? "blue" : "green"}>
         <span style={{ whiteSpace: "normal", overflowWrap: "anywhere" }}>{text}</span>
       </Pill>
       {untested ? <Pill tone="gold">{t("tools_origin_untested")}</Pill> : null}
@@ -200,7 +224,21 @@ export function DistributionInfo({ info, version }: { info: MatrixInfo | undefin
   );
 }
 
-export function AvailabilityPill({ value }: { value: Availability | undefined }) {
+/** `failed`: the request itself failed, which is not "still checking" (the pill says it is unknown and offers a retry). */
+export function AvailabilityPill({ value, failed, onRetry }: { value: Availability | undefined; failed?: boolean; onRetry?: () => void }) {
+  if (!value && failed) {
+    return (
+      <span className="row wrap" data-testid="availability-failed">
+        <Pill tone="gold">{t("tools_availability_unknown")}</Pill>
+        {onRetry ? (
+          <button type="button" className="btn" onClick={onRetry}>
+            <Icon name="refresh" />
+            {t("retry")}
+          </button>
+        ) : null}
+      </span>
+    );
+  }
   if (!value) return <Pill>{t("tools_availability_checking")}</Pill>;
   return (
     <span className="row wrap">
@@ -210,7 +248,7 @@ export function AvailabilityPill({ value }: { value: Availability | undefined })
   );
 }
 
-function InstanceOrigin({ instance, toolName, entry, origins, onTested }: { instance: any; toolName: string; entry: MatrixInfo | undefined; origins: Origins | null; onTested: () => void }) {
+function InstanceOrigin({ instance, origin, entry, origins, onTested }: { instance: any; origin: ServerOrigin | undefined; entry: MatrixInfo | undefined; origins: Origins | null; onTested: () => void }) {
   if (instance.adapter === "generic-command") {
     const untested = origins !== null && !(instance.id in origins.tested);
     return (
@@ -220,24 +258,108 @@ function InstanceOrigin({ instance, toolName, entry, origins, onTested }: { inst
       </div>
     );
   }
-  return <CatalogOrigin entry={{ adapter: instance.adapter, toolName }} info={entry} origins={origins} />;
+  return <CatalogOrigin origin={origin} info={entry} />;
 }
 
-function CatalogOrigin({ entry, info, origins }: { entry: { adapter: string; toolName: string }; info: MatrixInfo | undefined; origins: Origins | null }) {
-  if (entry.adapter === "generic-command") return <OriginRow kind="own" />;
-  const mode = info?.distribution?.mode;
-  if (mode === "customer-supplied") return <OriginRow kind="customer" spdx={info?.distribution?.spdx ?? null} />;
-  if (mode === "prepared-from-authorized-source") return <OriginRow kind="prepared" spdx={info?.distribution?.spdx ?? null} />;
-  return <OriginRow kind="shipped" version={origins?.image.tools[entry.toolName] ?? null} spdx={info?.distribution?.spdx ?? null} />;
+/**
+ * Where a catalogue tool comes from. The server decides it (GET /api/tool-catalog `origin`: image, the project's own
+ * toolchain, supplied by the customer, prepared); the distribution record of the matrix only adds licence and links.
+ * Without the server's answer nothing is claimed.
+ */
+function CatalogOrigin({ origin, info }: { origin: ServerOrigin | undefined; info: MatrixInfo | undefined }) {
+  if (!origin) return <OriginRow kind="unknown" />;
+  const spdx = info?.distribution?.spdx ?? null;
+  switch (origin.kind) {
+    case "own":
+      return <OriginRow kind="own" />;
+    case "project":
+      return <OriginRow kind="project" />;
+    case "customer":
+      return <OriginRow kind="customer" spdx={spdx} />;
+    case "prepared":
+      return <OriginRow kind="prepared" spdx={spdx} />;
+    default:
+      return <OriginRow kind="shipped" version={origin.version} spdx={spdx} />;
+  }
+}
+
+/** The six categories of the project's own profile, as small cards that are also the category filter of the lists. */
+function CategoryStrip({ selected, onSelect }: { selected: string; onSelect: (domain: MascotDomain) => void }) {
+  const loaded = useAsync(() => api<{ mascots?: MascotSnapshot | null }>("GET", "/api/config/profile/plan"), "project-mascots");
+  const domains = loaded.data?.mascots?.domains.map((d) => d.domain as string) ?? [];
+  return <QualityMascotStrip variant="compact" echoes snapshot={loaded.data?.mascots ?? null} loading={loaded.loading} selected={domains.includes(selected) ? (selected as MascotDomain) : null} onSelect={onSelect} />;
+}
+
+/** The category a row shows the mascot of: the first of the tool's categories, in the order the product lists them. */
+const mainCategory = (categories: string[] | undefined): string | null => [...(categories ?? [])].sort((a, b) => categoryRank(a) - categoryRank(b))[0] ?? null;
+
+type ListId = "effective" | "instances" | "catalog";
+
+/** The three lists of the screen as tabs, each with how many tools it shows now (after the search and the filters). */
+function ListTabs({ tabs, selected, onSelect }: { tabs: Array<{ id: ListId; label: string; count: number | null }>; selected: ListId; onSelect: (id: ListId) => void }) {
+  const onKey = (e: KeyboardEvent, index: number) => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    const next = tabs[(index + (e.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
+    if (next) {
+      onSelect(next.id);
+      document.getElementById(`tools-tab-${next.id}`)?.focus();
+    }
+  };
+  return (
+    <div className="tabs tools-tabs" role="tablist" aria-label={t("tools_tabs_label")}>
+      {tabs.map((tab, i) => (
+        <button
+          key={tab.id}
+          type="button"
+          className="tab"
+          role="tab"
+          id={`tools-tab-${tab.id}`}
+          data-testid={`tools-tab-${tab.id}`}
+          aria-selected={selected === tab.id}
+          {...(selected === tab.id ? { "aria-controls": `tools-panel-${tab.id}` } : {})}
+          tabIndex={selected === tab.id ? 0 : -1}
+          onClick={() => onSelect(tab.id)}
+          onKeyDown={(e) => onKey(e, i)}
+        >
+          {tab.label}
+          {tab.count !== null ? (
+            <>
+              {" "}
+              <span className="tools-tab-count">{tab.count}</span>
+            </>
+          ) : null}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function ListPanel({ id, children }: { id: ListId; children: ReactNode }) {
+  return (
+    <div role="tabpanel" id={`tools-panel-${id}`} aria-labelledby={`tools-tab-${id}`} className="stack tools-panel" tabIndex={0}>
+      {children}
+    </div>
+  );
+}
+
+/** The state of an instance in words with its icon: on (check) or off (power). */
+function EnabledPill({ enabled }: { enabled: boolean }) {
+  return (
+    <Pill tone={enabled ? "green" : "gold"}>
+      <Icon name={enabled ? "check" : "power"} />
+      {enabled ? t("tools_enabled") : t("tools_disabled")}
+    </Pill>
+  );
 }
 
 export default function ToolsScreen() {
   const tools = useAsync(() => api("GET", "/api/tools"), "tools");
   const catalog = useAsync(() => api<{ adapters: CatalogEntry[] }>("GET", "/api/tool-catalog"), "tool-catalog");
   const discovery = useAsync(() => api<{ inventory: { classifications: Array<{ id: string }> } }>("GET", "/api/workspace/discovery").catch(() => null), "tools-discovery");
-  const availability = useAsync(() => api<{ availability: Record<string, Availability> }>("GET", "/api/tool-availability").catch(() => null), "tool-availability");
-  const matrix = useAsync(() => api<{ matrix: { adapters: Array<{ id: string } & MatrixInfo> } }>("GET", "/api/tool-matrix").catch(() => null), "tool-matrix");
-  const origins = useAsync(() => api<Origins>("GET", "/api/tool-origins").catch(() => null), "tool-origins");
+  // These three are not swallowed: a failed request must show as failed, not as "Checking" or as a guessed origin.
+  const availability = useAsync(() => api<{ availability: Record<string, Availability> }>("GET", "/api/tool-availability"), "tool-availability");
+  const matrix = useAsync(() => api<{ matrix: { adapters: Array<{ id: string } & MatrixInfo> } }>("GET", "/api/tool-matrix"), "tool-matrix");
+  const origins = useAsync(() => api<Origins>("GET", "/api/tool-origins"), "tool-origins");
   const effective = useAsync(() => api<EffectiveData>("GET", "/api/tool-effective"), "tool-effective");
   const matrixOf = useMemo(() => new Map((matrix.data?.matrix.adapters ?? []).map((m) => [m.id, m])), [matrix.data]);
   const shell = useShell();
@@ -255,7 +377,8 @@ export default function ToolsScreen() {
     const add = query.get("add");
     return add ? { kind: "create", adapter: add } : null;
   });
-  const [notice, setNotice] = useState<{ text: string; tool: string; references: string[] } | null>(null);
+  const [notice, setNotice] = useState<{ text: string; tool: string; references: string[]; updated: string[]; renamedTo: string | null } | null>(null);
+  const [list, setList] = useState<ListId>("effective");
 
   const instances: any[] = (tools.data as any)?.instances ?? [];
   const catalogData = catalog.data as { adapters: CatalogEntry[]; projectLanguages?: string[] } | null;
@@ -323,7 +446,10 @@ export default function ToolsScreen() {
   const catalogCard = (a: CatalogEntry) => (
       <li key={a.adapter} className="card flat stack" data-testid="catalog-card" data-adapter={a.adapter}>
         <div className="between wrap">
-          <h3>{adapterName(a.adapter, a.displayName)}</h3>
+          <h3 className="tools-row-name">
+            <MascotEcho domain={mainCategory(a.categories)} />
+            {adapterName(a.adapter, a.displayName)}
+          </h3>
           <div className="row wrap">
             <Pill tone={SUPPORT_TONE[a.supportLevel] ?? "blue"}>{tOr(`support_${a.supportLevel}`, a.supportLevel)}</Pill>
             {a.platformSupported ? null : <Pill tone="red">{t("tools_card_platform")}</Pill>}
@@ -353,11 +479,11 @@ export default function ToolsScreen() {
           </div>
         ) : null}
         {/* Where it comes from, said once: the distribution carries the state, version, licence and source. */}
-        {matrixOf.get(a.adapter)?.distribution ? <DistributionInfo info={matrixOf.get(a.adapter)} version={origins.data?.image.tools[a.toolName] ?? null} /> : <CatalogOrigin entry={a} info={matrixOf.get(a.adapter)} origins={origins.data} />}
+        {matrixOf.get(a.adapter)?.distribution && a.origin && a.origin.kind !== "project" && a.origin.kind !== "own" ? <DistributionInfo info={matrixOf.get(a.adapter)} version={a.origin.version} /> : <CatalogOrigin origin={a.origin} info={matrixOf.get(a.adapter)} />}
         {a.instantiable ? (
           <div>
             <button type="button" className="btn" disabled={governed} aria-label={t("tools_card_use", { tool: adapterName(a.adapter, a.displayName) })} onClick={() => setDialog({ kind: "create", adapter: a.adapter })}>
-              <Icon name="tools" />
+              <Icon name="plus" />
               {t("tools_card_create")}
             </button>
           </div>
@@ -371,24 +497,27 @@ export default function ToolsScreen() {
     availability.reload();
     effective.reload();
   };
-  const done = (text: string, tool: string, references: string[] = []) => {
+  // A change to an instance (own tool created or edited, renamed, removed): the list of the person's tools shows the result.
+  const done = (text: string, tool: string, references: string[] = [], renamed: { to: string; updated: string[] } | null = null) => {
     setDialog(null);
-    setNotice({ text, tool, references });
+    setNotice({ text, tool, references, updated: renamed?.updated ?? [], renamedTo: renamed?.to ?? null });
+    setList("instances");
     refresh();
   };
 
   return (
     <div className="stack">
-      <div className="between wrap">
-        <div>
-          <h1>{t("tools_title")}</h1>
-          <p>{t("tools_lead")}</p>
-        </div>
-        <button type="button" className="btn primary" disabled={governed} onClick={() => setDialog({ kind: "create", adapter: null })}>
-          <Icon name="tools" />
-          {t("tools_new")}
-        </button>
-      </div>
+      <PageHeader
+        icon="tools"
+        title={t("tools_title")}
+        purpose={t("tools_lead")}
+        actions={
+          <button type="button" className="btn primary" disabled={governed} onClick={() => setDialog({ kind: "create", adapter: null })}>
+            <Icon name="plus" />
+            {t("tools_new")}
+          </button>
+        }
+      />
 
       <Updating active={tools.reloading || catalog.reloading || effective.reloading} />
       {governed ? (
@@ -402,7 +531,29 @@ export default function ToolsScreen() {
           <Icon name="check" />
           <div className="stack tight">
             <p>{notice.text}</p>
+            {notice.updated.length > 0 && notice.renamedTo ? <p className="small" data-testid="tools-notice-updated">{t("tools_dialog_updated", { from: notice.tool, to: notice.renamedTo, files: notice.updated.join(", ") })}</p> : null}
             {notice.references.length > 0 ? <p className="small">{t("tools_dialog_refs", { tool: notice.tool, files: notice.references.join(", ") })}</p> : null}
+          </div>
+        </div>
+      ) : null}
+      {matrix.error || origins.error ? (
+        <div className="notice warn" role="status" data-testid="tools-side-failed">
+          <Icon name="alert" />
+          <div className="stack tight">
+            <p>{t("tools_side_failed")}</p>
+            <div>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  matrix.reload();
+                  origins.reload();
+                }}
+              >
+                <Icon name="refresh" />
+                {t("retry")}
+              </button>
+            </div>
           </div>
         </div>
       ) : null}
@@ -420,13 +571,14 @@ export default function ToolsScreen() {
         </div>
       ) : null}
 
-      {/* The six categories are also the filter: a click on one lists the tools of its category. */}
-      <ProjectMascotStrip onSelect={(domain) => setCategory((c) => (c === domain || !categories.includes(domain) ? "" : domain))} />
-
-      <div className="card flat row wrap" role="search">
-        <label className="stack tight grow">
+      {/* The search first: the name of a tool or a language finds it in every list. */}
+      <div className="card flat row wrap tools-search" role="search">
+        <label className="stack tight grow tools-search-field">
           <span className="small">{t("tools_search_label")}</span>
-          <input type="search" className="input search" value={query} placeholder={t("tools_search_placeholder")} onChange={(e) => setQuery(e.target.value)} />
+          <span className="tools-search-box">
+            <Icon name="search" />
+            <input type="search" className="input search" value={query} placeholder={t("tools_search_placeholder")} onChange={(e) => setQuery(e.target.value)} />
+          </span>
         </label>
         <label className="stack tight">
           <span className="small">{t("tools_filter_category")}</span>
@@ -452,186 +604,226 @@ export default function ToolsScreen() {
         </label>
       </div>
 
-      <section className="stack" aria-labelledby="tools-effective-title" aria-busy={effective.loading ? true : undefined} data-testid="tools-effective">
-        <div>
-          <h2 id="tools-effective-title">{t("tools_effective_title")}</h2>
-          <p className="small">{t("tools_effective_lead")}</p>
-        </div>
-        {effective.loading && !effective.data ? (
-          <p className="spinner-text" role="status">
-            {t("tools_effective_loading")}
-          </p>
-        ) : effective.error ? (
-          <ErrorNotice error={effective.error} onRetry={effective.reload} />
-        ) : effective.data && !effective.data.ok && effectiveTools.length === 0 ? (
-          <>
-            <div className="notice warn" role="status">
-              <Icon name="alert" />
-              <p>{t("tools_effective_failed", { error: effective.data.error ?? "" })}</p>
-            </div>
-            {(effective.data.diagnostics ?? []).length > 0 ? <ConfigDiagnostics readable diagnostics={effective.data.diagnostics ?? []} onRetry={effective.reload} /> : null}
-          </>
-        ) : effectiveTools.length === 0 ? (
-          <p>{(effective.data?.tools.length ?? 0) === 0 ? t("tools_effective_none") : t("tools_no_match")}</p>
-        ) : (
-          <>
-          {/* No plan (a key written by hand that the schema refuses): the tools are those the files declare. */}
-          {effective.data && !effective.data.ok ? (
-            <>
-              <div className="notice warn" role="status">
-                <Icon name="alert" />
-                <p>{t("tools_effective_failed", { error: effective.data.error ?? "" })}</p>
+      {/* The six categories are also the filter: a click on one lists the tools of its category. */}
+      <CategoryStrip selected={category} onSelect={(domain) => setCategory((c) => (c === domain || !categories.includes(domain) ? "" : domain))} />
+
+      <div className="card pad stack tools-lists">
+        <ListTabs
+          selected={list}
+          onSelect={setList}
+          tabs={[
+            { id: "effective", label: t("tools_tab_effective"), count: effective.data ? effectiveTools.length : null },
+            { id: "instances", label: t("tools_tab_instances"), count: visibleInstances.length },
+            { id: "catalog", label: t("tools_tab_catalog"), count: visibleCatalog.length },
+          ]}
+        />
+        {list === "effective" ? (
+          <ListPanel id="effective">
+            <section className="stack" aria-labelledby="tools-effective-title" aria-busy={effective.loading ? true : undefined} data-testid="tools-effective">
+              <div>
+                <h2 id="tools-effective-title">{t("tools_effective_title")}</h2>
+                <p className="small">{t("tools_effective_lead")}</p>
               </div>
-              {(effective.data.diagnostics ?? []).length > 0 ? <ConfigDiagnostics readable diagnostics={effective.data.diagnostics ?? []} onRetry={effective.reload} /> : null}
-            </>
-          ) : null}
-          {effectiveGroups.map((g) => (
-            <div key={g.category} className="stack tight" data-testid="effective-group" data-category={g.category}>
-              <h3>
-                {g.category ? categoryLabel(g.category) : t("tools_category_other")} <span className="small muted">{t("tools_effective_count", { count: g.items.length })}</span>
-              </h3>
+              {effective.loading && !effective.data ? (
+                <p className="spinner-text" role="status">
+                  {t("tools_effective_loading")}
+                </p>
+              ) : effective.error ? (
+                <ErrorNotice error={effective.error} onRetry={effective.reload} />
+              ) : effective.data && !effective.data.ok && effectiveTools.length === 0 ? (
+                <>
+                  <div className="notice warn" role="status">
+                    <Icon name="alert" />
+                    <p>{t("tools_effective_failed", { error: effective.data.error ?? "" })}</p>
+                  </div>
+                  {(effective.data.diagnostics ?? []).length > 0 ? <ConfigDiagnostics readable diagnostics={effective.data.diagnostics ?? []} onRetry={effective.reload} /> : null}
+                </>
+              ) : effectiveTools.length === 0 ? (
+                <p>{(effective.data?.tools.length ?? 0) === 0 ? t("tools_effective_none") : t("tools_no_match")}</p>
+              ) : (
+                <>
+                {/* No plan (a key written by hand that the schema refuses): the tools are those the files declare. */}
+                {effective.data && !effective.data.ok ? (
+                  <>
+                    <div className="notice warn" role="status">
+                      <Icon name="alert" />
+                      <p>{t("tools_effective_failed", { error: effective.data.error ?? "" })}</p>
+                    </div>
+                    {(effective.data.diagnostics ?? []).length > 0 ? <ConfigDiagnostics readable diagnostics={effective.data.diagnostics ?? []} onRetry={effective.reload} /> : null}
+                  </>
+                ) : null}
+                {effectiveGroups.map((g) => (
+                  <div key={g.category} className="stack tight" data-testid="effective-group" data-category={g.category}>
+                    <h3>
+                      {g.category ? categoryLabel(g.category) : t("tools_category_other")} <span className="small muted">{t("tools_effective_count", { count: g.items.length })}</span>
+                    </h3>
+                    <ul className="tool-cards stack" style={{ listStyle: "none", padding: 0 }}>
+                      {g.items.map((e) => {
+                        const entry = e.adapter ? names.get(e.adapter) : undefined;
+                        const label = e.adapter ? adapterName(e.adapter, entry?.displayName ?? e.adapter) : e.tool;
+                        return (
+                          <li key={e.tool} className="card flat stack tight" data-testid="effective-tool" data-tool={e.tool} data-via={e.declared ? "instance" : e.via}>
+                            <div className="between wrap">
+                              <h4 className="tools-row-name">
+                                <MascotEcho domain={g.category} />
+                                <a href={`#/tools/${encodeURIComponent(e.tool)}`} aria-label={t("tools_effective_open", { tool: label })}>
+                                  {label}
+                                </a>{" "}
+                                {label !== e.tool ? <code className="small muted">{e.tool}</code> : null}
+                              </h4>
+                              <div className="row wrap tools-row-side">
+                                {/* Without a plan nothing says the tool will run: the rows come from the files, so they are only "configured". */}
+                                {effective.data?.ok === false ? (
+                                  <Pill>{t("tools_state_configured")}</Pill>
+                                ) : (
+                                  <Pill tone="green">
+                                    <Icon name="check" />
+                                    {t("tools_state_in_use")}
+                                  </Pill>
+                                )}
+                                <Pill tone={e.declared ? "blue" : undefined}>{e.declared ? t("tools_effective_via_instance") : e.via === "template" ? t("tools_effective_via_template") : t("tools_effective_via_default")}</Pill>
+                                {e.required ? <Pill>{t("tools_required")}</Pill> : null}
+                                <a className="btn" href={`#/tools/${encodeURIComponent(e.tool)}`} aria-label={t("tools_adjust_label", { tool: label })}>
+                                  <Icon name="sliders" />
+                                  {t("tools_adjust")}
+                                </a>
+                              </div>
+                            </div>
+                            {e.capabilities.length > 0 ? <p className="small">{t("tools_effective_caps", { capabilities: e.capabilities.join(", ") })}</p> : null}
+                            {e.components.length > 0 ? <p className="small muted">{t("tools_effective_in", { components: e.components.join(", ") })}</p> : null}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                ))}
+                </>
+              )}
+            </section>
+          </ListPanel>
+        ) : null}
+
+        {list === "instances" ? (
+          <ListPanel id="instances">
+            <section className="stack" aria-labelledby="tools-instances-title" data-testid="tools-instances">
+              <h2 id="tools-instances-title">{t("tools_instances_title")}</h2>
+              {instances.length === 0 ? <p>{t("tools_empty")}</p> : visibleInstances.length === 0 ? <p>{t("tools_no_match")}</p> : null}
               <ul className="tool-cards stack" style={{ listStyle: "none", padding: 0 }}>
-                {g.items.map((e) => {
-                  const entry = e.adapter ? names.get(e.adapter) : undefined;
-                  const label = e.adapter ? adapterName(e.adapter, entry?.displayName ?? e.adapter) : e.tool;
+                {visibleInstances.map((i) => {
+                  const entry = adapterOf(i);
+                  const a = availability.data?.availability[i.id];
                   return (
-                    <li key={e.tool} className="card flat stack tight" data-testid="effective-tool" data-tool={e.tool} data-via={e.declared ? "instance" : e.via}>
+                    <li key={i.id} className="card flat stack" data-testid="tool-card" data-instance={i.id}>
                       <div className="between wrap">
-                        <h4>
-                          <a href={`#/tools/${encodeURIComponent(e.tool)}`} aria-label={t("tools_effective_open", { tool: label })}>
-                            {label}
-                          </a>{" "}
-                          {label !== e.tool ? <code className="small muted">{e.tool}</code> : null}
-                        </h4>
-                        <div className="row wrap">
-                          <Pill tone={e.declared ? "blue" : undefined}>{e.declared ? t("tools_effective_via_instance") : e.via === "template" ? t("tools_effective_via_template") : t("tools_effective_via_default")}</Pill>
-                          {e.required ? <Pill>{t("tools_required")}</Pill> : null}
+                        <h3 className="tools-row-name">
+                          <MascotEcho domain={mainCategory(entry?.categories)} />
+                          <a href={`#/tools/${encodeURIComponent(i.id)}`} aria-label={t("tools_open", { tool: i.id })}>
+                            {i.id}
+                          </a>
+                        </h3>
+                        <div className="row wrap tools-row-side">
+                          <EnabledPill enabled={i.enabled === true} />
+                          <Pill tone={SUPPORT_TONE[i.supportLevel] ?? "blue"}>{tOr(`support_${i.supportLevel}`, i.supportLevel)}</Pill>
+                          {i.required ? <Pill>{t("tools_required")}</Pill> : null}
+                          <a className="btn" href={`#/tools/${encodeURIComponent(i.id)}`} aria-label={t("tools_adjust_label", { tool: i.id })}>
+                            <Icon name="sliders" />
+                            {t("tools_adjust")}
+                          </a>
+                          {i.adapter === "generic-command" ? <IconButton icon="terminal" label={t("tools_card_edit_own", { tool: i.id })} disabled={governed} onClick={() => setDialog({ kind: "edit", id: i.id })} /> : null}
+                          <IconButton icon="edit" label={t("tools_rename_label", { tool: i.id })} disabled={governed} onClick={() => setDialog({ kind: "rename", id: i.id })} />
+                          <IconButton icon="trash" tone="danger" label={t("tools_remove_label", { tool: i.id })} disabled={governed} onClick={() => setDialog({ kind: "remove", id: i.id })} />
                         </div>
                       </div>
-                      {e.capabilities.length > 0 ? <p className="small">{t("tools_effective_caps", { capabilities: e.capabilities.join(", ") })}</p> : null}
-                      {e.components.length > 0 ? <p className="small muted">{t("tools_effective_in", { components: e.components.join(", ") })}</p> : null}
+                      {(entry?.categories ?? []).length > 0 ? (
+                        <p className="small muted" data-testid="tool-category">
+                          {t("tools_row_category", { category: (entry?.categories ?? []).map(categoryLabel).join(", ") })}
+                        </p>
+                      ) : null}
+                      <dl className="kv">
+                        <dt>{t("tools_dialog_adapter")}</dt>
+                        <dd>{adapterName(i.adapter, entry?.displayName ?? i.adapter)}</dd>
+                        <dt>{t("tools_dialog_component")}</dt>
+                        <dd>{i.component ?? t("tools_workspace_wide")}</dd>
+                        <dt>{t("tools_card_runner")}</dt>
+                        <dd>{i.runner === "container" ? t("tools_card_runner_container") : t("tools_card_runner_local")}</dd>
+                        <dt>{t("tools_origin_label")}</dt>
+                        <dd>
+                          <InstanceOrigin instance={i} origin={entry?.origin} entry={matrixOf.get(i.adapter)} origins={origins.data} onTested={() => origins.reload()} />
+                        </dd>
+                        <dt>{t("tools_card_availability")}</dt>
+                        <dd data-testid="tool-availability">
+                          <AvailabilityPill value={a} failed={availability.error !== null && !availability.loading} onRetry={availability.reload} />
+                        </dd>
+                        <dt>{t("tools_card_files")}</dt>
+                        <dd>
+                          {(i.bindings as any[]).length === 0 ? (
+                            <span className="muted">{t("tools_card_no_files")}</span>
+                          ) : (
+                            <ul className="file-sub">
+                              {(i.bindings as any[]).map((b) => (
+                                <li key={b.id}>
+                                  <code>{b.relPath ?? b.declared}</code>
+                                </li>
+                              ))}
+                            </ul>
+                          )}
+                        </dd>
+                      </dl>
                     </li>
                   );
                 })}
               </ul>
-            </div>
-          ))}
-          </>
-        )}
-      </section>
-
-      <section className="stack" aria-labelledby="tools-instances-title">
-        <h2 id="tools-instances-title">{t("tools_instances_title")}</h2>
-        {instances.length === 0 ? <p>{t("tools_empty")}</p> : visibleInstances.length === 0 ? <p>{t("tools_no_match")}</p> : null}
-        <ul className="tool-cards stack" style={{ listStyle: "none", padding: 0 }}>
-          {visibleInstances.map((i) => {
-            const entry = adapterOf(i);
-            const a = availability.data?.availability[i.id];
-            return (
-              <li key={i.id} className="card flat stack" data-testid="tool-card" data-instance={i.id}>
-                <div className="between wrap">
-                  <h3>
-                    <a href={`#/tools/${encodeURIComponent(i.id)}`} aria-label={t("tools_open", { tool: i.id })}>
-                      {i.id}
-                    </a>
-                  </h3>
-                  <div className="row wrap">
-                    <Pill tone={SUPPORT_TONE[i.supportLevel] ?? "blue"}>{tOr(`support_${i.supportLevel}`, i.supportLevel)}</Pill>
-                    <Pill tone={i.enabled ? "green" : "gold"}>{i.enabled ? t("tools_enabled") : t("tools_disabled")}</Pill>
-                    {i.required ? <Pill>{t("tools_required")}</Pill> : null}
-                  </div>
-                </div>
-                <dl className="kv">
-                  <dt>{t("tools_dialog_adapter")}</dt>
-                  <dd>{adapterName(i.adapter, entry?.displayName ?? i.adapter)}</dd>
-                  <dt>{t("tools_dialog_component")}</dt>
-                  <dd>{i.component ?? t("tools_workspace_wide")}</dd>
-                  <dt>{t("tools_card_runner")}</dt>
-                  <dd>{i.runner === "container" ? t("tools_card_runner_container") : t("tools_card_runner_local")}</dd>
-                  <dt>{t("tools_origin_label")}</dt>
-                  <dd>
-                    <InstanceOrigin instance={i} toolName={entry?.toolName ?? i.adapter} entry={matrixOf.get(i.adapter)} origins={origins.data} onTested={() => origins.reload()} />
-                  </dd>
-                  <dt>{t("tools_card_availability")}</dt>
-                  <dd data-testid="tool-availability">
-                    <AvailabilityPill value={a} />
-                  </dd>
-                  <dt>{t("tools_card_files")}</dt>
-                  <dd>
-                    {(i.bindings as any[]).length === 0 ? (
-                      <span className="muted">{t("tools_card_no_files")}</span>
-                    ) : (
-                      <ul className="file-sub">
-                        {(i.bindings as any[]).map((b) => (
-                          <li key={b.id}>
-                            <code>{b.relPath ?? b.declared}</code>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </dd>
-                </dl>
-                <div className="row wrap">
-                  {i.adapter === "generic-command" ? (
-                    <button type="button" className="btn" disabled={governed} aria-label={t("tools_card_edit_own", { tool: i.id })} onClick={() => setDialog({ kind: "edit", id: i.id })}>
-                      {t("tools_card_edit")}
-                    </button>
-                  ) : null}
-                  <button type="button" className="btn" disabled={governed} aria-label={t("tools_rename_label", { tool: i.id })} onClick={() => setDialog({ kind: "rename", id: i.id })}>
-                    {t("tools_rename")}
-                  </button>
-                  <button type="button" className="btn" disabled={governed} aria-label={t("tools_remove_label", { tool: i.id })} onClick={() => setDialog({ kind: "remove", id: i.id })}>
-                    {t("tools_remove")}
-                  </button>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
-      </section>
-
-      <section className="stack" aria-labelledby="tools-catalog-title">
-        <div>
-          <h2 id="tools-catalog-title">{t("tools_catalog_title")}</h2>
-          <p className="small">{t("tools_catalog_lead")}</p>
-        </div>
-        <fieldset className="row wrap" data-testid="tools-scope">
-          <legend className="small">{t("tools_scope_legend")}</legend>
-          <label className="row">
-            <input type="radio" name="tools-scope" value="project" checked={scope === "project"} onChange={() => setScope("project")} />
-            <span>{t("tools_scope_project")}</span>
-          </label>
-          <label className="row">
-            <input type="radio" name="tools-scope" value="all" checked={scope === "all"} onChange={() => setScope("all")} />
-            <span>{t("tools_scope_all")}</span>
-          </label>
-        </fieldset>
-        <p className="small muted">{projectLanguages.length > 0 ? t("tools_scope_note", { languages: projectLanguages.join(", ") }) : t("tools_scope_note_none")}</p>
-        {!filtering ? <p className="small muted">{t("tools_group_hint")}</p> : null}
-        {visibleCatalog.length === 0 ? <p>{t("tools_no_match")}</p> : null}
-        {catalogSections.map((s) => (
-          <div key={s.section} className="stack tight" data-testid="catalog-section" data-section={s.section}>
-            <h3>
-              {t(`tools_section_${s.section}`)} <span className="small muted">{t("tools_group_count", { count: s.count })}</span>
-            </h3>
-            {s.groups.map((g) => (
-              <details key={g.id || "any"} className="card pad tools-group" data-group={g.id || "any"} data-testid="catalog-group" open={filtering}>
-                <summary>
-                  <strong>{languageLabel(g.id)}</strong> <span className="small muted">{t("tools_group_count", { count: g.items.length })}</span>
-                </summary>
-                <ul className="tool-cards stack" style={{ listStyle: "none", padding: 0 }}>
-                  {g.items.map(catalogCard)}
-                </ul>
-              </details>
-            ))}
-          </div>
-        ))}
-        {hiddenByScope > 0 ? (
-          <p className="small muted" data-testid="tools-scope-hidden">
-            {t("tools_scope_hidden", { count: hiddenByScope })}
-          </p>
+            </section>
+          </ListPanel>
         ) : null}
-      </section>
+
+        {list === "catalog" ? (
+          <ListPanel id="catalog">
+            <section className="stack" aria-labelledby="tools-catalog-title" data-testid="tools-catalog">
+              <div>
+                <h2 id="tools-catalog-title">{t("tools_catalog_title")}</h2>
+                <p className="small">{t("tools_catalog_lead")}</p>
+              </div>
+              <fieldset className="row wrap" data-testid="tools-scope">
+                <legend className="small">{t("tools_scope_legend")}</legend>
+                <label className="row">
+                  <input type="radio" name="tools-scope" value="project" checked={scope === "project"} onChange={() => setScope("project")} />
+                  <span>{t("tools_scope_project")}</span>
+                </label>
+                <label className="row">
+                  <input type="radio" name="tools-scope" value="all" checked={scope === "all"} onChange={() => setScope("all")} />
+                  <span>{t("tools_scope_all")}</span>
+                </label>
+              </fieldset>
+              <p className="small muted">{projectLanguages.length > 0 ? t("tools_scope_note", { languages: projectLanguages.join(", ") }) : t("tools_scope_note_none")}</p>
+              {!filtering ? <p className="small muted">{t("tools_group_hint")}</p> : null}
+              {visibleCatalog.length === 0 ? <p>{t("tools_no_match")}</p> : null}
+              {catalogSections.map((s) => (
+                <div key={s.section} className="stack tight" data-testid="catalog-section" data-section={s.section}>
+                  <h3>
+                    {t(`tools_section_${s.section}`)} <span className="small muted">{t("tools_group_count", { count: s.count })}</span>
+                  </h3>
+                  {s.groups.map((g) => (
+                    <details key={g.id || "any"} className="card pad tools-group" data-group={g.id || "any"} data-testid="catalog-group" open={filtering}>
+                      <summary>
+                        <strong>{languageLabel(g.id)}</strong> <span className="small muted">{t("tools_group_count", { count: g.items.length })}</span>
+                      </summary>
+                      <ul className="tool-cards stack" style={{ listStyle: "none", padding: 0 }}>
+                        {g.items.map(catalogCard)}
+                      </ul>
+                    </details>
+                  ))}
+                </div>
+              ))}
+              {hiddenByScope > 0 ? (
+                <p className="small muted" data-testid="tools-scope-hidden">
+                  {t("tools_scope_hidden", { count: hiddenByScope })}
+                </p>
+              ) : null}
+            </section>
+          </ListPanel>
+        ) : null}
+      </div>
 
       <SemanticCard />
 
@@ -663,7 +855,7 @@ export default function ToolsScreen() {
         />
       ) : null}
       {dialog?.kind === "edit" ? <EditOwnTool id={dialog.id} onClose={(saved) => (saved ? done(t("tools_done_updated", { tool: saved }), saved) : setDialog(null))} /> : null}
-      {dialog?.kind === "rename" ? <RenameDialog id={dialog.id} onClose={() => setDialog(null)} onDone={(to, refs) => done(t("tools_done_renamed", { tool: to }), dialog.id, refs)} /> : null}
+      {dialog?.kind === "rename" ? <RenameDialog id={dialog.id} onClose={() => setDialog(null)} onDone={(to, refs, updated) => done(t("tools_done_renamed", { tool: to }), dialog.id, refs, { to, updated })} /> : null}
       {dialog?.kind === "remove" ? <RemoveDialog id={dialog.id} onClose={() => setDialog(null)} onDone={(refs) => done(t("tools_done_removed", { tool: dialog.id }), dialog.id, refs)} /> : null}
     </div>
   );

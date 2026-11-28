@@ -6,8 +6,15 @@
 .profile-card code { overflow-wrap: anywhere; }
 .profile-changes summary { cursor: pointer; font-size: 12px; color: var(--muted); }
 .profile-changes ul { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; }
-.profile-actions { margin-top: auto; padding-top: 4px; }
+.profile-card.is-default { border-color: var(--accent); background: var(--mint); }
+.profile-card.is-default .icon-action { background: var(--surface); }
+.profile-actions { margin-top: auto; padding-top: 4px; display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap; }
 .profile-actions .btn { padding: 5px 10px; font-size: 12px; }
+.profile-icon-actions { display: flex; gap: 6px; align-items: center; }
+.profile-card [data-testid="delete-disabled-reason"] { display: flex; gap: 6px; align-items: flex-start; margin: 0; }
+
+/* The configuration index: one HubGrid per group of the areas that left the menu. */
+.cfgp-index { display: flex; flex-direction: column; gap: 16px; }
 
 .cfgp-columns { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 18px; align-items: start; }
 

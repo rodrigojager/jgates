@@ -16,9 +16,12 @@
   "prefs_concurrency_same": "The number never changes the result: same findings, same order of checks, same decision. Cancelling stops every running check.",
   "prefs_concurrency_link": "Set the number in Configuration > Execution",
   "prefs_more": "What is not a personal preference",
-  "prefs_network_note": "Network access is a run policy of the repository: it is edited in Configuration and shows up in the plan review. Run retention belongs to your data folder and lives in Storage.",
+  "prefs_network_note": "Network access is a run policy of the repository: it is edited in Configuration and shows up in the plan review. Run retention belongs to your data folder: Storage shows it (read only); change it with jgates gc or the JGATES_RETENTION_* variables.",
   "prefs_storage_link": "Open Storage",
+  "prefs_storage_text": "Space used in your data folder, cleanup, and the run retention in force (read only).",
+  "prefs_about_link": "Open About",
+  "prefs_about_text": "Version, mode, updates and documentation.",
   "prefs_providers": "AI providers and keys",
-  "prefs_providers_note": "They moved to the Semantic (AI) area. That is where the defaults for every project (API keys, default models, connections) and each project's provider choice live.",
+  "prefs_providers_note": "They moved to Review with AI, in the menu. That is where the defaults for every project (API keys, default models, connections) and each project's provider choice live.",
   "prefs_providers_link": "Open Providers and keys"
 }

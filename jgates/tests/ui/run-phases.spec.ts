@@ -115,7 +115,7 @@ for (const width of [1280, 375]) {
       await page.goto(`${base}#/validations/review`);
       await expectPreparation(page, width);
 
-      await press(page, page.getByRole("button", { name: "Executar", exact: true }));
+      await press(page, page.getByRole("button", { name: "Executar", exact: true }).first());
       await expect.poll(() => new URL(page.url()).hash).toMatch(/^#\/runs\/job_[0-9a-f]{16}$/);
 
       // The five phases, in order, each with its own log block.

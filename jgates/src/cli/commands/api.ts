@@ -35,13 +35,16 @@ function request(address: URL, method: string, body: string | undefined, token: 
 
 export const command: CommandModule = {
   name: "api",
-  description: t("api_description"),
+  subcommands: ["routes", ...methods],
+  positionals: "<subcommand>",
+  subcommandArgs: Object.fromEntries([["routes", "[/api/path-prefix]"], ...[...methods].map((method) => [method, "/api/path"])]),
+  get description() { return t("api_description"); },
   options: [
-    { name: "cwd", type: "string", description: t("ui_option_cwd") },
-    { name: "policy", type: "string", description: t("ui_option_policy") },
-    { name: "body-file", type: "string", description: t("api_option_body_file") },
-    { name: "stdin", type: "boolean", description: t("api_option_stdin") },
-    { name: "server", type: "boolean", description: t("api_option_server") },
+    { name: "cwd", type: "string", get description() { return t("ui_option_cwd"); } },
+    { name: "policy", type: "string", get description() { return t("ui_option_policy"); } },
+    { name: "body-file", type: "string", get description() { return t("api_option_body_file"); } },
+    { name: "stdin", type: "boolean", get description() { return t("api_option_stdin"); } },
+    { name: "server", type: "boolean", get description() { return t("api_option_server"); } },
   ],
   async run(ctx) {
     const fail = (code: string, key: string, exitCode = EXIT_USAGE) =>

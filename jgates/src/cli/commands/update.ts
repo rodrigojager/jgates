@@ -20,11 +20,11 @@ async function confirm(question: string): Promise<boolean> {
 
 export const command: CommandModule = {
   name: "update",
-  description: t("update_description"),
+  get description() { return t("update_description"); },
   options: [
-    { name: "check", type: "boolean", description: t("update_option_check") },
-    { name: "yes", type: "boolean", description: t("update_option_yes") },
-    { name: "ref", type: "string", description: t("update_option_ref") },
+    { name: "check", type: "boolean", get description() { return t("update_option_check"); } },
+    { name: "yes", type: "boolean", get description() { return t("update_option_yes"); } },
+    { name: "ref", type: "string", get description() { return t("update_option_ref"); } },
   ],
   async run(ctx) {
     if (ctx.args[0] !== undefined) return reportError(ctx, ctx.json, "UNEXPECTED_ARGUMENT", t("update_unexpected_argument", { name: ctx.args[0] }), t("update_usage"), EXIT_USAGE);

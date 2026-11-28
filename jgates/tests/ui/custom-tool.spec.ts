@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { expectNoKnownSetAsText } from "./free-text";
-import { REPO, createFixture, openApp, pageGet, startServer, type Fixture } from "./support";
+import { REPO, createFixture, openApp, pageGet, startServer, toolsTab, type Fixture } from "./support";
 
 // "Adicionar ferramenta" > "Própria": the six-step dialog completed with the keyboard only for a SARIF tool, on the fake
 // container engine. The review shows the exact diff of tools.yml and of the Dockerfile (the lines it shows are what lands
@@ -211,10 +211,12 @@ for (const width of [1280, 375]) {
       expect(steps[0]).not.toContain(TOOLS_ID);
       if (width === 375) await noSidewaysScroll(page, "test result");
 
-      // Done: the dialog closes, the focus is back on the button that opened it, and the tool is listed as an own tool, tested.
+      // Done: the dialog closes, the focus is back on the button that opened it, and the tool is listed as an own tool,
+      // tested, on the tab of the person's own tools (the screen opens it).
       await press(page, own.getByTestId("ctl-done"));
       await expect(page.getByRole("dialog")).toHaveCount(0);
       await expect(opener).toBeFocused();
+      await expect(page.getByTestId("tools-tab-instances")).toHaveAttribute("aria-selected", "true");
       const card = page.locator('[data-testid="tool-card"][data-instance="acme-lint"]');
       await expect(card.getByTestId("origin-row")).toHaveAttribute("data-origin", "own");
       await expect(card).toContainText("Ferramenta própria");
@@ -259,6 +261,7 @@ test("Esc closes the own-tool dialog at any step and gives the focus back to the
     const toolsFile = path.join(fixture.dir, ".jgates", "tools.yml");
     fs.appendFileSync(toolsFile, "  hand-made:\n    adapter: generic-command\n    command: true\n    capabilities: [lint]\n    config:\n      evidence:\n        kind: exit-code\n");
     await page.reload();
+    await toolsTab(page, "instances");
     const card = page.locator('[data-testid="tool-card"][data-instance="hand-made"]');
     await expect(card.getByTestId("origin-row")).toContainText("Ferramenta própria");
     await expect(card.getByTestId("origin-row")).toContainText("Não testada");

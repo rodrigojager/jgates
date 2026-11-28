@@ -1,12 +1,29 @@
 # JGates: the local interface
 
-`jgates ui` opens the interface of JGates on this computer only (`127.0.0.1`; see [getting started](getting-started.en.md#the-interface) for the entry link). This page walks through what you see there: the guided setup, the container engine choice, the configuration screens, the YAML editor, the run and the result. Everything the interface does has an equivalent command, shown next to it.
+`jgates ui` opens the interface of JGates on this computer only (`127.0.0.1`; see [getting started](getting-started.en.md#the-interface) for the entry link). This page walks through what you see there: the guided setup, the container engine choice, the configuration screens, the YAML editor, the run and the result. The wizard shows terminal commands for key steps. For other workflows, check **Help and CLI** or the command’s help. Many editor and status operations are also available through `jgates api`.
 
 The interface follows the language chosen in Preferences (Português do Brasil or English). Long screens are grouped and collapsed with counts, every disabled control says why it is disabled, every dialog starts on its first field, and every screen also works at 375 px wide and with the keyboard only.
 
+## Home, Workspace and Environment
+
+**Home** shows the active workspace and suggests the next step. The doctor card shows prerequisites that need attention, and recent results link back to their reports. The workspace switcher opens or changes workspaces.
+
+The journey line marks where the project is, from what Home has read:
+
+- **Prepare the environment** while the engine, the tools image or the dependencies are not ready.
+- **Validate** when there is no validation yet, one is running, the last one did not finish (incomplete, invalid, cancelled or interrupted), or the project's commit is no longer the one it analyzed.
+- **Review with AI** when the last validation was approved and no AI review followed it.
+- **Fix and repeat** when the last validation was rejected, or the AI review that followed it asks for changes.
+
+No step is marked while those facts are loading or could not be read, or when the last validation and the review after it both approved.
+
+The environment is ready when the engine, the tools image and the dependencies are. Old or missing vulnerability data is a warning, not a missing prerequisite: Home shows it as "out of date" and says that a validation still runs but the checks that use the data end incomplete, and it is never the suggested next step. When the environment cannot be read, the card says so and offers to try again; it is not shown as ready.
+
+**Project > Workspace** shows two tabs. **Components** lists detected and declared components, with evidence and controls for declaring or correcting them. **Detection and scope** sets discovery and the include and exclude rules. Open **Environment** from Workspace or Home to check the engine, tools image, vulnerability data, dependencies and CodeQL. Its texts name the container engine in use (Docker, Podman or the executable you chose). The vulnerability data lists each database with its age and the number of days after which it counts as old, with **Update now**. Actions show progress where preparation is available. In the terminal, use `jgates discover`, `jgates status` and `jgates setup`.
+
 ## The guided setup
 
-A project without a JGates configuration opens on the **Guided setup** (the overview shows it until the setup ends). A configured project keeps it closed: **Open the wizard** (on the Workspace screen, with a select of the step to start on) reopens it at `#/setup` with your current values, without taking over the overview. The stepper on top shows the six steps; a step that is still locked says what unlocks it.
+A project without a JGates configuration opens on the **Guided setup** (the overview shows it until the setup ends). To reopen it in a configured project, select **Redo the guided setup** in **Project > Workspace**, choose a starting step at `#/setup` and select **Open the wizard**. The wizard opens with your current values and keeps Home available. The stepper on top shows the six steps; a step that is still locked says what unlocks it.
 
 ### 1. Docker
 
@@ -41,7 +58,7 @@ Each component discovery found is described in words: where it is, its language 
 
 Choose **Essential**, **Balanced** or **Strict** (and any profile you create), each card with how many checks run on this project. The quality mascot strip follows the selection.
 
-The profile editor of Configuration > Profile is embedded in the step: the categories open into capabilities and tools, and each switch changes the counts at once. **Create a profile from this one** asks a name and a description and adds it to the cards. Until you confirm, everything is written to a draft kept in the data folder, never to the project: **Undo the changes** drops the draft, and **See the file before saving** shows exactly what will be written. **Save and continue** writes `jgates.yml` and `.jgates/profiles.yml` (in an existing configuration, only the files that changed).
+The profile editor from **Project > Rules and configuration** is embedded in the step: the categories open into capabilities and tools, and each switch changes the counts at once. **Create a profile from this one** asks a name and a description and adds it to the cards. Until you confirm, everything is written to a draft kept in the data folder, never to the project: **Undo the changes** drops the draft, and **See the file before saving** shows exactly what will be written. **Save and continue** writes `jgates.yml` and `.jgates/profiles.yml` (in an existing configuration, only the files that changed).
 
 ### 5. Dependencies
 
@@ -56,9 +73,9 @@ One line per install unit: the manager, the lockfile, the language, what is inst
 
 **Run the first validation** starts it (or **Run as soon as it is ready** while something is being prepared).
 
-## Configuration screens
+## Rules and configuration
 
-The Configuration area holds one screen per file or subject: Profile, Tools, Execution, Workspace, Personal data, Policy, Dependencies, Extension image, Templates, Architecture, Services and the YAML files.
+**Project > Rules and configuration** opens the profile editor and cards for Tools, Templates, Execution, Services, Dependencies, Extension image, AI review, Architecture, CI policy, Personal data and YAML files. **Project > Tools** opens the same tool catalog directly.
 
 ### How the forms work
 
@@ -79,12 +96,11 @@ The project's profiles, the categories of the selected one and, for each profile
 
 **Tools in use in this project** lists what the plan runs, by category, with a link to each tool's page; your own instances are listed apart. The catalogue shows the tools of this project first (by its languages), can show all of them, and ranks a search by name. Each card says where the tool comes from once: shipped in the tools image (with its version and licence), your own, or supplied by the project. **Add tool** preselects by the project's language and goes on to the new instance's settings.
 
-Every tool page shows its settings form, also for a tool a template brings, plus the memory, CPUs and time limit that apply with their origin. An own tool can be edited in the same six steps that created it and tested with **Test now** (see [your own tools](extension.en.md)).
+Every tool page shows its settings form, also for a tool a template brings, plus the memory, CPUs and time limit that apply with their origin. A tool that only a template declares, with no entry of its own in `.jgates/tools.yml`, shows the same limits and its command. A time limit set for the tool itself (`timeoutSeconds` under its key in `tools.yml`) wins over `execution.timeoutSeconds`, and the page says which one applies. An own tool can be edited in the same six steps that created it and tested with **Test now** (see [your own tools](extension.en.md)).
 
-### Execution, Workspace, Personal data, Policy, Dependencies, Extension image
+### Execution, Personal data, Policy, Dependencies, Extension image
 
 - **Execution**: every key of `execution:` in `jgates.yml` (limits, data age, fail fast, extension image, trust in self-reported results) as controls; the changes are a draft until **Review and save** shows the difference and writes them together.
-- **Workspace**: the components; **More fields** on each declared component edits its whole entry (kind, enabled, include and exclude, dependencies, groups), the discovery switch is in the scope tab, and the path of a declared component comes from a folder picker.
 - **Personal data** (`#/tools/builtin-pii`): the entities table plus the form of `.jgates/pii.yml` (severity, tools, fix, hook mode).
 - **Policy** (`#/policy`): the form of `.jgates/policy.yml`, created when it is missing; read-only, with the reason, when a CI policy governs the project.
 - **Dependencies** (`#/config/dependencies`): the package managers JGates found and the form of `.jgates/dependencies.yml` (private registries name the secret, never the token).
@@ -105,6 +121,16 @@ Every tool page shows its settings form, also for a tool a template brings, plus
 - A configuration file that does not exist yet (architecture, personal data, dependencies, policy) is listed as **Not created**, with **Create**: it starts from a valid template.
 - If the file changed on disk after you opened it, saving is refused until you look at the current version: nothing is overwritten.
 
+## New validation and plan
+
+Open **Validate > New validation**. In **What to validate**, choose the gates, target and profile. Customize checks for this run or save those choices as a profile or as project defaults where offered. **Plan** shows what will run, what is blocked, preparation actions and any waivers. Use the terminal command shown on the plan to reuse the selection, or use `jgates plan` to inspect it and `jgates run` to validate.
+
+## History and sequences
+
+**Validate > History** lets you filter results, open a run or select two to compare. A validation that is part of a sequence carries the mark **Sequence of gates** (**Sequence waiting for you** while it waits for the advance), which opens the sequence screen; the result and the run screen of that validation link to it too. Set or clear a baseline and preserve or unpreserve runs there. In the terminal, see `jgates help history` and `jgates help baseline`.
+
+When a validation requests both gates, the sequence screen shows the two runs, the transition decision and their links. An AI review starts only after a complete, current, non-reduced validation approval. If manual advance was selected, advance from the sequence screen or use `jgates run --advance <seq_id>`. You can also cancel an active sequence from that screen. Each run keeps its own result.
+
 ## Running and reading the result
 
 The run screen shows the five phases (sync, dependencies, services, checks, services down), each with its log closed until you open it, and the checks once, as they end. When the run ends, its state says the decision (a rejected run never reads just "finished") and **Open the result** leads to it. The result is also reachable from History (`#/validations`) and from the overview, whose next step after a run is the result.
@@ -120,10 +146,22 @@ The result screen:
 - **Export JSON**, **Export SARIF** and **Copy for the agent** (a safe summary to paste into an agent; nothing is sent);
 - what the run used (JGates version, tools image, age of the security data, dependency keys, services).
 
-The Semantic result (`#/semantic/results/<run>`) has its own actions: each `needs-validation` finding of a method that reads source code has **Try to reproduce**, and the list has **Try to reproduce all (N)**. A confirmation first shows how many findings will be tried, the most model calls it may spend and that it runs the project's tests in a container without network; nothing starts before **Confirm and start**. Afterwards the finding shows **Confirmed by execution**, with a link to the reproduction run and the test with its masked output, or **Reproduction attempted** with the reason, still needing validation. The action is disabled, with the reason, when no supported test runner runs the finding's file, when there is no container engine ready, or when the dependencies are not prepared (with **Prepare dependencies**). See [the semantic gate](semantic-gate.en.md#trying-to-reproduce-a-finding).
+The report of an AI review (`#/semantic/results/<run>`) has its own actions: each `needs-validation` finding of a method that reads source code has **Try to reproduce**, and the list has **Try to reproduce all (N)**. A confirmation first shows how many findings will be tried, the most model calls it may spend and that it runs the project's tests in a container without network; nothing starts before **Confirm and start**. Afterwards the finding shows **Confirmed by execution**, with a link to the reproduction run and the test with its masked output, or **Reproduction attempted** with the reason, still needing validation. The action is disabled, with the reason, when no supported test runner runs the finding's file, when there is no container engine ready, or when the dependencies are not prepared (with **Prepare dependencies**). See [the semantic gate](semantic-gate.en.md#trying-to-reproduce-a-finding).
 
 A check that cannot run says why and what to do (see the [reason codes](troubleshooting.en.md#reason-codes)). Mutation testing, for example, is not applicable while the project's own tests fail, and runs once they pass.
 
+## AI reviews and ASVS
+
+Use **Review with AI > New review** to choose the provider, scope and methods and preview the review. **Review with AI > History** opens past reviews and reports. **Review with AI > Providers and keys** manages user-level defaults and connections. See [AI review setup](semantic-gate.en.md). **Validate > ASVS coverage** shows the evidence collected for each requirement. See [the ASVS coverage guide](asvs-coverage.en.md).
+
+## Preferences, Storage and About
+
+**Preferences** sets the interface language and theme for this user. From there, open **Storage** to see use and retention, relink a workspace or preview cleanup. See [storage and cleanup](storage.en.md). **About** shows the version, mode and documentation and lets you check for updates. The corresponding terminal commands include `jgates gc --dry-run` and `jgates update --check`.
+
+## Help and CLI
+
+**Help and CLI** collects copyable commands and answers about profiles, cache, waivers, ASVS and governed mode. Run `jgates help` to list commands or `jgates <command> --help` for the usage and options of one command.
+
 ## Mascots
 
-The doctor follows the machine's state (wizard step 1, the Environment screen and the overview), the quality mascot strip follows the categories of a profile (wizard step 4, Profile, Templates, the tools catalogue), and the Semantic review has six static 3D mascots, one per phase (see [Semantic mascots](semantic-mascots.en.md)).
+The doctor follows the machine's state (wizard step 1, the Environment screen and the overview), the quality mascot strip follows the categories of a profile (wizard step 4, Profile, Templates, the tools catalogue), and the AI review has six static 3D mascots, one per phase (see [Semantic mascots](semantic-mascots.en.md)).

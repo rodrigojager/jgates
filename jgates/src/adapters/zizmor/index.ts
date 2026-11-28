@@ -100,7 +100,7 @@ function planZizmor(input: ExternalPlanInput): ExternalPlan {
   } else if (probe.problem === "not_found") availability = { status: "unavailable", reason: t("zizmor_missing", { detail: probe.detail }) };
   else if (probe.problem === "no_answer") availability = { status: "unavailable", reason: t("zizmor_probe_failed", { path: probe.detail }) };
   else if (probe.version !== null && satisfiesRange(probe.version, zizmorManifest.toolVersionRange) !== true) {
-    availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: zizmorManifest.toolName, version: probe.version, range: zizmorManifest.toolVersionRange, what: ADAPTER_ID }) };
+    availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: zizmorManifest.toolName, version: probe.version, range: zizmorManifest.toolVersionRange, what: ADAPTER_ID }), code: "VERSION_OUT_OF_RANGE" };
   } else availability = { status: "available", reason: null };
 
   const configFile = ["zizmor.yml", ".github/zizmor.yml"].map((f) => (root ? `${root}/${f}` : f)).find((f) => fs.existsSync(path.join(input.dir, ...f.split("/"))));

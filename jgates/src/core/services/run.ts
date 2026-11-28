@@ -187,7 +187,7 @@ export function createServicesRun(input: ServicesRunInput): ServicesRun | null {
         await fail(failedService(text, project, selection.start) ?? selection.start.join(", "), up.spawnError ? up.spawnError.message : "");
         return { ok: true, details: details(), logs: [SERVICES_LOG] };
       }
-      const health = config?.target?.health ? `http://${config.target.service}:${config.target.port}${config.target.health}` : null;
+      const health = config?.target?.health && selection.start.includes(config.target.service) ? `http://${config.target.service}:${config.target.port}${config.target.health}` : null;
       if (health && config?.target) {
         const reference = input.env.JGATES_TOOLS_IMAGE?.trim() || toolsImageTarget(input.env).reference;
         const image = inspectImageSync(reference, engine);
@@ -222,7 +222,8 @@ export function createServicesRun(input: ServicesRunInput): ServicesRun | null {
     const need = selection.steps.get(stepId);
     if (!need) return [];
     if (need.required) {
-      const detail = need.required.reason === "unknown-service" ? t("services_unknown", { service: need.required.service ?? "-" }) : t("services_not_configured");
+      const key = need.required.reason === "unselected-service" ? "services_unselected" : need.required.reason === "unknown-service" ? "services_unknown" : "services_not_configured";
+      const detail = t(key, { service: need.required.service ?? "-" });
       return [{ code: SERVICES_REQUIRED as PreflightCode, message: `${resolveReason(SERVICES_REQUIRED).message} ${detail}` }];
     }
     if (status === "ready") return [];

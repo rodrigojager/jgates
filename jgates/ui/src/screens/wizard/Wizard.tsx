@@ -6,9 +6,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { navigate } from "../../app/route";
 import { useShell } from "../../app/shell-context";
 import { ErrorNotice, Loading } from "../../components/common";
+import { GovernedNotice } from "../../components/GovernedNotice";
 import { Stepper } from "../../components/Stepper";
 import { t } from "../../i18n";
 import { STEPS, closeSetup, fetchSetup, gotoStep, type SetupView, type StepId } from "./api";
+import { WIZARD_LOCK_NOTE, WizardLock, useWizardLock } from "./parts";
 import { DependenciesStep } from "./step-finish";
 import { DockerStep, ToolsStep } from "./step-machine";
 import { ProfileStep } from "./step-profile";
@@ -41,6 +43,9 @@ export default function Wizard({ onClosed }: { onClosed?: () => void }) {
   const [busy, setBusy] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const shownStep = useRef<StepId | null>(null);
+  // A project governed by a CI policy: the steps write the project's configuration and the server refuses them, so the
+  // wizard says why above the step and disables what concludes one, instead of failing at the first "Continuar".
+  const lock = useWizardLock(view);
 
   const load = useCallback(() => {
     setLoadError(null);
@@ -126,15 +131,22 @@ export default function Wizard({ onClosed }: { onClosed?: () => void }) {
           {t("wizard_steps_locked_note", { step: t(`wizard_step_${lockedBy}`) })}
         </p>
       ) : null}
+      {lock.governed ? (
+        <div id={WIZARD_LOCK_NOTE}>
+          <GovernedNotice reason={lock.reason} testId="wizard-governed" />
+        </div>
+      ) : null}
       {error ? <ErrorNotice error={error} /> : null}
-      <div className="wizard-body card stack">
-        {current === "docker" ? <DockerStep key={current} {...props} /> : null}
-        {current === "tools" ? <ToolsStep key={current} {...props} /> : null}
-        {current === "project" ? <ProjectStep key={current} {...props} /> : null}
-        {current === "profile" ? <ProfileStep key={current} {...props} /> : null}
-        {current === "dependencies" ? <DependenciesStep key={current} {...props} /> : null}
-        {current === "review" ? <ReviewStep key={current} {...props} /> : null}
-      </div>
+      <WizardLock.Provider value={lock.governed}>
+        <div className="wizard-body card stack">
+          {current === "docker" ? <DockerStep key={current} {...props} /> : null}
+          {current === "tools" ? <ToolsStep key={current} {...props} /> : null}
+          {current === "project" ? <ProjectStep key={current} {...props} /> : null}
+          {current === "profile" ? <ProfileStep key={current} {...props} /> : null}
+          {current === "dependencies" ? <DependenciesStep key={current} {...props} /> : null}
+          {current === "review" ? <ReviewStep key={current} {...props} /> : null}
+        </div>
+      </WizardLock.Provider>
     </section>
   );
 }

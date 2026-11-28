@@ -1,10 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
 import { ApiError, api } from "../../api";
+import { DiffView } from "../../components/DiffView";
 import { Editor } from "../../components/Editor";
 import { ErrorNotice, Loading, Pill, Updating, useAsync } from "../../components/common";
 import { Icon } from "../../components/icons";
+import { Fold, IconButton, PageHeader } from "../../components/page";
 import { useToast } from "../../components/Toast";
-import { currentQuery } from "../../app/route";
+import { currentPath, currentQuery, navigate, routeOnly } from "../../app/route";
+import { useReviewedSave } from "../../components/reviewed-save";
 import { t } from "../../i18n";
 import type { ScreenMeta } from "../../registry";
 import "./config-yaml.css";
@@ -32,6 +35,7 @@ interface FileList {
 
 interface Opened extends FileEntry {
   text: string;
+  draftPersistenceError?: unknown;
   draft: { text: string; baseRevision: string | null; updatedAt: string; stale: boolean } | null;
   at?: { path: string; line: number; column: number; resolved: boolean };
 }
@@ -46,6 +50,54 @@ interface Diagnostic {
   line?: number;
   column?: number;
   inThisFile: boolean;
+}
+
+interface CheckPreview {
+  valid: boolean;
+  diagnostics: Diagnostic[];
+  revision: string | null;
+  diff: string;
+}
+
+interface Draft {
+  file: string;
+  text: string;
+  baseRevision: string | null;
+}
+
+interface DraftBuffer {
+  pending: Draft;
+  writing: Promise<void> | null;
+}
+
+// The workspace has its own page and server. Keep unacknowledged edits across hash-route changes within that page.
+const draftBuffers = new Map<string, DraftBuffer>();
+
+async function flushDraft(file: string): Promise<void> {
+  const buffer = draftBuffers.get(file);
+  if (!buffer) return;
+  if (!buffer.writing) {
+    const sent = buffer.pending;
+    buffer.writing = api("PUT", "/api/config/yaml/draft", sent).then(() => {
+      if (buffer.pending === sent) draftBuffers.delete(file);
+    }).finally(() => {
+      buffer.writing = null;
+    });
+  }
+  await buffer.writing;
+  if (draftBuffers.has(file)) await flushDraft(file);
+}
+
+async function openDocument(file: string, query: string): Promise<Opened> {
+  let draftPersistenceError: unknown;
+  await flushDraft(file).catch((error: unknown) => { draftPersistenceError = error; });
+  const opened = await api<Opened>("GET", `/api/config/yaml/file?${query}`);
+  const pending = draftBuffers.get(file)?.pending;
+  return pending ? {
+    ...opened,
+    draftPersistenceError,
+    draft: { text: pending.text, baseRevision: pending.baseRevision, stale: pending.baseRevision !== opened.revision, updatedAt: "" },
+  } : opened;
 }
 
 interface Target {
@@ -102,128 +154,178 @@ function Diagnostics({ list, file, onGoto }: { list: Diagnostic[]; file: string;
   );
 }
 
-function Opened({ list, entry, target, onChanged }: { list: FileList; entry: FileEntry; target: Target; onChanged: () => void }) {
+function Opened({ list, entry, target, onChanged, beforeLeave, navigating }: {
+  list: FileList;
+  entry: FileEntry;
+  target: Target;
+  onChanged: () => void;
+  beforeLeave: MutableRefObject<(() => Promise<boolean>) | null>;
+  navigating: boolean;
+}) {
   const toast = useToast();
   const [loadTick, setLoadTick] = useState(0);
   const query = `file=${encodeURIComponent(entry.file)}${target.path ? `&path=${encodeURIComponent(target.path)}` : ""}`;
-  const opened = useAsync<Opened>(() => api("GET", `/api/config/yaml/file?${query}`), `yaml:${query}:${loadTick}`);
+  const opened = useAsync<Opened>(() => openDocument(entry.file, query), `yaml:${query}:${loadTick}`);
   const [text, setText] = useState<string | null>(null);
   const [saved, setSaved] = useState("");
-  const [revision, setRevision] = useState<string | null>(null);
+  const [baseRevision, setBaseRevision] = useState<string | null>(null);
   const [recovered, setRecovered] = useState<Opened["draft"]>(null);
-  // null until the first check of the text on the screen answers.
-  const [result, setResult] = useState<{ valid: boolean; diagnostics: Diagnostic[] } | null>(null);
-  const [checking, setChecking] = useState(false);
+  const [compareRequested, setCompareRequested] = useState(false);
+  const [checkError, setCheckError] = useState<unknown>(null);
+  const [draftError, setDraftError] = useState<unknown>(null);
+  const [saveDiagnostics, setSaveDiagnostics] = useState<Diagnostic[] | null>(null);
   const [checkTick, setCheckTick] = useState(0);
   const [error, setError] = useState<unknown>(null);
   const [conflict, setConflict] = useState(false);
   const [busy, setBusy] = useState(false);
+  const writing = useRef(false);
   const [jump, setJump] = useState(0);
   const [jumpLine, setJumpLine] = useState<number | null>(null);
   const timer = useRef<number | null>(null);
-  const checkSeq = useRef(0);
+  const payload = { file: entry.file, text, baseRevision, compareRequested };
+  const { reviewed, review, clear } = useReviewedSave<typeof payload, CheckPreview>(payload);
 
   // A new document arrived (another file, a reload, a save): the screen state starts from it.
   useEffect(() => {
     const d = opened.data;
     if (!d) return;
     setSaved(d.text);
-    setRevision(d.revision);
+    setBaseRevision(d.draft ? d.draft.baseRevision : d.revision);
     setText(d.draft ? d.draft.text : d.text);
     setRecovered(d.draft);
-    setResult(null);
+    setDraftError(d.draftPersistenceError ?? null);
+    setSaveDiagnostics(null);
+    setCompareRequested(false);
+    clear();
+    setCheckError(null);
     setCheckTick((n) => n + 1);
     setConflict(false);
     setError(null);
-  }, [opened.data]);
+  }, [opened.data, clear]);
 
-  // The structure is checked while typing: a pause after the last key asks the server (nothing is written).
+  // A pause after the last key checks this text and compares it with one disk revision.
   useEffect(() => {
     if (text === null) return;
-    const mine = ++checkSeq.current;
-    setChecking(true);
+    let live = true;
     const handle = window.setTimeout(() => {
-      api<{ valid: boolean; diagnostics: Diagnostic[] }>("POST", "/api/config/yaml/check", { file: entry.file, text }).then(
-        (r) => {
-          if (mine !== checkSeq.current) return;
-          setResult({ valid: r.valid, diagnostics: r.diagnostics });
-          setChecking(false);
-        },
-        (e) => {
-          if (mine !== checkSeq.current) return;
-          setError(e);
-          setChecking(false);
-        },
-      );
+      void review(({ file, text }) => api("POST", "/api/config/yaml/check", { file, text, compare: true })).catch((e) => {
+        if (live) setCheckError(e);
+      });
     }, CHECK_MS);
-    return () => window.clearTimeout(handle);
-  }, [text, checkTick, entry.file]);
+    return () => {
+      live = false;
+      window.clearTimeout(handle);
+    };
+  }, [text, checkTick, review]);
 
   const dirty = text !== null && text !== saved;
   const governed = list.mode === "governed";
   const reason = governed ? t("cfy_governed_reason", { policy: list.governed?.policy ?? "" }) : null;
-  const diagnostics = result && !result.valid ? result.diagnostics : null;
+  const result = reviewed?.preview;
+  const stale = conflict || (recovered?.stale ?? false) || (result !== undefined && result.revision !== baseRevision);
+  const canSave = !!reviewed && reviewed.preview.revision !== null && (!stale || reviewed.payload.compareRequested);
+  const diagnostics = saveDiagnostics ?? (result && !result.valid ? result.diagnostics : null);
   const mine = (diagnostics ?? []).filter((d) => d.inThisFile);
   const blocked = mine.length > 0;
 
-  const keepDraft = useCallback(
-    (next: string) => {
-      if (timer.current !== null) window.clearTimeout(timer.current);
-      timer.current = window.setTimeout(() => {
-        if (revision === null) return;
-        api("PUT", "/api/config/yaml/draft", { file: entry.file, text: next, baseRevision: revision }).then(onChanged, () => undefined);
-      }, AUTOSAVE_MS);
-    },
-    [entry.file, revision, onChanged],
-  );
-  useEffect(
-    () => () => {
-      if (timer.current !== null) window.clearTimeout(timer.current);
-    },
-    [],
-  );
+  const persist = useCallback(async (): Promise<boolean> => {
+    if (timer.current !== null) window.clearTimeout(timer.current);
+    timer.current = null;
+    if (!draftBuffers.has(entry.file)) return true;
+    try {
+      await flushDraft(entry.file);
+      setDraftError(null);
+      onChanged();
+      return true;
+    } catch (e) {
+      setDraftError(e);
+      return false;
+    }
+  }, [entry.file, onChanged]);
+
+  useEffect(() => {
+    beforeLeave.current = async () => !writing.current && await persist();
+    return () => {
+      beforeLeave.current = null;
+      if (!writing.current) void persist().then((ok) => {
+        if (!ok) toast(t("cfy_draft_retry", { file: entry.file }), "error");
+      });
+    };
+  }, [beforeLeave, persist, entry.file, toast]);
 
   if (opened.error) return <ErrorNotice error={opened.error} onRetry={opened.reload} />;
   if (!opened.data || text === null) return <Loading />;
 
   const onChange = (next: string) => {
     setText(next);
-    keepDraft(next);
+    setSaveDiagnostics(null);
+    setCompareRequested(false);
+    setCheckError(null);
+    const pending = { file: entry.file, text: next, baseRevision };
+    const buffer = draftBuffers.get(entry.file);
+    if (buffer) buffer.pending = pending;
+    else draftBuffers.set(entry.file, { pending, writing: null });
+    if (timer.current !== null) window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => void persist(), AUTOSAVE_MS);
   };
 
-  const recheck = () => setCheckTick((n) => n + 1);
+  const recheck = () => {
+    clear();
+    setCompareRequested(true);
+    setSaveDiagnostics(null);
+    setError(null);
+    setCheckError(null);
+    setCheckTick((n) => n + 1);
+  };
 
   const save = async (allowInvalid: boolean) => {
+    if (!canSave || !reviewed || writing.current) return;
+    writing.current = true;
     setBusy(true);
     setError(null);
     try {
-      await api("PUT", "/api/config/yaml/file", { file: entry.file, text, expectedRevision: revision, ...(allowInvalid ? { allowInvalid: true } : {}) });
+      await persist();
+      const { file, text } = reviewed.payload;
+      const answer = await api<Opened>("PUT", "/api/config/yaml/file", { file, text, expectedRevision: reviewed.preview.revision, ...(allowInvalid ? { allowInvalid: true } : {}) });
+      draftBuffers.delete(file);
+      clear();
       toast(t("cfy_saved", { file: entry.file }), "ok");
+      opened.prime(answer, "yaml:" + query + ":" + (loadTick + 1));
       setLoadTick((n) => n + 1);
       onChanged();
     } catch (e) {
       if (e instanceof ApiError && e.code === "CONFIG_INVALID") {
         const details = (e.body.details as { diagnostics?: Diagnostic[] } | undefined)?.diagnostics;
-        if (details) setResult({ valid: false, diagnostics: details });
+        if (details) setSaveDiagnostics(details);
       }
-      if (e instanceof ApiError && e.code === "REVISION_CONFLICT") setConflict(true);
+      if (e instanceof ApiError && e.code === "REVISION_CONFLICT") {
+        setConflict(true);
+        setCompareRequested(false);
+        clear();
+      }
       setError(e);
     } finally {
+      writing.current = false;
       setBusy(false);
     }
   };
 
   const discard = async () => {
-    if (timer.current !== null) window.clearTimeout(timer.current);
+    if (writing.current) return;
+    writing.current = true;
     setBusy(true);
     try {
+      await persist();
       await api("DELETE", `/api/config/yaml/draft?file=${encodeURIComponent(entry.file)}`);
+      draftBuffers.delete(entry.file);
+      clear();
       toast(t("cfy_discarded", { file: entry.file }), "info");
       setLoadTick((n) => n + 1);
       onChanged();
     } catch (e) {
       setError(e);
     } finally {
+      writing.current = false;
       setBusy(false);
     }
   };
@@ -246,6 +348,7 @@ function Opened({ list, entry, target, onChanged }: { list: FileList; entry: Fil
   const editorLine = jumpLine ?? landing;
   const keyMissing = loadTick === 0 && opened.data.at !== undefined && !opened.data.at.resolved;
 
+  const locked = busy || navigating || opened.reloading;
   return (
     <div className="stack" data-testid="yaml-pane" data-file={entry.file}>
       <div className="between wrap">
@@ -254,27 +357,27 @@ function Opened({ list, entry, target, onChanged }: { list: FileList; entry: Fil
             <code>{entry.file}</code>
           </h2>
           <span data-testid="yaml-state">
-            <Pill tone={conflict ? "red" : dirty ? undefined : "green"}>{conflict ? t("cfy_state_conflict") : dirty ? t("cfy_state_dirty") : t("cfy_state_saved")}</Pill>
+            <Pill tone={stale ? "red" : dirty ? undefined : "green"}>{stale ? t("cfy_state_conflict") : dirty ? t("cfy_state_dirty") : t("cfy_state_saved")}</Pill>
           </span>
           <Updating active={opened.reloading} />
         </div>
         <div className="row wrap">
-          <button type="button" className="btn" disabled={busy} onClick={recheck}>
-            {t("cfy_check")}
+          <button type="button" className="btn" disabled={locked} onClick={recheck}>
+            <Icon name="check-circle" /> {t(stale ? "cfy_compare" : "cfy_check")}
           </button>
-          <button type="button" className="btn primary" disabled={busy || !dirty || governed || checking || blocked} title={governed ? t("reason_governed") : blocked ? t("reason_fix_errors") : !dirty ? t("nothing_changed") : undefined} onClick={() => void save(false)}>
-            {t("cfy_save")}
+          <button type="button" className="btn primary" disabled={locked || !dirty || governed || !canSave || blocked} title={governed ? t("reason_governed") : blocked ? t("reason_fix_errors") : !dirty ? t("nothing_changed") : undefined} onClick={() => void save(false)}>
+            <Icon name="check" /> {t("cfy_save")}
           </button>
           {blocked && dirty && !governed ? (
-            <button type="button" className="btn" disabled={busy} title={t("cfy_save_anyway_hint")} onClick={() => void save(true)}>
-              {t("cfy_save_anyway")}
+            <button type="button" className="btn" disabled={locked || !canSave} title={t("cfy_save_anyway_hint")} onClick={() => void save(true)}>
+              <Icon name="alert" /> {t("cfy_save_anyway")}
             </button>
           ) : null}
-          <button type="button" className="btn" disabled={busy || (!dirty && !recovered)} title={!dirty && !recovered ? t("nothing_changed") : undefined} onClick={discard}>
-            {t("cfy_discard")}
+          <button type="button" className="btn" disabled={locked || (!dirty && !recovered)} title={!dirty && !recovered ? t("nothing_changed") : undefined} onClick={discard}>
+            <Icon name="back" /> {t("cfy_discard")}
           </button>
           <button type="button" className="btn" onClick={exportFile}>
-            {t("cfy_export")}
+            <Icon name="download" /> {t("cfy_export")}
           </button>
         </div>
       </div>
@@ -285,11 +388,16 @@ function Opened({ list, entry, target, onChanged }: { list: FileList; entry: Fil
           <p className="small">{reason}</p>
         </div>
       ) : null}
-      {recovered ? (
+      {stale || recovered ? (
         <div className="notice" role="status" data-testid="draft-note">
           <Icon name="info" />
-          <p className="small">{recovered.stale ? t("cfy_draft_stale") : t("cfy_draft_kept")}</p>
+          <p className="small">{t(stale ? "cfy_draft_stale" : "cfy_draft_kept")}</p>
         </div>
+      ) : null}
+      {canSave && dirty && result ? (
+        <Fold key={String(stale)} summary={t("cfy_diff")} icon="eye" open={stale ? true : undefined} testId="yaml-review">
+          <DiffView diff={result.diff} />
+        </Fold>
       ) : null}
       {keyMissing ? (
         <div className="notice" role="status" data-testid="key-missing">
@@ -297,7 +405,7 @@ function Opened({ list, entry, target, onChanged }: { list: FileList; entry: Fil
           <p className="small">{t("cfy_at_missing", { path: target.path })}</p>
         </div>
       ) : null}
-      {result?.valid && !checking ? (
+      {result?.valid && !saveDiagnostics ? (
         <div className="notice ok" role="status" data-testid="check-ok">
           <Icon name="check-circle" />
           <p className="small">{t("cfy_check_ok")}</p>
@@ -305,12 +413,14 @@ function Opened({ list, entry, target, onChanged }: { list: FileList; entry: Fil
       ) : null}
       {diagnostics ? <Diagnostics list={diagnostics} file={entry.file} onGoto={goto} /> : null}
       {error ? <ErrorNotice error={error} /> : null}
+      {checkError ? <ErrorNotice error={checkError} /> : null}
+      {draftError ? <ErrorNotice error={draftError} onRetry={() => void persist()} /> : null}
 
       <Editor
         key={`${entry.file}:${loadTick}:${opened.data.revision}`}
         value={text}
         format="yaml"
-        readOnly={governed}
+        readOnly={governed || locked}
         label={t("cfy_editor_label", { file: entry.file })}
         line={editorLine}
         lineJump={jump}
@@ -330,22 +440,47 @@ export default function ConfigYamlScreen() {
   const [target, setTarget] = useState<Target>(() => targetFromHash(0));
   const [creating, setCreating] = useState<string | null>(null);
   const [createError, setCreateError] = useState<unknown>(null);
+  const [navigating, setNavigating] = useState(false);
+  const transition = useRef(false);
+  const beforeLeave = useRef<(() => Promise<boolean>) | null>(null);
   const list = useAsync<FileList>(() => api("GET", "/api/config/yaml"), `yaml-list:${tick}`);
   const refresh = useCallback(() => setTick((n) => n + 1), []);
+
+  const afterDraft = useCallback(async (action: () => void | Promise<void>) => {
+    if (transition.current) return;
+    transition.current = true;
+    setNavigating(true);
+    try {
+      if (!beforeLeave.current || await beforeLeave.current()) await action();
+    } finally {
+      transition.current = false;
+      setNavigating(false);
+    }
+  }, []);
 
   // The same screen reached again by another link (another file or key) opens there.
   useEffect(() => {
     const onHash = () => {
       const file = currentQuery().get("file");
-      if (!file) return;
-      setSelected(file);
-      setTarget((old) => targetFromHash(old.n + 1));
+      if (routeOnly(currentPath()) !== "/config/yaml" || !file) return;
+      void afterDraft(() => {
+        setSelected(file);
+        setTarget((old) => targetFromHash(old.n + 1));
+      });
     };
     window.addEventListener("hashchange", onHash);
     return () => window.removeEventListener("hashchange", onHash);
-  }, []);
+  }, [afterDraft]);
 
-  const create = async (file: string) => {
+  const select = (file: string) => {
+    if (file === selected) return;
+    void afterDraft(() => {
+      setSelected(file);
+      setTarget((old) => ({ path: "", line: null, n: old.n + 1 }));
+    });
+  };
+
+  const create = (file: string) => afterDraft(async () => {
     setCreating(file);
     setCreateError(null);
     try {
@@ -359,7 +494,7 @@ export default function ConfigYamlScreen() {
     } finally {
       setCreating(null);
     }
-  };
+  });
 
   if (list.error) return <ErrorNotice error={list.error} onRetry={list.reload} />;
   if (!list.data) return <Loading />;
@@ -371,11 +506,10 @@ export default function ConfigYamlScreen() {
 
   return (
     <div className="stack">
-      <div>
-        <h1>{t("cfy_title")}</h1>
-        <p>{t("cfy_lead")}</p>
-      </div>
-      <Updating active={list.reloading} />
+      <PageHeader icon="doc" title={t("cfy_title")} purpose={t("cfy_lead")} actions={<IconButton icon="back" label={t("nav_rules")} disabled={navigating} onClick={() => void afterDraft(() => navigate("/config"))} />}>
+        <Updating active={list.reloading} />
+      </PageHeader>
+      {createError ? <ErrorNotice error={createError} /> : null}
       {!current && !wantsMissing && missing.length === 0 ? (
         <p className="small muted">{t("cfy_none")}</p>
       ) : (
@@ -384,7 +518,7 @@ export default function ConfigYamlScreen() {
             <ul className="yaml-files" data-testid="yaml-files">
               {files.map((f) => (
                 <li key={f.file}>
-                  <button type="button" className="file-item" aria-current={f.file === current?.file ? "true" : undefined} data-file={f.file} onClick={() => setSelected(f.file)}>
+                  <button type="button" className="file-item" aria-current={f.file === current?.file ? "true" : undefined} data-file={f.file} disabled={navigating} onClick={() => select(f.file)}>
                     <span className="grow">
                       <code>{f.file}</code>
                     </span>
@@ -395,11 +529,11 @@ export default function ConfigYamlScreen() {
               {missing.map((file) => (
                 <li key={file} data-missing={file}>
                   <div className="file-item row" aria-current={wantsMissing && selected === file ? "true" : undefined}>
-                    <button type="button" className="link-btn grow" data-file={file} onClick={() => setSelected(file)}>
+                    <button type="button" className="link-btn grow" data-file={file} disabled={navigating} onClick={() => select(file)}>
                       <code>{file}</code> <span className="small muted">{t("cfy_missing_tag")}</span>
                     </button>
-                    <button type="button" className="btn small" data-testid="create-file" data-file={file} disabled={governed || creating !== null} onClick={() => void create(file)}>
-                      {t("cfy_create")}
+                    <button type="button" className="btn small" data-testid="create-file" data-file={file} disabled={governed || creating !== null || navigating} onClick={() => void create(file)}>
+                      <Icon name="plus" /> {t("cfy_create")}
                     </button>
                   </div>
                 </li>
@@ -407,17 +541,16 @@ export default function ConfigYamlScreen() {
             </ul>
           </nav>
           {current ? (
-            <Opened key={`${current.file}:${target.n}`} list={list.data} entry={current} target={target} onChanged={refresh} />
+            <Opened key={`${current.file}:${target.n}`} list={list.data} entry={current} target={target} onChanged={refresh} beforeLeave={beforeLeave} navigating={navigating} />
           ) : (
             <div className="stack" data-testid="yaml-missing" data-file={selected ?? undefined}>
               <h2>
                 <code>{selected}</code>
               </h2>
               <p>{t("cfy_missing_file", { file: selected ?? "" })}</p>
-              {createError ? <ErrorNotice error={createError} /> : null}
               <div className="row">
-                <button type="button" className="btn primary" disabled={governed || creating !== null} onClick={() => selected && void create(selected)}>
-                  {t("cfy_create")}
+                <button type="button" className="btn primary" disabled={governed || creating !== null || navigating} onClick={() => selected && void create(selected)}>
+                  <Icon name="plus" /> {t("cfy_create")}
                 </button>
               </div>
             </div>

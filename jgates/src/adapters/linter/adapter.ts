@@ -238,7 +238,7 @@ export function makeLinterAdapter(linter: LoadedLinter): ExternalAdapter {
     let availability: ExternalPlan["availability"];
     if (probe.missing !== null) availability = { status: "unavailable", reason: t("linter_missing", { tool: d.name, detail: probe.missing }) };
     else if (probe.version !== null && satisfiesRange(probe.version, d.program.versionRange) !== true) {
-      availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: d.name, version: probe.version, range: d.program.versionRange, what: ADAPTER_ID }) };
+      availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: d.name, version: probe.version, range: d.program.versionRange, what: ADAPTER_ID }), code: "VERSION_OUT_OF_RANGE" };
     } else if (skip !== null) availability = { status: "unavailable", reason: skip };
     else availability = { status: "available", reason: null };
 

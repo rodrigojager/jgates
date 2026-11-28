@@ -108,6 +108,7 @@
           "name": { "type": "string" },
           "totals": { "$ref": "#/$defs/totals" },
           "suggestion": { "$ref": "#/$defs/suggestion", "description": "Present when every requirement of the chapter, at every level, carries this same suggestion: it is offered once for the chapter." },
+          "decision": { "$ref": "#/$defs/groupDecision", "description": "Present when the whole chapter was recorded as not applicable (one entry of .jgates/asvs.json whose id is the chapter)." },
           "sections": {
             "type": "array",
             "items": {
@@ -118,7 +119,8 @@
                 "id": { "type": "string", "pattern": "^V\\d{1,2}\\.\\d+$" },
                 "name": { "type": "string" },
                 "totals": { "$ref": "#/$defs/totals" },
-                "suggestion": { "$ref": "#/$defs/suggestion", "description": "Present when every requirement of the section, at every level, carries this same suggestion: it is offered once for the section." }
+                "suggestion": { "$ref": "#/$defs/suggestion", "description": "Present when every requirement of the section, at every level, carries this same suggestion: it is offered once for the section." },
+                "decision": { "$ref": "#/$defs/groupDecision", "description": "Present when the whole section was recorded as not applicable (one entry of .jgates/asvs.json whose id is the section)." }
               }
             }
           }
@@ -128,6 +130,13 @@
     "requirements": { "type": "array", "items": { "$ref": "#/$defs/requirement" } }
   },
   "$defs": {
+    "groupDecision": {
+      "description": "The entry of .jgates/asvs.json that records a chapter or a section as not applicable.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "reason", "recorded"],
+      "properties": { "id": { "type": "string" }, "reason": { "type": "string" }, "recorded": { "type": "string" } }
+    },
     "level": { "enum": [1, 2, 3] },
     "state": { "enum": ["examined", "unexamined", "unsupported", "not-applicable", "awaiting-evidence"] },
     "basis": { "enum": ["deterministic", "ai-source-review"] },

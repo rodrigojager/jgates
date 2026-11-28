@@ -35,13 +35,13 @@ const WORKSPACE_ID = /^ws_[0-9a-f]{16}$/;
  */
 export const command: CommandModule = {
   name: "uninstall",
-  description: t("cleanup_uninstall_description"),
+  get description() { return t("cleanup_uninstall_description"); },
   options: [
-    { name: "keep-config-notes", type: "boolean", description: t("cleanup_option_keep_config_notes") },
-    { name: "include-key-store", type: "boolean", description: t("cleanup_option_include_key_store") },
-    { name: "only-workspace", type: "string", description: t("cleanup_option_only_workspace") },
-    { name: "dry-run", type: "boolean", description: t("cleanup_option_uninstall_dry_run") },
-    { name: "yes", type: "boolean", description: t("cleanup_option_uninstall_yes") },
+    { name: "keep-config-notes", type: "boolean", get description() { return t("cleanup_option_keep_config_notes"); } },
+    { name: "include-key-store", type: "boolean", get description() { return t("cleanup_option_include_key_store"); } },
+    { name: "only-workspace", type: "string", get description() { return t("cleanup_option_only_workspace"); } },
+    { name: "dry-run", type: "boolean", get description() { return t("cleanup_option_uninstall_dry_run"); } },
+    { name: "yes", type: "boolean", get description() { return t("cleanup_option_uninstall_yes"); } },
   ],
   async run(ctx) {
     if (ctx.args[0] !== undefined) return reportError(ctx, ctx.json, "UNEXPECTED_ARGUMENT", t("cleanup_unexpected_argument", { name: ctx.args[0] }), t("cleanup_uninstall_usage"), EXIT_USAGE);

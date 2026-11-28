@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { formatTime } from "../../components/format";
 import { ApiError, api } from "../../api";
-import { ErrorNotice, Loading, Pill } from "../../components/common";
+import { ErrorNotice, Loading, Pill, errorText } from "../../components/common";
 import { Icon } from "../../components/icons";
+import { PageHeader } from "../../components/page";
 import { t, tOr } from "../../i18n";
 import type { ScreenMeta } from "../../registry";
 import { SemanticMascotStrip, type SemanticMascotSnapshot } from "../semantic-run/SemanticMascotStrip";
@@ -25,7 +26,7 @@ function GateCard({ gate, view, children }: { gate: "quality" | "semantic"; view
         <h2 id={`seq-${gate}`}>{t(`seq_gate_${gate}`)}</h2>
         <Pill tone={withWaivers ? "blue" : TONE[view.state]}>
           {withWaivers ? <Icon name="info" /> : null}
-          <span data-testid={`sequence-${gate}-state`}>{withWaivers ? approvedWithWaiversText(view.approval as Approval) : t(`seq_state_${view.state.replace(/-/g, "_")}`)}</span>
+          <span data-testid={`sequence-${gate}-state`}>{withWaivers ? approvedWithWaiversText(view.approval as Approval) : t(gate === "semantic" && view.state === "failed" ? "seq_state_failed_semantic" : `seq_state_${view.state.replace(/-/g, "_")}`)}</span>
         </Pill>
       </div>
       <p className="muted small">{t(`seq_gate_${gate}_lead`)}</p>
@@ -79,12 +80,17 @@ export default function SequenceScreen({ params }: { params: Record<string, stri
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<unknown>(null);
   const [version, setVersion] = useState(0);
+  const followedId = useRef<string | null>(null);
 
   useEffect(() => {
     let stopped = false;
     const abort = new AbortController();
-    setSequence(null);
-    setSemanticMascots(null);
+    // A retry (or the refresh after an action) keeps the record on screen; only another sequence starts from nothing.
+    if (followedId.current !== id) {
+      setSequence(null);
+      setSemanticMascots(null);
+      followedId.current = id;
+    }
     setError(null);
     setNotFound(false);
     let missing = 0;
@@ -108,9 +114,12 @@ export default function SequenceScreen({ params }: { params: Record<string, stri
             return;
           }
           if (e instanceof ApiError && e.status !== 404) {
+            // The last record stays visible with a notice and a retry (G-010); polling restarts only when asked.
             setError(e);
             return;
           }
+          // No answer at all: say so while trying again, instead of showing an old state as if it were current.
+          if (!(e instanceof ApiError)) setError(e);
         }
         await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
         if (stopped) return;
@@ -139,7 +148,7 @@ export default function SequenceScreen({ params }: { params: Record<string, stri
   if (notFound) {
     return (
       <div className="stack">
-        <h1>{t("seq_title")}</h1>
+        <PageHeader icon="arrow" title={t("seq_title")} />
         <div className="notice error" role="alert">
           <Icon name="alert" />
           <span>{t("seq_not_found")}</span>
@@ -158,37 +167,60 @@ export default function SequenceScreen({ params }: { params: Record<string, stri
   const timeline = sequence.details?.timeline ?? [];
   const awaiting = record.status === "awaiting-advancement";
   const running = sequence.lifecycle === "running";
+  // A sequence nobody drives any more (waiting for the advance, or whose process died) is still open: the core settles
+  // it as cancelled on request, so it gets Cancel too (C-011).
+  const cancellable = running || sequence.lifecycle === "waiting" || sequence.lifecycle === "interrupted";
 
   return (
     <div className="stack" data-testid="sequence-overview" data-sequence={sequence.sequenceId} data-status={record.status} data-lifecycle={sequence.lifecycle}>
-      <div className="between wrap">
-        <div>
-          <h1>{t("seq_title")}</h1>
-          <p>
-            <code>{sequence.sequenceId}</code> · {tOr(`seq_status_${record.status.replace(/-/g, "_")}`, record.status)}
-          </p>
+      <PageHeader
+        icon="arrow"
+        title={t("seq_title")}
+        purpose={t("seq_lead")}
+        actions={
+          <>
+            {cancellable ? (
+              <button type="button" className="btn" disabled={busy} onClick={() => act("cancel")} data-testid="sequence-cancel">
+                <Icon name="stop" />
+                {t("seq_cancel")}
+              </button>
+            ) : null}
+            <a className="btn" href="#/validations/choose">
+              <Icon name="play" />
+              {t("seq_new")}
+            </a>
+          </>
+        }
+      >
+        <p className="small">
+          <code>{sequence.sequenceId}</code> · {tOr(`seq_status_${record.status.replace(/-/g, "_")}`, record.status)}
+        </p>
+      </PageHeader>
+      {error ? (
+        <div className="notice warn" role="status" data-testid="sequence-update-failed">
+          <Icon name="alert" />
+          <div className="grow stack" style={{ gap: 4 }}>
+            <p>{t("seq_update_failed")}</p>
+            <p className="small">{errorText(error).message}</p>
+            <div>
+              <button type="button" className="btn" onClick={() => setVersion((n) => n + 1)} data-testid="sequence-retry">
+                <Icon name="refresh" />
+                {t("retry")}
+              </button>
+            </div>
+          </div>
         </div>
-        <div className="row wrap">
-          <a className="btn" href="#/validations/choose">
-            <Icon name="sliders" />
-            {t("seq_new")}
-          </a>
-          {running ? (
-            <button type="button" className="btn" disabled={busy} onClick={() => act("cancel")}>
-              <Icon name="stop" />
-              {t("seq_cancel")}
-            </button>
-          ) : null}
-        </div>
-      </div>
-      <p className="muted">{t("seq_lead")}</p>
+      ) : null}
       {actionError ? <ErrorNotice error={actionError} /> : null}
       {sequence.lifecycle === "interrupted" ? (
         <div className="notice warn" role="status">
           <Icon name="alert" />
-          <span>{t("seq_interrupted")}</span>
+          <span>
+            {t("seq_interrupted")} {t("seq_cancel_interrupted_hint")}
+          </span>
         </div>
       ) : null}
+      {sequence.lifecycle === "waiting" ? <p className="muted small" data-testid="sequence-cancel-hint">{t("seq_cancel_waiting_hint")}</p> : null}
 
       <div className="grid" style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))" }}>
         <GateCard gate="quality" view={quality} />

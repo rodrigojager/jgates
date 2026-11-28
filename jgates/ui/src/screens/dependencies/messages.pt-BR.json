@@ -16,5 +16,6 @@
   "dep_registries_title": "Registries privados e instalação",
   "dep_secret_note": "O registry guarda só a URL e o NOME do segredo que contém o token (por exemplo NPM_TOKEN). O valor do token nunca é escrito aqui nem aparece nesta tela; ele vem das chaves guardadas ou do ambiente do CI.",
   "dep_missing": "O arquivo .jgates/dependencies.yml ainda não existe. Ele é opcional: sem ele, as dependências vêm dos registries públicos.",
-  "dep_create": "Criar .jgates/dependencies.yml"
+  "dep_create": "Criar .jgates/dependencies.yml",
+  "dep_governed_reason": "Modo governado: as configurações de dependências seguem a política {policy}, fora do repositório, e não mudam aqui."
 }

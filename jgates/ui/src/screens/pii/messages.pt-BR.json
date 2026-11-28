@@ -1,5 +1,6 @@
 {
   "pii_nav": "Dados pessoais",
   "pii_other_title": "Instância, ferramentas externas e hook",
-  "pii_other_lead": "O que o detector não decide por entidade: ligar ou desligar a verificação inteira, a severidade padrão, as ferramentas externas, a verificação e correção dos arquivos do projeto e o hook de commit."
+  "pii_other_lead": "O que o detector não decide por entidade: ligar ou desligar a verificação inteira, a severidade padrão, as ferramentas externas, a verificação e correção dos arquivos do projeto e o hook de commit.",
+  "pii_governed_reason": "Modo governado: as regras de dados pessoais seguem a política {policy}, fora do repositório, e não mudam aqui."
 }

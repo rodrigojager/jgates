@@ -9,8 +9,9 @@ import { useShell } from "../../app/shell-context";
 import { DiffView } from "../../components/DiffView";
 import { Dialog, ErrorNotice, Spinner } from "../../components/common";
 import { Icon } from "../../components/icons";
+import { IconButton } from "../../components/page";
 import { t } from "../../i18n";
-import { EMPTY_REQUEST, writeRequest, type TargetKind } from "../validations-review/request";
+import { validateAgain } from "../validations-review/request";
 
 const FILE = ".jgates/waivers.json";
 const PRESET_DAYS = [30, 90, 180] as const;
@@ -89,15 +90,6 @@ export function isRealDate(value: string): boolean {
 const fingerprintOf = (f: any): string | null => (typeof f.fingerprint === "string" && f.fingerprint !== "" ? f.fingerprint : null);
 /** What a card remembers its session state under: the fingerprint, or where the finding is for one without. */
 const keyOf = (f: any): string => fingerprintOf(f) ?? `${f.tool}:${f.ruleId}@${f.location?.path ?? ""}:${f.location?.line ?? ""}`;
-
-/** The request that opens the review again with the gate, the target and the profile of the result. */
-function requestOf(result: any) {
-  const scope = String(result.selection?.scope ?? "full");
-  const target: TargetKind = scope === "changed" ? "changed" : scope === "paths" ? "paths" : "full";
-  const base = target === "changed" && typeof result.analyzed?.git?.base === "string" ? result.analyzed.git.base : "";
-  const profile = typeof result.selection?.profile === "string" && result.selection.profile !== "" ? result.selection.profile : null;
-  return { ...EMPTY_REQUEST, gates: "quality" as const, profile, target, base };
-}
 
 export function WaiveProvider({ result, children }: { result: any; children: ReactNode }) {
   const shell = useShell();
@@ -200,10 +192,9 @@ export function WaiveProvider({ result, children }: { result: any; children: Rea
 export function WaiveSummary({ result }: { result: any }) {
   const waive = useWaive();
   if (!waive || waive.dismissed === 0) return null;
-  const again = () => {
-    writeRequest(requestOf(result));
-    window.location.hash = "#/validations/review";
-  };
+  // The same action as "Validar de novo" in the verdict: the plan of this validation (target, folder, references,
+  // profile and switched-off checks), so that the dismissals count in a run of the same input.
+  const again = () => validateAgain(result);
   return (
     <div className="notice" role="status" data-testid="waive-summary">
       <Icon name="info" />
@@ -212,6 +203,7 @@ export function WaiveSummary({ result }: { result: any }) {
         <p className="small">{t("vres_waive_summary_text")}</p>
         <p>
           <button type="button" className="btn primary" onClick={again} data-testid="waive-validate-again">
+            <Icon name="refresh" />
             {t("vres_waive_validate_again")}
           </button>
         </p>
@@ -220,10 +212,9 @@ export function WaiveSummary({ result }: { result: any }) {
   );
 }
 
-/** What a card of a finding adds: "Dispensar", or what was done to it here, or "Remover dispensa". */
+/** What a card of a finding adds: why "Dispensar" is disabled, or what was done to it here, or "Remover dispensa". */
 export function WaiveBlock({ f }: { f: any }) {
   const waive = useWaive();
-  const [open, setOpen] = useState(false);
   if (!waive) return null;
   const added = waive.addedOf(f);
   const removed = waive.removedOf(f);
@@ -238,6 +229,7 @@ export function WaiveBlock({ f }: { f: any }) {
         </p>
         <div className="row wrap">
           <button type="button" className="btn" disabled={waive.busy} onClick={() => asked(waive.undoAdd(f))} data-testid="waive-undo">
+            <Icon name="back" />
             {t("vres_waive_undo")}
           </button>
         </div>
@@ -253,6 +245,7 @@ export function WaiveBlock({ f }: { f: any }) {
         </p>
         <div className="row wrap">
           <button type="button" className="btn" disabled={waive.busy} onClick={() => asked(waive.undoRemove(f))} data-testid="waive-undo-remove">
+            <Icon name="back" />
             {t("vres_waive_undo")}
           </button>
         </div>
@@ -266,6 +259,7 @@ export function WaiveBlock({ f }: { f: any }) {
       <div className="stack" style={{ gap: 6 }}>
         <div className="row wrap">
           <button type="button" className="btn" disabled={waive.busy || governed !== null} onClick={() => asked(waive.remove(f, removableId))} data-testid="waive-remove">
+            <Icon name="trash" />
             {t("vres_waive_remove")}
           </button>
           {governed ? <span className="small muted">{governed}</span> : null}
@@ -274,20 +268,25 @@ export function WaiveBlock({ f }: { f: any }) {
       </div>
     );
   }
+  // Offered: the action itself is the icon in the card's head (WaiveButton); here only why it is disabled, when it is.
+  return governed ? (
+    <p className="small muted" data-testid="waive-blocked">
+      {governed}
+    </p>
+  ) : null;
+}
+
+/** "Dispensar" (or "Marcar como revisado") of a finding that can still be dismissed: an icon with its name as tooltip, and its dialog. */
+export function WaiveButton({ f }: { f: any }) {
+  const waive = useWaive();
+  const [open, setOpen] = useState(false);
+  if (!waive || waive.addedOf(f) || waive.removedOf(f) || f.waived) return null;
+  const governed = waive.blockedReason(f);
   return (
-    <div className="stack" style={{ gap: 6 }}>
-      <div className="row wrap">
-        <button type="button" className="btn" disabled={governed !== null} onClick={() => setOpen(true)} data-testid="waive-button">
-          {t(f.review === true ? "vres_review_action" : "vres_waive")}
-        </button>
-        {governed ? (
-          <span className="small muted" data-testid="waive-blocked">
-            {governed}
-          </span>
-        ) : null}
-      </div>
+    <>
+      <IconButton icon="flag" label={t(f.review === true ? "vres_review_action" : "vres_waive")} disabled={governed !== null} onClick={() => setOpen(true)} testId="waive-button" />
       {open ? <WaiveDialog f={f} onClose={() => setOpen(false)} /> : null}
-    </div>
+    </>
   );
 }
 

@@ -27,12 +27,12 @@ export interface CleanupApplied {
 }
 
 const ENGINE_REMOVE: Record<string, string[]> = {
-  container: ["container", "rm", "--force"],
+  container: ["container", "rm"],
   network: ["network", "rm"],
   volume: ["volume", "rm"],
   image: ["image", "rm"],
 };
-const IN_USE_TEXT = /in use|being used|is used|conflict|active endpoints|has active/i;
+const IN_USE_TEXT = /in use|being used|is used|conflict|active endpoints|has active|running container|container is running/i;
 const ORDER: Record<string, number> = { container: 0, network: 1, volume: 2, image: 3, run: 4, "pii-backup": 5, folder: 6 };
 
 function inside(parent: string, child: string): boolean {
@@ -90,7 +90,7 @@ export async function applyCleanup(plan: CleanupPlan, home: string, context: Eng
   const removedImages = lines.filter((l) => l.outcome === "removed" && l.item.resource === "image").map((l) => l.item);
   // The layers the removed images shared are freed only when no image that may share them stays.
   const imageStays = plan.items.some((i) => i.resource === "image" && i.action === "skip") || lines.some((l) => l.item.resource === "image" && l.outcome !== "removed");
-  const shared = imageStays ? 0 : totalsOf(removedImages.map((i) => ({ ...i, action: "remove" as const }))).images.sharedBytes;
+  const shared = imageStays ? 0 : Math.min(plan.totals.images.sharedBytes, totalsOf(removedImages).images.sharedBytes);
   const freedBytes = lines.filter((l) => l.outcome === "removed").reduce((n, l) => n + l.freedBytes, 0) + shared;
   return {
     lines,

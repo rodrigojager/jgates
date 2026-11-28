@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseDocument } from "yaml";
+import { expandDependencies } from "../services/compose-selection.js";
 
 /** The compose files Compose itself looks for, in its order of preference. */
 export const COMPOSE_FILES = ["compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"] as const;
@@ -206,7 +207,7 @@ function readCompose(absolute: string): { value: Record<string, unknown> | null;
  */
 export function discoverCompose(projectDir: string, files?: string[]): ComposeDiscovery {
   const root = path.resolve(projectDir);
-  const chosen = files && files.length > 0 ? files : listComposeFiles(root);
+  const chosen = files ?? listComposeFiles(root);
   const problems: string[] = [];
   const bodies = new Map<string, { body: Record<string, unknown>; file: string; fileDir: string }>();
   const volumes = new Set<string>();
@@ -255,13 +256,5 @@ export function discoverCompose(projectDir: string, files?: string[]): ComposeDi
 
 /** The services a selection needs: the named ones and everything they depend on, in a stable order. */
 export function withDependencies(discovery: Pick<ComposeDiscovery, "services">, names: string[]): string[] {
-  const byName = new Map(discovery.services.map((s) => [s.name, s]));
-  const out = new Set<string>();
-  const visit = (name: string): void => {
-    if (out.has(name)) return;
-    out.add(name);
-    for (const dep of byName.get(name)?.dependsOn ?? []) visit(dep);
-  };
-  names.forEach(visit);
-  return [...out].sort();
+  return expandDependencies(discovery.services, names);
 }

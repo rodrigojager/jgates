@@ -22,7 +22,15 @@ export function decodePointer(pointer: string): string[] | undefined {
 }
 
 export function isDescendant(pointer: string, ancestor: string): boolean {
-  return pointer.length > ancestor.length && pointer.startsWith(`${ancestor}/`);
+  // The same as pointer.startsWith(`${ancestor}/`), without building a string per question (asked for every field).
+  return pointer.length > ancestor.length && pointer.charCodeAt(ancestor.length) === 47 && pointer.startsWith(ancestor);
+}
+
+/** The proper ancestors of a pointer, nearest last: "", "/a", "/a/b" for "/a/b/c". */
+export function ancestorsOf(pointer: string): string[] {
+  const out: string[] = [];
+  for (let i = pointer.indexOf("/"); i !== -1; i = pointer.indexOf("/", i + 1)) out.push(pointer.slice(0, i));
+  return out;
 }
 
 /** Dotted path inside a file, as the validator prints it: profiles.rapido.checks.capability:unit.enabled, templates[1].id. */

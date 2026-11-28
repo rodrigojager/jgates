@@ -29,6 +29,20 @@ export const INVESTIGATION_RECORD = "evidence/investigation.json";
 export const CONTEXTS_DIR = "evidence/contexts";
 const REVIEW_STEP = "semantic-review";
 const MAX_CANDIDATES = 50;
+/** How many unread files one context of a coverage pass is asked to read. */
+const COVERAGE_BATCH = 40;
+
+/**
+ * What a coverage pass did (coverage.pass of the record): the files it was the first to read and why it stopped with
+ * files of the method's focus still unread (the budget ended, or a context read none of the files it was given).
+ */
+interface CoveragePass {
+  stage: string;
+  contexts: number;
+  read: string[];
+  stopped: "budget" | "no-progress" | null;
+  reason?: string;
+}
 
 /** The parts of the semantic-gate package the executor uses (loaded on demand, like the general review). */
 export interface ExecutorGate extends AgentCliGate {
@@ -183,6 +197,8 @@ interface ResumeState {
   expansions: Array<{ path: string; reason: string; bytes: number }>;
   masked: MaskCounts;
   usage: UsageSnapshot;
+  /** The coverage pass of a completed coverage stage (absent: the method has none, or it did not complete). */
+  coveragePass?: CoveragePass;
 }
 
 export type ResumeDifference = "method" | "instructions" | "provider" | "model" | "effort" | "rigor" | "scope" | "files";
@@ -327,6 +343,9 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
   // The accepted artifacts of the one-context stages, by stage ID (later stages and the module's reporting use them).
   const accepted: Record<string, Record<string, unknown>> = {};
   const moduleGaps: Array<{ code: string; reason: string; path?: string }> = [];
+  // The coverage pass, when the method has one and it ran, and why each file it left unread was not read.
+  let coveragePass: CoveragePass | null = null;
+  const passReasons = new Map<string, string>();
   let moduleReport: Record<string, unknown> | null = null;
   const moduleFiles: string[] = [];
   // Host-only reads for a module (hashes, line checks, prior records); never sent to a model.
@@ -414,18 +433,23 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
   });
   const coverageOf = (): Record<string, unknown> => {
     const read = new Set(readPaths());
-    const { withheld, due } = subjectsOf();
-    const notExamined = due.filter((p) => !read.has(p));
+    const { withheld, due, outside } = subjectsOf();
+    const mustRead = new Set(due);
+    const sendable = new Set([...due, ...outside]);
+    const notExamined = prep.toExamine.filter((p) => sendable.has(p) && !read.has(p));
     const refused = new Map<string, string>();
     for (const r of tools.refusals()) if (r.path) refused.set(r.path, r.code);
     const gaps: Array<Record<string, unknown>> = [
       // A file the host never sends to a model, by its own rule: no method can examine it, and it is said so.
       ...withheld.map(({ path: p, refusal }) => ({ code: "WITHHELD", path: p, refusal: refusal.code, reason: refusal.message })),
-      // A targeted method opens what its own plan selects: the rest of the scope is outside what it examines.
+      // A method with a focus is measured against it: the rest of the scope is outside what it examines. A subject it
+      // had to read and did not is work left undone, with the reason the coverage pass gives when it stopped before it.
       ...notExamined
         .slice(0, 500)
         .map((p) =>
-          module.focus ? { code: "OUT_OF_METHOD_FOCUS", path: p, reason: `outside what this method examines (${module.focus})` } : { code: "NOT_EXAMINED", path: p, reason: "no context of the investigation read this subject" },
+          mustRead.has(p)
+            ? { code: "NOT_EXAMINED", path: p, reason: passReasons.get(p) ?? "no context of the investigation read this subject" }
+            : { code: "OUT_OF_METHOD_FOCUS", path: p, reason: `outside what this method examines (${module.focus})` },
         ),
       ...candidates.filter((c) => c.status === "unresolved" || c.status === "open").map((c) => ({ code: "NOT_VALIDATED", candidate: c.id, path: c.path, reason: c.reason ?? "the candidate was not validated" })),
       ...[...refused.entries()].map(([p, code]) => ({ code: "CONTEXT_REFUSED", path: p, refusal: code, reason: `the host refused it (${code}); claims that needed it are limited` })),
@@ -441,20 +465,49 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
       withheld: withheld.length,
       ...(module.focus ? { focus: module.focus } : {}),
       read: read.size,
+      ...(coveragePass ? { pass: coveragePass } : {}),
       gaps,
     };
   };
-  /** The subjects of the scope: the ones the host never sends (by its own rule) and the ones a method can examine. */
-  function subjectsOf(): { withheld: Array<{ path: string; refusal: { code: string; message: string } }>; due: string[] } {
+  // Whether the method must read a subject. Without a focus: every subject. With a focus and no rule: none (a targeted
+  // method is measured against its own plan). With a rule: the subjects the rule keeps, decided once per file (the
+  // files do not change during a run); a rule that fails keeps the file, so nothing is left out by mistake.
+  const focusAnswers = new Map<string, boolean>();
+  const inFocus = (p: string): boolean => {
+    if (!module.focus) return true;
+    if (!module.inFocus) return false;
+    let answer = focusAnswers.get(p);
+    if (answer === undefined) {
+      try {
+        answer = module.inFocus({ path: p, readFile: () => hostRead(p) }) !== false;
+      } catch {
+        answer = true;
+      }
+      focusAnswers.set(p, answer);
+    }
+    return answer;
+  };
+  /**
+   * The subjects of the scope: the ones the host never sends (by its own rule), the ones the method must read (due)
+   * and the ones outside what it examines.
+   */
+  function subjectsOf(): { withheld: Array<{ path: string; refusal: { code: string; message: string } }>; due: string[]; outside: string[] } {
     const withheld: Array<{ path: string; refusal: { code: string; message: string } }> = [];
     const due: string[] = [];
+    const outside: string[] = [];
     for (const p of prep.toExamine) {
       const refusal = tools.withheld(p);
       if (refusal) withheld.push({ path: p, refusal });
-      else due.push(p);
+      else if (inFocus(p)) due.push(p);
+      else outside.push(p);
     }
-    return { withheld, due };
+    return { withheld, due, outside };
   }
+  /** The subjects the method must read that no context read so far. */
+  const unreadDue = (): string[] => {
+    const read = new Set(readPaths());
+    return subjectsOf().due.filter((p) => !read.has(p));
+  };
   const checkpoint = (): void => {
     try {
       writeAtomic(path.join(options.runDir, INVESTIGATION_RECORD), `${JSON.stringify(recordDoc(), null, 2)}\n`);
@@ -496,6 +549,8 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
       expansions: prep.guard.expansions(),
       masked: counts,
       usage: usageOf(),
+      // Only with its stage among the completed ones: a pass that stopped half way runs again in the resumed run.
+      ...(coveragePass && done.some((st) => st.id === coveragePass?.stage) ? { coveragePass } : {}),
     };
     try {
       writeAtomic(path.join(options.runDir, RESUME_STATE), `${JSON.stringify(doc, null, 2)}\n`);
@@ -542,6 +597,7 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
     for (const seen of doc.contextsSeen ?? []) contextsSeen.push(new Set(seen));
     tools.restoreRefusals(doc.refusals ?? []);
     for (const [entity, n] of Object.entries(doc.masked ?? {})) if (typeof n === "number") counts[entity] = (counts[entity] ?? 0) + n;
+    if (doc.coveragePass && typeof doc.coveragePass.stage === "string") coveragePass = doc.coveragePass;
     // What the earlier run spent in all, the stage that did not finish included (its record), not only up to the state.
     let spent: UsageSnapshot = doc.usage;
     try {
@@ -690,17 +746,41 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
     emit("stage", { step: REVIEW_STEP, stageId: `${module.id}/${spec.id}`, state: "running", role: spec.role });
     // A verification stage re-checks the decided records (confirmed or needs-validation); a deciding stage the open ones.
     // A per-unit stage runs one fresh context per review unit of the module.
-    const targets: Array<{ candidate: Candidate | null; unit: ReviewUnit | null }> =
+    type Target = { candidate: Candidate | null; unit: ReviewUnit | null; pass?: { n: number; files: string[]; waiting: number } };
+    const fixedTargets: Target[] =
       spec.contexts === "once"
         ? [{ candidate: null, unit: null }]
         : spec.contexts === "per-unit"
           ? reviewUnits.map((unit) => ({ candidate: null, unit }))
-          : (spec.verify ? candidates.filter((c) => c.status === "confirmed" || c.status === "needs-validation") : candidates.filter((c) => c.status === "open")).map((candidate) => ({ candidate, unit: null }));
+          : spec.contexts === "coverage"
+            ? []
+            : (spec.verify ? candidates.filter((c) => c.status === "confirmed" || c.status === "needs-validation") : candidates.filter((c) => c.status === "open")).map((candidate) => ({ candidate, unit: null }));
     const maxTurns = spec.maxTurns ?? DEFAULT_TURNS[spec.role][options.rigor];
     let budgetHit: { dimension: string; message: string } | null = null;
+    const budgetStop = (): { dimension: string; message: string } | null => budgetHit;
     const notDone = spec.verify ? "not verified" : "not validated";
-    for (const { candidate, unit } of targets) {
-      const label = candidate ? `${spec.id}:${candidate.id}` : unit ? `${spec.id}:${unit.id}` : spec.id;
+    // A coverage pass: one context per batch of the files the method must read and nobody read, while there are such
+    // files, the last context read at least one of them and nothing stopped the stage (the budget, an answer that is
+    // not usable, an error, a cancel).
+    const passStart = spec.contexts === "coverage" ? unreadDue() : [];
+    let passNoProgress = false;
+    function* coverageTargets(): Generator<Target> {
+      let unread = passStart;
+      for (let n = 1; unread.length > 0; n++) {
+        yield { candidate: null, unit: null, pass: { n, files: unread.slice(0, COVERAGE_BATCH), waiting: Math.max(0, unread.length - COVERAGE_BATCH) } };
+        const last = rec.contexts[rec.contexts.length - 1];
+        if (budgetStop() || !last || last.status !== "answered" || !last.artifact?.valid) return;
+        const left = unreadDue();
+        if (left.length >= unread.length) {
+          passNoProgress = true;
+          return;
+        }
+        unread = left;
+      }
+    }
+    const targets: Iterable<Target> = spec.contexts === "coverage" ? coverageTargets() : fixedTargets;
+    for (const { candidate, unit, pass } of targets) {
+      const label = candidate ? `${spec.id}:${candidate.id}` : unit ? `${spec.id}:${unit.id}` : pass ? `${spec.id}:${pass.n}` : spec.id;
       const ctx: ContextState = { stage: spec.id, label, seen: new Set(), refused: [] };
       const ctxRec: ContextRecord = { label, agentId: contextAgentId(label), candidate: candidate?.id ?? null, ...(unit ? { unit: unit.id } : {}), status: "not-run", turns: 0, artifact: null, refused: ctx.refused, notes: [], transcript: null };
       rec.contexts.push(ctxRec);
@@ -723,7 +803,7 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
       let extra: string | null = null;
       if (module.brief) {
         try {
-          extra = module.brief({ stage: spec, candidate, ...(unit ? { unit } : {}), accepted, candidates, scope: prep, rigor: options.rigor, runDir: options.runDir, readable: (p) => tools.readable(p), readFile: hostRead, ...(applied ? { inputs: applied } : {}) });
+          extra = module.brief({ stage: spec, candidate, ...(unit ? { unit } : {}), ...(pass ? { unread: pass.files } : {}), accepted, candidates, scope: prep, rigor: options.rigor, runDir: options.runDir, readable: (p) => tools.readable(p), readFile: hostRead, ...(applied ? { inputs: applied } : {}) });
         } catch (error) {
           // The module could not give this context its material: the context does not start.
           stopAll = "error";
@@ -737,7 +817,7 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
           break;
         }
       }
-      const briefText = buildBrief(module, spec, prep, tools, ctx, candidate, meter, policy, extra);
+      const briefText = buildBrief(module, spec, prep, tools, ctx, candidate, meter, policy, extra, pass ?? null);
       const contextSpec = {
         stage: spec,
         label,
@@ -818,6 +898,10 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
       if (!("value" in parsed)) {
         ctxRec.artifact = { valid: false, code: parsed.code, problems: [parsed.problem] };
       } else {
+        // The evidence says when an answer was read after dropping what followed its object.
+        if (parsed.droppedTail !== undefined) {
+          ctxRec.notes = [...ctxRec.notes, `the final answer was one complete JSON object followed by ${parsed.droppedTail.length} stray closing character(s) (${JSON.stringify(parsed.droppedTail)}); they were dropped and the object was read`];
+        }
         const checkContext = { seen: ctx.seen, candidate, ...(unit ? { unit } : {}), readable: (p: string) => tools.readable(p), lines: (p: string) => tools.lines(p), accepted, agentId: ctxRec.agentId, run: runFacts };
         // The module's host work on a valid artifact (executing a reproducer) happens before its claims are applied.
         const check = await settleArtifact(spec.artifact, validateArtifact(spec.artifact, parsed.value, checkContext), checkContext, options.signal);
@@ -840,6 +924,10 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
         }
       }
       checkpoint();
+      // What a coverage context read stands for a run that resumes this one, also when the pass stops before its end:
+      // the state of the stages before it is written again with the reads and the candidates so far, so the resumed
+      // pass is given only what is still unread.
+      if (pass && si > 0 && ctxRec.artifact?.valid) writeResumeState(si - 1);
     }
     // The state of the stage, from its contexts.
     const statuses = rec.contexts.map((c) => c.status);
@@ -851,8 +939,25 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
     else rec.state = "completed";
     if (rec.state === "budget-exhausted") rec.reason = budgetHit?.message ?? "the budget is spent";
     if (rec.state === "invalid") rec.reason = "a context ended without a valid artifact";
-    if (spec.contexts === "per-candidate" && targets.length === 0) rec.reason = "no candidate to validate";
-    if (spec.contexts === "per-unit" && targets.length === 0) rec.reason = "no review unit";
+    if (spec.contexts === "per-candidate" && fixedTargets.length === 0) rec.reason = "no candidate to validate";
+    if (spec.contexts === "per-unit" && fixedTargets.length === 0) rec.reason = "no review unit";
+    if (spec.contexts === "coverage") {
+      if (passStart.length === 0 && rec.state === "completed") rec.reason = "every subject the method examines was already read";
+      // What the pass did, and for each file it left unread why: the gap of that file carries the reason.
+      const left = new Set(unreadDue());
+      const stop = budgetStop();
+      coveragePass = {
+        stage: spec.id,
+        contexts: rec.contexts.filter((c) => c.turns > 0).length,
+        read: passStart.filter((p) => !left.has(p)),
+        stopped: left.size === 0 ? null : stop ? "budget" : passNoProgress ? "no-progress" : null,
+        ...(left.size > 0 && stop ? { reason: stop.message } : {}),
+      };
+      for (const p of left) {
+        if (stop) passReasons.set(p, `the coverage pass stopped before reading it: ${stop.message}`);
+        else if (passNoProgress) passReasons.set(p, "the coverage pass asked a context to read it and the context did not");
+      }
+    }
     const refusedHere = rec.contexts.flatMap((c) => c.refused).filter((r) => LIMITING_REFUSALS.has(r.code));
     if (refusedHere.length > 0) {
       rec.limitations.push({ code: "CONTEXT_REFUSED", message: "the host refused workspace files this stage asked for; its conclusions hold only for what it could read", paths: [...new Set(refusedHere.map((r) => r.path))] });
@@ -974,6 +1079,7 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
         budget: { limits, reserve, exhausted },
         usage: { calls: meter.snapshot().calls },
         read: readPaths(),
+        unread: unreadDue(),
         readable: (p) => tools.readable(p),
         readFile: hostRead,
         now: now(),
@@ -1021,12 +1127,16 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
     outcomeState = "completed";
   }
   // Every subject to examine must have been read for the work to be complete; otherwise it finished but is not whole.
-  // What "every subject" means: a file the host never sends cannot be read by anyone, and a targeted method is
-  // measured against what its own plan selects (its stages and its own report say when that is not done).
-  const readNow = new Set(readPaths());
-  const unread = module.focus ? [] : subjectsOf().due.filter((p) => !readNow.has(p));
+  // What "every subject" means: a file the host never sends cannot be read by anyone, and a method with a focus is
+  // measured against it: the subjects its rule keeps, or only what its own plan selects when it has no rule (its
+  // stages and its own report say when that is not done).
+  const unread = unreadDue();
   const complete = outcomeState === "completed" && unread.length === 0 && !methodIncomplete;
   const unreadList = `${unread.slice(0, 5).join(", ")}${unread.length > 5 ? ", ..." : ""}`;
+  // A coverage pass that the budget stopped: the result names what it did not get to read.
+  if (outcomeState === "budget-exhausted" && (coveragePass as CoveragePass | null)?.stopped === "budget" && unread.length > 0) {
+    reason = `${reason ?? ""} ${unread.length} subject(s) the method examines were not read (${unreadList}).`.trim();
+  }
   const unreadReason = unread.length > 0 ? `${unread.length} subject(s) to examine were never read (${unreadList})` : null;
   const incomplete = outcomeState === "completed" ? [methodIncomplete, unreadReason].filter(Boolean).join(" ") : null;
   // The same for the person who reads the result, in their language: a review that ended without being whole says why.
@@ -1098,6 +1208,7 @@ function buildBrief(
   meter: BudgetMeter,
   policy: ScopeRunPreparation["resolution"]["policy"],
   extra: string | null = null,
+  pass: { n: number; files: string[]; waiting: number } | null = null,
 ): string {
   const list = (items: string[], max: number): string => (items.length === 0 ? "  (none)" : [...items.slice(0, max).map((p) => `  - ${p}`), ...(items.length > max ? [`  ... and ${items.length - max} more (use list_files)`] : [])].join("\n"));
   const readable = new Set(tools.readableFiles());
@@ -1108,7 +1219,16 @@ function buildBrief(
     `Scope: ${prep.resolution.mode}; context policy ${policy.context}${policy.context === "bounded" ? ` (expansion up to ${policy.maxFiles} context files, ${policy.maxBytes} bytes)` : " (only the listed context may be read; requests for more are refused)"}.`,
     `Budget: this stage may use the run's calls up to ${share} of ${meter.limits.maxCalls} in total${spec.role === "explore" && meter.reserve.calls > 0 ? ` (${meter.reserve.calls} reserved for validation)` : ""}${meter.limits.maxTokens !== null ? `, tokens up to ${meter.limits.maxTokens}` : ""}; ${meter.snapshot().calls} call(s) already used.`,
   ];
-  if (!candidate) {
+  if (pass) {
+    // A coverage context is told which files to read: the ones nobody read, never the whole scope again.
+    lines.push(
+      `Coverage pass ${pass.n}. No context of this investigation has read the ${pass.files.length} file(s) below${pass.waiting > 0 ? ` (${pass.waiting} more wait for a later pass)` : ""}. Read every one of them before you answer; a file counts as read only when you really read it.`,
+      `Files to read (${pass.files.length}):`,
+      list(pass.files, pass.files.length),
+      `Allowed context (${contextFiles.length}):`,
+      list(contextFiles, 100),
+    );
+  } else if (!candidate) {
     lines.push(`Subjects to examine (${prep.toExamine.length}):`, list(prep.toExamine, 200), `Allowed context (${contextFiles.length}):`, list(contextFiles, 100));
   } else {
     lines.push(

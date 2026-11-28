@@ -293,7 +293,7 @@ test("V2-55: the wizard's six steps in order, the pull in the background while s
     assert.equal(resumed.json.setup.step, "review");
     assert.deepEqual(resumed.json.setup.steps.map((s) => s.state), ["done", "done", "done", "done", "done", "current"]);
     assert.equal(resumed.json.setup.choices.profile, "minimal");
-    assert.deepEqual(resumed.json.setup.choices.services, { use: false, compose: [] });
+    assert.deepEqual(resumed.json.setup.choices.services, { use: false, compose: [], disableConfirmed: true });
     // Jobs live in the memory of the server that ran them: the new one says it does not know them.
     assert.equal(resumed.json.setup.jobs.pull.known, false);
     // "Voltar" works on the new server too, and Continuar brings the wizard back.

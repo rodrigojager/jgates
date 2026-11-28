@@ -244,15 +244,17 @@ test("the commands of the Help screen are real jgates commands with real flags",
   const commands = Object.entries(messages).filter(([k]) => k.startsWith("help_cmd_"));
   assert.ok(commands.length >= 10, "the four steps and the extra commands");
   const names = fs.readdirSync(path.join(dist, "cli", "commands")).filter((f) => f.endsWith(".js")).map((f) => f.replace(/\.js$/, ""));
+  // Read with the CLI's own parser, so a global option before the command ("jgates --locale pt-BR help") is judged as
+  // the CLI judges it.
   const args = await import(pathToFileURL(path.join(dist, "cli", "args.js")).href);
-  const globals = new Set((args.GLOBAL_OPTIONS ?? []).map((o) => o.name));
+  const options = new Map();
+  for (const name of names) options.set(name, (await import(pathToFileURL(path.join(dist, "cli", "commands", `${name}.js`)).href)).command.options ?? []);
   for (const [key, text] of commands) {
-    const tokens = text.match(/"[^"]*"|\S+/g);
+    const tokens = text.match(/"[^"]*"|\S+/g).map((token) => token.replace(/^"(.*)"$/, "$1"));
     assert.equal(tokens[0], "jgates", key);
-    assert.ok(names.includes(tokens[1]), `${key}: ${tokens[1]} is not a command`);
-    const mod = await import(pathToFileURL(path.join(dist, "cli", "commands", `${tokens[1]}.js`)).href);
-    const known = new Set([...(mod.command.options ?? []).map((o) => o.name), ...globals, "json"]);
-    for (const token of tokens.slice(2)) if (token.startsWith("--")) assert.ok(known.has(token.slice(2)), `${key}: ${token} is not a flag of ${tokens[1]}`);
+    const parsed = args.parseArgs(tokens.slice(1), (name) => options.get(name) ?? []);
+    assert.ok(names.includes(parsed.command), `${key}: ${parsed.command} is not a command`);
+    assert.equal(parsed.problem, null, `${key}: ${JSON.stringify(parsed.problem)}`);
   }
   for (const step of ["init", "ui", "plan", "run"]) assert.ok(messages[`help_cmd_${step}`], step);
 });

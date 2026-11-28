@@ -1,12 +1,38 @@
 // Pieces every step of the wizard uses: the folded equivalent command, a reason with its one action, the step's
 // navigation (Voltar, Pular por agora, Continuar) and a follower of a background job.
-import { useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { followJob, type JobEvent, type JobPage } from "../../api/environment";
 import { CopyCommand } from "../../app/states";
 import { Spinner } from "../../components/common";
+import { useGoverned, type GovernedState } from "../../components/useGoverned";
 import { Icon } from "../../components/icons";
 import { t } from "../../i18n";
-import type { Reason } from "./api";
+import type { Reason, SetupView } from "./api";
+
+/** The id of the governed notice above the step: every control it locks is described by it. */
+export const WIZARD_LOCK_NOTE = "wizard-governed-note";
+
+/**
+ * The governed mode as the wizard needs it. The setup view says it (the answer of the server that refuses
+ * POST /api/setup/advance) and so does the shell; either is enough, so a shell still loading does not leave the steps
+ * open for a click the server refuses.
+ */
+export function useWizardLock(view: SetupView | null): GovernedState {
+  const shell = useGoverned("wizard_governed");
+  if (shell.governed || !view?.governed) return shell;
+  return { governed: true, policy: view.governed.policy, reason: t("wizard_governed", { policy: view.governed.policy }) };
+}
+
+/**
+ * Whether the governed mode locks the wizard (Wizard.tsx provides it). StepNav reads it, so no step can offer a
+ * "Continuar" or a "Pular" the server refuses; a step reads it for its own control that writes the project.
+ */
+export const WizardLock = createContext(false);
+
+/** What a control the governed mode locks passes on: disabled, and described by the notice above the step. */
+export function useLockedControl(): { disabled?: true; "aria-describedby"?: string } {
+  return useContext(WizardLock) ? { disabled: true, "aria-describedby": WIZARD_LOCK_NOTE } : {};
+}
 
 /** "Comando equivalente": the CLI line that does the same, folded. */
 export function EquivalentCommand({ command }: { command: string }) {
@@ -77,6 +103,9 @@ export interface StepNavProps {
 
 /** Voltar, Pular por agora (only where skipping leaves a working path) and the primary action of the step. */
 export function StepNav({ onBack, onNext, nextLabel, nextDisabled, onSkip, skipLabel, busy, extra, nextPrimary = true }: StepNavProps) {
+  // Governed: going on (or skipping) is POST /api/setup/advance, which the server refuses; going back only moves the step.
+  const locked = useContext(WizardLock);
+  const describedBy = locked ? WIZARD_LOCK_NOTE : undefined;
   return (
     <div className="wizard-nav" data-testid="wizard-nav">
       {onBack ? (
@@ -87,11 +116,11 @@ export function StepNav({ onBack, onNext, nextLabel, nextDisabled, onSkip, skipL
       <span className="grow" />
       {extra}
       {onSkip ? (
-        <button type="button" className="btn" onClick={onSkip} disabled={busy}>
+        <button type="button" className="btn" onClick={onSkip} disabled={busy || locked} aria-describedby={describedBy}>
           {skipLabel ?? t("wizard_skip")}
         </button>
       ) : null}
-      <button type="button" className={`btn${nextPrimary ? " primary" : ""}`} onClick={onNext} disabled={busy || nextDisabled}>
+      <button type="button" className={`btn${nextPrimary ? " primary" : ""}`} onClick={onNext} disabled={busy || nextDisabled || locked} aria-describedby={describedBy} data-testid="wizard-next">
         {busy ? <Spinner /> : <Icon name="chevron" />}
         {nextLabel ?? t("wizard_next")}
       </button>

@@ -15,7 +15,7 @@ jgates plan --json
 ```
 
 ```bash
-jgates run --no-interactive --json --events-jsonl eventos.jsonl
+jgates run --no-interactive --json --events-jsonl events.jsonl
 ```
 
 Regras da automação: `--no-interactive` nunca espera por entrada (um dado que falta vira erro estruturado com a instrução de correção); `--json` imprime exatamente um documento no stdout, com o progresso humano no stderr; `--events-jsonl` grava os eventos em um arquivo separado, com `runId`, `sequence` e `type`. O código de saída diz a decisão: 0 aprovado, 1 reprovado, 2 incompleto, 3 uso ou configuração inválida, 4 erro interno, 130 cancelado (veja [primeiros passos](getting-started.pt-BR.md)).
@@ -39,7 +39,7 @@ O comando (e o botão "Copiar para o agente" da interface, que usa a mesma funç
 Para integrar a um fluxo de revisão de código, o mesmo resultado sai em SARIF:
 
 ```bash
-jgates report <runId> --format sarif --out resultado.sarif
+jgates report <runId> --format sarif --out result.sarif
 ```
 
 ## O que o agente não deve fazer

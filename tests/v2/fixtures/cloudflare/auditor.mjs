@@ -84,8 +84,8 @@ function filesRead(request) {
   return files;
 }
 
-/** The workspace paths a brief lists under a heading ("Subjects to examine", "Allowed context"). */
-function listed(brief, heading) {
+/** The workspace paths a brief lists under a heading ("Subjects to examine", "Allowed context", "Files to read"). */
+export function listed(brief, heading) {
   const at = brief.indexOf(heading);
   if (at < 0) return [];
   const out = [];
@@ -141,10 +141,11 @@ function confirmedRecord(sink, dbLine) {
 
 /**
  * The fake auditor. Options: `coverageId` (the module's function), `hunterReads` (files the hunter reads),
- * `extraUnits` (raw units the planner also proposes), `critic` (the critic's answer), `requests` (filled with every
- * request, for assertions).
+ * `reconReads` (files reconnaissance reads; absent: every subject and context file its brief lists), `passReads`
+ * (given the files a coverage pass is asked to read, the ones it reads; absent: all of them), `extraUnits` (raw units
+ * the planner also proposes), `critic` (the critic's answer), `requests` (filled with every request, for assertions).
  */
-export function fakeAuditor({ coverageId, hunterReads = ["src/routes.js", "src/db.js"], extraUnits = [], critic = null, requests = [] }) {
+export function fakeAuditor({ coverageId, hunterReads = ["src/routes.js", "src/db.js"], reconReads = null, passReads = null, extraUnits = [], critic = null, requests = [] }) {
   const refs = { surface: "src/routes.js#GET /users", boundary: "src/db.js#bound parameters", subsystem: "src", attack_class: "ATTACK-CLASSES.md#Injection" };
   const unitId = coverageId(refs);
   return (request) => {
@@ -156,7 +157,7 @@ export function fakeAuditor({ coverageId, hunterReads = ["src/routes.js", "src/d
     const files = filesRead(request);
     switch (stage) {
       case "reconnaissance": {
-        if (turn === 0) return read([...listed(brief, "Subjects to examine"), ...listed(brief, "Allowed context")]);
+        if (turn === 0) return read(reconReads ?? [...listed(brief, "Subjects to examine"), ...listed(brief, "Allowed context")]);
         const surfaces = Object.entries(files).flatMap(([p, lines]) => {
           const i = lineOf(lines, /exports\.\w+ = \(req/);
           return i > 0 ? [{ surface: `${p} handler`, kind: "http", path: p, line: i, sinks: [] }] : [];
@@ -202,6 +203,21 @@ export function fakeAuditor({ coverageId, hunterReads = ["src/routes.js", "src/d
       }
       case "coverage-critic":
         return answer(critic ?? { summary: "Every entry point of the scope has a unit.", missing_units: [], reassign_ids: [], resolved_prior_leads: [], stop: true });
+      case "coverage-pass": {
+        // Reads the files the host says nobody read, and reports the injection when one of them shows it.
+        const asked = listed(brief, "Files to read");
+        const wanted = passReads ? passReads(asked) : asked;
+        if (turn === 0 && wanted.length > 0) return read(wanted);
+        const sink = sinkOf(files);
+        const got = Object.keys(files).sort();
+        return answer({
+          summary: sink ? "One of the unread files concatenates request input into SQL text." : "The unread files hold nothing the audit must report.",
+          examined: got.map((p) => ({ path: p, note: p === "src/routes.js" && sink ? "the users handler" : "nothing to report" })),
+          candidates: sink ? [{ proposed_verdict: "confirmed", ...confirmedRecord(sink, null) }] : [],
+          hardening: [],
+          unread: asked.filter((p) => !got.includes(p)).map((p) => ({ path: p, reason: "not opened in this pass" })),
+        });
+      }
       case "refutation": {
         if (turn === 0) return read(["src/routes.js", "src/db.js"]);
         const sink = sinkOf(files);
@@ -239,12 +255,23 @@ export function fakeAuditor({ coverageId, hunterReads = ["src/routes.js", "src/d
 }
 
 /** Builds the security plan and runs one Semantic run with the registered security-audit module and the fake auditor. */
-export async function runAudit(ws, { scope = null, rigor = "standard", budget = null, script, onEvent } = {}) {
+export async function runAudit(ws, { scope = null, rigor = "standard", budget = null, script, onEvent, resume, request } = {}) {
   const { buildSemanticPlan, executeSemanticRun } = await load("core/semantic/index.js");
   const plan = buildSemanticPlan({ workspacePath: ws.dir, home: ws.home, env: ws.env, scope, rigor, budget, purpose: "security" });
   assert.equal(plan.ready, true, JSON.stringify(plan.blockers));
   assert.deepEqual(plan.methods.map((m) => m.id), ["security-audit"]);
-  const result = await executeSemanticRun({ workspacePath: ws.dir, home: ws.home, env: ws.env, version: "0.0.0-test", plan, cancelPollMs: 50, investigation: { deps: { script } }, ...(onEvent ? { onEvent } : {}) });
+  const result = await executeSemanticRun({
+    workspacePath: ws.dir,
+    home: ws.home,
+    env: ws.env,
+    version: "0.0.0-test",
+    plan,
+    cancelPollMs: 50,
+    investigation: { deps: { script } },
+    ...(onEvent ? { onEvent } : {}),
+    ...(resume ? { resume } : {}),
+    ...(request ? { request } : {}),
+  });
   const outcome = result.semanticRun.outcome;
   const audit = (name) => path.join(result.runDir, "evidence", "security-audit", name);
   const json = (name) => JSON.parse(fs.readFileSync(audit(name), "utf8"));

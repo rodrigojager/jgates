@@ -5,7 +5,9 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api } from "../../api";
 import { ErrorNotice, Loading, Pill } from "../../components/common";
 import { Heartbeat } from "../../components/Heartbeat";
-import { Icon } from "../../components/icons";
+import { Icon, type IconName } from "../../components/icons";
+import { qualitySteps } from "../../components/flows";
+import { FlowSteps, IconButton, PageHeader } from "../../components/page";
 import { t, tOr } from "../../i18n";
 import { areaLabel, groupByArea, useToolAreas } from "../../components/tool-areas";
 import type { ScreenMeta } from "../../registry";
@@ -50,6 +52,18 @@ interface Liveness {
 interface Activity {
   file: string | null;
   at: string | null;
+}
+
+/**
+ * Who can stop the run from here, as the progress route says while it runs: a job of this server, the sequence that
+ * drives it, its own process (by the pid of its heartbeat), or nobody from here ("none": another user's process, or no
+ * process to address), in which case Cancel is not offered and the screen says who owns the run.
+ */
+interface Control {
+  cancel: "job" | "sequence" | "process" | "none";
+  sequenceId: string | null;
+  pid: number | null;
+  owner: "other-user" | "unknown" | null;
 }
 
 const since = (iso: string | null | undefined, now: number): number | undefined => {
@@ -127,6 +141,9 @@ const COLUMNS = 5;
  * One step of the table and, under it when asked, its logs across the whole width of the table. Logs stay closed until
  * the person opens them, also for a step that failed (its state says so; the log is one key press away).
  */
+/** The state of a step as an icon and a word, never by colour alone. */
+const STEP_ICON: Record<Row["state"], IconName> = { pending: "hourglass", running: "refresh", completed: "check", blocked: "lock", error: "x", timeout: "clock", cancelled: "stop" };
+
 function StepRow({ row: r, runId }: { row: Row; runId: string | null }) {
   const failed = r.state === "error" || r.state === "timeout";
   const [open, setOpen] = useState(false);
@@ -139,6 +156,7 @@ function StepRow({ row: r, runId }: { row: Row; runId: string | null }) {
         <th scope="row">{name}</th>
         <td data-label={t("vrun_col_state")}>
           <Pill tone={r.state === "completed" ? "green" : failed ? "red" : r.state === "pending" || r.state === "running" ? "blue" : "gold"}>
+            <Icon name={STEP_ICON[r.state]} />
             {r.state === "pending" ? t("vrun_step_pending") : r.state === "running" ? t("vrun_step_running") : stateText(r.state)}
           </Pill>
         </td>
@@ -161,17 +179,10 @@ function StepRow({ row: r, runId }: { row: Row; runId: string | null }) {
         <td data-label={t("vrun_col_duration")}>{formatDuration(r.durationMs)}</td>
         <td data-label={hasLog ? t("vrun_col_log") : undefined}>
           {hasLog ? (
-            <button
-              type="button"
-              className="btn step-log-toggle"
-              aria-expanded={open}
-              aria-controls={open ? panelId : undefined}
-              aria-label={t(open ? "vrun_logs_hide_of" : "vrun_logs_show_of", { step: name })}
-              onClick={() => setOpen((v) => !v)}
-            >
-              <Icon name="terminal" />
-              {t(open ? "vrun_logs_hide" : "vrun_logs_show")}
-            </button>
+            // The log of the step as an icon with its name as tooltip; it opens under the row.
+            <span className="step-log-toggle">
+              <IconButton icon="doc" label={t(open ? "vrun_logs_hide_of" : "vrun_logs_show_of", { step: name })} expanded={open} {...(open ? { controls: panelId } : {})} onClick={() => setOpen((v) => !v)} />
+            </span>
           ) : null}
         </td>
       </tr>
@@ -220,6 +231,8 @@ export default function RunScreen({ params }: { params: Record<string, string> }
   const [error, setError] = useState<unknown>(null);
   const [notFound, setNotFound] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState<unknown>(null);
+  const [control, setControl] = useState<Control | null>(null);
   const [followVersion, setFollowVersion] = useState(0);
   const followedId = useRef<string | null>(null);
   const [mascots, setMascots] = useState<MascotSnapshot | null>(null);
@@ -234,7 +247,7 @@ export default function RunScreen({ params }: { params: Record<string, string> }
     const abort = new AbortController();
     if (followedId.current !== id) {
       setJob(null); setRunId(id.startsWith("run_") ? id : null); setSteps([]); setEvents([]);
-      setFinal(null); setCancelling(false); setMascots(null); setSelectedDomain(null); followedId.current = id;
+      setFinal(null); setCancelling(false); setCancelError(null); setControl(null); setMascots(null); setSelectedDomain(null); followedId.current = id;
     }
     setError(null); setNotFound(false);
     let cursor = 0;
@@ -271,8 +284,10 @@ export default function RunScreen({ params }: { params: Record<string, string> }
           cursor = r.cursor;
           if (r.mascots) setMascots(r.mascots);
           if (r.runId) setRunId(r.runId);
+          setControl(r.control ?? null);
           if (r.run) setJob(r.run);
-          else if (!id.startsWith("job_")) setJob({ id, state: r.orphan ? "crashed" : r.done ? "finished" : "running" });
+          // A stored run this server asked to stop and whose process is now gone was cancelled, not died.
+          else if (!id.startsWith("job_")) setJob({ id, state: r.orphan ? (r.cancelRequested ? "cancelled" : "crashed") : r.done ? "finished" : "running" });
           if (r.steps?.length) setSteps(r.steps);
           // Events are kept by sequence: a replay or an overlapping page never adds a line twice.
           if (r.events.length > 0) {
@@ -315,12 +330,25 @@ export default function RunScreen({ params }: { params: Record<string, string> }
     };
   }, [id, followVersion]);
 
+  // Stopping is its own action with its own error: a failed stop re-enables Cancel (pressing it again retries the stop),
+  // while the Retry of a lost connection only reconnects the follow (G-008).
   async function cancel() {
     setCancelling(true);
+    setCancelError(null);
     try {
+      // A job of this server and a stored run (opened from History, a sequence, the CLI) are both cancelled by the id
+      // on screen: the server finds the job, the sequence or the process that owns the run.
       await api("POST", `/api/runs/${id}/cancel`);
     } catch (e) {
-      if (!(e instanceof ApiError && e.code === "RUN_NOT_ACTIVE")) setError(e);
+      setCancelling(false);
+      // The run ended meanwhile: the follow shows how; nothing to report.
+      if (e instanceof ApiError && e.code === "RUN_NOT_ACTIVE") return;
+      // Nobody this server may stop owns the run: the screen stops offering Cancel and says who does.
+      if (e instanceof ApiError && e.code === "RUN_NOT_STOPPABLE" && e.body.control) {
+        setControl(e.body.control as Control);
+        return;
+      }
+      setCancelError(e);
     }
   }
 
@@ -356,6 +384,8 @@ export default function RunScreen({ params }: { params: Record<string, string> }
   const endedLabel = withWaivers
     ? approvedWithWaiversText(final?.result?.approval)
     : uiState === "finished" && decision && decision !== "passed" ? tOr(`vres_decision_${decision}`, decision) : tOr(`vrun_state_${uiState}`, uiState);
+  // A run that ended without approval (failed, incomplete, invalid...) shows the warning, never the check.
+  const notApproved = uiState === "finished" && decision !== null && decision !== "passed";
   const startedAt: string | undefined = job?.startedAt ?? events[0]?.at;
   const elapsed = since(startedAt, now);
   const currentStart = current ? [...events].reverse().find((e) => e.type === "step-started" && e.data.step === current.id)?.at : undefined;
@@ -371,55 +401,79 @@ export default function RunScreen({ params }: { params: Record<string, string> }
         .join(" · ")
     : t("pulse_dead_detail");
 
+  // The title says where the run is: running, or how it ended (the state, with the decision, is in the card below).
+  const title = !job ? t("vrun_title") : running ? t("vrun_title_running") : tOr(`vrun_title_${uiState}`, t("vrun_title_ended"));
+  // Cancel is offered only when something here can stop the run (an older server sends no control: a job of this server
+  // is still cancellable by its own id).
+  const canCancel = running && (control ? control.cancel !== "none" : id.startsWith("job_"));
+  // The action of the screen: cancel while it runs, then open the result.
+  const headerActions = canCancel ? (
+    <button type="button" className="btn danger" onClick={cancel} disabled={cancelling} data-testid="run-cancel">
+      <Icon name="stop" />
+      {t("vrun_cancel")}
+    </button>
+  ) : runId && final ? (
+    <a className="btn primary" href={`#/validations/result/${encodeURIComponent(runId)}`} data-testid="run-open-result">
+      <Icon name="check-circle" />
+      {t("vrun_open_result")}
+    </a>
+  ) : null;
+
   return (
     <div className="stack">
-      <div>
-        <div className="crumbs">
-          <a href="#/plan">{t("vrun_to_plan")}</a>
-        </div>
-        <h1>{t("vrun_title")}</h1>
-      </div>
+      <PageHeader icon="refresh" title={title} purpose={t("vrun_purpose")} actions={headerActions} testId="run-head" />
+      <FlowSteps steps={qualitySteps({ runId: final ? runId : null })} current="run" label={t("flow_quality_label")} />
       {notFound ? <p>{t("vrun_not_found")}</p> : null}
       {error ? <ErrorNotice error={error} onRetry={() => setFollowVersion((n) => n + 1)} /> : null}
       {!job && !notFound && !error ? <Loading /> : null}
       {job ? (
+        // One card: the state, the pulse of the process, the progress and what runs now.
         <section className="run-summary" data-running={running} aria-label={t("vrun_summary")}>
           <div className="run-summary-header">
             <div className="run-summary-state" role="status">
-              <span className={running ? "run-summary-spinner" : "run-summary-icon"} data-state={withWaivers ? "waivers" : uiState} aria-hidden="true">
-                {running ? null : <Icon name={withWaivers ? "info" : uiState === "finished" ? "check" : uiState === "cancelled" ? "stop" : "alert"} />}
+              <span className={running ? "run-summary-spinner" : "run-summary-icon"} data-state={withWaivers ? "waivers" : notApproved ? "failed" : uiState} aria-hidden="true">
+                {running ? null : <Icon name={withWaivers ? "info" : uiState === "finished" && !notApproved ? "check" : uiState === "cancelled" ? "stop" : "alert"} />}
               </span>
               <strong data-testid="run-state" data-state={uiState}>
                 {endedLabel}
               </strong>
-              {runId && final && !running ? (
-                <a className="btn primary" href={`#/validations/result/${encodeURIComponent(runId)}`} data-testid="run-open-result">
-                  {t("vrun_open_result")}
-                </a>
-              ) : null}
             </div>
-          {running ? (
-              <button type="button" className="btn" onClick={cancel} disabled={cancelling}>
-                <Icon name="stop" />
-                {t("vrun_cancel")}
-              </button>
-          ) : null}
           </div>
           {running || uiState === "crashed" ? (
             <Heartbeat state={running && !connectionLost && liveness?.alive !== false ? "alive" : "dead"} detail={connectionLost ? t("pulse_connection_lost") : pulseDetail} />
           ) : null}
-          {running ? <div className="run-summary-current">
-            <span className="small muted" data-testid="run-progress">{total > 0 ? t("vrun_current_idle", { current: Math.min(closed + 1, total), total }) : t("vrun_preparing")}</span>
-            <strong>
-              {current ? stageName(current) : t("vrun_waiting_step")}
-              {current && stepElapsed !== undefined ? <span className="muted small"> · {formatDuration(stepElapsed)}</span> : null}
-            </strong>
-          </div> : null}
           {total > 0 ? <div className="run-summary-progress">
             <div className="run-summary-count"><span>{t("vrun_closed_label")}</span><strong>{closed}<span className="muted"> / {total}</span></strong></div>
             <progress max={total} value={closed} aria-label={t("vrun_progress_label")} aria-valuetext={t("vrun_progress_done", { done: closed, total })} />
             <span className="sr-only" {...(!running ? { "data-testid": "run-progress" } : {})}>{t("vrun_progress_done", { done: closed, total })}</span>
           </div> : null}
+          {running ? <div className="run-summary-current">
+            <span className="small muted" data-testid="run-progress">{total > 0 ? t("vrun_current_idle", { current: Math.min(closed + 1, total), total }) : t("vrun_preparing")}</span>
+            <strong data-testid="run-now">
+              {current ? t("vrun_now", { name: stageName(current) }) : t("vrun_waiting_step")}
+              {current && stepElapsed !== undefined ? <span className="muted small"> · {formatDuration(stepElapsed)}</span> : null}
+            </strong>
+          </div> : null}
+          {running && cancelling ? (
+            <p role="status" className="spinner-text">
+              {t("vrun_cancelling")}
+            </p>
+          ) : canCancel ? (
+            <p className="muted small" data-testid="run-cancel-hint">
+              {t(control?.cancel === "sequence" ? "vrun_cancel_hint_sequence" : "vrun_cancel_hint")}
+              {control?.cancel === "sequence" && control.sequenceId ? (
+                <>
+                  {" "}
+                  <a href={`#/sequence/${control.sequenceId}`}>{t("seq_banner_open")}</a>
+                </>
+              ) : null}
+            </p>
+          ) : running && control?.cancel === "none" ? (
+            <p className="small" data-testid="run-cancel-unavailable" data-owner={control.owner ?? ""}>
+              {control.pid !== null ? t("vrun_cancel_unavailable", { pid: control.pid }) : t("vrun_cancel_unavailable_unknown")}
+            </p>
+          ) : null}
+          {cancelError ? <ErrorNotice error={cancelError} /> : null}
         </section>
       ) : null}
       {connectionLost ? (
@@ -434,13 +488,6 @@ export default function RunScreen({ params }: { params: Record<string, string> }
           <p>{t("vrun_stalled", { time: formatDuration(activityAge) })}</p>
         </div>
       ) : null}
-      {running && cancelling ? (
-        <p role="status" className="spinner-text">
-          {t("vrun_cancelling")}
-        </p>
-      ) : running ? (
-        <p className="muted small">{t("vrun_cancel_hint")}</p>
-      ) : null}
       {job?.error ? (
         <div className="notice error" role="alert">
           <Icon name="alert" />
@@ -451,7 +498,7 @@ export default function RunScreen({ params }: { params: Record<string, string> }
         </div>
       ) : null}
       {runId ? <SequenceBanner runId={runId} /> : null}
-      <QualityMascotStrip snapshot={mascots} onSelect={(domain, ids) => setSelectedDomain({ domain, ids })} />
+      <QualityMascotStrip snapshot={mascots} variant="full" onSelect={(domain, ids) => setSelectedDomain({ domain, ids })} />
       {job ? <RunPhases events={events} ended={!running} runId={runId} /> : null}
       {job && rows.length > 0 ? (
         <section className="stack" aria-labelledby="vrun-steps">
@@ -505,7 +552,7 @@ export default function RunScreen({ params }: { params: Record<string, string> }
           )}
         </details>
       ) : null}
-      {final ? <ResultView compact result={final.result} previous={final.previous} crashed={final.crashed} selectedDomain={selectedDomain} onClearDomain={() => setSelectedDomain(null)} /> : null}
+      {final ? <ResultView compact mascots={mascots ?? undefined} result={final.result} previous={final.previous} crashed={final.crashed} selectedDomain={selectedDomain} onClearDomain={() => setSelectedDomain(null)} /> : null}
     </div>
   );
 }

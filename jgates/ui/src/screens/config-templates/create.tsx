@@ -3,7 +3,10 @@ import { yamlHref } from "../../forms/derived/api";
 import { api } from "../../api";
 import { DiffView } from "../../components/DiffView";
 import { Dialog, ErrorNotice, Loading, Spinner, useAsync } from "../../components/common";
+import { Icon } from "../../components/icons";
+import { IconButton } from "../../components/page";
 import { ValuePicker } from "../../components/pickers";
+import { useReviewedSave } from "../../components/reviewed-save";
 import { Stepper } from "../../components/Stepper";
 import { t } from "../../i18n";
 
@@ -26,10 +29,9 @@ interface Model {
   extraCapabilities: boolean;
 }
 
-interface FilePreview {
-  file: string;
-  created: boolean;
-  diff: string;
+interface Preview {
+  files: Array<{ file: string; created: boolean; diff: string }>;
+  revisions: Record<string, string | null>;
 }
 
 /** A list of values chosen one at a time from a picker: the chosen ones as removable chips, the picker to add another. */
@@ -51,9 +53,7 @@ function PickList({ id, source, label, values, onChange }: { id: string; source:
           {values.map((v) => (
             <li key={v} className="row tpl-chip">
               <code>{v}</code>
-              <button type="button" className="btn" aria-label={t("cft_w_remove", { value: v })} onClick={() => onChange(values.filter((x) => x !== v))}>
-                {t("cft_w_remove_short")}
-              </button>
+              <IconButton icon="x" label={t("cft_w_remove", { value: v })} onClick={() => onChange(values.filter((x) => x !== v))} />
             </li>
           ))}
         </ul>
@@ -63,7 +63,7 @@ function PickList({ id, source, label, values, onChange }: { id: string; source:
           <ValuePicker id={id} source={{ name: source }} value={pending} fieldLabel={label} labelledBy={`${id}-label`} onChange={setPending} />
         </div>
         <button type="button" className="btn" disabled={pending.trim() === ""} onClick={add}>
-          {t("cft_w_add")}
+          <Icon name="plus" /> {t("cft_w_add")}
         </button>
       </div>
     </div>
@@ -75,7 +75,7 @@ function PickList({ id, source, label, values, onChange }: { id: string; source:
  * the command, the review with the diff of every file it writes). The command is a list: the executable and one entry
  * per argument, so an argument with spaces in it stays one argument.
  */
-export function TemplateWizard({ folder, editing, revision, onClose, onDone }: { folder: string; editing: string | null; revision: string | null; onClose: () => void; onDone: (id: string) => void }) {
+export function TemplateWizard({ folder, editing, onClose, onDone }: { folder: string; editing: string | null; onClose: () => void; onDone: (id: string) => void }) {
   const detail = useAsync<{ model: Model | null }>(() => (editing ? api("GET", `/api/config/templates/${encodeURIComponent(editing)}`) : Promise.resolve({ model: null })), `template-edit:${editing ?? ""}`);
   const [step, setStep] = useState<Step>("purpose");
   const [id, setId] = useState(editing ?? "");
@@ -87,7 +87,6 @@ export function TemplateWizard({ folder, editing, revision, onClose, onDone }: {
   const [args, setArgs] = useState<string[]>([]);
   const [evidence, setEvidence] = useState("exit-code");
   const [effects, setEffects] = useState<Effects>(DEFAULT_EFFECTS);
-  const [preview, setPreview] = useState<FilePreview[] | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState<"preview" | "save" | null>(null);
 
@@ -104,30 +103,34 @@ export function TemplateWizard({ folder, editing, revision, onClose, onDone }: {
     setEffects(model.effects);
   }, [model]);
 
-  const vector = [command.trim(), ...args].filter((v) => v !== "");
+  const executable = command === model?.command[0] ? command : command.trim();
+  const vector = [executable, ...args].filter((v) => v !== "");
   const idOk = ID_RE.test(id);
   const stepOk: Record<Step, boolean> = { purpose: idOk && capability !== "", match: true, command: command.trim() !== "", review: true };
   const index = STEPS.indexOf(step);
   const reachable = (target: Step): boolean => STEPS.slice(0, STEPS.indexOf(target)).every((s) => stepOk[s]);
 
-  const body = () => ({
+  const labelValue = label.trim();
+  const includeLabel = editing ? label !== model?.label : labelValue !== "";
+  const form = {
     id,
-    ...(label.trim() ? { label: label.trim() } : {}),
+    ...(includeLabel ? { label: labelValue } : {}),
     languages,
     frameworks,
     command: vector,
     capability,
     effects,
     evidence: evidence === "exit-code" ? { kind: "exit-code" } : { kind: "test-runner", runner: evidence },
-  });
+  };
+  const payload = { folder, editing, form };
+  const { reviewed, review, clear } = useReviewedSave<typeof payload, Preview>(payload);
 
   const go = async (target: Step) => {
     setError(null);
     if (target === "review") {
       setBusy("preview");
       try {
-        const p = await api<{ files: FilePreview[] }>("POST", "/api/config/template-preview", { ...body(), ...(editing ? { edit: true } : {}) });
-        setPreview(p.files);
+        await review((snapshot) => api("POST", "/api/config/template-preview", { ...snapshot.form, ...(snapshot.editing ? { edit: true } : {}) }));
         setStep("review");
       } catch (e) {
         setError(e);
@@ -136,17 +139,22 @@ export function TemplateWizard({ folder, editing, revision, onClose, onDone }: {
       }
       return;
     }
+    clear();
     setStep(target);
   };
 
   const save = async () => {
+    if (!reviewed) return;
     setBusy("save");
     setError(null);
     try {
-      if (editing) {
-        const { id: _id, ...rest } = body();
-        await api("PUT", `/api/config/templates/${encodeURIComponent(editing)}`, { ...rest, expectedRevision: revision });
-      } else await api("POST", "/api/config/templates", body());
+      const { editing: target, form: { id, ...rest } } = reviewed.payload;
+      const expectedRevisions = reviewed.preview.revisions;
+      if (target) {
+        await api("PUT", `/api/config/templates/${encodeURIComponent(target)}`, { ...rest, expectedRevisions });
+      } else {
+        await api("POST", "/api/config/templates", { id, ...rest, expectedRevisions });
+      }
       onDone(id);
     } catch (e) {
       setError(e);
@@ -177,7 +185,7 @@ export function TemplateWizard({ folder, editing, revision, onClose, onDone }: {
           <p>{t("cft_w_not_editable")}</p>
         </div>
         <a className="btn" href={yamlHref(`.jgates/templates/${editing}.yml`, "")}>
-          {t("cft_d_open_yaml")}
+          <Icon name="doc" /> {t("cft_d_open_yaml")}
         </a>
       </Dialog>
     );
@@ -233,7 +241,7 @@ export function TemplateWizard({ folder, editing, revision, onClose, onDone }: {
             <p className="small muted">{t("cft_w_match_help")}</p>
             <PickList id="cft-w-language" source="language" label={t("cft_create_languages")} values={languages} onChange={setLanguages} />
             <PickList id="cft-w-framework" source="framework" label={t("cft_create_frameworks")} values={frameworks} onChange={setFrameworks} />
-            <p className="small muted">{languages.length + frameworks.length === 0 ? t("cft_w_match_none") : t("cft_w_match_some")}</p>
+            <p className="small muted">{editing ? t("cft_w_match_edit") : t(languages.length + frameworks.length === 0 ? "cft_w_match_none" : "cft_w_match_some")}</p>
           </section>
         ) : null}
 
@@ -256,15 +264,13 @@ export function TemplateWizard({ folder, editing, revision, onClose, onDone }: {
                 {args.map((arg, i) => (
                   <li key={i} className="row">
                     <input className="input mono grow" data-free-text="arguments" aria-label={t("cft_w_arg_n", { n: i + 1 })} value={arg} onChange={(e) => setArgs(args.map((a, k) => (k === i ? e.target.value : a)))} autoComplete="off" spellCheck={false} />
-                    <button type="button" className="btn" aria-label={t("cft_w_arg_remove", { n: i + 1 })} onClick={() => setArgs(args.filter((_, k) => k !== i))}>
-                      {t("cft_w_remove_short")}
-                    </button>
+                    <IconButton icon="x" label={t("cft_w_arg_remove", { n: i + 1 })} onClick={() => setArgs(args.filter((_, k) => k !== i))} />
                   </li>
                 ))}
               </ul>
               <div>
                 <button type="button" className="btn" onClick={() => setArgs([...args, ""])}>
-                  {t("cft_w_arg_add")}
+                  <Icon name="plus" /> {t("cft_w_arg_add")}
                 </button>
               </div>
             </fieldset>
@@ -298,7 +304,8 @@ export function TemplateWizard({ folder, editing, revision, onClose, onDone }: {
           <section className="stack" aria-labelledby="cft-w-review" data-testid="template-review">
             <h3 id="cft-w-review">{t("cft_w_review_title")}</h3>
             <p className="small muted">{t("cft_w_review_help")}</p>
-            {(preview ?? []).map((f) => (
+            {reviewed ? null : <p className="notice" role="status">{t("cft_w_review_again")}</p>}
+            {(reviewed?.preview.files ?? []).map((f) => (
               <div key={f.file} className="stack tight" data-file={f.file}>
                 <p>
                   <code>{f.file}</code> {f.created ? <span className="small muted">{t("cft_w_new_file")}</span> : null}
@@ -312,21 +319,21 @@ export function TemplateWizard({ folder, editing, revision, onClose, onDone }: {
         {error ? <ErrorNotice error={error} /> : null}
         <div className="row wrap">
           <button type="button" className="btn" disabled={index === 0 || busy !== null} onClick={() => void go(STEPS[index - 1] as Step)}>
-            {t("back")}
+            <Icon name="back" /> {t("back")}
           </button>
           {step !== "review" ? (
             <button type="button" className="btn primary" data-testid="tpl-next" disabled={!stepOk[step] || busy !== null} onClick={() => void go(STEPS[index + 1] as Step)}>
-              {busy === "preview" ? <Spinner /> : null}
+              {busy === "preview" ? <Spinner /> : <Icon name="arrow" />}
               {step === "command" ? t("cft_w_to_review") : t("cft_w_next")}
             </button>
           ) : (
-            <button type="button" className="btn primary" data-testid="tpl-save" disabled={busy !== null} onClick={save}>
-              {busy === "save" ? <Spinner /> : null}
+            <button type="button" className="btn primary" data-testid="tpl-save" disabled={busy !== null || !reviewed} onClick={save}>
+              {busy === "save" ? <Spinner /> : <Icon name="check" />}
               {editing ? t("cft_w_save") : t("cft_create_confirm")}
             </button>
           )}
           <button type="button" className="btn" onClick={onClose}>
-            {t("cancel")}
+            <Icon name="x" /> {t("cancel")}
           </button>
         </div>
       </div>

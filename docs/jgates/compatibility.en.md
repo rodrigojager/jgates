@@ -14,6 +14,8 @@ Every stack runs in the JGates tools image, only on `linux/amd64`. A stack with 
 
 ## Matrix
 
+The `quality-bridge` is retired for regular workspace validations, which use individual adapters. Its row records legacy support for governed CI.
+
 <!-- matrix:start -->
 | Adapter | Tool and version | Languages | Capabilities (proving test) | Editing | Support | Runner | OS (Linux / Windows / macOS) | Limitation | External dependencies |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -173,7 +175,7 @@ Every stack runs in the JGates tools image, only on `linux/amd64`. A stack with 
 | .NET mutation testing (Stryker.NET) (`dotnet-stryker`) | full | - |
 | .NET with dotnet test (`dotnet-test`) | full | - |
 | .NET vulnerable packages (dotnet list package --vulnerable) (`dotnet-vulnerable`) | full | - |
-| .NET (`dotnet`) | partial | Vulnerabilidades pelo dotnet list package --vulnerable (as do OSV e do Trivy vêm do template base) |
+| .NET (`dotnet`) | partial | Vulnerabilities reported by dotnet list package --vulnerable (those of OSV and Trivy come from the base template) |
 | File size (`file-size`) | full | - |
 | GitHub Actions with zizmor (`github-actions-zizmor`) | full | - |
 | Secrets in the Git history (Gitleaks) (`gitleaks-history`) | full | - |
@@ -184,21 +186,21 @@ Every stack runs in the JGates tools image, only on `linux/amd64`. A stack with 
 | Go with golangci-lint (`go-golangci-lint`) | full | - |
 | Go with govulncheck (`go-govulncheck`) | full | - |
 | Go with go test (`go-test`) | full | - |
-| Go (`go`) | partial | Licenças e integridade de dependências (as vulnerabilidades entram pelo template go-govulncheck) |
+| Go (`go`) | partial | Dependency licenses and integrity (the vulnerabilities come with the go-govulncheck template) |
 | OpenAPI with oasdiff (`openapi-oasdiff`) | full | - |
 | Python migration drift (Alembic) (`python-alembic`) | full | - |
 | Python with CodeQL dataflow (`python-codeql`) | full | - |
 | Python migration drift (Django) (`python-django-migrations`) | full | - |
 | Python with ruff format (`python-format`) | full | - |
-| Python com Import Linter (`python-import-linter`) | full | - |
+| Python with Import Linter (`python-import-linter`) | full | - |
 | Python mutation testing (mutmut) (`python-mutmut`) | full | - |
 | Python with mypy and pyright (defaults) (`python-mypy-defaults`) | full | - |
 | Python with mypy (`python-mypy`) | full | - |
 | Python e2e tests (pytest-playwright) (`python-playwright`) | full | - |
 | Python with pyright (`python-pyright`) | full | - |
 | Python performance budgets (pytest-benchmark) (`python-pytest-benchmark`) | full | - |
-| Python com pytest (`python-pytest`) | full | - |
-| Python e TypeScript (`python-typescript`) | full | - |
+| Python with pytest (`python-pytest`) | full | - |
+| Python and TypeScript (`python-typescript`) | full | - |
 | Python (`python`) | full | - |
 | Rust with cargo-audit (`rust-cargo-audit`) | full | - |
 | Rust with cargo check (`rust-cargo-check`) | full | - |
@@ -206,14 +208,14 @@ Every stack runs in the JGates tools image, only on `linux/amd64`. A stack with 
 | Rust with clippy (`rust-clippy`) | full | - |
 | Rust performance budgets (criterion) (`rust-criterion`) | full | - |
 | Rust with cargo fmt (`rust-rustfmt`) | full | - |
-| Rust (`rust`) | partial | Licenças e políticas de dependências (cargo deny; os avisos do RustSec entram pelo template rust-cargo-audit) |
+| Rust (`rust`) | partial | Dependency licenses and policies (cargo deny; the RustSec advisories come with the rust-cargo-audit template) |
 | Shell scripts with ShellCheck (`shell-shellcheck`) | full | - |
 | SQL migration linter (squawk) (`sql-squawk`) | full | - |
 | Supply chain of the lockfiles (`supply-chain`) | full | - |
 | Dependency licenses (Trivy) (`trivy-licenses`) | full | - |
 | TypeScript and JavaScript with CodeQL dataflow (`typescript-codeql`) | full | - |
-| TypeScript com dependency-cruiser (`typescript-dependency-cruiser`) | full | - |
-| TypeScript com ESLint (`typescript-eslint`) | full | - |
+| TypeScript with dependency-cruiser (`typescript-dependency-cruiser`) | full | - |
+| TypeScript with ESLint (`typescript-eslint`) | full | - |
 | TypeScript/JavaScript with Jest (`typescript-jest`) | full | - |
 | TypeScript and JavaScript e2e tests (Playwright Test) (`typescript-playwright`) | full | - |
 | TypeScript and JavaScript with prettier (`typescript-prettier`) | full | - |
@@ -221,6 +223,6 @@ Every stack runs in the JGates tools image, only on `linux/amd64`. A stack with 
 | TypeScript and JavaScript mutation testing (Stryker) (`typescript-stryker`) | full | - |
 | TypeScript with tsc (`typescript-tsc`) | full | - |
 | TypeScript and JavaScript performance budgets (vitest bench) (`typescript-vitest-bench`) | full | - |
-| TypeScript com Vitest (`typescript-vitest`) | full | - |
+| TypeScript with Vitest (`typescript-vitest`) | full | - |
 | TypeScript (`typescript`) | full | - |
 <!-- matrix:end -->

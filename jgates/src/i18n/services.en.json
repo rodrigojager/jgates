@@ -3,6 +3,7 @@
   "services_see_log": "The services' log is in {log}.",
   "services_not_configured": "Configure the services in the services section of jgates.yml (compose files, services to start, target).",
   "services_unknown": "The compose files have no service named {service}.",
+  "services_unselected": "The start list excludes the service {service} required by this check.",
   "services_refused": "Governed mode refuses these host effects of the services: {effects}. The policy must allow them (services.allowHostEffects).",
   "services_compose_unreadable": "A compose file could not be read: {detail}",
   "services_effect_host": "The service {service} reaches your machine ({kind}): {detail}.",

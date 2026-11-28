@@ -1,8 +1,6 @@
 {
-  "semsel_title": "Revisão semântica: {total} métodos em fila",
-  "semsel_title_loading": "Revisão semântica: métodos em fila",
   "semsel_not_found": "Esta fila de revisões não existe neste workspace.",
-  "semsel_history": "Histórico semântico",
+  "semsel_history": "Histórico das revisões por IA",
   "semsel_connection_lost": "Sem contato com o servidor do JGates. Tentando de novo...",
   "semsel_cancel": "Cancelar a fila",
   "semsel_cancel_hint": "Cancelar para a revisão que está rodando e encerra a fila; as revisões que já terminaram ficam como estão.",
@@ -39,5 +37,9 @@
   "semsel_state_not-run": "não rodou",
   "semsel_entry_waiting": "Aguardando a vez na fila.",
   "semsel_entry_not_run": "A fila terminou antes desta revisão.",
-  "semsel_entry_not_applicable": "Este método não se aplica a esta revisão."
+  "semsel_entry_not_applicable": "Este método não se aplica a esta revisão.",
+  "semsel_title_report": "Relatório final da revisão por IA",
+  "semsel_title_running": "Revisão por IA em andamento",
+  "semsel_queued": "{total, plural, one {# método} other {# métodos}} em fila",
+  "semsel_back_to_report": "Voltar ao relatório final"
 }

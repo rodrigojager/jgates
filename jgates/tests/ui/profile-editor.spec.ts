@@ -79,7 +79,7 @@ const withOwnTool = (fixture: Fixture) => fs.appendFileSync(path.join(fixture.di
 
 async function openProfiles(page: Page, server: UiServer, heading = "Perfis do projeto"): Promise<void> {
   await page.goto(server.bootstrapUrl);
-  await page.getByRole("link", { name: /^(Configuração|Configuration)$/ }).first().click();
+  await page.locator('a[data-nav="rules"]').click();
   await expect(page.getByRole("heading", { name: heading })).toBeVisible();
 }
 

@@ -24,6 +24,7 @@ const t = translator("hooks");
 
 export const HOOK_MARK = "# jgates-hook: pre-commit";
 const HOOK_NAME = "pre-commit";
+const SUBCOMMANDS = ["install", "uninstall"] as const;
 type Mode = "block" | "fix" | "off";
 
 function git(cwd: string, args: string[]): { code: number; out: string } {
@@ -92,13 +93,15 @@ export function hookScript(mode: Exclude<Mode, "off">, node: string, main: strin
 
 export const command: CommandModule = {
   name: "hooks",
-  description: t("hooks_cmd_description"),
-  options: [{ name: "cwd", type: "string", description: t("hooks_cmd_option_cwd") }],
+  subcommands: SUBCOMMANDS,
+  subcommandArgs: { install: HOOK_NAME, uninstall: HOOK_NAME },
+  get description() { return t("hooks_cmd_description"); },
+  options: [{ name: "cwd", type: "string", get description() { return t("hooks_cmd_option_cwd"); } }],
   run(ctx: CommandContext) {
     const fail = (code: string, key: string, params: Record<string, string> = {}, fixKey = "hooks_cmd_usage_fix"): number =>
       reportError(ctx, ctx.json, code, t(key, params), t(fixKey), EXIT_USAGE);
     const [action, hook] = ctx.args;
-    if (action !== "install" && action !== "uninstall") return fail("UNKNOWN_ACTION", "hooks_cmd_unknown_action", { name: action ?? "" });
+    if (!SUBCOMMANDS.some((subcommand) => subcommand === action)) return fail("UNKNOWN_ACTION", "hooks_cmd_unknown_action", { name: action ?? "" });
     if (hook !== HOOK_NAME) return fail("UNKNOWN_HOOK", "hooks_cmd_unknown_hook", { name: hook ?? "" });
 
     const cwd = path.resolve(typeof ctx.options.cwd === "string" ? ctx.options.cwd : process.cwd());

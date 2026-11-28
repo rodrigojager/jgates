@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { PYPROJECT, createFixture, sha256, startServer, type Fixture, type UiServer } from "./support";
+import { PYPROJECT, createFixture, sha256, startServer, toolsTab, type Fixture, type UiServer } from "./support";
 
 // A broken Ruff section shows its error with the line, the typed text survives a reload as a draft in the
 // data folder, saving the invalid file on purpose blocks the next plan, and a draft of a document the plan uses is
@@ -27,6 +27,8 @@ async function withServer(page: Page, body: (ctx: { fixture: Fixture; server: Ui
 }
 
 async function openRuffConfig(page: Page) {
+  // The instance is on the tab of the person's own tools.
+  await toolsTab(page, "instances");
   await page.getByRole("link", { name: "Abrir ruff" }).click();
   // The area opens on the Options tab; the file editor is the Files tab.
   await page.getByRole("tab", { name: "Arquivos" }).click();
@@ -69,7 +71,7 @@ function resultOf(home: string, planHash: string): any {
 const planHashOf = async (page: Page): Promise<string> => ((await page.getByTestId("plan-hash").textContent()) ?? "").trim();
 
 async function runCurrentPlan(page: Page): Promise<string[]> {
-  await page.getByRole("button", { name: "Executar" }).click();
+  await page.getByRole("button", { name: "Executar" }).first().click();
   await expect(page.getByTestId("run-state")).toHaveAttribute("data-state", "finished", { timeout: 120_000 });
   return (await page.getByRole("list", { name: "Achados" }).getByTestId("finding-rule").allTextContents()).map((s) => s.trim());
 }
@@ -115,7 +117,7 @@ test("a broken Ruff section shows the line, the typed text survives a reload as 
     await page.goto(page.url().split("#")[0] + "#/plan");
     await expect(page.getByTestId("plan-hash")).toHaveText(/^\S{16,}$/, { timeout: 60_000 });
     await expect(page.getByRole("alert").filter({ hasText: "pyproject.toml" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Executar" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Executar" }).first()).toBeDisabled();
   });
 });
 
@@ -132,11 +134,11 @@ test("an unsaved edit of a document of the plan: use the saved version, or save 
     const pending = page.getByTestId("pending-drafts");
     await expect(pending).toContainText("pyproject.toml");
     await expect(pending.getByRole("button", { name: "Salvar e usar a nova versão" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Executar" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Executar" }).first()).toBeDisabled();
 
     // Use the saved version: the run is the plan of the file on disk, which is still the original.
     await pending.getByRole("button", { name: "Usar a versão salva", exact: true }).click();
-    await expect(page.getByRole("button", { name: "Executar" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Executar" }).first()).toBeEnabled();
     const hashSaved = await planHashOf(page);
     const rulesSaved = await runCurrentPlan(page);
     expect(rulesSaved.join(" ")).toContain("F401");
@@ -159,7 +161,7 @@ test("an unsaved edit of a document of the plan: use the saved version, or save 
     expect(saved.toString("utf8")).toContain('ignore = ["F401"]');
     expect(saved.toString("utf8").startsWith(PYPROJECT.trimEnd())).toBe(true);
     expect(draftFiles(fixture.home)).toHaveLength(0);
-    await expect(page.getByRole("button", { name: "Executar" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Executar" }).first()).toBeEnabled();
     const rulesNew = await runCurrentPlan(page);
     expect(rulesNew.join(" ")).not.toContain("F401");
     const b = resultOf(fixture.home, hashNew);

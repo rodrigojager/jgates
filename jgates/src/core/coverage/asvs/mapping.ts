@@ -276,16 +276,35 @@ const words = (text: string): string[] => text.toLowerCase().replace(/[^\p{L}\p{
 /** Words in a row that make a string "a repeat" of a requirement text. */
 export const REPEAT_RUN = 8;
 
-/** Whether a string repeats the text of a requirement: a run of REPEAT_RUN consecutive words of it, or all of a short text. */
-export function repeatsRequirementText(value: string, texts: readonly string[]): boolean {
-  const own = words(value);
-  if (own.length === 0) return false;
-  const joined = ` ${own.join(" ")} `;
+/**
+ * The word runs of a list of requirement texts, by length: every run of REPEAT_RUN consecutive words of a text, or the
+ * whole text when it is shorter. Built once per list (the gate asks about thousands of strings against the same 345
+ * texts; building the runs again for each string made one validation take minutes).
+ */
+const runsOf = new WeakMap<readonly string[], Map<number, Set<string>>>();
+function requirementRuns(texts: readonly string[]): Map<number, Set<string>> {
+  let runs = runsOf.get(texts);
+  if (runs) return runs;
+  runs = new Map();
   for (const text of texts) {
     const theirs = words(text);
     if (theirs.length === 0) continue;
     const run = Math.min(REPEAT_RUN, theirs.length);
-    for (let i = 0; i + run <= theirs.length; i++) if (joined.includes(` ${theirs.slice(i, i + run).join(" ")} `)) return true;
+    let set = runs.get(run);
+    if (!set) runs.set(run, (set = new Set()));
+    for (let i = 0; i + run <= theirs.length; i++) set.add(theirs.slice(i, i + run).join(" "));
+  }
+  runsOf.set(texts, runs);
+  return runs;
+}
+
+/** Whether a string repeats the text of a requirement: a run of REPEAT_RUN consecutive words of it, or all of a short text. */
+export function repeatsRequirementText(value: string, texts: readonly string[]): boolean {
+  const own = words(value);
+  if (own.length === 0) return false;
+  // The same test as looking for each run inside the string word by word: a window of the string's words equals a run.
+  for (const [run, set] of requirementRuns(texts)) {
+    for (let i = 0; i + run <= own.length; i++) if (set.has(own.slice(i, i + run).join(" "))) return true;
   }
   return false;
 }

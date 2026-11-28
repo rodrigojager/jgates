@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
+import { selectServiceRoles, type ServiceRole as Role } from "../../../../src/core/services/compose-selection";
 import { yamlHref } from "../../forms/derived/api";
 import { ApiError, api } from "../../api";
 import { useShell } from "../../app/shell-context";
 import { DiffView } from "../../components/DiffView";
 import { ErrorNotice, Loading, Pill, Spinner, Updating, useAsync } from "../../components/common";
 import { Icon } from "../../components/icons";
+import { ActionBar, IconButton, PageHeader } from "../../components/page";
+import { useReviewedSave } from "../../components/reviewed-save";
 import { Stepper } from "../../components/Stepper";
 import { t, tOr } from "../../i18n";
 import type { ScreenMeta } from "../../registry";
@@ -15,7 +18,6 @@ import "./services.css";
 // Every value that has a known set (role, service, port, timeout) is a select; only the paths are typed.
 export const screen: ScreenMeta = { id: "services", path: "/config/services", area: "config", navLabel: "svc_nav", navPath: "/config/services", order: 46, icon: "settings" };
 
-type Role = "dependency" | "application" | "unused";
 const ROLES: Role[] = ["dependency", "application", "unused"];
 const TIMEOUTS = [60, 120, 300, 600, 1200];
 const STEPS = ["files", "roles", "target", "review"] as const;
@@ -53,7 +55,7 @@ interface View {
   revision: string | null;
   found: string[];
   selected: string[];
-  config: { target: { service: string; port: number; path: string; health: string | null } | null; build: "allow" | "forbid"; writableBinds: string[]; allowHostEffects: string[]; timeoutSeconds: number; profiles?: string[] | null } | null;
+  config: { automaticCompose?: boolean; start: string[] | null; target: { service: string; port: number; path: string; health: string | null } | null; build: "allow" | "forbid"; writableBinds: string[]; allowHostEffects: string[]; timeoutSeconds: number; profiles?: string[] | null } | null;
   roles: Record<string, Role>;
   discovery: Discovery;
   acknowledged: boolean;
@@ -64,6 +66,7 @@ interface View {
 interface Preview {
   diff: string;
   changed: boolean;
+  revisions: Record<string, string | null>;
   targets: Array<{ tool: string; before: string | null; after: string }>;
   effects: HostEffect[];
   confirmed: boolean;
@@ -75,19 +78,6 @@ interface TestResult {
   states: Array<{ service: string; state: string; health: string }>;
   log: string;
   stopped: boolean;
-}
-
-/** The services that start: the ones with a role and what they depend on. */
-function startedOf(services: Service[], roles: Record<string, Role>): Set<string> {
-  const by = new Map(services.map((s) => [s.name, s]));
-  const out = new Set<string>();
-  const visit = (name: string) => {
-    if (out.has(name) || !by.has(name)) return;
-    out.add(name);
-    for (const d of by.get(name)?.dependsOn ?? []) visit(d);
-  };
-  for (const s of services) if ((roles[s.name] ?? "dependency") !== "unused") visit(s.name);
-  return out;
 }
 
 /** A refusal of the services routes in the user's language when the catalog knows its code; any other failure as it is. */
@@ -120,8 +110,9 @@ function EffectLine({ effect, unused }: { effect: HostEffect; unused: boolean })
 export default function ServicesScreen() {
   const shell = useShell();
   const governed = shell.info?.mode === "governed";
+  const workspace = shell.info?.workspace.id ?? null;
   const [reload, setReload] = useState(0);
-  const view = useAsync<View>(() => api("GET", "/api/services"), `services:${reload}`);
+  const view = useAsync<View>(() => api("GET", "/api/services"), `services:${workspace}:${reload}`);
   const [compose, setCompose] = useState<string[]>([]);
   const [discovery, setDiscovery] = useState<Discovery | null>(null);
   const [roles, setRoles] = useState<Record<string, Role>>({});
@@ -137,12 +128,10 @@ export default function ServicesScreen() {
   const [setTargets, setSetTargets] = useState(true);
   const [extra, setExtra] = useState("");
   const [extraFiles, setExtraFiles] = useState<string[]>([]);
-  const [preview, setPreview] = useState<Preview | null>(null);
   const [ack, setAck] = useState(false);
   const [busy, setBusy] = useState<null | "discover" | "preview" | "save" | "test">(null);
   const [error, setError] = useState<unknown>(null);
   const [saved, setSaved] = useState(false);
-  const [test, setTest] = useState<TestResult | null>(null);
   const [step, setStep] = useState<Step>("files");
 
   const data = view.data;
@@ -165,36 +154,64 @@ export default function ServicesScreen() {
     // "Usar como alvo" starts checked unless it would replace a target written by hand (a URL of an instance).
     setSetTargets((data.instanceTargets ?? []).every((i) => i.target === null || i.target.startsWith("service:")));
     setExtraFiles([]);
-    setPreview(null);
-    setTest(null);
     setAck(false);
   }, [data]);
 
   const services = discovery?.services ?? [];
   const application = Object.entries(roles).find(([, r]) => r === "application")?.[0] ?? null;
   const appService = services.find((s) => s.name === application) ?? null;
-  const started = useMemo(() => startedOf(services, roles), [services, roles]);
-  const files = useMemo(() => [...new Set([...(data?.found ?? []), ...compose, ...extraFiles])], [data, compose, extraFiles]);
+  const sameFiles = data?.selected.length === compose.length && data.selected.every((file, index) => file === compose[index]);
+  const sameRoles = data && Object.keys(data.roles).length === Object.keys(roles).length &&
+    Object.entries(data.roles).every(([name, role]) => roles[name] === role);
+  const start = sameFiles && sameRoles ? data?.config?.start : undefined;
+  const automaticCompose = sameFiles && data?.config?.automaticCompose === true;
+  const selection = useMemo(() => selectServiceRoles(services, roles, composeProfiles, start), [services, roles, composeProfiles, start]);
+  const started = useMemo(() => new Set(selection.started), [selection]);
+  const files = useMemo(() => [...new Set([...compose, ...(data?.found ?? []), ...(data?.selected ?? []), ...extraFiles])], [data, compose, extraFiles]);
   // The profiles the compose files declare, then those written in jgates.yml that no file declares (kept, and said so).
   const discoveredProfiles = useMemo(() => [...new Set(services.flatMap((s) => s.profiles))].sort(), [services]);
   const profileChoices = useMemo(() => [...discoveredProfiles, ...composeProfiles.filter((p) => !discoveredProfiles.includes(p))], [discoveredProfiles, composeProfiles]);
   const timeoutChoices = useMemo(() => (TIMEOUTS.includes(timeout) ? TIMEOUTS : [...TIMEOUTS, timeout].sort((a, b) => a - b)), [timeout]);
   const effectKinds = useMemo(() => [...new Set(services.filter((s) => started.has(s.name)).flatMap((s) => s.hostEffects).filter((e) => !(e.kind === "bind-mount" && e.insideProject)).map((e) => e.kind))], [services, started]);
 
-  if (view.error) return <ErrorNotice error={view.error} onRetry={view.reload} />;
-  if (!data || !discovery) return <Loading />;
-
-  const body = () => ({
+  const input = {
     compose,
+    ...(automaticCompose ? { automaticCompose } : {}),
+    ...(start !== undefined ? { start } : {}),
     roles,
-    target: application && port !== null ? { port, ...(basePath ? { path: basePath } : {}), ...(healthPath ? { health: healthPath } : {}) } : null,
+    target: application && port !== null ? { port, path: basePath, health: healthPath } : null,
     build: build ? "allow" : "forbid",
     writableBinds: writable.filter((w) => started.has(w)),
     allowHostEffects: allow.filter((k) => effectKinds.includes(k)),
     timeoutSeconds: timeout,
     setTargets,
     profiles: composeProfiles,
-  });
+  };
+  const document = { workspace, revision: data?.revision ?? null, reload };
+  const payload = { document, input };
+  const { reviewed, review, clear } = useReviewedSave<typeof payload, Preview>(payload);
+  const preview = reviewed?.preview ?? null;
+  const probe = {
+    document,
+    input: {
+      compose,
+      ...(automaticCompose ? { automaticCompose } : {}),
+      ...(start !== undefined ? { start } : {}),
+      roles,
+      target: input.target ? { port: input.target.port, health: healthPath } : null,
+      build: input.build,
+      writableBinds: input.writableBinds,
+      timeoutSeconds: timeout,
+      profiles: composeProfiles,
+      expectedServices: selection.started,
+    },
+  };
+  const { reviewed: tested, review: testProbe } = useReviewedSave<typeof probe, TestResult>(probe);
+  const test = tested?.preview ?? null;
+
+  if (view.error) return <ErrorNotice error={view.error} onRetry={view.reload} />;
+  if (!data || !discovery) return <Loading />;
+
   const run = async (kind: NonNullable<typeof busy>, work: () => Promise<void>) => {
     setBusy(kind);
     setError(null);
@@ -211,28 +228,38 @@ export default function ServicesScreen() {
   const applyFiles = async (next: string[]) => {
     const found = await api<{ roles: Record<string, Role>; discovery: Discovery }>("POST", "/api/services/discover", { compose: next });
     setCompose(next);
-    setPreview(null);
-    setTest(null);
     setDiscovery(found.discovery);
-    setRoles((old) => Object.fromEntries(Object.entries(found.roles).map(([n, r]) => [n, old[n] ?? r])));
+    const keepApplication = application !== null && Object.hasOwn(found.roles, application);
+    const nextRoles = Object.fromEntries(Object.entries(found.roles).map(([name, role]) => [
+      name,
+      roles[name] ?? (keepApplication && role === "application" ? "dependency" : role),
+    ])) as Record<string, Role>;
+    setRoles(nextRoles);
+    const nextApplication = Object.entries(nextRoles).find(([, role]) => role === "application")?.[0] ?? null;
+    if (nextApplication !== application) setPort(found.discovery.services.find((s) => s.name === nextApplication)?.ports[0] ?? null);
   };
   const changeFiles = (next: string[]) => run("discover", () => applyFiles(next));
   const toggleFile = (file: string, on: boolean) => {
     const next = on ? [...compose, file] : compose.filter((f) => f !== file);
-    // The order of the list is the order of the files (later files override earlier ones).
-    void changeFiles(files.filter((f) => next.includes(f)));
+    void changeFiles(next);
+  };
+  const moveFile = (index: number, offset: number) => {
+    const next = [...compose];
+    const other = index + offset;
+    if (other < 0 || other >= next.length) return;
+    [next[index], next[other]] = [next[other]!, next[index]!];
+    void changeFiles(next);
   };
   const addFile = () => {
     const file = extra.trim().replace(/\\/g, "/");
     if (!file) return;
     void run("discover", async () => {
-      await applyFiles([...compose.filter((f) => f !== file), file]);
+      if (!compose.includes(file)) await applyFiles([...compose, file]);
       setExtra("");
       setExtraFiles((old) => (old.includes(file) ? old : [...old, file]));
     });
   };
   const setRole = (name: string, role: Role) => {
-    setPreview(null);
     setRoles((old) => {
       const next = { ...old, [name]: role };
       if (role === "application") for (const [n, r] of Object.entries(old)) if (n !== name && r === "application") next[n] = "dependency";
@@ -251,38 +278,39 @@ export default function ServicesScreen() {
 
   const showPreview = () =>
     run("preview", async () => {
-      const p = await api<Preview>("POST", "/api/services/preview", body());
-      setPreview(p);
       setAck(false);
       setSaved(false);
+      await review(({ input }) => api<Preview>("POST", "/api/services/preview", input));
     });
   const save = () =>
     run("save", async () => {
-      await api("PUT", "/api/services", { ...body(), revision: data.revision, acknowledged: ack });
+      if (!reviewed) return;
+      try {
+        await api("PUT", "/api/services", { ...reviewed.payload.input, revisions: reviewed.preview.revisions, acknowledged: ack });
+      } catch (error) {
+        if (error instanceof ApiError && error.code === "REVISION_CONFLICT") clear();
+        throw error;
+      }
       setSaved(true);
-      setPreview(null);
+      clear();
       setReload((n) => n + 1);
     });
   const startTest = () =>
     run("test", async () => {
-      setTest(null);
-      const r = await api<{ result: TestResult }>("POST", "/api/services/test", body());
-      setTest(r.result);
+      await testProbe(async ({ input }) => (await api<{ result: TestResult }>("POST", "/api/services/test", input)).result);
     });
 
   const noConfig = !data.configFile;
   const readOnly = governed || noConfig;
   const needsPort = application !== null && port === null;
   const stepIndex = STEPS.indexOf(step);
-  const canPreview = !readOnly && busy === null && services.length > 0 && !needsPort;
+  const canPreview = !readOnly && !view.reloading && busy === null && (services.length > 0 || compose.length === 0 && (data.selected.length > 0 || data.configured)) && !needsPort;
 
   return (
     <div className="stack" data-testid="services-screen" aria-busy={view.reloading}>
-      <div>
-        <h1>{t("svc_title")}</h1>
-        <p>{t("svc_lead")}</p>
-      </div>
-      <Updating active={view.reloading} />
+      <PageHeader icon="server" title={t("svc_title")} purpose={t("svc_lead")} actions={<IconButton icon="back" label={t("nav_rules")} href="#/config" />}>
+        <Updating active={view.reloading} />
+      </PageHeader>
       {governed ? (
         <div className="notice warn" role="status" data-testid="svc-governed">
           <Icon name="lock" />
@@ -310,14 +338,21 @@ export default function ServicesScreen() {
         <p className="small muted">{t("svc_files_help")}</p>
         {files.length === 0 ? <p data-testid="svc-no-files">{t("svc_files_none")}</p> : null}
         <ul className="svc-list" role="group" aria-label={t("svc_files_title")}>
-          {files.map((f) => (
-            <li key={f}>
+          {files.map((f) => {
+            const index = compose.indexOf(f);
+            return <li key={f} className="between wrap">
               <label className="row">
-                <input type="checkbox" checked={compose.includes(f)} disabled={readOnly || busy !== null} onChange={(e) => toggleFile(f, e.target.checked)} />
+                <input type="checkbox" checked={index >= 0} disabled={readOnly || busy !== null} onChange={(e) => toggleFile(f, e.target.checked)} />
                 <code>{f}</code>
               </label>
-            </li>
-          ))}
+              {index >= 0 && compose.length > 1 ? (
+                <div className="row">
+                  <span className="svc-file-up"><IconButton icon="down" label={t("svc_file_up", { file: f })} disabled={readOnly || busy !== null || index === 0} onClick={() => moveFile(index, -1)} /></span>
+                  <IconButton icon="down" label={t("svc_file_down", { file: f })} disabled={readOnly || busy !== null || index === compose.length - 1} onClick={() => moveFile(index, 1)} />
+                </div>
+              ) : null}
+            </li>;
+          })}
         </ul>
         <div className="row wrap">
           <label className="stack tight grow">
@@ -325,7 +360,7 @@ export default function ServicesScreen() {
             <input className="input" type="text" data-free-text="path" value={extra} placeholder="docker/compose.test.yaml" autoComplete="off" spellCheck={false} disabled={readOnly} onChange={(e) => setExtra(e.target.value)} />
           </label>
           <button type="button" className="btn" disabled={readOnly || busy !== null || extra.trim() === ""} title={extra.trim() === "" && !readOnly ? t("svc_files_add_empty") : undefined} onClick={addFile}>
-            {t("svc_files_add")}
+            <Icon name="plus" /> {t("svc_files_add")}
           </button>
         </div>
         {discovery.problems.map((p) => (
@@ -436,8 +471,9 @@ export default function ServicesScreen() {
             <span className="small">{t("svc_app_targets", { target: `service:${application}:${port}` })}</span>
           </label>
         ) : null}
+        <p className="small" data-testid="svc-test-services">{selection.started.length > 0 ? t("svc_test_services", { services: selection.started.join(", ") }) : t("svc_test_none")}</p>
         <div className="row wrap">
-          <button type="button" className="btn" data-testid="svc-test" disabled={busy !== null || services.length === 0 || needsPort} onClick={startTest}>
+          <button type="button" className="btn" data-testid="svc-test" disabled={busy !== null || view.reloading || selection.started.length === 0 || needsPort} onClick={startTest}>
             {busy === "test" ? <Spinner /> : <Icon name="play" />}
             {busy === "test" ? t("svc_test_running") : t("svc_test")}
           </button>
@@ -445,8 +481,8 @@ export default function ServicesScreen() {
         </div>
         <div aria-live="polite">
           {test ? (
-            <div className={`notice ${test.state === "ready" ? "ok" : "error"}`} role={test.state === "ready" ? "status" : "alert"} data-testid="svc-test-result" data-state={test.state}>
-              <Icon name={test.state === "ready" ? "check" : "alert"} />
+            <div className={`notice ${test.state === "ready" && test.stopped ? "ok" : "error"}`} role={test.state === "ready" && test.stopped ? "status" : "alert"} data-testid="svc-test-result" data-state={test.state}>
+              <Icon name={test.state === "ready" && test.stopped ? "check" : "alert"} />
               <div className="stack tight grow">
                 <strong>{test.state === "ready" ? t("svc_test_ready") : t("svc_test_failed", { service: test.failed ?? "-" })}</strong>
                 {test.states.length > 0 ? (
@@ -459,7 +495,7 @@ export default function ServicesScreen() {
                     ))}
                   </ul>
                 ) : null}
-                <p className="small">{test.stopped ? t("svc_test_stopped") : ""}</p>
+                <p className="small">{t(test.stopped ? "svc_test_stopped" : "svc_test_stop_failed")}</p>
                 <details>
                   <summary>{t("svc_test_logs")}</summary>
                   <pre className="svc-log" tabIndex={0}>
@@ -526,7 +562,9 @@ export default function ServicesScreen() {
             </fieldset>
           ) : null}
           <p className="small">
-            <a href={yamlHref("jgates.yml", "services")}>{t("svc_edit_yaml")}</a>
+            <a href={yamlHref("jgates.yml", "services")}>
+              <Icon name="doc" /> {t("svc_edit_yaml")}
+            </a>
           </p>
         </div>
       </details>
@@ -547,7 +585,7 @@ export default function ServicesScreen() {
               {preview.targets.map((x) => (
                 <li key={x.tool}>
                   <span>
-                    {t("svc_preview_target", { tool: x.tool })} <code>{x.after}</code>
+                    {t("svc_preview_target_change", { tool: x.tool, before: x.before ?? t("svc_preview_target_unset"), after: x.after })}
                   </span>
                 </li>
               ))}
@@ -564,7 +602,7 @@ export default function ServicesScreen() {
                   ))}
                 </ul>
                 <label className="row">
-                  <input type="checkbox" data-testid="svc-ack" checked={ack} onChange={(e) => setAck(e.target.checked)} />
+                  <input type="checkbox" data-testid="svc-ack" checked={ack} disabled={busy !== null} onChange={(e) => setAck(e.target.checked)} />
                   <span>{t("svc_ack")}</span>
                 </label>
               </div>
@@ -575,8 +613,8 @@ export default function ServicesScreen() {
               <Icon name="check" />
               {busy === "save" ? t("svc_saving") : t("svc_save")}
             </button>
-            <button type="button" className="btn" onClick={() => setPreview(null)}>
-              {t("svc_preview_close")}
+            <button type="button" className="btn" disabled={busy !== null} onClick={clear}>
+              <Icon name="x" /> {t("svc_preview_close")}
             </button>
           </div>
         </section>
@@ -584,16 +622,20 @@ export default function ServicesScreen() {
       </>
       ) : null}
 
-      <div className="row wrap svc-nav">
-        <button type="button" className="btn" data-testid="svc-back" disabled={stepIndex === 0 || busy !== null} title={stepIndex === 0 ? t("svc_back_first") : undefined} onClick={() => setStep(STEPS[stepIndex - 1] as Step)}>
-          {t("back")}
-        </button>
-        {stepIndex < STEPS.length - 1 ? (
-          <button type="button" className="btn primary" data-testid="svc-next" disabled={busy !== null} onClick={() => setStep(STEPS[stepIndex + 1] as Step)}>
-            {t("svc_next")}
+      <ActionBar
+        secondary={
+          <button type="button" className="btn" data-testid="svc-back" disabled={stepIndex === 0 || busy !== null} title={stepIndex === 0 ? t("svc_back_first") : undefined} onClick={() => setStep(STEPS[stepIndex - 1] as Step)}>
+            <Icon name="back" /> {t("back")}
           </button>
-        ) : null}
-      </div>
+        }
+        primary={
+          stepIndex < STEPS.length - 1 ? (
+            <button type="button" className="btn primary" data-testid="svc-next" disabled={busy !== null} onClick={() => setStep(STEPS[stepIndex + 1] as Step)}>
+              <Icon name="arrow" /> {t("svc_next")}
+            </button>
+          ) : null
+        }
+      />
     </div>
   );
 }

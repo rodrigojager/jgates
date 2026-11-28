@@ -1,0 +1,4 @@
+/* The tabs of the Workspace area (Workspace and Ambiente screens): each with its icon. */
+.ws-tabs { flex-wrap: wrap; }
+.ws-tabs .tab { display: inline-flex; align-items: center; gap: 7px; }
+.ws-tabs .tab svg.icon { width: 16px; height: 16px; }

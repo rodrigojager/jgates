@@ -1,10 +1,13 @@
-import { QualityMascotStrip } from "../../components/QualityMascotStrip";
 import { ProviderFixLink } from "../../components/ProviderFixLink";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { ActionBar, FlowSteps, Fold, IconButton, PageHeader } from "../../components/page";
+import { qualitySteps } from "../../components/flows";
+import { PlanMascots } from "./plan-mascots";
+import "./review.css";
 import { PreparationGroup, ToolsDownload, preparationSteps, useEnvironmentForReview } from "./preparation";
 import { ApiError, api } from "../../api";
 import { ErrorNotice, Loading, Pill, useAsync } from "../../components/common";
-import { Icon } from "../../components/icons";
+import { Icon, type IconName } from "../../components/icons";
 import { useToast } from "../../components/Toast";
 import { useShell } from "../../app/shell-context";
 import { currentQuery } from "../../app/route";
@@ -15,7 +18,7 @@ import { PendingDrafts } from "../tool-area/editbar/pending";
 import { TOOLS_DOWNLOAD, blockersOf, unavailableItems, type Blocker } from "./blockers";
 import { CapabilityStates, capabilityStates } from "./capability-states";
 import { networkLine } from "./network";
-import { equivalentCommand, planBody, readRequest, sequenceBody, writeRequest } from "./request";
+import { RIGOR_DEFAULT_CALLS, SEMANTIC_PURPOSES, SEMANTIC_RIGORS, commandBody, equivalentCommand, planBody, readRequest, sequenceBody, sequenceStartBody, writeRequest, type ValidationRequest } from "./request";
 import { WaiversSection, applyingWaivers, hasWaiversToShow, type WaiverListing } from "./waivers";
 
 export const screen: ScreenMeta = { id: "validations-review", path: "/validations/review", area: "validations", navLabel: "vrev_nav", navPath: "/validations/review", order: 32, icon: "plan" };
@@ -158,17 +161,25 @@ export default function ReviewScreen() {
   const [unresolved, setUnresolved] = useState(0);
 
   const both = request.gates === "both";
-  // With both gates the selection is planned as a whole (the CLI's `--gates quality,semantic --dry-run`).
-  const sequencePlan = useAsync(() => (both ? api("POST", "/api/sequence/plan", sequenceBody(request)) : Promise.resolve(null)), `review-sequence:${both}:${version}:${request.skip.join(",")}`);
+  // With both gates the selection is planned as a whole (the CLI's `--gates quality,semantic --dry-run`), with the AI
+  // review's choices of this screen.
+  const sequencePlan = useAsync(() => (both ? api("POST", "/api/sequence/plan", sequenceBody(request)) : Promise.resolve(null)), `review-sequence:${both}:${version}:${request.skip.join(",")}:${request.purpose ?? ""}:${request.rigor ?? ""}`);
   const gatePlan = (sequencePlan.data as any)?.plan ?? null;
   const gateBlockers: any[] = gatePlan?.blockers ?? [];
+  /** A choice of the AI review (purpose, rigor, reuse of a Quality run): kept with the request, so the next screen has it. */
+  const choose = (patch: Partial<ValidationRequest>) => {
+    const next = { ...request, ...patch };
+    writeRequest(next);
+    setRequest(next);
+  };
 
   async function execute(planHash: string) {
     setStarting(true);
     setRunError(null);
     try {
       if (both) {
-        const r = await api("POST", "/api/sequences", { ...sequenceBody(request), ...(request.manualAdvance ? { manualAdvance: true } : {}) });
+        // The sequence starts from the Quality plan reviewed here: the server refuses (PLAN_CHANGED) when it would run another.
+        const r = await api("POST", "/api/sequences", sequenceStartBody(request, planHash));
         window.location.hash = `#/sequence/${r.sequence.sequenceId}`;
         return;
       }
@@ -177,7 +188,11 @@ export default function ReviewScreen() {
     } catch (e) {
       if (e instanceof ApiError && e.code === "RUN_ACTIVE" && e.body.run?.id) window.location.hash = `#/runs/${e.body.run.id}`;
       else if (e instanceof ApiError && e.code === "SEQUENCE_ACTIVE" && e.body.sequenceId) window.location.hash = `#/sequence/${e.body.sequenceId}`;
-      else setRunError(e);
+      else if (e instanceof ApiError && e.code === "PLAN_CHANGED") {
+        // What would run is no longer what was reviewed: the plan is built again and shown, and nothing starts.
+        setRunError(new ApiError(e.status, e.code, t("vrev_plan_changed"), t("vrev_plan_changed_fix"), e.body));
+        setVersion((n) => n + 1);
+      } else setRunError(e);
     } finally {
       setStarting(false);
     }
@@ -190,8 +205,11 @@ export default function ReviewScreen() {
   const unavailable = plan ? unavailableItems(plan) : [];
   // TOOL_UNAVAILABLE is shown per instance below, with the way to resolve it.
   const otherWarnings: any[] = plan ? (plan.warnings as any[]).filter((w) => w.code !== "TOOL_UNAVAILABLE") : [];
-  const canStart = Boolean(plan) && blockers.length === 0 && !built.loading && (!both || (gatePlan?.ready === true && !sequencePlan.loading));
-  const command = equivalentCommand(both ? { ...body, gates: ["quality", "semantic"], ...(request.manualAdvance ? { manualAdvance: true } : {}) } : body, info?.workspace.path ?? ".");
+  // The sequence plans its Quality half from the same request: a different hash means the configuration changed between
+  // the two answers, and the review must be looked at again before anything starts.
+  const sequenceDiffers = both && Boolean(plan) && Boolean(gatePlan?.quality) && gatePlan.quality.planHash !== plan?.planHash;
+  const canStart = Boolean(plan) && blockers.length === 0 && !built.loading && (!both || (gatePlan?.ready === true && !sequencePlan.loading && !sequenceDiffers));
+  const command = equivalentCommand(commandBody(request), info?.workspace.path ?? ".");
   const languages = plan ? [...new Set<string>((plan.components as any[]).map((c) => c.language).filter(Boolean))] : [];
   const capGroups = plan ? capabilityStates(plan, review.catalog ?? null) : [];
   const projectProfile = plan?.profile && !String(plan.profile.chain?.[0]?.file ?? "builtin:").startsWith("builtin:") ? String(plan.profile.id) : null;
@@ -237,23 +255,74 @@ export default function ReviewScreen() {
     }
   }
 
+
+  const runPill = built.loading ? null : canStart ? (
+    <Pill tone="green">
+      <Icon name="check" />
+      {t("plan_approvable")}
+    </Pill>
+  ) : (
+    <Pill tone="red">
+      <Icon name="alert" />
+      {!plan || blockers.length > 0 ? t("plan_blocked") : t("plan_not_approvable")}
+    </Pill>
+  );
+  // The same action, with the same guards, in the header and again in the bar that closes the page, so who read the
+  // whole plan does not scroll back. It is one primary action shown twice, not two.
+  const runButton = (testId: string) => (
+    <button type="button" className="btn primary" disabled={!canStart || starting} onClick={() => (plan ? void execute(plan.planHash) : undefined)} data-testid={testId}>
+      <Icon name="play" />
+      {t("plan_run")}
+    </button>
+  );
+
   return (
     <div className="stack">
-      <div className="between wrap">
-        <div>
-          <h1>{t("vrev_title")}</h1>
-          <p>{t("vrev_lead")}</p>
-        </div>
-        <div className="row wrap">
-          <a className="btn" href="#/validations/choose">
-            <Icon name="sliders" />
-            {t("vrev_back")}
-          </a>
-          <button type="button" className="btn" onClick={() => setVersion((n) => n + 1)} disabled={built.loading}>
-            <Icon name="refresh" />
-            {t("plan_build")}
-          </button>
-        </div>
+      <PageHeader
+        icon="plan"
+        title={t("vrev_title")}
+        purpose={t("vrev_lead")}
+        actions={
+          <>
+            {runPill}
+            {runButton("run-plan")}
+          </>
+        }
+      />
+      <FlowSteps steps={qualitySteps()} current="plan" label={t("flow_quality_label")} />
+
+      <div className="vrev-summary">
+        {plan ? (
+          <dl className="vrev-chips">
+            <Fact icon="sliders" label={t("plan_profile")}>
+              {plan.profile?.label ?? plan.profile?.id ?? "-"}
+            </Fact>
+            <Fact icon="folder" label={t("vrev_target")}>
+              {tOr(`scope_${plan.scope.effective}`, plan.scope.effective)}
+              {plan.scope.paths.length > 0 ? ` · ${(plan.scope.paths as string[]).join(", ")}` : ""}
+              {plan.scope.base ? ` · ${t("vrev_target_base", { ref: String(plan.scope.base).slice(0, 12) })}` : ""}
+              {plan.scope.head ? ` · ${t("vrev_target_head", { ref: String(plan.scope.head).slice(0, 12) })}` : ""}
+            </Fact>
+            <Fact icon="clock" label={t("vrev_estimate")}>
+              {review.estimate ? t("vrev_estimate_value", { time: formatDuration(review.estimate.ms), runs: review.estimate.runs }) : t("vrev_estimate_none")}
+            </Fact>
+            <Fact icon="globe" label={t("vrev_network")} testId="review-network">
+              {networkLine(plan, [...prepSteps.map((s) => ({ name: t(`vrev_prep_name_${s.id}`), network: s.network, done: s.done })), ...((review.preparations ?? []) as Array<{ id: string; label: string; network: "none" | "bridge" }>).filter((p) => p.id !== "dependencies").map((p) => ({ name: p.label, network: p.network }))])}
+            </Fact>
+            <Fact icon="file" label={t("vrev_languages")}>
+              {languages.length > 0 ? languages.join(", ") : "-"}
+            </Fact>
+            <Fact icon="layers" label={t("vrev_concurrency")}>
+              {concurrency === 1 || concurrency === null || concurrency === undefined ? t("vrev_concurrency_one") : t("vrev_concurrency_many", { n: concurrency })}
+            </Fact>
+            {showWaivers ? (
+              <Fact icon="shield" label={t("wvr_summary_label")} testId="review-waivers-count" count={waiversApplying}>
+                {t("wvr_summary_value", { count: waiversApplying })}
+              </Fact>
+            ) : null}
+          </dl>
+        ) : null}
+        <IconButton icon="refresh" label={t("plan_build")} onClick={() => setVersion((n) => n + 1)} disabled={built.loading} testId="refresh-plan" />
       </div>
 
       {built.loading ? <p className="spinner-text" role="status">{t("plan_building")}</p> : null}
@@ -290,9 +359,24 @@ export default function ReviewScreen() {
           {gatePlan ? (
             <>
               <ol className="stack" style={{ margin: 0, paddingLeft: 18, gap: 4 }}>
-                <li data-gate="quality">{t("vrev_seq_step_quality")}</li>
+                <li data-gate="quality">{t(request.reuseQuality ? "vrev_seq_step_quality_reuse" : "vrev_seq_step_quality")}</li>
                 <li data-gate="semantic">{t(request.manualAdvance ? "vrev_seq_step_semantic_manual" : "vrev_seq_step_semantic")}</li>
               </ol>
+              {sequenceDiffers ? (
+                <div className="notice warn" role="status" data-testid="sequence-plan-differs">
+                  <Icon name="alert" />
+                  <div className="stack tight grow">
+                    <span>{t("vrev_plan_changed")}</span>
+                    <div>
+                      <button type="button" className="btn" onClick={() => setVersion((n) => n + 1)}>
+                        <Icon name="refresh" />
+                        {t("plan_build")}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+              <SemanticHalf plan={gatePlan.semantic} request={request} choose={choose} />
               {gateBlockers.length > 0 ? (
                 <div className="notice error" role="alert" data-testid="sequence-blockers">
                   <Icon name="alert" />
@@ -310,67 +394,14 @@ export default function ReviewScreen() {
         </section>
       ) : null}
 
-      <QualityMascotStrip snapshot={response?.mascots} loading={built.loading} />
       {plan ? (
         <>
-          <div className="card flat stack">
-            <div className="between wrap">
-              <dl className="kv">
-                <dt>{t("plan_profile")}</dt>
-                <dd>{plan.profile?.label ?? plan.profile?.id ?? "-"}</dd>
-                <dt>{t("vrev_target")}</dt>
-                <dd>
-                  {tOr(`scope_${plan.scope.effective}`, plan.scope.effective)}
-                  {plan.scope.paths.length > 0 ? ` · ${(plan.scope.paths as string[]).join(", ")}` : ""}
-                  {plan.scope.base ? ` · ${t("vrev_target_base", { ref: String(plan.scope.base).slice(0, 12) })}` : ""}
-                  {plan.scope.head ? ` · ${t("vrev_target_head", { ref: String(plan.scope.head).slice(0, 12) })}` : ""}
-                </dd>
-                <dt>{t("vrev_languages")}</dt>
-                <dd>{languages.length > 0 ? languages.join(", ") : "-"}</dd>
-                <dt>{t("vrev_concurrency")}</dt>
-                <dd>{concurrency === 1 || concurrency === null || concurrency === undefined ? t("vrev_concurrency_one") : t("vrev_concurrency_many", { n: concurrency })}</dd>
-                <dt>{t("vrev_network")}</dt>
-                <dd data-testid="review-network">{networkLine(plan, [...prepSteps.map((s) => ({ name: t(`vrev_prep_name_${s.id}`), network: s.network, done: s.done })), ...((review.preparations ?? []) as Array<{ id: string; label: string; network: "none" | "bridge" }>).filter((p) => p.id !== "dependencies").map((p) => ({ name: p.label, network: p.network }))])}</dd>
-                {showWaivers ? (
-                  <>
-                    <dt>{t("wvr_summary_label")}</dt>
-                    <dd data-testid="review-waivers-count" data-count={waiversApplying}>
-                      {t("wvr_summary_value", { count: waiversApplying })}
-                    </dd>
-                  </>
-                ) : null}
-                <dt>{t("vrev_estimate")}</dt>
-                <dd>{review.estimate ? t("vrev_estimate_value", { time: formatDuration(review.estimate.ms), runs: review.estimate.runs }) : t("vrev_estimate_none")}</dd>
-                <dt>{t("plan_hash")}</dt>
-                <dd>
-                  <code data-testid="plan-hash">{plan.planHash}</code>
-                </dd>
-              </dl>
-              <div className="row wrap">
-                {canStart ? (
-                  <Pill tone="green">
-                    <Icon name="check" />
-                    {t("plan_approvable")}
-                  </Pill>
-                ) : (
-                  <Pill tone="red">
-                    <Icon name="alert" />
-                    {blockers.length > 0 ? t("plan_blocked") : t("plan_not_approvable")}
-                  </Pill>
-                )}
-                <button type="button" className="btn primary" disabled={!canStart || starting} onClick={() => execute(plan.planHash)}>
-                  <Icon name="play" />
-                  {t("plan_run")}
-                </button>
-              </div>
+          {plan.selection.reduced ? (
+            <div className="notice warn" role="status" data-testid="reduced-plan">
+              <Icon name="alert" />
+              <span>{t("vrev_reduced")}</span>
             </div>
-            {plan.selection.reduced ? (
-              <div className="notice warn" role="status">
-                <Icon name="alert" />
-                <span>{t("vrev_reduced")}</span>
-              </div>
-            ) : null}
-          </div>
+          ) : null}
 
           <PendingDrafts planHash={plan.planHash} onUnresolved={setUnresolved} onSaved={() => setVersion((n) => n + 1)} />
 
@@ -406,7 +437,13 @@ export default function ReviewScreen() {
           ) : null}
 
           <PreparationGroup steps={prepSteps} pending={review.preparations ?? []} onChanged={() => setVersion((n) => n + 1)} />
+        </>
+      ) : null}
 
+      <PlanMascots snapshot={response?.mascots} loading={built.loading} />
+
+      {plan ? (
+        <>
           {capGroups.length > 0 ? <CapabilityStates groups={capGroups} ctx={capContext} title={t("vrev_caps_title")} lead={t("vrev_caps_lead")} headingId="vrev-caps" /> : null}
 
           {review.ties.length > 0 ? (
@@ -422,21 +459,6 @@ export default function ReviewScreen() {
               </div>
             </section>
           ) : null}
-
-          <section className="card flat stack" aria-labelledby="vrev-changes" data-testid="changes">
-            <h2 id="vrev-changes">{t("vrev_changes_title")}</h2>
-            {plan.changes === null ? (
-              <p>{t("vrev_changes_first")}</p>
-            ) : plan.changes.same ? (
-              <p>{t("vrev_changes_same")}</p>
-            ) : (
-              <ul style={{ margin: 0, paddingLeft: 18 }}>
-                {describeChange(plan.changes).map((line, i) => (
-                  <li key={i}>{line}</li>
-                ))}
-              </ul>
-            )}
-          </section>
 
           <section className="card flat stack" aria-labelledby="will-run" data-testid="group-will-run">
             <h2 id="will-run">
@@ -512,8 +534,21 @@ export default function ReviewScreen() {
 
           {showWaivers ? <WaiversSection listing={waivers as WaiverListing} onListing={setWaiverCount} headingId="vrev-waivers" /> : null}
 
-          <section className="card flat stack" aria-labelledby="vrev-terminal">
-            <h2 id="vrev-terminal">{t("vrev_terminal_title")}</h2>
+          <Fold summary={t("vrev_changes_title")} icon="compare" testId="changes">
+            {plan.changes === null ? (
+              <p>{t("vrev_changes_first")}</p>
+            ) : plan.changes.same ? (
+              <p>{t("vrev_changes_same")}</p>
+            ) : (
+              <ul style={{ margin: 0, paddingLeft: 18 }}>
+                {describeChange(plan.changes).map((line, i) => (
+                  <li key={i}>{line}</li>
+                ))}
+              </ul>
+            )}
+          </Fold>
+
+          <Fold summary={t("vrev_terminal_title")} icon="terminal" testId="terminal">
             <p className="muted">{t("vrev_terminal_lead")}</p>
             <div className="row wrap">
               <code data-testid="equivalent-command" style={{ overflowWrap: "anywhere", flex: "1 1 280px" }}>
@@ -524,23 +559,113 @@ export default function ReviewScreen() {
                 {t("vrev_command_copy")}
               </button>
             </div>
-          </section>
+            <dl className="kv">
+              <dt>{t("plan_hash")}</dt>
+              <dd>
+                <code data-testid="plan-hash" style={{ overflowWrap: "anywhere" }}>
+                  {plan.planHash}
+                </code>
+              </dd>
+            </dl>
+          </Fold>
         </>
       ) : built.loading ? (
         <Loading />
-      ) : (
-        // No plan to run (the server refused to build one): the reasons are above and Executar stays off.
-        <div className="row wrap">
-          <Pill tone="red">
-            <Icon name="alert" />
-            {t("plan_blocked")}
-          </Pill>
-          <button type="button" className="btn primary" disabled>
-            <Icon name="play" />
-            {t("plan_run")}
-          </button>
-        </div>
-      )}
+      ) : null}
+
+      <ActionBar
+        secondary={
+          <a className="btn" href="#/validations/choose">
+            <Icon name="back" />
+            {t("vrev_back")}
+          </a>
+        }
+        primary={runButton("run-plan-bottom")}
+      />
+    </div>
+  );
+}
+
+/**
+ * The AI review half of a sequence, as the server planned it for this request (POST /api/sequence/plan): what it
+ * reviews, the methods, the rigor and the budget, and the choices `jgates run --gates quality,semantic` accepts
+ * (--purpose, --rigor, --reuse-quality). A changed choice plans the sequence again and enters the equivalent command.
+ */
+function SemanticHalf({ plan, request, choose }: { plan: any | null; request: ValidationRequest; choose: (patch: Partial<ValidationRequest>) => void }) {
+  const methods: any[] = plan?.methods ?? [];
+  const resolution = plan?.scope?.resolution ?? null;
+  const mode = String(resolution?.mode ?? "full");
+  const toExamine = resolution?.completion?.toExamine;
+  // The same ceiling the run applies: the plan's limit, else the rigor's default (as the AI review's own setup shows it).
+  const perMethod: number | null = plan?.budget?.maxCalls ?? (RIGOR_DEFAULT_CALLS as Record<string, number>)[String(plan?.rigor)] ?? plan?.settings?.limits?.maxCalls ?? null;
+  const tokens: number | null = plan?.budget?.maxTokens ?? null;
+  const purpose = request.purpose ?? plan?.purpose ?? "general-review";
+  const rigor = request.rigor ?? plan?.rigor ?? "standard";
+  return (
+    <div className="stack" data-testid="sequence-semantic">
+      <h3>{t("vrev_seq_semantic_title")}</h3>
+      {plan ? (
+        <dl className="kv" data-testid="sequence-semantic-plan">
+          <dt>{t("vrev_seq_scope")}</dt>
+          <dd data-testid="sequence-semantic-scope" data-mode={mode}>
+            {tOr(`vrev_seq_scope_${mode}`, mode)}
+            {typeof toExamine === "number" ? ` · ${t("vrev_seq_scope_files", { count: toExamine })}` : ""}
+          </dd>
+          <dt>{t("vrev_seq_methods")}</dt>
+          <dd data-testid="sequence-semantic-methods">{methods.length > 0 ? methods.map((m) => String(m.title ?? m.id)).join(", ") : "-"}</dd>
+          <dt>{t("vrev_seq_rigor")}</dt>
+          <dd data-testid="sequence-semantic-rigor">{tOr(`vrev_seq_rigor_${plan.rigor}`, String(plan.rigor ?? "-"))}</dd>
+          <dt>{t("vrev_seq_budget")}</dt>
+          <dd data-testid="sequence-semantic-budget">
+            {perMethod === null ? t("vrev_seq_budget_none") : t(methods.length > 1 ? "vrev_seq_budget_calls_each" : "vrev_seq_budget_calls", { calls: perMethod, total: perMethod * Math.max(1, methods.length), methods: methods.length })}
+            {tokens !== null ? ` · ${t("vrev_seq_budget_tokens", { tokens })}` : ""}
+          </dd>
+        </dl>
+      ) : null}
+      <div className="row wrap" style={{ gap: 16, alignItems: "flex-end" }}>
+        <label className="stack tight">
+          <span>{t("vrev_seq_purpose")}</span>
+          <select value={purpose} onChange={(e) => choose({ purpose: e.target.value as ValidationRequest["purpose"] })} data-testid="sequence-purpose">
+            {SEMANTIC_PURPOSES.map((p) => (
+              <option key={p} value={p}>
+                {t(`vrev_seq_purpose_${p.replace(/-/g, "_")}`)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="stack tight">
+          <span>{t("vrev_seq_rigor")}</span>
+          <select value={rigor} onChange={(e) => choose({ rigor: e.target.value as ValidationRequest["rigor"] })} data-testid="sequence-rigor">
+            {SEMANTIC_RIGORS.map((r) => (
+              <option key={r} value={r}>
+                {t(`vrev_seq_rigor_${r}`)}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <label className="row" style={{ gap: 8, alignItems: "flex-start" }}>
+        <input type="checkbox" checked={request.reuseQuality} onChange={(e) => choose({ reuseQuality: e.target.checked })} data-testid="sequence-reuse-quality" />
+        <span>
+          {t("vrev_seq_reuse")}
+          <span className="muted small"> · {t("vrev_seq_reuse_hint")}</span>
+        </span>
+      </label>
+    </div>
+  );
+}
+
+/** One fact of the plan's summary, as a chip with an icon: the label and the value stay a term and its description. */
+function Fact({ icon, label, children, testId, count }: { icon: IconName; label: string; children: ReactNode; testId?: string; count?: number }) {
+  return (
+    <div className="vrev-chip">
+      <dt>
+        <Icon name={icon} />
+        {label}
+      </dt>
+      <dd {...(testId ? { "data-testid": testId } : {})} {...(count !== undefined ? { "data-count": count } : {})}>
+        {children}
+      </dd>
     </div>
   );
 }

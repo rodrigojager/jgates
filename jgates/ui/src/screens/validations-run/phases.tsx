@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 import { api } from "../../api";
 import { ErrorNotice, Pill, Spinner } from "../../components/common";
-import { Icon } from "../../components/icons";
+import { Icon, type IconName } from "../../components/icons";
 import { t, tOr } from "../../i18n";
 import { formatDuration } from "../validations-result/ResultView";
 import "./step-log.css";
@@ -57,6 +57,8 @@ export function phasesFrom(events: PhaseEvent[], ended: boolean): PhaseView[] {
 }
 
 const TONE: Record<PhaseState, "green" | "gold" | "red" | "blue" | undefined> = { pending: undefined, running: "blue", succeeded: "green", failed: "red", cancelled: "gold", skipped: undefined };
+/** Every state with its icon beside its word (running shows the spinner instead). */
+const PHASE_ICON: Record<PhaseState, IconName> = { pending: "hourglass", running: "refresh", succeeded: "check", failed: "alert", cancelled: "stop", skipped: "info" };
 
 /** The log files each phase writes (names under logs/ of the run folder). */
 const LOG_FILES: Record<PhaseId, (name: string) => boolean> = {
@@ -133,6 +135,7 @@ function PhaseLog({ runId, view, label }: { runId: string | null; view: PhaseVie
   return (
     <details className="log-block" data-testid="phase-log" data-phase-log={view.id} onToggle={(e) => setOpen((e.currentTarget as HTMLDetailsElement).open)}>
       <summary>
+        <Icon name="doc" />
         <span className="log-block-title">{t("vrun_phase_log", { phase: label })}</span>
       </summary>
       {open ? (
@@ -169,7 +172,7 @@ export function RunPhases({ events, ended, runId }: { events: PhaseEvent[]; ende
                   {i + 1}. {label}
                 </strong>
                 <Pill tone={TONE[v.state]}>
-                  {v.state === "running" ? <Spinner /> : v.state === "succeeded" ? <Icon name="check" /> : v.state === "failed" ? <Icon name="alert" /> : null}
+                  {v.state === "running" ? <Spinner /> : <Icon name={PHASE_ICON[v.state]} />}
                   {tOr(`vrun_phase_state_${v.state}`, v.state)}
                   {v.durationMs !== undefined ? ` · ${formatDuration(v.durationMs)}` : ""}
                 </Pill>

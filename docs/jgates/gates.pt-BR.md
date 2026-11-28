@@ -17,8 +17,8 @@ jgates run --gates semantic --dry-run
 ```
 
 `--dry-run` mostra o plano da sequência sem executar nada: quais gates rodam, de onde veio cada escolha e, para o
-Semantic depois do Quality, se o pré-requisito do Quality seria atendido. A interface mostra o mesmo plano nas telas de
-validação (escolha do gate) e na visão da sequência.
+Semantic depois do Quality, se o pré-requisito do Quality seria atendido. A interface mostra o mesmo plano em uma nova
+validação (os gates são escolhidos em **O que validar**, e **Plano** mostra o plano dos dois) e na visão geral da sequência.
 
 ## Identidade das execuções e sequências
 
@@ -70,7 +70,7 @@ jgates semantic report <run_id>
   `--format json` entrega como documento, e `--agent-context` entrega o texto seguro para um agente de código
   (corrigir o código, nunca os critérios; achados marcados como dado). É o que a tela da fila mostra quando termina,
   com as mesmas palavras.
-- Use `--events-jsonl` para receber eventos em linhas JSON, `--run-id` para escolher uma execução e
+- Use `--events-jsonl <file>` para receber eventos em linhas JSON, `--run-id` para escolher uma execução e
   `--quality <run_id|latest>` para anexar uma execução Quality como evidência.
 
 ### Escopo
@@ -80,11 +80,13 @@ silêncio.
 
 | Modo | Flags | Significado |
 | --- | --- | --- |
-| `full-recommended` | `--scope full-recommended` | A revisão recomendada do projeto inteiro. |
+| `full` | `--scope full` | A revisão recomendada do projeto inteiro. |
 | `selected` | `--scope selected --path <p> --subsystem <s> --exclude <p>` | Só os caminhos ou subsistemas que você nomear. |
-| `incremental` | `--scope incremental --base <ref> --target <ref> --dirty --baseline` | O que mudou entre duas referências, com ou sem alterações não commitadas; `--baseline` herda a cobertura de uma execução limpa anterior. |
+| `incremental` | `--scope incremental --base <ref> --target <ref> --dirty none` | O que mudou entre duas referências, com ou sem alterações não commitadas. |
 
-Sem `--baseline`, a cobertura herdada aparece como `NO_BASELINE`. A conclusão do escopo é informada separadamente da
+Para pré-visualizar a revisão do projeto inteiro, use `jgates semantic plan --scope full`. Para pré-visualizar uma revisão incremental com todas as mudanças sem commit e cobertura herdada, use `jgates semantic plan --scope incremental --base <ref> --target <ref> --dirty all --baseline latest`.
+
+Use `--dirty all` para incluir todas as alterações não commitadas ou repita `--dirty <path>` para selecionar alterações. `--dirty none` é o padrão. Use `--baseline latest` ou `--baseline <sem_id>` para herdar a cobertura de uma execução limpa anterior elegível. Sem uma linha de base, a cobertura herdada aparece como `NO_BASELINE`. A conclusão do escopo é informada separadamente da
 cobertura do repositório.
 
 ### Contexto, métodos, rigor e orçamento
@@ -92,7 +94,7 @@ cobertura do repositório.
 - Contexto: `--context-policy`, `--context-max-files`, `--context-max-depth`, `--context-max-bytes` e
   `--allow-context <path>` controlam até onde a revisão pode ler além dos assuntos. Toda recusa e expansão é registrada.
 - Os métodos são a única escolha do que roda: `--method <id>[,<id>]` (veja [os métodos Semantic](semantic-methods.pt-BR.md)).
-  As telas os oferecem como caixas de seleção, com Revisão geral marcada por padrão e ao menos um obrigatório; cada
+  A etapa **Métodos** de uma nova revisão os oferece como caixas de seleção, com Revisão geral marcada por padrão e ao menos um obrigatório; cada
   método escolhido roda como sua própria revisão, em ordem. `--purpose general-review|security` é apenas um atalho que
   seleciona os métodos desse propósito (`--purpose security` equivale a `--method security-audit`); com os dois, os
   métodos vencem.
@@ -115,9 +117,10 @@ jgates regressions list
 `jgates regressions incorporate <id> --approve` a adiciona às verificações Quality do projeto, e somente com
 `--approve`.
 
-## A área Semantic e seus mascotes
+## A área de revisão por IA e seus mascotes
 
-O `jgates ui` tem uma área Semantic separada (telas de histórico, configuração, preparação, execução e resultados) e
-seis mascotes de IA, um por fase: reconhecimento, caça guiada pela cobertura, validação dos candidatos, saída estruturada,
+O `jgates ui` mantém a revisão por IA em uma área própria, **Revisar com IA** no menu (Nova revisão, Histórico,
+Provedores e chaves). Uma nova revisão passa pelas etapas Quem revisa, O que revisar, Métodos, Prévia, Execução e
+Relatório. A área tem seis mascotes de IA, um por fase: reconhecimento, caça guiada pela cobertura, validação dos candidatos, saída estruturada,
 verificação independente e relatório; como os do Quality, cada um tem como título o que faz e mostra o seu status embaixo. Os seis mascotes do Quality nunca mostram trabalho de IA e
 os mascotes de IA nunca mostram um domínio do Quality. Veja [os mascotes Semantic](semantic-mascots.pt-BR.md).

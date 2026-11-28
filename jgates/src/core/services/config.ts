@@ -16,10 +16,12 @@ export interface ServicesTarget {
 }
 
 export interface ServicesConfig {
-  /** Project-relative compose files, in order; empty: the files Compose itself would find. */
+  /** Project-relative compose files, in order. */
   compose: string[];
+  /** An omitted compose key discovers files. An explicit empty list selects none. */
+  automaticCompose?: boolean;
   profiles: string[];
-  /** Services to start; null: those the checks need (the target and the services the checks name). */
+  /** Services to start; null: automatic selection. Empty: start no services. */
   start: string[] | null;
   target: ServicesTarget | null;
   /** May compose build images from the project's Dockerfiles. */
@@ -60,6 +62,7 @@ export function readServicesConfig(configDir: string): ServicesConfig | null {
   const timeout = typeof s.timeoutSeconds === "number" && Number.isInteger(s.timeoutSeconds) && s.timeoutSeconds > 0 ? s.timeoutSeconds : DEFAULT_SERVICES_TIMEOUT_SECONDS;
   return {
     compose: names(s.compose),
+    automaticCompose: !Array.isArray(s.compose),
     profiles: names(s.profiles),
     start: Array.isArray(s.start) ? names(s.start).filter((n) => SERVICE_NAME.test(n)) : null,
     target,

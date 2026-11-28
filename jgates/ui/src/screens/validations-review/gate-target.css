@@ -1,0 +1,12 @@
+/* The gate as cards (Nova validação): a native radio stretched over a card with the look of a HubCard (page.css).
+   Tokens from theme.css (light and dark). */
+.gtc-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 230px), 1fr)); gap: 12px; }
+.gtc-card { position: relative; }
+.gtc-card-input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; z-index: 1; }
+.gtc-card-input:disabled { cursor: not-allowed; }
+.gtc-card:has(.gtc-card-input:checked) { border-color: var(--accent); background: var(--mint); }
+.gtc-card:has(.gtc-card-input:checked) .hub-card-icon { background: var(--surface); }
+.gtc-card:has(.gtc-card-input:focus-visible) { outline: 2px solid var(--focus); outline-offset: 2px; }
+.gtc-card:has(.gtc-card-input:disabled) { opacity: .6; transform: none; box-shadow: none; border-color: var(--line); }
+.gtc-card .hub-card-title svg.icon { color: var(--accent); width: 15px; height: 15px; }
+.gtc-save { gap: 8px 10px; }

@@ -15,3 +15,46 @@
 .quality-mascot-evidence { padding-top: 16px; }
 @media (max-width: 1050px) { .quality-mascots { --qm-room: 1026px; } }
 @media (max-width: 520px) { .quality-mascots { --qm-room: 1422px; } }
+
+/* The compact and cards layouts (QualityMascotStrip `variant`): the same gallery behind small or tinted cards. The whole
+   card is the button that opens the category's checks. */
+.quality-mascots--compact, .quality-mascots--cards { padding: 0; }
+/* Every card has one height (a name or a status that wraps does not make its row taller), so the room held while the
+   strip loads is exactly the room it takes: 1, 2 or 3 rows of cards plus the gaps. */
+.quality-mascots--compact { --qm-room: 78px; }
+.quality-mascots--compact .mascot-card { min-height: 78px; }
+.quality-mascots--cards { --qm-room: 228px; }
+.quality-mascots--cards .mascot-card { min-height: 228px; }
+.quality-mascots--compact .quality-mascots-grid { gap: 8px; }
+.quality-mascots--cards .quality-mascots-grid { gap: 10px; }
+.mascot-card { display: flex; align-items: center; gap: 9px; min-width: 0; text-align: left; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 8px 10px; cursor: pointer; transition: border-color .15s, box-shadow .15s, transform .15s; }
+.mascot-card:hover { border-color: var(--focus); box-shadow: var(--shadow); }
+.mascot-card[aria-pressed="true"], .mascot-card[aria-expanded="true"] { border-color: var(--accent); background: var(--mint); }
+.mascot-card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.mascot-card-viewport { display: block; width: 52px; height: 56px; flex: none; }
+.mascot-card-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.mascot-card-text strong { font-size: 13px; overflow-wrap: anywhere; }
+.mascot-card .mascot-strip-status { font-size: 11.5px; }
+/* cards: a column, a bigger mascot, tinted by the outcome. */
+.quality-mascots--cards .mascot-card { flex-direction: column; text-align: center; padding: 12px 8px 11px; gap: 4px; border-width: 1.5px; border-radius: 14px; }
+.quality-mascots--cards .mascot-card-viewport { width: 100%; height: 118px; }
+.quality-mascots--cards .mascot-card-text { align-items: center; gap: 3px; }
+.quality-mascots--cards .mascot-card[data-tone="bad"] { background: var(--red-bg); border-color: color-mix(in srgb, var(--red) 28%, var(--line)); }
+.quality-mascots--cards .mascot-card[data-tone="ok"] { background: color-mix(in srgb, var(--mint) 55%, var(--surface)); border-color: color-mix(in srgb, var(--accent) 22%, var(--line)); }
+.quality-mascots--cards .mascot-card[aria-pressed="true"] { border-color: var(--ink); box-shadow: 0 0 0 2px color-mix(in srgb, var(--ink) 14%, transparent); }
+.mascot-card-count { color: var(--muted); font-size: 12px; }
+@media (max-width: 1050px) { .quality-mascots--compact { --qm-room: 164px; } .quality-mascots--cards { --qm-room: 466px; } }
+@media (max-width: 520px) { .quality-mascots--compact { --qm-room: 250px; } .quality-mascots--cards { --qm-room: 704px; } }
+@media (prefers-reduced-motion: reduce) { .mascot-card, .mascot-card:hover { transition: none; transform: none; } }
+/* mini: six small mascots in a row, each with its mark (mascot-strip.css .mascot-mini); no text, a summary. */
+.quality-mascots--mini { --qm-room: 40px; padding: 0; }
+.quality-mascots--mini .quality-mascots-grid { display: flex; gap: 8px; flex-wrap: wrap; }
+.mascot-mini-viewport { display: block; width: 100%; height: 100%; }
+.quality-mascots--mini .quality-mascot-evidence, .quality-mascots--mini > p { display: none; }
+/* In the card layouts the cards have a background: the one canvas goes above them (it draws only inside each card's
+   viewport, the rest is transparent, and it never takes the pointer), instead of behind as in the full strip. The cards do
+   not move on hover, so the drawn mascot stays in its viewport. */
+.quality-mascots--compact .quality-mascots-canvas, .quality-mascots--cards .quality-mascots-canvas, .quality-mascots--mini .quality-mascots-canvas { z-index: 2; }
+
+/* An echo: the mascot of a category in miniature beside a row (QualityMascotStrip `echoes`, <MascotEcho>). */
+.mascot-echo { width: 28px; height: 30px; flex: none; display: block; }

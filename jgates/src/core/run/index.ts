@@ -27,6 +27,7 @@ import { describeAnalysis, planOutputs, prepareAnalysis, verifyInputs, type Prep
 import type { AdapterContext, AdapterOutput, CacheableStep, ResultDisabled, ResultPolicy, RunResult, SemanticHook } from "./types.js";
 import { ChangeAttribution, compareGitStatus, diffManifests, takeGitStatus, takeManifest } from "./workspace-state.js";
 import { startHeartbeat } from "./heartbeat.js";
+import { runCancellation } from "./cancel-request.js";
 import { readResultAsGateRun, writeGateRecord } from "../gates/read.js";
 import { sourceIdentityOf } from "../gates/source.js";
 import type { SourceIdentity } from "../gates/types.js";
@@ -37,6 +38,7 @@ export * from "./types.js";
 export { compareGitStatus, diffManifests, takeGitStatus, takeManifest } from "./workspace-state.js";
 export * from "./analysis.js";
 export * from "./heartbeat.js";
+export * from "./cancel-request.js";
 export { concurrencyFacts, configuredConcurrency, runConcurrency } from "./concurrency.js";
 export { isLegacyPlan, legacyPlan, legacySteps, legacySelection, validateLegacyPlan } from "./legacy-plan.js";
 
@@ -86,8 +88,13 @@ export interface RunOptions {
   summarize?: (result: RunResult) => string;
   env?: NodeJS.ProcessEnv;
   now?: () => Date;
-  /** Cancels the run: the running process tree is stopped, the rest is recorded as cancelled, exit 130. */
+  /**
+   * Cancels the run: the running process tree is stopped, the rest is recorded as cancelled, exit 130. A cancel request
+   * another process leaves in the run folder (cancel-request.ts) does the same.
+   */
   signal?: AbortSignal;
+  /** How often the cancel request file is looked for (ms). */
+  cancelPollMs?: number;
   /** Stop at the first failure; the rest is recorded as not run because of it. */
   failFast?: boolean;
   /** Phases that run before the steps; by default a plan run synchronizes the project when container-first checks are on. */
@@ -191,7 +198,10 @@ export async function executeRun(opts: RunOptions): Promise<RunResult> {
     now,
     ...(opts.onEvent ? { listener: opts.onEvent } : {}),
   });
-  const signal = opts.signal;
+  // Cancellation: the caller's signal (Ctrl+C, SIGTERM) or the request another process left in the run folder,
+  // whichever comes first. Everything below follows this one signal; the folder is watched while the run beats.
+  const cancel = runCancellation(runDir, opts.signal);
+  const signal = cancel.signal;
   const onAbort = (): void => {
     const reason = signal?.reason;
     events.emit("cancel-requested", { reason: typeof reason === "string" ? reason : reason instanceof Error ? reason.message : "cancel" });
@@ -337,6 +347,8 @@ export async function executeRun(opts: RunOptions): Promise<RunResult> {
   // While the steps run, heartbeat.json tells a working run from one whose process died (both are `partial`).
   // Real time on purpose: a test clock (opts.now) would make a live run look stale.
   const heartbeat = startHeartbeat(runDir);
+  // From the first beat on, another process may ask this run to stop (the server offers Cancel for a run that beats).
+  cancel.watch(opts.cancelPollMs);
 
   const cache = new RunCache({
     home,
@@ -510,7 +522,10 @@ export async function executeRun(opts: RunOptions): Promise<RunResult> {
     signal?.removeEventListener("abort", onAbort);
     signal?.removeEventListener("abort", onEngineAbort);
     // A step threw: the run stops here, and it must not look alive.
-    if (!executed) heartbeat.stop();
+    if (!executed) {
+      heartbeat.stop();
+      cancel.stop();
+    }
     // A snapshot never outlives its run, even when a step threw (JGATES_KEEP_SNAPSHOTS=1 keeps it for diagnosis).
     if (!verified && prep.snapshot && env.JGATES_KEEP_SNAPSHOTS !== "1") fs.rmSync(prep.snapshot.path, { recursive: true, force: true });
   }
@@ -557,6 +572,7 @@ export async function executeRun(opts: RunOptions): Promise<RunResult> {
   writePrivateFileAtomic(path.join(runDir, RESULT_FILE), JSON.stringify(result, null, 2) + "\n");
   writeRunIdentity(runDir, result, source);
   heartbeat.stop();
+  cancel.stop();
   events.emit("run-finished", { decision: result.decision, exitCode: result.exitCode, complete: result.complete, reduced: result.reduced, ...(stopped ? { stopped } : {}) });
   events.close();
   return result;

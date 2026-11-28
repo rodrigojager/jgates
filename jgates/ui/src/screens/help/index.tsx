@@ -1,6 +1,6 @@
-import { Icon } from "../../components/icons";
+import { IconButton, PageHeader } from "../../components/page";
 import { useToast } from "../../components/Toast";
-import { t } from "../../i18n";
+import { getLocale, t } from "../../i18n";
 import type { ScreenMeta } from "../../registry";
 import "./help.css";
 
@@ -8,7 +8,10 @@ export const screen: ScreenMeta = { id: "help", path: "/help", area: "help", ord
 
 // The commands are catalog messages (help_cmd_*), so a test can check each one against the real command line.
 const STEPS = ["init", "ui", "plan", "run"] as const;
-const MORE = ["history", "baseline", "gc", "doctor", "update", "no_cache", "waiver", "no_waivers", "coverage", "asvs_review", "preserve"] as const;
+const MORE = [
+  "help", "tools_help", "history", "baseline", "gc", "doctor", "doctor_fix", "update",
+  "no_cache", "waiver", "no_waivers", "coverage", "asvs_review", "preserve",
+] as const;
 const FAQ = ["profile", "architecture", "cache", "waiver", "asvs", "governed"] as const;
 
 function Command({ command }: { command: string }) {
@@ -22,9 +25,7 @@ function Command({ command }: { command: string }) {
   return (
     <div className="command row between">
       <code>{command}</code>
-      <button type="button" className="icon-btn" aria-label={t("help_copy", { command })} onClick={copy}>
-        <Icon name="copy" />
-      </button>
+      <IconButton icon="copy" label={t("help_copy", { command })} onClick={copy} />
     </div>
   );
 }
@@ -32,10 +33,7 @@ function Command({ command }: { command: string }) {
 export default function HelpScreen() {
   return (
     <div className="stack">
-      <div>
-        <h1>{t("help_title")}</h1>
-        <p>{t("help_lead")}</p>
-      </div>
+      <PageHeader icon="help" title={t("help_title")} purpose={t("help_lead")} />
 
       <div className="help-grid">
         {STEPS.map((step, index) => (
@@ -64,6 +62,16 @@ export default function HelpScreen() {
           <details key={id}>
             <summary>{t(`help_faq_${id}_q`)}</summary>
             <p>{t(`help_faq_${id}_a`)}</p>
+            {id === "asvs" && (
+              <ul>
+                <li><a href="#/validations/coverage/asvs">{t("help_faq_asvs_map")}</a></li>
+                {/* The guide is named by its file in the repository, as the other screens do: the interface never links
+                    to an address outside this computer. */}
+                <li data-testid="help-asvs-guide">
+                  {t("help_faq_asvs_guide")} <code>{`docs/jgates/asvs-coverage.${getLocale()}.md`}</code>
+                </li>
+              </ul>
+            )}
           </details>
         ))}
         <details>

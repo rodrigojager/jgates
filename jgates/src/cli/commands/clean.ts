@@ -40,18 +40,18 @@ const interactive = (ctx: CommandContext): boolean => !ctx.json && ctx.options["
  */
 export const command: CommandModule = {
   name: "clean",
-  description: t("cleanup_clean_description"),
+  get description() { return t("cleanup_clean_description"); },
   options: [
-    { name: "images", type: "boolean", description: t("cleanup_option_images") },
-    { name: "data", type: "boolean", description: t("cleanup_option_data") },
-    { name: "toolchains", type: "boolean", description: t("cleanup_option_toolchains") },
-    { name: "caches", type: "boolean", description: t("cleanup_option_caches") },
-    { name: "workspace", type: "string", description: t("cleanup_option_workspace") },
-    { name: "orphans", type: "boolean", description: t("cleanup_option_orphans") },
-    { name: "runs", type: "boolean", description: t("cleanup_option_runs") },
-    { name: "legacy-sidecar", type: "boolean", description: t("cleanup_option_legacy_sidecar") },
-    { name: "dry-run", type: "boolean", description: t("cleanup_option_dry_run") },
-    { name: "yes", type: "boolean", description: t("cleanup_option_yes") },
+    { name: "images", type: "boolean", get description() { return t("cleanup_option_images"); } },
+    { name: "data", type: "boolean", get description() { return t("cleanup_option_data"); } },
+    { name: "toolchains", type: "boolean", get description() { return t("cleanup_option_toolchains"); } },
+    { name: "caches", type: "boolean", get description() { return t("cleanup_option_caches"); } },
+    { name: "workspace", type: "string", get description() { return t("cleanup_option_workspace"); } },
+    { name: "orphans", type: "boolean", get description() { return t("cleanup_option_orphans"); } },
+    { name: "runs", type: "boolean", get description() { return t("cleanup_option_runs"); } },
+    { name: "legacy-sidecar", type: "boolean", get description() { return t("cleanup_option_legacy_sidecar"); } },
+    { name: "dry-run", type: "boolean", get description() { return t("cleanup_option_dry_run"); } },
+    { name: "yes", type: "boolean", get description() { return t("cleanup_option_yes"); } },
   ],
   async run(ctx) {
     if (ctx.args[0] !== undefined) return reportError(ctx, ctx.json, "UNEXPECTED_ARGUMENT", t("cleanup_unexpected_argument", { name: ctx.args[0] }), t("cleanup_clean_usage"), EXIT_USAGE);

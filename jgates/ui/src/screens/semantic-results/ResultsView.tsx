@@ -54,6 +54,8 @@ export interface SemanticReport {
   resume?: ResumeInfo;
   /** The earlier run this one continues (null when it is not a resumed run). */
   resumedFrom?: ResumedFrom | null;
+  /** The queue this review belongs to (its first run's ID), null for a review started on its own. */
+  selection?: string | null;
   confirmation: Record<string, number>;
   severity: Record<string, number>;
   usage: {
@@ -113,23 +115,32 @@ export function SemanticResultsView({ report }: { report: SemanticReport }) {
   const showReproduction = repro.offered || report.findings.some((f) => f.reproduction && f.reproduction.state !== "none");
   const why = explain(report.explanation, { provider: report.provider, recorded: report.reason });
   return (
-    <div className="stack" data-testid="semantic-results" data-decision={decision}>
+    <div className="stack" data-testid="semantic-results" data-decision={decision} data-lifecycle={report.lifecycle}>
       <section className="card flat stack" aria-labelledby="semres-outcome">
         <div className="between wrap">
           <h2 id="semres-outcome">{t("semres_outcome_title")}</h2>
           <div className="row wrap" style={{ gap: 6 }}>
             {/* A method that does not apply sent nothing: said as that, not as a review that was left incomplete. */}
-            {report.code === "METHOD_NOT_APPLICABLE" && report.lifecycle !== "running" ? (
+            {report.lifecycle === "interrupted" ? (
+              // The process died before it wrote a decision: its state is that, not a decision ("-") of its own.
+              <Pill tone="gold">{t("semres_interrupted")}</Pill>
+            ) : report.code === "METHOD_NOT_APPLICABLE" && report.lifecycle !== "running" ? (
               <Pill tone="blue">{t("semres_not_applicable")}</Pill>
             ) : (
               <Pill tone={report.lifecycle === "running" ? "blue" : (DECISION_TONE[decision] ?? "blue")}>{report.lifecycle === "running" ? t("semres_running") : tOr(`semres_decision_${decision}`, decision)}</Pill>
             )}
             {/* An incomplete decision already says it: the second badge is for another decision that is not complete. */}
-            {!report.complete && report.lifecycle !== "running" && decision !== "incomplete" ? <Pill tone="gold">{t("semres_not_complete")}</Pill> : null}
+            {!report.complete && report.lifecycle === "settled" && decision !== "incomplete" ? <Pill tone="gold">{t("semres_not_complete")}</Pill> : null}
             <Pill tone="blue">{t("semres_advisory")}</Pill>
           </div>
         </div>
         {report.summary ? <p>{report.summary}</p> : null}
+        {report.lifecycle === "interrupted" ? (
+          <div className="notice warn" role="status" data-testid="semres-interrupted">
+            <Icon name="alert" />
+            <span>{t("semres_interrupted_text")}</span>
+          </div>
+        ) : null}
         {/* Why a run did not complete is what the person came to read: shown as a notice, not as a footnote. */}
         {why ? (
           report.complete ? (
@@ -156,7 +167,7 @@ export function SemanticResultsView({ report }: { report: SemanticReport }) {
         ) : null}
         {active ? <ActiveWorkNotice active={active} /> : null}
         {report.resumedFrom ? <ResumedNote from={report.resumedFrom} calls={report.usage.calls} /> : null}
-        {report.resume && report.lifecycle !== "running" ? <ResumeOffer runId={report.runId} resume={report.resume} busy={active !== null} /> : null}
+        {report.resume && report.lifecycle !== "running" ? <ResumeOffer runId={report.runId} resume={report.resume} methods={report.methods} busy={active !== null} /> : null}
         <dl className="kv">
           <dt>{t("semres_rigor")}</dt>
           <dd>{report.rigor ? tOr(`semres_rigor_${report.rigor}`, report.rigor) : "-"}</dd>

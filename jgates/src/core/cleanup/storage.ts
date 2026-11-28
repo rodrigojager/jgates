@@ -59,8 +59,7 @@ const sum = (list: ReadonlyArray<{ sizeBytes: number }>): number => list.reduce(
 /** Reads the sizes; an engine that does not answer gives the empty report with `engine.state` unavailable. */
 export async function storageReport(env: NodeJS.ProcessEnv, context: EngineContext): Promise<StorageReport> {
   if (!(await engineReachable(context))) return EMPTY;
-  const disk = await readEngineDisk(context);
-  if (!disk) return EMPTY;
+  const disk = (await readEngineDisk(context)) ?? { images: [], volumes: [] };
   const target = toolsImageTarget(env, readToolsImagePin());
   const pinned = await inspectImage(target.reference, context).catch(() => null);
 
@@ -71,11 +70,12 @@ export async function storageReport(env: NodeJS.ProcessEnv, context: EngineConte
   } catch {
     managedImages = [];
   }
-  const describe = async (id: string, managed: boolean) => {
+  const describe = async (id: string, managed: boolean, listedLabels: Record<string, string> = {}) => {
     const facts = await inspectImage(id, context).catch(() => null);
     const row = disk.images.find((i) => i.id === (facts?.id ?? id));
     if (!row) return;
     if (images.some((i) => i.id === row.id)) return;
+    const labels = { ...listedLabels, ...facts?.labels };
     images.push({
       name: row.name || row.id,
       id: row.id,
@@ -84,12 +84,12 @@ export async function storageReport(env: NodeJS.ProcessEnv, context: EngineConte
       sharedBytes: row.sharedBytes,
       pinned: pinned !== null && pinned.id === row.id,
       managed,
-      workspace: facts?.labels[LABEL_WORKSPACE] ?? null,
-      kind: facts?.labels[LABEL_KIND] ?? null,
-      version: facts?.labels[LABEL_VERSION] ?? "unknown",
+      workspace: labels[LABEL_WORKSPACE] ?? null,
+      kind: labels[LABEL_KIND] ?? null,
+      version: labels[LABEL_VERSION] ?? "unknown",
     });
   };
-  for (const img of managedImages) await describe(img.id, true);
+  for (const img of managedImages) await describe(img.id, true, img.labels);
   // The image this CLI runs is a tools image even when it is a development build without the managed label.
   if (pinned) await describe(pinned.id, false);
 

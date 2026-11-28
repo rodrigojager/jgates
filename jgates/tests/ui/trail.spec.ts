@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import os from "node:os";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { IN_IMAGE, MAIN, PYTEST_SECTION, PYTHON, createFixture, openGroups, sha256, startServer, tomlSection, type Fixture, type UiServer } from "./support";
+import { IN_IMAGE, MAIN, PYTEST_SECTION, PYTHON, createFixture, openGroups, sha256, startServer, tomlSection, toolsTab, type Fixture, type UiServer } from "./support";
 
 // The vertical slice through the browser: editing the Ruff configuration in the UI changes what the next run finds.
 
@@ -29,6 +29,8 @@ async function withServer(body: (ctx: { page: Page; fixture: Fixture; server: Ui
 }
 
 async function openRuffConfig(page: Page) {
+  // The instance is on the tab of the person's own tools.
+  await toolsTab(page, "instances");
   await page.getByRole("link", { name: "Abrir ruff" }).click();
   // The area opens on the Options tab; the file editor is the Files tab.
   await page.getByRole("tab", { name: "Arquivos" }).click();
@@ -42,7 +44,7 @@ async function runPlanAndWait(page: Page): Promise<{ planHash: string; findingRu
   const hash = page.getByTestId("plan-hash");
   await expect(hash).toHaveText(/^\S{16,}$/,{ timeout: 60_000 });
   const planHash = ((await hash.textContent()) ?? "").trim();
-  await page.getByRole("button", { name: "Executar" }).click();
+  await page.getByRole("button", { name: "Executar" }).first().click();
   await expect(page.getByTestId("run-state")).toHaveAttribute("data-state", "finished", { timeout: 120_000 });
   await expect(page.getByRole("heading", { name: "Resultado" })).toBeVisible();
   const findingRules = (await page.getByRole("list", { name: "Achados" }).getByTestId("finding-rule").allTextContents()).map((s) => s.trim());
@@ -306,22 +308,24 @@ function resultsOf(home: string): { runId: string; doc: any }[] {
 const fingerprints = (doc: any): string[] => (doc.findings as any[]).map((f) => f.fingerprint as string).sort();
 const base = (page: Page): string => page.url().split("#")[0] as string;
 
-/** Escolher (demo profile, optionally with checks turned off) -> Revisar -> Executar -> the finished run. */
+/** Nova validação (demo profile, optionally with checks turned off) -> Plano da validação -> Executar -> the finished run. */
 async function chooseReviewRun(page: Page, off: (string | RegExp)[] = []): Promise<{ command: string; planHash: string }> {
   await page.goto(`${base(page)}#/validations/choose`);
-  await expect(page.getByRole("heading", { name: "Escolher a validação", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Nova validação", level: 1 })).toBeVisible();
+  // The profile cards are folded under "Perfil e critérios".
+  await page.getByTestId("profile-fold").locator("summary").click();
   await page.locator('[data-profile="demo"]').click();
   if (off.length > 0) {
     await page.getByTestId("customize").locator("summary").click();
     for (const name of off) await page.getByRole("checkbox", { name }).uncheck();
   }
-  await page.getByRole("button", { name: "Revisar o plano" }).click();
-  await expect(page.getByRole("heading", { name: "Revisar a validação", level: 1 })).toBeVisible();
+  await page.getByRole("button", { name: "Continuar: ver o plano" }).click();
+  await expect(page.getByRole("heading", { name: "Plano da validação", level: 1 })).toBeVisible();
   await expect(page.getByTestId("plan-hash")).toHaveText(/^\S{16,}$/, { timeout: 60_000 });
   await expect(page.getByTestId("blockers")).toHaveCount(0);
   const planHash = ((await page.getByTestId("plan-hash").textContent()) ?? "").trim();
   const command = ((await page.getByTestId("equivalent-command").textContent()) ?? "").trim();
-  await page.getByRole("button", { name: "Executar" }).click();
+  await page.getByRole("button", { name: "Executar" }).first().click();
   await expect(page.getByTestId("run-state")).toHaveAttribute("data-state", "finished", { timeout: 240_000 });
   await expect(page.getByTestId("result-banner")).toBeVisible({ timeout: 60_000 });
   return { command, planHash };
@@ -382,6 +386,7 @@ test("the whole trail through the UI: failed with the two findings, fix, Aprovad
 
     // Edit a tool in the UI: a comment in the pyproject that pytest reads; the review gets the new input.
     await page.goto(`${base(page)}#/tools`);
+    await toolsTab(page, "instances");
     await page.getByRole("link", { name: "Abrir pytest" }).click();
     await page.getByRole("tab", { name: "Arquivos" }).click();
     await page.getByRole("button", { name: /pyproject\.toml/ }).first().click();
@@ -436,6 +441,7 @@ test("the whole trail through the UI: failed with the two findings, fix, Aprovad
 
     // Salvar como perfil: the card shows up in Escolher.
     await page.goto(`${base(page)}#/validations/choose`);
+    await page.getByTestId("profile-fold").locator("summary").click();
     await page.locator('[data-profile="demo"]').click();
     await page.getByTestId("customize").locator("summary").click();
     await page.getByRole("checkbox", { name: /Testes unitários/ }).uncheck();

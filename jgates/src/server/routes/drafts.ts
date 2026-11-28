@@ -8,11 +8,13 @@ import {
   readDraft,
   removeDraft,
   saveDraft,
+  type Draft,
   type DraftStatus,
 } from "../../core/drafts/index.js";
+import { hashBytes } from "../../core/codecs/yaml/index.js";
 import { DocumentError, previewEdit, saveDocument, validateText, formatOf, type DocumentErrorCode } from "../../core/documents/index.js";
 import { draftsOfPlan } from "../../core/plan/index.js";
-import { HttpError, refuse } from "../http.js";
+import { HttpError, refuse, refuseMsg } from "../http.js";
 import type { RouteDefinition, ServerContext } from "../types.js";
 import { translator } from "../../i18n/index.js";
 import { PLAN_HASH_PATTERN, findPlan } from "./plans.js";
@@ -59,6 +61,14 @@ function guarded<T>(work: () => T): T {
 
 const withEntry = (value: unknown): { entry?: string } => (typeof value === "string" ? { entry: value } : {});
 
+/**
+ * What a diff of a draft was built from: this version of the draft (its text and the revision it was typed over) and
+ * the file as it is on disk. The list of the plan review shows the diff in one request and saves in another, and the
+ * draft lives on the server, so the save sends this back instead of a payload: when the draft was typed again or the
+ * file moved in between, the person would be saving a change they did not see.
+ */
+const reviewHashOf = (draft: Draft, currentRevision: string | null): string => hashBytes(JSON.stringify([hashBytes(draft.text), draft.baseRevision, currentRevision]));
+
 /** What the browser needs of a draft: where it is, which revision it sits on and how it differs from the disk. */
 function view(server: ServerContext, status: DraftStatus, includeText: boolean) {
   const { draft } = status;
@@ -80,6 +90,7 @@ function view(server: ServerContext, status: DraftStatus, includeText: boolean) 
     orphan: status.orphan,
     updatedAt: draft.updatedAt,
     ...(includeText ? { text: draft.text } : {}),
+    reviewHash: reviewHashOf(draft, status.currentRevision),
     diff: preview?.diff ?? "",
     validation: preview?.validation ?? validateText(formatOf(draft.relPath ?? "x.txt"), draft.text),
   };
@@ -137,18 +148,24 @@ export const routes: RouteDefinition[] = [
   },
   {
     // Saves the draft into the project file with the revision it was typed over; a moved file is a conflict, and an
-    // invalid text needs the explicit allowInvalid (the same choice as in the text editor).
+    // invalid text needs the explicit allowInvalid (the same choice as in the text editor). A caller that showed the
+    // diff of the draft first sends its `reviewHash`: the save is then refused when the draft or the file is no longer
+    // the one of that diff. Without it (a caller of the API that reviews nothing) the revision of the draft still holds.
     method: "POST",
     path: "/api/drafts/:instance/:binding/save",
     params,
-    body: { type: "object", properties: { entry, allowInvalid: { type: "boolean" } }, additionalProperties: false },
+    body: { type: "object", properties: { entry, allowInvalid: { type: "boolean" }, reviewHash: { type: "string", pattern: "^[0-9a-f]{64}$" } }, additionalProperties: false },
     handler({ params: p, body, server }) {
-      const b = body as { entry?: string; allowInvalid?: boolean };
+      const b = body as { entry?: string; allowInvalid?: boolean; reviewHash?: string };
       const instance = p.instance as string;
       const binding = p.binding as string;
       const status = guarded(() => draftStatusOf(server.projectDir, server.home, server.workspace.id, instance, binding, b.entry));
       const draft = status?.draft && readDraft(server.home, server.workspace.id, status.draft.identity);
       if (!status || !draft) throw new HttpError(404, "DRAFT_NOT_FOUND", t("drafts_not_found"), t("drafts_not_found_fix"));
+      // `reviewChanged` tells this refusal from the conflict of the document itself, which carries the three texts.
+      if (b.reviewHash !== undefined && b.reviewHash !== reviewHashOf(draft, status.currentRevision)) {
+        throw refuseMsg(409, "REVISION_CONFLICT", "route_revision_conflict", { file: draft.relPath ?? binding }, { reviewChanged: true });
+      }
       const result = guarded(() =>
         saveDocument(server.projectDir, instance, binding, {
           expectedRevision: draft.baseRevision,

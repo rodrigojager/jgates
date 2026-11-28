@@ -210,7 +210,9 @@ function portsOf(service: ComposeService): number[] {
 
 function composeServices(dir: string): ComposeService[] {
   const config = readServicesConfig(dir);
-  const files = config && config.compose.length > 0 ? config.compose : listComposeFiles(dir);
+  // The same reading as GET /api/services and a run: an omitted `services.compose` discovers the files; an explicit
+  // list is the selection, and an empty one selects no file, so the picker offers no service the run would not start.
+  const files = !config || config.automaticCompose ? listComposeFiles(dir) : config.compose;
   if (files.length === 0) return [];
   return discoverCompose(dir, files).services;
 }

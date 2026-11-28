@@ -1,7 +1,7 @@
 {
-  "semrun_back": "Semantic history",
-  "semrun_title": "Semantic review in progress",
-  "semrun_not_found": "This semantic review does not exist in this workspace.",
+  "semrun_back": "History of the AI reviews",
+  "semrun_title": "AI review running",
+  "semrun_not_found": "This AI review does not exist in this workspace.",
   "semrun_summary": "State of the review",
   "semrun_state_running": "In progress",
   "semrun_state_finished": "Finished",
@@ -20,7 +20,7 @@
   "semrun_events": "Events",
   "semrun_events_empty": "No event yet.",
   "semrun_open_results": "Open the full results page",
-  "semrun_mascots_label": "Semantic review execution",
+  "semrun_mascots_label": "AI review execution",
   "semrun_mascot_atlas_role": "Reconnaissance",
   "semrun_mascot_trace_role": "Coverage-led hunting",
   "semrun_mascot_verdict_role": "Candidate validation",
@@ -31,6 +31,7 @@
   "semrun_mascot_state_working": "Working",
   "semrun_mascot_state_done": "Done",
   "semrun_mascot_state_incomplete": "Incomplete",
+  "semrun_mascot_state_unknown": "Unknown",
   "semrun_mascot_state_failed": "Failed",
   "semrun_mascot_state_cancelled": "Cancelled",
   "semrun_mascot_state_pending": "pending",
@@ -53,5 +54,6 @@
   "semrun_process_ok": "finished",
   "semrun_process_timed_out": "stopped: the time limit was reached",
   "semrun_process_cancelled": "cancelled",
-  "semrun_process_failed": "failed with exit code {code}"
+  "semrun_process_failed": "failed with exit code {code}",
+  "semrun_title_done": "Result of the AI review"
 }

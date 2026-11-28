@@ -34,7 +34,7 @@ A pasta de uma execução é a única pasta do computador que um contêiner de p
 
 O `<id>` do workspace vem do caminho real do projeto. Se você mover o projeto, o histórico antigo continua lá, com o id antigo; religue com `jgates workspaces relink <idAntigo> --cwd <novo caminho>` e ele aparece no histórico do novo.
 
-O idioma (português ou inglês) vem de `--locale`, da variável `JGATES_LOCALE` ou das Preferências da interface, que o guardam em `preferences.json`.
+O CLI lê o idioma de `--locale`, depois de `JGATES_LOCALE`, depois da preferência da interface gravada em `preferences.json`. O padrão é português do Brasil (`pt-BR`); use `--locale en` ou `JGATES_LOCALE=en` para inglês.
 
 ## O que fica no motor de contêineres
 
@@ -63,7 +63,7 @@ jgates gc --dry-run
 
 `gc --dry-run` mostra o que a retenção apagaria, sem apagar. Para apagar de verdade, `jgates gc --yes`. A retenção padrão é de 30 dias, 2 GiB por workspace e 10 GiB no total, e ela protege a execução marcada como linha de base, as execuções preservadas e as execuções sem resultado final com menos de 1 hora. Ajuste com `--max-age-days`, `--max-workspace-mb` e `--max-total-mb`, ou com as variáveis `JGATES_RETENTION_DAYS`, `JGATES_RETENTION_WORKSPACE_MB` e `JGATES_RETENTION_TOTAL_MB`. A limpeza só mexe em `workspaces/` dentro da pasta de dados. O `gc` também lista os originais vencidos do `jgates pii fix` (`piiFix` no `--json`) e, com `--yes`, os apaga; eles vencem pela data gravada na hora da correção, não pelos limites acima.
 
-O `jgates clean` faz isso e mais (imagens de outras versões, volumes de workspaces que não existem mais), e o `jgates uninstall` remove tudo: veja [armazenamento e limpeza](storage.pt-BR.md). A tela Armazenamento (`#/preferences/storage`) mostra o espaço usado por workspace e por categoria, permite religar um workspace movido e apagar os artefatos de uma execução (com confirmação).
+O `jgates clean` faz isso e mais (imagens de outras versões, volumes de workspaces que não existem mais), e o `jgates uninstall` remove tudo: veja [armazenamento e limpeza](storage.pt-BR.md). A tela Armazenamento (`#/preferences/storage`) mostra o espaço usado por workspace e por categoria, permite religar um workspace movido e apagar, após confirmação, os artefatos guardados de um workspace cuja pasta não existe mais. A tela mostra os limites de retenção e o que a limpeza removeria. Ajuste os limites no terminal com as opções ou variáveis de ambiente acima.
 
 ## Cache de resultados
 

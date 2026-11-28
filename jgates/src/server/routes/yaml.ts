@@ -6,6 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { writeBytesAtomic } from "../../core/documents/atomic.js";
+import { unifiedDiff } from "../../core/documents/diff.js";
 import { hashBytes, readRevision } from "../../core/codecs/yaml/index.js";
 import { CONFIG_DIR, FRAGMENT_FILES, ROOT_FILE, loadProjectConfig, parseYamlText, validateDocument, type ConfigDiagnostic } from "../../core/config/load/index.js";
 import { ensureWorkspaceDirs } from "../../core/home/index.js";
@@ -13,6 +14,7 @@ import { isMap, isNode, isPair, isSeq } from "yaml";
 import { HttpError, refuseMsg, routeText } from "../http.js";
 import type { RouteDefinition, ServerContext } from "../types.js";
 import { assertWritable, conflict } from "./templates.js";
+import { assertReviewedRevisions } from "./reviewed-save.js";
 import { modeOf } from "./workspaces.js";
 
 type Rec = Record<string, unknown>;
@@ -231,7 +233,11 @@ function view(server: ServerContext, file: string, keyPath?: string): Rec {
   return {
     schemaVersion: 1,
     status: "OK",
-    ...fileState(server, file),
+    file,
+    kind: kindOf(file),
+    exists: rev.exists,
+    revision: rev.hash,
+    state: differs ? (draft.baseRevision !== rev.hash ? "conflict" : "draft") : "saved",
     text: rev.text,
     mode: mode.mode,
     governed: mode.governed,
@@ -311,10 +317,16 @@ export const routes: RouteDefinition[] = [
     method: "POST",
     path: "/api/config/yaml/check",
     maxBody: MAX_BYTES * 2,
-    body: { type: "object", additionalProperties: false, required: ["file", "text"], properties: { file: { type: "string", pattern: FILE_PATTERN }, text: { type: "string", maxLength: MAX_BYTES * 2 } } },
+    body: { type: "object", additionalProperties: false, required: ["file", "text"], properties: { file: { type: "string", pattern: FILE_PATTERN }, text: { type: "string", maxLength: MAX_BYTES * 2 }, compare: { type: "boolean" } } },
     handler({ body, server }) {
-      const b = body as { file: string; text: string };
-      return { status: 200, json: { schemaVersion: 1, status: "OK", file: b.file, ...check(server, b.file, b.text) } };
+      const b = body as { file: string; text: string; compare?: boolean };
+      const current = b.compare ? readRevision(locate(server, b.file)) : null;
+      const result = check(server, b.file, b.text);
+      const comparison = current ? {
+        revision: current.hash,
+        diff: unifiedDiff(current.text, b.text, { oldLabel: current.exists ? `a/${b.file}` : "/dev/null", newLabel: `b/${b.file}` }),
+      } : {};
+      return { status: 200, json: { schemaVersion: 1, status: "OK", file: b.file, ...result, ...comparison } };
     },
   },
   {
@@ -325,10 +337,10 @@ export const routes: RouteDefinition[] = [
       type: "object",
       additionalProperties: false,
       required: ["file", "text", "baseRevision"],
-      properties: { file: { type: "string", pattern: FILE_PATTERN }, text: { type: "string", maxLength: MAX_BYTES * 2 }, baseRevision: { type: "string", pattern: HASH_PATTERN } },
+      properties: { file: { type: "string", pattern: FILE_PATTERN }, text: { type: "string", maxLength: MAX_BYTES * 2 }, baseRevision: { type: ["string", "null"], pattern: HASH_PATTERN } },
     },
     handler({ body, server }) {
-      const b = body as { file: string; text: string; baseRevision: string };
+      const b = body as { file: string; text: string; baseRevision: string | null };
       const rev = readRevision(locate(server, b.file));
       if (rev.exists && rev.text === b.text) {
         dropDraft(server, b.file);
@@ -370,8 +382,10 @@ export const routes: RouteDefinition[] = [
       assertWritable();
       const b = body as { file: string; text: string; expectedRevision: string; allowInvalid?: boolean };
       const abs = locate(server, b.file);
+      const expected = { [b.file]: b.expectedRevision };
+      const files = { [b.file]: abs };
+      assertReviewedRevisions(expected, files);
       const current = readRevision(abs);
-      if (!current.exists) throw refuseMsg(404, "FILE_MISSING", "route_file_missing", { file: b.file }, { file: b.file });
       if (current.hash !== b.expectedRevision) throw conflict(current.hash, b.file);
       const result = check(server, b.file, b.text);
       const mine = result.diagnostics.filter((d) => d.inThisFile);
@@ -389,9 +403,7 @@ export const routes: RouteDefinition[] = [
       }
       writeBytesAtomic(abs, bytes, {
         ...(mode !== undefined ? { mode } : {}),
-        verify: () => {
-          if (readRevision(abs).hash !== b.expectedRevision) throw conflict(readRevision(abs).hash, b.file);
-        },
+        verify: () => assertReviewedRevisions(expected, files),
       });
       dropDraft(server, b.file);
       server.log(`config file saved: ${b.file} (${hashBytes(bytes).slice(0, 12)})`);

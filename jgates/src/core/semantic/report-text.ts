@@ -24,6 +24,8 @@ export interface Explanation {
   stage?: string | null;
   /** Candidates that were left without validation. */
   pending?: number;
+  /** Files the method examines that its coverage pass did not get to read before the budget ended. */
+  unread?: string[];
 }
 
 export type ReviewState = "waiting" | "running" | "passed" | "failed" | "incomplete" | "invalid" | "cancelled" | "not-applicable" | "not-run";
@@ -127,6 +129,7 @@ export function createReportText({ t, tOr }: ReportWords) {
           text: sentence(
             e.dimension ? t("semres_why_budget", { dimension: tOr(`semres_budget_${e.dimension}`, e.dimension), stage: e.stage ? stageLabel(e.stage) : "-" }) : t("semres_why_unfinished"),
             e.pending && e.pending > 0 ? t("semres_why_pending", { count: e.pending }) : null,
+            e.unread && e.unread.length > 0 ? t("semres_why_unread", { count: e.unread.length, files: `${e.unread.slice(0, 5).join(", ")}${e.unread.length > 5 ? ", ..." : ""}` }) : null,
           ),
           details: [],
         };

@@ -1,0 +1,6 @@
+{
+  "storage_delete_in_use": "These workspace artifacts are in use.",
+  "storage_delete_in_use_fix": "Wait for the operation to finish, then open a new preview in Storage.",
+  "storage_delete_changed": "The workspace artifacts changed after the preview.",
+  "storage_delete_changed_fix": "Open the deletion preview again and confirm the current inventory."
+}

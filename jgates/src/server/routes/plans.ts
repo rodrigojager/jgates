@@ -195,7 +195,7 @@ export const routes: RouteDefinition[] = [
       additionalProperties: false,
     },
     timeoutMs: 120_000,
-    async handler({ body, server }) {
+    async handler({ body, server, signal }) {
       const b = body as PlanBody;
       let result;
       try {
@@ -217,7 +217,7 @@ export const routes: RouteDefinition[] = [
             inventory,
           });
         // A plan of another commit (head) writes its snapshot: it runs once, outside the facts' repeated rounds, as before.
-        result = b.head === undefined ? await withEngineFacts(compute, { prime: { version: server.version, gitDir: server.projectDir } }) : compute();
+        result = b.head === undefined ? await withEngineFacts(compute, { prime: { version: server.version, gitDir: server.projectDir }, ...(signal ? { signal } : {}) }) : compute();
       } catch (error) {
         if (error instanceof BuiltinError) throw new HttpError(500, "BUILTIN_INVALID", error.message);
         throw error;
@@ -349,6 +349,8 @@ export const routes: RouteDefinition[] = [
       additionalProperties: false,
     },
     handler({ body, server }) {
+      // Both modes write .jgates/profiles.yml: a project governed by a CI policy refuses them, as the selection route does.
+      assertWritable();
       const b = body as { mode: "create" | "update"; id: string; from?: string; label?: string; skip: string[] };
       try {
         if (b.mode === "create") {

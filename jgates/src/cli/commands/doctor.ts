@@ -64,14 +64,14 @@ function terminalOf(ctx: CommandContext): InstallTerminal & { close?: () => void
  */
 export const command: CommandModule = {
   name: "doctor",
-  description: tr("doctor_description"),
+  get description() { return tr("doctor_description"); },
   options: [
-    { name: "cwd", type: "string", description: tr("doctor_option_cwd") },
-    { name: "fix", type: "boolean", description: tr("doctor_option_fix") },
-    { name: "yes", type: "boolean", description: tr("doctor_option_yes") },
-    { name: "include-optional", type: "boolean", description: tr("doctor_option_include_optional") },
-    { name: "ci", type: "boolean", description: tr("doctor_option_ci") },
-    { name: "no-interactive", type: "boolean", description: tr("doctor_option_no_interactive") },
+    { name: "cwd", type: "string", get description() { return tr("doctor_option_cwd"); } },
+    { name: "fix", type: "boolean", get description() { return tr("doctor_option_fix"); } },
+    { name: "yes", type: "boolean", get description() { return tr("doctor_option_yes"); } },
+    { name: "include-optional", type: "boolean", get description() { return tr("doctor_option_include_optional"); } },
+    { name: "ci", type: "boolean", get description() { return tr("doctor_option_ci"); } },
+    { name: "no-interactive", type: "boolean", get description() { return tr("doctor_option_no_interactive"); } },
   ],
   async run(ctx) {
     const extra = ctx.args[0];
@@ -104,9 +104,7 @@ export const command: CommandModule = {
     }
     const after = session?.ran ? assessEnvironment(projectDir).report : assessment.report;
     const missingCount = after.install.essential.length + after.install.optional.length;
-    // `doctor` is the old name of `status`: the same readiness report, with a note that says so.
     const readiness = await collectStatus({ version: ctx.version, projectDir });
-    const lifecycle = translator("lifecycle");
     if (ctx.json) {
       writeJson(ctx, {
         status: "OK",
@@ -115,11 +113,10 @@ export const command: CommandModule = {
         ...after,
         session: session ? sessionJson(session) : null,
         readiness,
-        deprecated: { replacedBy: "jgates status", message: lifecycle("lifecycle_doctor_deprecated") },
       });
       return session?.failed ? EXIT_INSTALL_FAILED : 0;
     }
-    ctx.stdout(`\n${renderStatus(readiness)}\n${lifecycle("lifecycle_doctor_deprecated")}\n`);
+    ctx.stdout(`\n${renderStatus(readiness)}\n`);
     if (session?.ran) {
       ctx.stdout(`\n${missingCount === 0 ? tr("doctor_after_ready") : tr("doctor_after_missing", { essential: after.install.essential.join(", ") || "-", optional: after.install.optional.join(", ") || "-" })}\n`);
     } else if (missingCount > 0 && (session?.asked.length ?? 0) === 0 && (session?.accepted.length ?? 0) === 0) {

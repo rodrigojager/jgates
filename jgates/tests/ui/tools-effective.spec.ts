@@ -2,10 +2,11 @@ import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
 import { expectNoKnownSetAsText } from "./free-text";
-import { createFixture, openApp, openGroups, pageGet, startServer, type Fixture, type UiServer } from "./support";
+import { createFixture, openApp, openGroups, pageGet, startServer, toolsTab, type Fixture, type UiServer } from "./support";
 
 // Ferramentas shows what runs: on a Python project whose tools.yml has no instance (only templates bring tools) the screen
-// lists the effective tools by category and, apart, "suas instâncias"; the catalogue is "Deste projeto" by default with a
+// lists the effective tools by category (the first tab) and, apart, "suas instâncias" (the second tab, "Suas
+// ferramentas"); the catalogue (the third tab) is "Deste projeto" by default with a
 // filter to "Todas", and a search ranks the name first. Every tool page has the derived settings form. An own tool opens
 // the six steps for editing and has "Testar agora". pt-BR and en, 375 px, keyboard only.
 
@@ -37,26 +38,31 @@ test("the screen lists the effective tools by category and, apart, your instance
     await page.goto(`${base}#/tools`);
     await expect(page.getByRole("heading", { name: "Ferramentas", level: 1 })).toBeVisible();
 
-    // What the plan runs, from the templates alone, by category.
+    // What the plan runs, from the templates alone, by category: the tab the screen opens on.
+    await expect(page.getByTestId("tools-tab-effective")).toHaveAttribute("aria-selected", "true");
     const effective = page.getByTestId("tools-effective");
     await expect(effective.getByRole("heading", { name: "Ferramentas em uso neste projeto", level: 2 })).toBeVisible();
     await expect(effective.getByTestId("effective-tool").first()).toBeVisible({ timeout: 90_000 });
     expect(await effective.getByTestId("effective-group").count()).toBeGreaterThan(0);
     const fromTemplates = effective.locator('[data-testid="effective-tool"][data-via="template"]');
     expect(await fromTemplates.count(), "templates bring tools").toBeGreaterThan(0);
-    expect(await page.locator('[data-testid="tool-card"]').count(), "no instance of your own").toBe(0);
     await expect(page.locator("main, body").first()).not.toContainText("Nenhuma ferramenta configurada");
 
-    // Your instances, apart, and said in words when there are none.
-    const instances = page.getByRole("region", { name: "Suas instâncias" });
-    await expect(instances).toContainText("Você ainda não criou instâncias");
-
-    // The API says the same: what runs is the plan's, not tools.yml's.
+    // The API says the same: what runs is the plan's, not tools.yml's; the tab counts them.
     const doc = await pageGet<any>(page, "/api/tool-effective");
     expect(doc.ok).toBe(true);
     expect(doc.tools.length).toBeGreaterThan(0);
     expect(doc.tools.every((t: any) => t.declared === false)).toBe(true);
     expect(await effective.getByTestId("effective-tool").count()).toBe(doc.tools.length);
+    await expect(page.getByTestId("tools-tab-effective").locator(".tools-tab-count")).toHaveText(String(doc.tools.length));
+
+    // Your instances, apart, and said in words when there are none.
+    await toolsTab(page, "instances");
+    await expect(page.getByTestId("tools-tab-instances").locator(".tools-tab-count")).toHaveText("0");
+    expect(await page.locator('[data-testid="tool-card"]').count(), "no instance of your own").toBe(0);
+    const instances = page.getByRole("region", { name: "Suas ferramentas" });
+    await expect(instances).toContainText("Você ainda não criou ferramentas próprias");
+    await toolsTab(page, "catalog");
 
     // The catalogue: "Deste projeto" by default, the project's languages first, .NET only under "Todas".
     const catalog = await pageGet<any>(page, "/api/tool-catalog");
@@ -150,10 +156,16 @@ test("the screen in English and at 375 px: no sideways scroll, no free text wher
     await page.setViewportSize({ width: 375, height: 900 });
     await expect(page.getByRole("heading", { name: "Tools in use in this project", level: 2 })).toBeVisible();
     await expect(page.getByTestId("effective-tool").first()).toBeVisible({ timeout: 90_000 });
-    await expect(page.getByRole("region", { name: "Your instances" })).toContainText("You have not created any instance yet");
-    await expect(page.getByTestId("tools-scope").getByRole("radio", { name: "For this project" })).toBeChecked();
+    await expect(page.getByRole("tab", { name: /^In use in this project/ })).toHaveAttribute("aria-selected", "true");
     await noSidewaysScroll(page, "tools screen");
     expect(await expectNoKnownSetAsText(page, "main", "tools screen")).toBeGreaterThanOrEqual(0);
+    await page.getByRole("tab", { name: /^Your tools/ }).click();
+    await expect(page.getByRole("region", { name: "Your tools" })).toContainText("You have not created any tool of your own yet");
+    await noSidewaysScroll(page, "your tools");
+    await page.getByRole("tab", { name: /^Catalog/ }).click();
+    await expect(page.getByTestId("tools-scope").getByRole("radio", { name: "For this project" })).toBeChecked();
+    await noSidewaysScroll(page, "catalog");
+    expect(await expectNoKnownSetAsText(page, "main", "tools catalog")).toBeGreaterThanOrEqual(0);
 
     // Keyboard only: the scope radios are reached with Tab and changed with the arrow keys.
     const project = page.getByTestId("tools-scope").getByRole("radio", { name: "For this project" });
@@ -167,6 +179,7 @@ test("the screen in English and at 375 px: no sideways scroll, no free text wher
     expect(await expectNoKnownSetAsText(page, "dialog", "creation dialog")).toBeGreaterThanOrEqual(0);
     await noSidewaysScroll(page, "creation dialog");
     await page.keyboard.press("Escape");
+    await toolsTab(page, "effective");
     const first = page.getByTestId("effective-tool").first();
     const tool = await first.getAttribute("data-tool");
     await page.goto(`${base}#/tools/${tool}`);
@@ -199,6 +212,7 @@ test("an existing own tool opens the six steps filled in, saves key by key, and 
   const fixture = build("pt-BR", OWN);
   await withApp(page, fixture, async (base) => {
     await page.goto(`${base}#/tools`);
+    await toolsTab(page, "instances");
     const card = page.locator('[data-testid="tool-card"][data-instance="acme-lint"]');
     // The card's `Não testada` state has the action.
     await expect(card.getByTestId("origin-row")).toContainText("Não testada");

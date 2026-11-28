@@ -12,6 +12,8 @@ import { buildPlan, type Plan } from "../../core/plan/index.js";
 import { approvalWording, approvalWordingParams } from "../../core/results/index.js";
 import { newChecks, toolsOfStages } from "../../core/results/new-checks.js";
 import { RESULT_FILE } from "../../core/run/index.js";
+import { runMascots } from "../mascots.js";
+import { readGitContext } from "../git.js";
 import type { RouteDefinition, ServerContext } from "../types.js";
 
 export type CategoryState = "included" | "gap" | "disabled";
@@ -45,6 +47,21 @@ export function categoriesOf(plan: Plan): OverviewCategory[] {
   return out;
 }
 
+/**
+ * The HEAD of the project folder against the commit a validation analyzed; null when either is unknown (not a git
+ * folder). Read from the repository's files, as the frame does (server/git.ts): no process is started, so the start
+ * screen never waits on Git.
+ */
+function codeChangedSince(projectDir: string, commit: string | null): boolean | null {
+  if (!commit) return null;
+  try {
+    const current = readGitContext(projectDir)?.commit ?? null;
+    return current ? current !== commit : null;
+  } catch {
+    return null;
+  }
+}
+
 function readLastRun(server: ServerContext): Record<string, unknown> | null {
   const runs = listRuns(server.home, server.workspace.id);
   // A run that is still beating is the one to show; otherwise the last finished one.
@@ -60,7 +77,9 @@ function readLastRun(server: ServerContext): Record<string, unknown> | null {
       // Try the next place (a relinked workspace keeps its runs under the old id).
     }
   }
-  if (!result) return { runId: last.runId, decision: last.decision, partial: true, running: last.alive, stages: [] };
+  // No result file (an interrupted run): `resultMissing` tells the screen that the result route would answer 404, so it
+  // sends the person to the run screen instead.
+  if (!result) return { runId: last.runId, decision: last.decision, partial: true, running: last.alive, resultMissing: true, stages: [] };
   const started = Date.parse(result.startedAt ?? "");
   const finished = Date.parse(result.finishedAt ?? "");
   const stages = (Array.isArray(result.stages) ? result.stages : [])
@@ -79,6 +98,7 @@ function readLastRun(server: ServerContext): Record<string, unknown> | null {
   const container = result.provenance?.container;
   const stamps = container && typeof container.dataTimestamps === "object" && container.dataTimestamps !== null ? Object.values(container.dataTimestamps as Record<string, unknown>) : [];
   const fetched = stamps.map((s) => (typeof s === "string" ? Date.parse(s) : NaN)).filter((n) => Number.isFinite(n));
+  const commit: string | null = result.analyzed?.git?.head ?? result.analyzed?.snapshot?.commit ?? null;
   const dataAgeDays = fetched.length > 0 && Number.isFinite(started) ? Math.max(0, Math.floor((started - Math.min(...fetched)) / 86_400_000)) : null;
   return {
     toolsImage: container && typeof container.toolsImage === "string" ? container.toolsImage : null,
@@ -92,11 +112,24 @@ function readLastRun(server: ServerContext): Record<string, unknown> | null {
     startedAt: result.startedAt ?? null,
     durationMs: Number.isFinite(started) && Number.isFinite(finished) ? Math.max(0, finished - started) : null,
     branch: result.analyzed?.git?.branch ?? null,
-    commit: result.analyzed?.git?.head ?? result.analyzed?.snapshot?.commit ?? null,
+    commit: commit ?? null,
+    // Whether the code moved on since that validation (true), is the same commit (false) or cannot be told (null).
+    codeChanged: codeChangedSince(server.projectDir, commit),
     summary: typeof result.summary === "string" ? result.summary : null,
     findings: Array.isArray(result.findings) ? result.findings.length : 0,
     stages,
+    // The six categories of a settled run, for the card's summary (the same snapshot the result screen shows).
+    mascots: last.alive ? null : lastRunMascots(server, String(result.runId ?? last.runId), result),
   };
+}
+
+/** The mascot snapshot of the last run; null when its record cannot give one (the card then shows no summary). */
+function lastRunMascots(server: ServerContext, runId: string, result: any): ReturnType<typeof runMascots> | null {
+  try {
+    return runMascots(server, runId, result, { orphan: result.partial === true });
+  } catch {
+    return null;
+  }
 }
 
 /** The tools the last finished validation ran (null: there is none to compare with). */
@@ -129,7 +162,9 @@ export function nextStepOf(last: Record<string, unknown> | null): NextStep | nul
   if (decision === "passed" && last.partial !== true) return null;
   const runId = String(last.runId ?? "");
   if (runId === "") return null;
-  return { kind: "open-result", runId, decision: decision || "incomplete", route: `validations/result/${encodeURIComponent(runId)}` };
+  // A run without a result file has no result screen (the route answers 404): its own run screen is the place to read.
+  const route = last.resultMissing === true ? `runs/${encodeURIComponent(runId)}` : `validations/result/${encodeURIComponent(runId)}`;
+  return { kind: "open-result", runId, decision: decision || "incomplete", route };
 }
 
 export const routes: RouteDefinition[] = [

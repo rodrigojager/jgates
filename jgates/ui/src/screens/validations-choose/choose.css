@@ -1,0 +1,10 @@
+/* Nova validação: the workspace facts as one compact line of chips. Tokens from theme.css (light and dark). */
+.vch-workspace { display: flex; flex-direction: column; gap: 6px; }
+.vch-workspace > h2 { margin: 0; }
+.vch-facts { display: flex; flex-wrap: wrap; gap: 6px 8px; margin: 0; }
+.vch-fact { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); font-size: 13px; }
+.vch-fact svg.icon { width: 14px; height: 14px; color: var(--accent); flex: none; }
+.vch-fact dt { color: var(--muted); display: inline-flex; align-items: center; }
+.vch-fact dt svg.icon { margin-right: 6px; }
+.vch-fact dt::after { content: ":"; }
+.vch-fact dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }

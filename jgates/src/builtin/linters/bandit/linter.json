@@ -98,7 +98,7 @@
       "needs": "Nothing beyond the tools image: no network and no project dependencies."
     },
     "pt-BR": {
-      "label": "bandit (Python security)",
+      "label": "bandit (segurança em Python)",
       "purpose": "Procura problemas comuns de segurança em código Python: chamadas de shell com shell=True, senhas fixas no código, hashes fracos, desserialização insegura e padrões parecidos.",
       "limitation": "Lê o código sem executá-lo e reporta padrões, alguns deles falsos positivos; as regras S do ruff vêm desligadas por padrão.",
       "needs": "Nada além da imagem de ferramentas: sem rede e sem as dependências do projeto."

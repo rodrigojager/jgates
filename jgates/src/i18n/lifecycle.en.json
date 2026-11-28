@@ -10,7 +10,6 @@
   "lifecycle_status_usage": "Use: jgates status [--cwd <folder>] [--json]",
   "lifecycle_bad_cwd": "The folder {path} does not exist.",
   "lifecycle_bad_cwd_fix": "Give an existing folder in --cwd.",
-  "lifecycle_doctor_deprecated": "'jgates doctor' is kept for compatibility; 'jgates status' shows the readiness of this machine and 'jgates setup' prepares it.",
 
   "lifecycle_action": "What to do: {action}",
   "lifecycle_recipe": "Command to run: {commands}",

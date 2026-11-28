@@ -8,7 +8,9 @@ import { MAIN, createFixture, sha256, startServer, type Fixture, type UiServer }
 // The application shell. Navigation by keyboard, skip link, drawer, themes saved in the data folder, branch and
 // commit with the dirty mark, workspace switcher, governed badge and the states of the UI itself.
 
-const AREAS = ["Visão geral", "Workspace", "Configuração", "Validações"];
+// The menu: grouped by what the person does (Validar, Revisar com IA, Projeto); every item is one click away.
+const AREAS = ["Início", "Nova validação", "Cobertura ASVS", "Nova revisão", "Provedores e chaves", "Workspace", "Regras e configuração", "Ferramentas"];
+const GROUPS = ["Validar", "Revisar com IA", "Projeto"];
 
 function git(dir: string, ...args: string[]): string {
   const r = spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: dir, encoding: "utf8" });
@@ -78,18 +80,26 @@ test("navigation reaches every area by keyboard and the skip link moves focus to
     await page.keyboard.press("Enter");
     await expect(page.locator("main#content")).toBeFocused();
 
+    for (const group of GROUPS) await expect(nav.getByText(group, { exact: true })).toBeVisible();
     for (const area of AREAS) {
-      await nav.getByRole("link", { name: area }).focus();
+      await nav.getByRole("link", { name: area, exact: true }).focus();
       await page.keyboard.press("Enter");
-      await expect(nav.getByRole("link", { name: area })).toHaveAttribute("aria-current", "page");
+      await expect(nav.getByRole("link", { name: area, exact: true })).toHaveAttribute("aria-current", "page");
       // The first visit already lands on the Overview, so choosing it again does not change the route or the focus.
-      if (area !== "Visão geral") await expect(page.locator("main#content")).toBeFocused();
+      if (area !== "Início") await expect(page.locator("main#content")).toBeFocused();
     }
-    for (const [name, hash] of [["Ajuda e CLI", "#/help"], ["Preferências", "#/preferences"]] as const) {
-      await page.getByRole("link", { name }).focus();
+    // The two histories (validations, AI reviews) have the same name under different groups: each is current on its own.
+    for (const [item, hash] of [["validation-history", "#/validations"], ["review-history", "#/semantic"]] as const) {
+      await nav.locator(`a[data-nav="${item}"]`).focus();
       await page.keyboard.press("Enter");
       await expect.poll(() => new URL(page.url()).hash).toBe(hash);
-      await expect(page.getByRole("link", { name })).toHaveAttribute("aria-current", "page");
+      await expect(nav.locator(`a[data-nav="${item}"]`)).toHaveAttribute("aria-current", "page");
+    }
+    for (const [name, hash] of [["Ajuda e CLI", "#/help"], ["Preferências", "#/preferences"]] as const) {
+      await page.getByRole("link", { name, exact: true }).focus();
+      await page.keyboard.press("Enter");
+      await expect.poll(() => new URL(page.url()).hash).toBe(hash);
+      await expect(page.getByRole("link", { name, exact: true })).toHaveAttribute("aria-current", "page");
     }
   });
 });
@@ -159,7 +169,7 @@ test("below 700 px the menu is a drawer that traps focus", async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 800 });
     await expect(page.getByTestId("git-info")).toBeVisible();
     const boxes = await page.evaluate(() =>
-      [".mobile-toggle", ".breadcrumb", "[data-testid=git-info]", ".theme-switch select", ".top-actions a.btn"].map((selector) => {
+      [".mobile-toggle", ".breadcrumb", "[data-testid=git-info]", ".theme-switch select", ".top-actions a.icon-action"].map((selector) => {
         const r = document.querySelector(selector)!.getBoundingClientRect();
         return { selector, left: r.left, right: r.right, top: r.top, bottom: r.bottom };
       }),
@@ -265,13 +275,13 @@ test("the selector lists the registered workspaces and choosing the other one op
     await withServer(fixture, async (server) => {
       const registered = spawnSync(process.execPath, [MAIN, "workspaces", "add", other.dir], { env: fixture.env, encoding: "utf8" });
       expect(registered.status, registered.stderr).toBe(0);
-      // Two runs in the history of the first workspace feed the counter of Validações.
+      // Two runs in the history of the first workspace feed the counter of the validation history.
       const runs = path.join(fixture.home, "workspaces", server.info.workspace.id, "runs");
       fs.mkdirSync(path.join(runs, "run_20260101T000000Z_aaaaaaaa"), { recursive: true });
       fs.mkdirSync(path.join(runs, "run_20260102T000000Z_bbbbbbbb"), { recursive: true });
 
       await page.goto(server.bootstrapUrl);
-      await expect(page.getByRole("link", { name: /Validações/ }).locator(".nav-count")).toHaveText("2");
+      await expect(page.locator('a[data-nav="validation-history"] .nav-count')).toHaveText("2");
       await page.getByRole("button", { name: "Selecionar workspace" }).click();
       const dialog = page.getByRole("dialog", { name: "Selecionar workspace" });
       const items = dialog.locator(".ws-item");
@@ -288,7 +298,7 @@ test("the selector lists the registered workspaces and choosing the other one op
       // The new tab is another server (another port) with its own session, on the other workspace.
       await expect(second.getByRole("button", { name: "Selecionar workspace" })).toContainText(path.basename(other.dir), { ignoreCase: true }); // paths are case-folded on Windows
       expect(new URL(second.url()).port).not.toBe(new URL(page.url()).port);
-      await expect(second.getByRole("link", { name: /Validações/ }).locator(".nav-count")).toHaveText("0");
+      await expect(second.locator('a[data-nav="validation-history"] .nav-count')).toHaveText("0");
       // The first tab is still on its workspace.
       await expect(dialog).toContainText("Sessão aberta em outra aba");
       await page.keyboard.press("Escape");
@@ -352,7 +362,7 @@ test("a workspace without jgates.yml shows the first-run wizard in the overview"
     await expect(wizard.getByRole("navigation", { name: "Passos da configuração" }).getByRole("button")).toHaveCount(6);
     // The wizard stays in the overview whichever way the user gets there.
     await page.getByRole("navigation", { name: "Navegação principal" }).getByRole("link", { name: "Workspace" }).click();
-    await page.getByRole("navigation", { name: "Navegação principal" }).getByRole("link", { name: "Visão geral" }).click();
+    await page.getByRole("navigation", { name: "Navegação principal" }).getByRole("link", { name: "Início" }).click();
     await expect(wizard).toBeVisible();
 
     // A configuration made in the terminal, before the wizard was used: the overview turns into the dashboard at the next check.

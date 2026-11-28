@@ -8,13 +8,17 @@
 //   1 Parent synthesis + coverage ledger       -> coverage-planning (explore, one context; host derives IDs, seeds prior units)
 //   2 Coverage-led hunting wave                -> hunting (explore, one context owning the planned units)
 //   2 Post-wave / final coverage critic        -> coverage-critic (validate reserve, one fresh context; gaps deferred)
+//   (JGates, no upstream phase)                -> coverage-pass (explore share, fresh contexts while files of the
+//                                                 audit's focus are unread and budget remains; see coverage-pass.ts)
 //   3 Candidate validation (fresh verifier)    -> refutation (validate, one fresh context per candidate)
 //   4 Structured output + validators           -> host checks of every artifact and record, findings.json
 //   5 Independent record verification          -> verification (validate, one fresh context per retained record) + host reference check
 //   6 Target-neutral report                    -> host reporting (REPORT.md, FINDINGS-DETAIL.md, NEEDS-VALIDATION.md, agent context)
 import type { InvestigationModule } from "../../semantic-executor/index.js";
 import { moduleBrief } from "./brief.js";
-import { checkCoveragePlan, checkCritic, checkHunting, checkReconnaissance, checkRefutation, checkVerification, CRITIC_SHAPE, HUNT_SHAPE, PLAN_SHAPE, RECON_SHAPE, REFUTE_SHAPE, STAGE, VERIFY_SHAPE } from "./checks.js";
+import { checkCoveragePass, checkCoveragePlan, checkCritic, checkHunting, checkReconnaissance, checkRefutation, checkVerification, COVERAGE_SHAPE, CRITIC_SHAPE, HUNT_SHAPE, PLAN_SHAPE, RECON_SHAPE, REFUTE_SHAPE, STAGE, VERIFY_SHAPE } from "./checks.js";
+import { COVERAGE_PASS_INSTRUCTIONS } from "./coverage-pass.js";
+import { inAuditFocus, SECURITY_AUDIT_FOCUS } from "./focus.js";
 import { finalizeAudit } from "./report.js";
 import { loadVendored, UPSTREAM, type VendoredMaterial } from "./source.js";
 
@@ -27,6 +31,7 @@ export { checkRecord, FINGERPRINT } from "./records.js";
 export { STAGE as SECURITY_AUDIT_STAGES } from "./checks.js";
 export { PHASES as SECURITY_AUDIT_PHASES } from "./report.js";
 export { AUDIT_DIR, FINDINGS_FILE, LEDGER_FILE } from "./prior.js";
+export { hasNoCode, inAuditFocus, SECURITY_AUDIT_FOCUS } from "./focus.js";
 
 /** Builds the module from the vendored material (throws when the material is missing). */
 export function securityAuditModule(material: VendoredMaterial = loadVendored()): InvestigationModule {
@@ -37,6 +42,10 @@ export function securityAuditModule(material: VendoredMaterial = loadVendored())
     title: "Security audit (Cloudflare baseline)",
     objective: p.objective,
     provenance: { upstream: UPSTREAM.url, revision: UPSTREAM.revision, path: UPSTREAM.path, spdx: UPSTREAM.spdx, vendoredSha256: material.sha256 },
+    // The audit reads the whole scope except what is outside a security audit's subject (ignore rules, spelling
+    // dictionaries, documentation, files with no code): those never make it incomplete (focus.ts).
+    focus: SECURITY_AUDIT_FOCUS,
+    inFocus: inAuditFocus,
     // Upstream budget gate: reconnaissance, planning and one hunting call, plus the critic and one verifier reserved.
     minimum: { exploreCalls: 3, reserveCalls: 2 },
     stages: [
@@ -44,6 +53,9 @@ export function securityAuditModule(material: VendoredMaterial = loadVendored())
       { id: STAGE.plan, label: "Coverage planning", role: "explore", required: true, contexts: "once", instructions: p["coverage-planning"], artifact: { kind: "custom", shape: PLAN_SHAPE, validate: checkCoveragePlan(material) } },
       { id: STAGE.hunt, label: "Hunting", role: "explore", required: true, contexts: "once", instructions: p.hunting, artifact: { kind: "custom", shape: HUNT_SHAPE, validate: checkHunting() } },
       { id: STAGE.critic, label: "Coverage critic", role: "validate", required: true, contexts: "once", instructions: p["coverage-critic"], artifact: { kind: "custom", shape: CRITIC_SHAPE, validate: checkCritic(material) } },
+      // Exploration, so it spends only what the validation reserve leaves; before the refutation, so what it reports is
+      // refuted and verified like a hunter's candidate.
+      { id: STAGE.coverage, label: "Coverage pass", role: "explore", required: true, contexts: "coverage", instructions: COVERAGE_PASS_INSTRUCTIONS, artifact: { kind: "custom", shape: COVERAGE_SHAPE, validate: checkCoveragePass() } },
       { id: STAGE.refute, label: "Independent refutation", role: "validate", required: true, contexts: "per-candidate", instructions: p.refutation, artifact: { kind: "custom", shape: REFUTE_SHAPE, validate: checkRefutation() } },
       { id: STAGE.verify, label: "Fresh verification", role: "validate", required: true, contexts: "per-candidate", verify: true, instructions: p.verification, artifact: { kind: "custom", shape: VERIFY_SHAPE, validate: checkVerification() } },
     ],

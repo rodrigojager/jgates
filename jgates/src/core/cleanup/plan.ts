@@ -20,7 +20,7 @@ import {
   type ManagedObject,
   type ManagedScope,
 } from "../engine/index.js";
-import { readRegistry } from "../home/index.js";
+import { readRegistry, workspaceLineage } from "../home/index.js";
 import { planPiiFixRetention, type ExpiredBackup } from "../pii-fix/index.js";
 import { readToolsImagePin, toolsImageTarget } from "../tools-image/index.js";
 import { accountLayers, readEngineDisk, type DiskImage, type EngineDisk, type LayerAccounting } from "./usage.js";
@@ -57,10 +57,12 @@ export interface CleanItem {
 
 export interface CleanScope {
   images?: boolean;
+  /** The tools images in one Storage version row. */
+  toolsVersion?: string;
   data?: boolean;
   toolchains?: boolean;
   caches?: boolean;
-  /** Only the objects of this workspace id (volumes, images, stopped containers and networks). */
+  /** Objects of this workspace and the workspace IDs relinked into it. */
   workspace?: string;
   /** Objects of workspaces whose folder no longer exists. */
   orphans?: boolean;
@@ -180,13 +182,15 @@ export async function planCleanup(input: CleanupInput): Promise<CleanupPlan> {
   const env = input.env ?? process.env;
   const scope = input.scope ?? {};
   const uninstall = input.mode === "uninstall";
-  const none = !(scope.images || scope.data || scope.toolchains || scope.caches || scope.workspace || scope.orphans || scope.runs);
+  const engineScope = scope.images || scope.toolsVersion !== undefined || scope.data || scope.toolchains || scope.caches || scope.workspace || scope.orphans;
+  const none = !(engineScope || scope.runs);
   const context = engineContextFor(env);
   const items: CleanItem[] = [];
   let unmanaged: UnmanagedImage[] = [];
   let engine: CleanupPlan["engine"] = { state: "unavailable", details: null };
+  let includeSharedLayers = true;
 
-  const onlyRuns = !uninstall && scope.runs === true && !(scope.images || scope.data || scope.toolchains || scope.caches || scope.workspace || scope.orphans);
+  const onlyRuns = !uninstall && scope.runs === true && !engineScope;
   if (!onlyRuns && (await engineReachable(context))) {
     const base: ManagedScope = input.onlyWorkspace ? { workspace: input.onlyWorkspace } : {};
     let candidates: Candidates | null = null;
@@ -209,7 +213,8 @@ export async function planCleanup(input: CleanupInput): Promise<CleanupPlan> {
       const runningRuns = new Set(running.map((c) => c.labels[LABEL_RUN]).filter((v): v is string => Boolean(v)));
       const pinned = await inspectImage(toolsImageTarget(env, readToolsImagePin()).reference, context).catch(() => null);
       const diskImage = (id: string): DiskImage | undefined => disk.images.find((i) => i.id === id);
-      const wsMatches = (ws: string | null): boolean => scope.workspace !== undefined && ws === scope.workspace;
+      const workspaceIds = new Set(scope.workspace ? workspaceLineage(input.home, scope.workspace) : []);
+      const wsMatches = (ws: string | null): boolean => ws !== null && workspaceIds.has(ws);
       const orphanSelected = (ws: string | null): boolean => (none || scope.orphans === true) && ws !== null && orphans.has(ws);
 
       // Containers.
@@ -278,7 +283,8 @@ export async function planCleanup(input: CleanupInput): Promise<CleanupPlan> {
         let selected = uninstall;
         let why: CleanWhy = uninstall ? "uninstall" : "scope";
         if (!uninstall) {
-          if (scope.images) selected = scope.workspace === undefined || wsMatches(ws);
+          if (scope.toolsVersion !== undefined) selected = kind !== "extension-image" && (version ?? "unknown") === scope.toolsVersion && (scope.workspace === undefined || wsMatches(ws));
+          else if (scope.images) selected = scope.workspace === undefined || wsMatches(ws);
           else if (wsMatches(ws) && kind === "extension-image") selected = true;
           else if (none && (otherVersion || dangling)) {
             selected = true;
@@ -298,6 +304,11 @@ export async function planCleanup(input: CleanupInput): Promise<CleanupPlan> {
           sizeBytes: fromDisk?.sizeBytes ?? img.sizeBytes ?? facts?.sizeBytes ?? 0, uniqueBytes: fromDisk?.uniqueBytes ?? img.sizeBytes ?? 0, sharedBytes: fromDisk?.sharedBytes ?? 0,
           action: code ? "skip" : "remove", why, inUse: code ? { code, detail: code === "PINNED_IMAGE" ? toolsImageTarget(env, readToolsImagePin()).reference : name } : null,
         });
+      }
+      if (scope.workspace !== undefined || scope.toolsVersion !== undefined) {
+        // A retained image may still hold the selected images' shared layers.
+        const removing = new Set(items.filter((i) => i.resource === "image" && i.action === "remove").map((i) => i.id));
+        includeSharedLayers = disk.images.every((image) => removing.has(image.id));
       }
       unmanaged = await listLegacySidecar(context);
     }
@@ -325,13 +336,17 @@ export async function planCleanup(input: CleanupInput): Promise<CleanupPlan> {
     items.push({ resource: "folder", id: legacyDir, name: legacyDir, category: "legacy", kind: null, workspace: null, run: null, version: null, sizeBytes: legacyTools.sizeBytes, uniqueBytes: legacyTools.sizeBytes, sharedBytes: 0, action: "remove", why: "legacy-folder", inUse: null });
   }
 
-  return { mode: input.mode, engine, items, unmanaged, retention, piiBackups, legacyTools, totals: totalsOf(items) };
+  return { mode: input.mode, engine, items, unmanaged, retention, piiBackups, legacyTools, totals: totalsOf(items, includeSharedLayers) };
 }
 
-export function totalsOf(items: readonly CleanItem[]): CleanupPlan["totals"] {
+export function totalsOf(items: readonly CleanItem[], includeSharedLayers = true): CleanupPlan["totals"] {
   const removing = items.filter((i) => i.action === "remove");
   const skipped = items.filter((i) => i.action === "skip");
   const images = accountLayers(removing.filter((i) => i.resource === "image"));
+  if (!includeSharedLayers) {
+    images.sharedBytes = 0;
+    images.totalBytes = images.uniqueBytes;
+  }
   const others = (list: readonly CleanItem[]): number => list.filter((i) => i.resource !== "image").reduce((n, i) => n + i.sizeBytes, 0);
   return {
     remove: removing.length,

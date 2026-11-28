@@ -25,6 +25,7 @@ export function ProfileEditor({
   file,
   writes,
   editable,
+  lockedReason,
   request,
   onHandled,
   onChanged,
@@ -36,6 +37,8 @@ export function ProfileEditor({
   /** Counts the writes made outside this form (it reads its file again after each one). */
   writes: number;
   editable: boolean;
+  /** Why nothing can be edited here although the profile is the project's own (the governed mode), or null. */
+  lockedReason?: string | null;
   request: ScrollRequest | null;
   onHandled: () => void;
   onChanged: () => void;
@@ -68,9 +71,10 @@ export function ProfileEditor({
         <h2 id="cfgp-editor-title" tabIndex={-1} ref={heading}>
           {t("cfgp_editor_title", { name })}
         </h2>
-        <p className="small muted">{editable ? t("cfgp_editor_lead", { id, file }) : t("cfgp_editor_starter", { id })}</p>
+        <p className="small muted">{editable || lockedReason ? t("cfgp_editor_lead", { id, file }) : t("cfgp_editor_starter", { id })}</p>
       </div>
-      {!editable ? (
+      {/* Governed: the profile's own keys are still shown, and the server's form gives the policy as each control's reason. */}
+      {!editable && !lockedReason ? (
         <div className="notice warn" role="status" data-testid="editor-readonly">
           <Icon name="lock" />
           <span>{t("cfgp_readonly_notice", { profile: id })}</span>

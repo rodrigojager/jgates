@@ -1,0 +1,8 @@
+{
+  "run_control_cancel_process": "Cancellation requested; the run stops shortly.",
+  "run_control_cancel_sequence": "This run belongs to sequence {sequenceId}: the sequence was asked to stop, and the run stops with it.",
+  "run_control_not_stoppable": "This run is driven by another process (pid {pid}) that this server is not allowed to stop.",
+  "run_control_not_stoppable_fix": "Stop it where it was started (the terminal, the CI job or the other user's session), or wait for it to finish.",
+  "run_control_no_owner": "This run has no process this server can identify, so it cannot be stopped from here.",
+  "run_control_no_owner_fix": "Stop it where it was started, or wait: a run whose process is gone is shown as interrupted within half a minute."
+}

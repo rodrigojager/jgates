@@ -26,9 +26,11 @@
   "pending_view_diff": "Alterações do rascunho",
   "pending_stale": "O arquivo mudou no disco depois do rascunho: salvar vai pedir reconciliação.",
   "pending_invalid": "O rascunho tem erro de sintaxe: {message}",
+  "pending_invalid_at": "O rascunho tem erro de sintaxe: {message} (linha {line})",
   "pending_continue": "Executar com as escolhas",
   "pending_cancel": "Voltar ao plano",
   "pending_conflict": "O arquivo mudou no disco e o rascunho não foi salvo. Abra o arquivo na área da ferramenta para reconciliar.",
+  "pending_review_changed": "Um rascunho ou o arquivo dele mudou depois que estas alterações foram mostradas, então nada foi salvo. A lista foi lida de novo: confira as alterações antes de salvar.",
   "pending_other": "Rascunhos de documentos que o plano não usa não são executados e ficam como estão.",
   "pending_unresolved": "Há alterações sem escolha."
 }

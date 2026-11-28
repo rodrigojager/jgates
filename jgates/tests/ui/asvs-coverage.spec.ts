@@ -52,7 +52,7 @@ const PT: Texts = {
   attribution: "© The OWASP Foundation, CC BY-SA 4.0",
   noCheck: /Nenhuma verificação do JGates examina isto/,
   governed: /Modo governado/,
-  noSemanticYet: /Nenhuma execução Semantic ainda/,
+  noSemanticYet: /Ainda não há revisão por IA/,
 };
 
 const EN: Texts = {
@@ -66,7 +66,7 @@ const EN: Texts = {
   attribution: "© The OWASP Foundation, CC BY-SA 4.0",
   noCheck: /No JGates check examines this/,
   governed: /Governed mode/,
-  noSemanticYet: /No Semantic run yet/,
+  noSemanticYet: /No AI review yet/,
 };
 
 const readJson = (file: string) => JSON.parse(fs.readFileSync(file, "utf8"));
@@ -251,6 +251,8 @@ const row = (page: Page, id: string): Locator => page.locator(`li[data-testid="a
 const allRows = (page: Page): Locator => page.locator("li[data-state]");
 
 async function openMap(page: Page, url: string, text: Texts): Promise<void> {
+  // The app picks its start screen once the shell answers: wait for that, so it cannot land on top of this address.
+  await page.waitForURL((u) => u.hash !== "");
   await page.goto(`${url}#/validations/coverage/asvs`);
   await reloadPage(page);
   await expect(page.getByRole("heading", { name: text.title, level: 1 })).toBeVisible();
@@ -620,8 +622,9 @@ test("the Quality result, the Semantic result and the overview link to the map, 
       await expect(page.getByRole("heading", { name: EN.title, level: 1 })).toBeVisible();
       expect(new URL(page.url()).hash.startsWith("#/validations/coverage/asvs")).toBe(true);
     }
-    // In the navigation, under the validations area.
-    await expect(page.getByRole("navigation").getByRole("link", { name: EN.title, exact: true })).toHaveAttribute("aria-current", "page");
+    // In the navigation, an item of the Validate group, the current one.
+    const nav = page.getByRole("navigation", { name: "Main navigation" });
+    await expect(nav.getByRole("list", { name: "Validate" }).getByRole("link", { name: "ASVS coverage", exact: true })).toHaveAttribute("aria-current", "page");
   });
 });
 

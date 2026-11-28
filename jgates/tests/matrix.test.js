@@ -13,6 +13,7 @@ const repo = path.resolve(here, "..", "..");
 const mx = await import(pathToFileURL(path.join(dist, "core", "matrix", "index.js")).href);
 const { builtinManifests } = await import(pathToFileURL(path.join(dist, "adapters", "manifests.js")).href);
 const linterEngine = await import(pathToFileURL(path.join(dist, "adapters", "linter", "index.js")).href);
+const i18n = await import(pathToFileURL(path.join(dist, "i18n", "index.js")).href);
 
 function cliMatrix() {
   const r = spawnSync(process.execPath, [MAIN, "tools", "matrix", "--json"], { encoding: "utf8" });
@@ -262,6 +263,78 @@ test("the documentation has the matrix in both languages, equal to the tools mat
     assert.match(text, /Rust/);
     assert.match(text, lang === "en" ? /partial support/i : /suporte parcial/i);
   }
+});
+
+test("each page of the matrix names its adapters and stacks, and says what a partial stack leaves out, in its own language", () => {
+  const matrix = cliMatrix().matrix;
+  const linters = new Map(linterEngine.loadLinters().map((l) => [l.descriptor.id, l.descriptor]));
+  const pages = {};
+  for (const lang of ["pt-BR", "en"]) {
+    const t = i18n.translator("catalog", lang);
+    // A catalogue text, or a failure that names the missing key (a missing key would come back as the key itself).
+    const text = (key) => {
+      const value = t(key);
+      assert.notEqual(value, key, `the ${lang} catalog has ${key}`);
+      return value;
+    };
+    const processLanguage = i18n.getLocale();
+    const page = mx.renderMatrixMarkdown(matrix, lang);
+    assert.equal(i18n.getLocale(), processLanguage, "rendering a page leaves the language of the process alone");
+    // The page is the same whatever the language of the process (the documents are generated under the default one).
+    const other = lang === "en" ? "pt-BR" : "en";
+    assert.equal(i18n.withLocale(other, () => mx.renderMatrixMarkdown(matrix, lang)), page, `the ${lang} page rendered while the process speaks ${other}`);
+    pages[lang] = page;
+
+    const [adapterTable, stackTable] = page.trimEnd().split("\n\n").map((table) => table.split("\n").slice(2));
+    assert.equal(adapterTable.length, matrix.adapters.length);
+    matrix.adapters.forEach((a, index) => {
+      // The names come from the same two sources the product uses: the linter descriptor, else the catalogue.
+      const descriptor = linters.get(a.id);
+      const name = descriptor ? linterEngine.linterTexts(descriptor, lang).label : text(`adapter_${a.id}_name`);
+      assert.ok(adapterTable[index].startsWith(`| ${name} (\`${a.id}\`) | `), `${lang}: the row of ${a.id} starts with "${name}", got: ${adapterTable[index].slice(0, 120)}`);
+    });
+    assert.equal(stackTable.length, matrix.stacks.length);
+    matrix.stacks.forEach((s, index) => {
+      assert.ok(stackTable[index].startsWith(`| ${text(`template_${s.id}_label`)} (\`${s.id}\`) | `), `${lang}: the row of the stack ${s.id}, got: ${stackTable[index]}`);
+      if (s.uncovered.length === 0) return;
+      const uncovered = s.uncovered.map((_, i) => text(mx.uncoveredKey(s.id, i)));
+      assert.deepEqual(mx.stackUncovered(s, lang), uncovered);
+      assert.ok(stackTable[index].endsWith(` | ${uncovered.join("; ")} |`), `${lang}: what the stack ${s.id} does not cover, got: ${stackTable[index]}`);
+    });
+  }
+
+  // The rows the audit quoted: an English name on the Portuguese page and a Portuguese limitation on the English one.
+  assert.ok(pages["pt-BR"].includes("| cargo test (testes do Rust e propriedades do proptest) (`cargo-test`) | "));
+  assert.ok(!pages["pt-BR"].includes("cargo test (Rust tests and proptest properties)"));
+  assert.ok(pages.en.includes("| cargo test (Rust tests and proptest properties) (`cargo-test`) | "));
+  assert.ok(pages.en.includes("| .NET (`dotnet`) | partial | Vulnerabilities reported by dotnet list package --vulnerable (those of OSV and Trivy come from the base template) |"));
+  assert.ok(pages["pt-BR"].includes("| .NET (`dotnet`) | parcial | Vulnerabilidades pelo dotnet list package --vulnerable (as do OSV e do Trivy vêm do template base) |"));
+  for (const portuguese of [/Vulnerabilidades pelo/, /Licenças e /, /Python com pytest/, /TypeScript com ESLint/]) assert.doesNotMatch(pages.en, portuguese);
+  for (const english of [/Python with ruff format/, /JSON and YAML with prettier/, /Generic command/]) assert.doesNotMatch(pages["pt-BR"], english);
+
+  // The document of the command is not a page: it keeps the one name of the manifest and the one text of the template file.
+  const manifest = builtinManifests().find((m) => m.id === "cargo-test");
+  assert.equal(matrix.adapters.find((a) => a.id === "cargo-test").displayName, manifest.displayName);
+  for (const s of matrix.stacks) {
+    s.uncovered.forEach((fileText, i) => {
+      const key = mx.uncoveredKey(s.id, i);
+      // A text changed in the template file alone would leave the pages saying something else.
+      assert.ok(["pt-BR", "en"].some((lang) => i18n.translator("catalog", lang)(key) === fileText), `${key}: the text of the template file is one of the two of the catalog`);
+    });
+  }
+});
+
+test("a partial stack whose uncovered item is not written in both languages fails the verification, and the page shows the text of the file", () => {
+  const matrix = mx.buildMatrix();
+  const dotnet = matrix.stacks.find((s) => s.id === "dotnet");
+  dotnet.uncovered.push("An item the catalog does not have");
+  const problems = mx.verifyMatrix(matrix);
+  for (const lang of ["pt-BR", "en"]) assert.ok(problems.some((p) => p.startsWith(`dotnet: the uncovered item 2 has no ${lang} text (add template_dotnet_uncovered_2`)), problems.join("\n"));
+  assert.ok(!problems.some((p) => p.startsWith("dotnet: the uncovered item 1")), problems.join("\n"));
+  assert.equal(mx.stackUncovered(dotnet, "en")[1], "An item the catalog does not have");
+  // An adapter or a stack the catalogue does not know keeps the name it came with.
+  assert.equal(mx.adapterName({ id: "x-acme-tool", displayName: "Acme tool" }, "pt-BR"), "Acme tool");
+  assert.equal(mx.stackLabel({ id: "x-acme-stack", label: "Acme stack" }, "en"), "Acme stack");
 });
 
 test("the generator script is wired to `npm run docs:compat` and finds both documents up to date", () => {

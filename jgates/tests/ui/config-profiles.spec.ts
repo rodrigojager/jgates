@@ -5,15 +5,17 @@ import fs from "node:fs";
 import path from "node:path";
 import { MAIN, createFixture, sha256, startServer, type Fixture, type UiServer } from "./support";
 
-// Configuração > Perfil. Profiles of .jgates/profiles.yml as cards, granular on/off written into the profile by
-// patch, locks of the policy with the reason, and "why is this on?" with the chain of `config resolve --explain`.
+// Regras e configuração. Profiles of .jgates/profiles.yml as cards, granular on/off written into the profile by
+// patch, locks of the policy with the reason, "why is this on?" with the chain of `config resolve --explain`, and the
+// index of every configuration screen (they are not in the menu).
 
 const PROFILES = (f: Fixture) => path.join(f.dir, ".jgates", "profiles.yml");
 const read = (file: string) => fs.readFileSync(file, "utf8");
 
 async function open(page: Page, server: UiServer): Promise<void> {
   await page.goto(server.bootstrapUrl);
-  await page.getByRole("link", { name: "Configuração" }).first().click();
+  await page.getByRole("navigation", { name: "Navegação principal" }).getByRole("link", { name: "Regras e configuração", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Regras e configuração", level: 1 })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Perfis do projeto" })).toBeVisible();
 }
 
@@ -67,9 +69,14 @@ test("deleting the default profile is refused with the reason and the file does 
     const card = page.locator('[data-profile="minimal"]');
     await expect(card.getByText("Padrão", { exact: true })).toBeVisible();
 
-    // The action is disabled and says why; there is no dialog to confirm.
-    await expect(page.getByRole("button", { name: "Apagar o perfil Essencial" })).toBeDisabled();
+    // The default card offers no delete action (nor "Tornar padrão") and says why; there is no dialog to confirm.
+    await expect(page.getByRole("button", { name: "Apagar o perfil Essencial" })).toHaveCount(0);
+    await expect(card.getByRole("button", { name: /^Tornar padrão/ })).toHaveCount(0);
     await expect(card.getByTestId("delete-disabled-reason")).toContainText("O perfil padrão não pode ser apagado");
+    // The other cards keep both actions, as icons named by their tooltip.
+    const other = page.locator('[data-profile="strict"]');
+    await expect(other.getByRole("button", { name: "Apagar o perfil Rigoroso" })).toHaveAttribute("data-tip", "Apagar o perfil Rigoroso");
+    await expect(other.getByRole("button", { name: "Tornar padrão: Rigoroso" })).toBeEnabled();
     expect(sha256(read(PROFILES(fixture)))).toBe(before);
     expect(sha256(read(path.join(fixture.dir, "jgates.yml")))).toBe(root);
 
@@ -292,5 +299,87 @@ test("the server refuses when: available on a check that is being turned off", a
     });
     expect(answer.status).toBe(422);
     expect(sha256(read(PROFILES(fixture)))).toBe(before);
+  });
+});
+
+// The configuration screens left the menu: this screen lists every one of them, by subject, and each card opens it.
+const INDEX: Array<{ group: string; cards: Array<[string, string, string, string]> }> = [
+  { group: "O que roda", cards: [["tools", "#/tools", "Ferramentas", "Ferramentas"], ["templates", "#/config/templates", "Templates", "Templates"]] },
+  {
+    group: "Como roda",
+    cards: [
+      ["execution", "#/config/execution", "Execução", "Execução"],
+      ["services", "#/config/services", "Serviços", "Serviços"],
+      ["dependencies", "#/config/dependencies", "Dependências", "Dependências"],
+      ["image", "#/config/image", "Imagem de extensão", "Imagem de extensão"],
+      ["semantic", "#/semantic/config", "Revisão por IA", ""],
+    ],
+  },
+  {
+    group: "Regras e proteção",
+    cards: [
+      ["architecture", "#/config/architecture", "Arquitetura", "Arquitetura"],
+      ["pii", "#/tools/builtin-pii", "Dados pessoais", "Dados pessoais"],
+      ["policy", "#/policy", "Política de CI", "Política de CI"],
+    ],
+  },
+  // The YAML screen is never linked without a file: the card opens it on the project's own.
+  // The guided form (C-006) had no entry: its card sits beside the YAML files.
+  {
+    group: "Avançado",
+    cards: [
+      ["yaml", "#/config/yaml?file=jgates.yml", "Arquivos YAML", "YAML"],
+      ["form", "#/config/form", "Formulário guiado", ""],
+    ],
+  },
+];
+
+test("the index lists every configuration screen by subject with an icon and one sentence, and each card opens its screen in one click", async ({ page }) => {
+  await withServer(async ({ server }) => {
+    await open(page, server);
+    const index = page.getByTestId("config-index");
+    for (const { group, cards } of INDEX) {
+      const grid = index.getByRole("region", { name: group, exact: true });
+      await expect(grid, group).toBeVisible();
+      for (const [id, href, title] of cards) {
+        const card = grid.getByTestId(`config-hub-${id}`);
+        await expect(card, id).toHaveAttribute("href", href);
+        await expect(card.locator(".hub-card-title"), id).toHaveText(title);
+        await expect(card.locator(".hub-card-icon svg"), id).toHaveCount(1);
+        await expect(card.locator(".hub-card-text"), id).not.toBeEmpty();
+      }
+    }
+    await expect(index.locator(".hub-card")).toHaveCount(INDEX.flatMap((g) => g.cards).length);
+
+    // Each card opens its screen; the menu keeps Regras e configuração (or Ferramentas) as the current item and the
+    // breadcrumb names the screen.
+    const nav = page.getByRole("navigation", { name: "Navegação principal" });
+    for (const [id, href, , crumb] of INDEX.flatMap((g) => g.cards)) {
+      await page.getByTestId(`config-hub-${id}`).click();
+      await expect.poll(() => new URL(page.url()).hash, id).toBe(href);
+      await expect(page.locator("main h1"), id).toHaveCount(1);
+      if (crumb) await expect(page.locator("nav.breadcrumb"), id).toContainText(crumb);
+      if (id === "tools") await expect(nav.locator('a[data-nav="tools"]')).toHaveAttribute("aria-current", "page");
+      else if (id !== "semantic") await expect(nav.locator('a[data-nav="rules"]'), id).toHaveAttribute("aria-current", "page");
+      await page.goBack();
+      await expect(page.getByTestId("config-index")).toBeVisible();
+    }
+    // A tool page keeps Ferramentas as the current item of the menu.
+    await page.goto(`${page.url().split("#")[0]}#/tools/ruff`);
+    await expect(nav.locator('a[data-nav="tools"]')).toHaveAttribute("aria-current", "page");
+  });
+});
+
+test("Criar perfil is the screen's action, with its icon, and opens the same dialog from the standard profile", async ({ page }) => {
+  await withServer(async ({ server }) => {
+    await open(page, server);
+    const create = page.locator("main .page-head").getByRole("button", { name: "Criar perfil" });
+    await expect(create.locator("svg")).toHaveCount(1);
+    await create.click();
+    const dialog = page.getByRole("dialog", { name: "Criar perfil" });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByLabel("Criar a partir de")).toHaveValue("standard");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
   });
 });

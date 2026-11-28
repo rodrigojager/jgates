@@ -4,6 +4,7 @@ import { Dialog, Spinner, useAsync } from "../../components/common";
 import { DiffView } from "../../components/DiffView";
 import { Icon } from "../../components/icons";
 import { ProjectMascotStrip } from "../../components/ProjectMascotStrip";
+import { useReviewedSave } from "../../components/reviewed-save";
 import { Stepper } from "../../components/Stepper";
 import { t, tOr } from "../../i18n";
 
@@ -36,7 +37,14 @@ interface PlanView {
   id: string;
   image: string;
   needsBuild: boolean;
+  /** The name this dialog saved the tool under before, when the same write removes that entry. */
+  superseded: string | null;
   changes: PlanChange[];
+}
+/** What the preview answers: the diff, and the revision of every file it was built from (sent back by the save). */
+interface Preview {
+  plan: PlanView;
+  revisions: Record<string, string | null>;
 }
 interface TestResult {
   state: "ok" | "findings" | "unreadable" | "blocked" | "build-failed" | "not-found";
@@ -112,7 +120,6 @@ export function CustomToolDialog({ components, existing, preselect, edit, onClos
   const [picked, setPicked] = useState<string[]>([]);
   const [custom, setCustom] = useState("");
   const [customCaps, setCustomCaps] = useState<string[]>([]);
-  const [plan, setPlan] = useState<PlanView | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [busy, setBusy] = useState<null | "check" | "plan" | "save" | "test">(null);
   const [error, setError] = useState<unknown>(null);
@@ -177,7 +184,11 @@ export function CustomToolDialog({ components, existing, preselect, edit, onClos
   const request = () => ({
     id,
     ...(source === "image" ? { image: image.trim() } : source === "keep" ? (kept ? { image: kept } : {}) : { install: installRequest ? [installRequest] : [] }),
-    ...(edit ? { replace: true } : {}),
+    // The entry being edited, or the one this dialog saved under this name, is changed in place by the next save. Any
+    // other existing name stays a refusal: `replace` would rewrite a tool the person did not open.
+    ...(edit || (saved !== null && saved === id) ? { replace: true } : {}),
+    // Saved under another name before: that entry leaves in the same write, and the diff of the review shows it.
+    ...(!edit && saved !== null && saved !== id ? { supersedes: saved } : {}),
     command: command.trim(),
     args: args.split(/\r?\n/).map((a) => a.trim()).filter((a) => a !== ""),
     report: format === "exit-code" ? { format } : { format, file },
@@ -186,6 +197,11 @@ export function CustomToolDialog({ components, existing, preselect, edit, onClos
     network,
     timeoutSeconds: timeout,
   });
+  // The review and the save share one snapshot of the request: the save sends the request that produced the diff on
+  // screen with the file revisions of that diff, and any change of a step (or a save, which changes `replace`)
+  // expires the diff.
+  const { reviewed, review, clear } = useReviewedSave<ReturnType<typeof request>, Preview>(request());
+  const plan = reviewed?.preview.plan ?? null;
 
   const valid: Record<StepId, boolean> = {
     obtain: source === "keep" ? true : source === "image" ? image.trim() !== "" : method === "binary" ? url.trim().startsWith("https://") && SHA_RE.test(sha.trim()) : spec.trim() !== "",
@@ -241,20 +257,20 @@ export function CustomToolDialog({ components, existing, preselect, edit, onClos
   async function loadPlan() {
     setBusy("plan");
     setError(null);
-    setPlan(null);
     try {
-      // A tool saved by this dialog is replaced, not refused: its entry goes away first (the Dockerfile lines stay, once).
-      if (saved && !edit) {
-        await api("DELETE", `/api/tools/${encodeURIComponent(saved)}`);
-        setSaved(null);
-      }
-      const r = await api<{ plan: PlanView }>("POST", "/api/tools/custom/preview", request());
-      setPlan(r.plan);
+      // The saved tool stays as it is while it is reviewed: the replacement is previewed against it (`replace`) and
+      // written only by the next Save.
+      await review((snapshot) => api<Preview>("POST", "/api/tools/custom/preview", snapshot));
     } catch (e) {
       setError(e);
     } finally {
       setBusy(null);
     }
+  }
+  /** Opens a step; the review never shows a diff that is not the one of the steps as they are now. */
+  function openStep(to: StepId) {
+    go(to);
+    if (to === "review" && !reviewed) void loadPlan();
   }
   async function next() {
     const to = STEPS[index + 1];
@@ -274,25 +290,32 @@ export function CustomToolDialog({ components, existing, preselect, edit, onClos
     }
   }
   async function save() {
+    if (!reviewed) return;
     setBusy("save");
     setError(null);
     try {
-      await api("POST", "/api/tools/custom/save", request());
-      setSaved(id);
+      // The request that produced the diff on screen, with the revision of every file that diff was built from. A
+      // tool saved before under another name leaves in this same write (`supersedes`), as the diff shows.
+      await api("POST", "/api/tools/custom/save", { ...reviewed.payload, revisions: reviewed.preview.revisions });
+      setSaved(reviewed.payload.id);
       setResult(null);
       go("test");
     } catch (e) {
+      // A file moved after the review: the diff on screen is no longer what a save would write.
+      if (e instanceof ApiError && e.code === "REVISION_CONFLICT") clear();
       setError(e);
     } finally {
       setBusy(null);
     }
   }
+  // The test step speaks of the tool as it was saved, also when a step was edited again and not saved yet.
+  const savedId = saved ?? id;
   async function runTest() {
     setBusy("test");
     setError(null);
     setResult(null);
     try {
-      const r = await api<{ result: TestResult }>("POST", "/api/tools/custom/test", { instance: id });
+      const r = await api<{ result: TestResult }>("POST", "/api/tools/custom/test", { instance: savedId });
       setResult(r.result);
     } catch (e) {
       setError(e);
@@ -334,7 +357,7 @@ export function CustomToolDialog({ components, existing, preselect, edit, onClos
             </div>
           </div>
         ) : null}
-        <Stepper steps={stepper} current={step} onSelect={(s) => go(s as StepId)} label={t("ctl_steps_label")} />
+        <Stepper steps={stepper} current={step} onSelect={(s) => openStep(s as StepId)} label={t("ctl_steps_label")} />
         <h3 ref={heading} tabIndex={-1} id="ctl-step-title">
           {t("ctl_step_n", { n: index + 1, total: STEPS.length, name: t(`ctl_step_${step}`) })}
         </h3>
@@ -567,7 +590,7 @@ export function CustomToolDialog({ components, existing, preselect, edit, onClos
             ) : null}
             {plan ? (
               <>
-                <p>{t(edit ? "ctl_review_lead_edit" : "ctl_review_lead", { id: plan.id })}</p>
+                <p>{t(edit || saved !== null ? "ctl_review_lead_edit" : "ctl_review_lead", { id: plan.id })}</p>
                 {plan.changes.map((c) => (
                   <section key={c.file} className="stack tight" data-testid="ctl-diff" data-file={c.file}>
                     <h4>
@@ -577,11 +600,20 @@ export function CustomToolDialog({ components, existing, preselect, edit, onClos
                   </section>
                 ))}
                 <ul className="small ctl-placeholders" data-testid="ctl-effects">
-                  <li>{network ? t("ctl_effect_network") : t("ctl_effect_no_network")}</li>
+                  {plan.superseded ? <li data-testid="ctl-supersedes">{t("ctl_effect_supersedes", { old: plan.superseded, id: plan.id })}</li> : null}
+                  <li>{reviewed?.payload.network ? t("ctl_effect_network") : t("ctl_effect_no_network")}</li>
                   <li>{plan.needsBuild ? t("ctl_effect_build") : t("ctl_effect_no_build")}</li>
                   <li>{t("ctl_effect_untested")}</li>
                 </ul>
               </>
+            ) : busy !== "plan" ? (
+              // No diff to save (the preview was refused, or a file moved after it): the person asks for a new one here.
+              <div>
+                <button type="button" className="btn" data-testid="ctl-review-again" disabled={busy !== null} onClick={() => void loadPlan()}>
+                  <Icon name="refresh" />
+                  {t("ctl_review_again")}
+                </button>
+              </div>
             ) : null}
           </div>
         ) : null}
@@ -590,7 +622,7 @@ export function CustomToolDialog({ components, existing, preselect, edit, onClos
           <div className="stack" aria-live="polite">
             <div className="notice ok" role="status" data-testid="ctl-saved">
               <Icon name="check" />
-              <p>{t("ctl_saved", { id })}</p>
+              <p>{t("ctl_saved", { id: savedId })}</p>
             </div>
             <p>{t("ctl_test_lead")}</p>
             <div className="row wrap">

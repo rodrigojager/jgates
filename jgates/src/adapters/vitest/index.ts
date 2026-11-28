@@ -159,7 +159,7 @@ function planVitest(input: ExternalPlanInput): ExternalPlan {
   if (probe.problem === "not_found") availability = { status: "unavailable", reason: t("vitest_missing", { detail: probe.detail }) };
   else if (probe.problem === "no_version") availability = { status: "unavailable", reason: t("vitest_no_version", { path: probe.detail }) };
   else if (probe.version !== null && satisfiesRange(probe.version, vitestManifest.toolVersionRange) !== true) {
-    availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: vitestManifest.toolName, version: probe.version, range: vitestManifest.toolVersionRange, what: ADAPTER_ID }) };
+    availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: vitestManifest.toolName, version: probe.version, range: vitestManifest.toolVersionRange, what: ADAPTER_ID }), code: "VERSION_OUT_OF_RANGE" };
   } else availability = { status: "available", reason: null };
 
   const conditions: string[] = [t("vitest_condition_executes")];

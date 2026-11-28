@@ -21,6 +21,7 @@
   "seq_state_running": "Em andamento",
   "seq_state_passed": "Aprovado",
   "seq_state_failed": "Reprovado",
+  "seq_state_failed_semantic": "Ajustes necessários",
   "seq_state_incomplete": "Incompleto",
   "seq_state_invalid": "Inválido",
   "seq_state_cancelled": "Cancelado",
@@ -52,5 +53,9 @@
   "seq_event_semantic_not_started": "Semantic não começou",
   "seq_event_cancel": "Cancelamento solicitado",
   "seq_banner": "Esta execução faz parte de uma sequência de gates.",
-  "seq_banner_open": "Abrir a visão geral da sequência"
+  "seq_banner_open": "Abrir a visão geral da sequência",
+  "seq_banner_waiting": "Esta execução faz parte de uma sequência de gates que espera por você: Quality aprovado, a revisão por IA ainda não começou.",
+  "seq_update_failed": "Esta página parou de se atualizar: o último estado mostrado pode estar desatualizado.",
+  "seq_cancel_waiting_hint": "Cancelar fecha a sequência como cancelada; a execução de Quality mantém a própria decisão.",
+  "seq_cancel_interrupted_hint": "O processo que conduzia esta sequência sumiu. Cancelar fecha a sequência como cancelada; as execuções mantêm as próprias decisões."
 }

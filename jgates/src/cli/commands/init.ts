@@ -9,11 +9,11 @@ const tr = translator("init");
 
 export const command: CommandModule = {
   name: "init",
-  description: tr("init_description"),
+  get description() { return tr("init_description"); },
   options: [
-    { name: "cwd", type: "string", description: tr("init_option_cwd") },
-    { name: "profile", type: "string", description: tr("init_option_profile") },
-    { name: "no-interactive", type: "boolean", description: tr("init_option_no_interactive") },
+    { name: "cwd", type: "string", get description() { return tr("init_option_cwd"); } },
+    { name: "profile", type: "string", get description() { return tr("init_option_profile"); } },
+    { name: "no-interactive", type: "boolean", get description() { return tr("init_option_no_interactive"); } },
   ],
   run(ctx) {
     const usage = (code: string, key: string, params: Record<string, string> = {}) =>

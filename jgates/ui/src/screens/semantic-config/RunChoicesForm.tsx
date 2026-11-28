@@ -1,3 +1,4 @@
+import { Icon } from "../../components/icons";
 import { t, tOr } from "../../i18n";
 import type { Rigor, RunChoices } from "../semantic-setup/choices";
 
@@ -44,9 +45,11 @@ export function MethodsField({ catalog, selected, onChange, latestQualityRun }: 
       )}
       <div className="row wrap" style={{ gap: 8 }}>
         <button type="button" className="btn" data-testid="semcfg-select-all" onClick={selectAll} disabled={allSelected}>
+          <Icon name="check-circle" />
           {t("semcfg_methods_select_all")}
         </button>
         <button type="button" className="btn" data-testid="semcfg-select-none" onClick={() => onChange([])} disabled={selected.length === 0}>
+          <Icon name="x" />
           {t("semcfg_methods_clear")}
         </button>
       </div>

@@ -8,6 +8,7 @@ import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { invalidateProjectCache, projectCacheGeneration } from "../core/cache/project.js";
+import { ClientGone, withClientSignal } from "../core/engine/facts.js";
 import { ensureWorkspaceDirs, registerWorkspace, resolveHome, workspaceDir } from "../core/home/index.js";
 import { translator } from "../i18n/index.js";
 import { HttpError, escapeHtml, readBody, refuse, sendBody, sendError, sendJson } from "./http.js";
@@ -27,7 +28,7 @@ import {
   readCookie,
   safeEqual,
 } from "./security.js";
-import type { HtmlResult, RouteResult, ServerContext, ServerLimits, ServerWorkspace, StaticHandler } from "./types.js";
+import type { HtmlResult, RouteRequest, RouteResult, ServerContext, ServerLimits, ServerWorkspace, StaticHandler } from "./types.js";
 
 export * from "./types.js";
 export { lockFile } from "./lock.js";
@@ -207,6 +208,12 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
     const method = (req.method ?? "GET").toUpperCase();
     let pathname = "/";
     res.on("finish", () => log(`${method} ${pathname} ${res.statusCode} ${Date.now() - started}ms`));
+    // Whoever waits for this answer: aborted when the connection closes before the answer was written (the browser
+    // aborted the request of a screen that was left, the tab was closed). A close after the answer aborts nothing.
+    const client = new AbortController();
+    res.once("close", () => {
+      if (!res.writableEnded) client.abort();
+    });
     let counted = false;
     try {
       // Host first: a name that is not this loopback server (DNS rebinding) gets nothing, not even a 404.
@@ -303,10 +310,17 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       // (its stamps would see the change too, unless the write fell in the clock tick of the last read). A handler that
       // cleared the cache itself after its write, and answered with the view built then, keeps that view.
       const generation = projectCacheGeneration();
+      // `signal` rides along for a handler that wants to stop its own work when the client leaves (handlers that ignore
+      // it are unaffected); it is typed here until RouteRequest declares it.
+      const request: RouteRequest & { signal: AbortSignal } = { params, query, body, session, server: context, raw: req, signal: client.signal };
+      // A read is computed for its client only, so the heavy computations it asks for (core/engine/facts.ts, one at a
+      // time) leave the queue when the client is gone. A mutation is an order: it is carried out even if nobody waits
+      // for the answer, unless its handler passes the signal on itself.
+      const run = (): ReturnType<typeof route.def.handler> => route.def.handler(request);
       let result: Awaited<ReturnType<typeof route.def.handler>>;
       try {
         result = await withTimeout(
-          Promise.resolve().then(() => route.def.handler({ params, query, body, session, server: context, raw: req })),
+          Promise.resolve().then(() => (mutation ? run() : withClientSignal(client.signal, run))),
           route.def.timeoutMs ?? limits.handlerTimeoutMs,
         );
       } finally {
@@ -314,7 +328,10 @@ export async function startServer(opts: StartOptions): Promise<RunningServer> {
       }
       send(res, result, method === "HEAD");
     } catch (error) {
-      if (error instanceof HttpError) sendError(res, error);
+      if (error instanceof ClientGone && client.signal.aborted) {
+        // The computation was dropped because the connection is closed: there is nobody to answer (and no "finish").
+        log(`${method} ${pathname} dropped (client gone) ${Date.now() - started}ms`);
+      } else if (error instanceof HttpError) sendError(res, error);
       else {
         log(`error ${pathname}: ${error instanceof Error ? error.name : "unknown"}`);
         sendError(res, refuse(500, "INTERNAL"));

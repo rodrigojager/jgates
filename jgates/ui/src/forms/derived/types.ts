@@ -110,6 +110,10 @@ export interface FormFile {
   exists: boolean;
   revision: string | null;
   editable: boolean;
+  /** Why the file cannot be written (null when it can): "governed" means the CI policy, not the file. */
+  readOnlyReason?: "governed" | "generated" | "unparsable" | "no-seed" | null;
+  /** The policy that governs the project, with readOnlyReason "governed". */
+  governedBy?: string | null;
 }
 
 export interface DerivedFormData {

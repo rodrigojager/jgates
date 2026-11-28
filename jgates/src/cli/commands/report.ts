@@ -24,12 +24,13 @@ function textReport(doc: RunResult): string {
 
 export const command: CommandModule = {
   name: "report",
-  description: t("report_description"),
+  positionals: "<run-id>",
+  get description() { return t("report_description"); },
   options: [
-    { name: "cwd", type: "string", description: t("report_option_cwd") },
-    { name: "format", type: "string", description: t("report_option_format") },
-    { name: "out", type: "string", description: t("report_option_out") },
-    { name: "agent-context", type: "boolean", description: t("report_option_agent_context") },
+    { name: "cwd", type: "string", get description() { return t("report_option_cwd"); } },
+    { name: "format", type: "string", get description() { return t("report_option_format"); } },
+    { name: "out", type: "string", get description() { return t("report_option_out"); } },
+    { name: "agent-context", type: "boolean", get description() { return t("report_option_agent_context"); } },
   ],
   run(ctx) {
     const runId = ctx.args[0];

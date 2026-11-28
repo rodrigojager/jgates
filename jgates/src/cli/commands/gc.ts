@@ -18,13 +18,13 @@ function parseNumber(raw: string | undefined): number | null | undefined {
 
 export const command: CommandModule = {
   name: "gc",
-  description: t("gc_description"),
+  get description() { return t("gc_description"); },
   options: [
-    { name: "dry-run", type: "boolean", description: t("gc_option_dry_run") },
-    { name: "yes", type: "boolean", description: t("gc_option_yes") },
-    { name: "max-age-days", type: "string", description: t("gc_option_max_age_days") },
-    { name: "max-workspace-mb", type: "string", description: t("gc_option_max_workspace_mb") },
-    { name: "max-total-mb", type: "string", description: t("gc_option_max_total_mb") },
+    { name: "dry-run", type: "boolean", get description() { return t("gc_option_dry_run"); } },
+    { name: "yes", type: "boolean", get description() { return t("gc_option_yes"); } },
+    { name: "max-age-days", type: "string", get description() { return t("gc_option_max_age_days"); } },
+    { name: "max-workspace-mb", type: "string", get description() { return t("gc_option_max_workspace_mb"); } },
+    { name: "max-total-mb", type: "string", get description() { return t("gc_option_max_total_mb"); } },
   ],
   run(ctx) {
     if (ctx.args[0] !== undefined) return reportError(ctx, ctx.json, "UNEXPECTED_ARGUMENT", t("gc_unexpected_argument", { name: ctx.args[0] }), t("gc_unexpected_argument_fix"), EXIT_USAGE);

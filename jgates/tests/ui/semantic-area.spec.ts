@@ -32,15 +32,32 @@ async function serious(page: Page, label: string): Promise<string[]> {
 
 /** Setup step 1 -> 2 -> preview with the scope already chosen on the page. */
 async function toPreview(page: Page) {
-  await page.getByRole("button", { name: "Avançar" }).click();
+  await page.getByRole("button", { name: NEXT }).click();
   await page.getByTestId("semsetup-show-preview").click();
   await expect(page.getByTestId("semsetup-preview")).toBeVisible({ timeout: 60_000 });
+}
+
+/** The main action of the scope step (the ActionBar's primary). */
+const NEXT = "Continuar: escolher os métodos";
+
+/** One step of the setup's in-screen Stepper, by its id (its name gets a check mark once it is done). */
+const setupStep = (page: Page, id: string) => page.getByRole("navigation", { name: "Etapas da preparação" }).locator(`button[data-step="${id}"]`);
+
+/** Chooses a scope mode: the modes are choice cards (toggle buttons), the chosen one pressed. */
+async function chooseMode(page: Page, name: RegExp) {
+  const card = page.getByTestId("semsetup-modes").getByRole("button", { name });
+  await card.click();
+  await expect(card).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("semsetup-modes").locator('[aria-pressed="true"]')).toHaveCount(1);
 }
 
 test("configuration shows the saved settings and the prerequisites, and a workspace without a provider says what is missing", async ({ page }) => {
   await withGates(page, async ({ base }) => {
     await page.goto(`${base}#/semantic/config`);
-    await expect(page.getByRole("heading", { name: "Configure a revisão semântica.", level: 1 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Configuração da revisão por IA", level: 1 })).toBeVisible();
+    // The screen left the menu: the header leads back to the configuration index.
+    await expect(page.getByTestId("semcfg-back-config")).toHaveAttribute("href", "#/config");
+    await expect(page.getByTestId("semcfg-back-config")).toHaveAccessibleName("Regras e configuração");
     const saved = page.getByTestId("semcfg-saved");
     await expect(saved).toContainText("Configurado");
     await expect(saved).toContainText("mock");
@@ -71,11 +88,17 @@ test("scope modes: full, selected and incremental each give their own impact pre
     fixture.git("add", "-A");
     fixture.git("commit", "-q", "-m", "change b");
     await page.goto(`${base}#/semantic/setup`);
-    await expect(page.getByRole("heading", { name: "Prepare uma revisão semântica.", level: 1 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Nova revisão por IA", level: 1 })).toBeVisible();
+    // The exclusions and the evidence reuse are rare options, folded one click away on the same step.
+    const scopeOptions = page.getByTestId("semsetup-scope-options");
+    await expect(scopeOptions.getByRole("textbox", { name: /Exclusões/ })).toBeHidden();
+    await scopeOptions.locator("summary").click();
+    await expect(scopeOptions.getByRole("textbox", { name: /Exclusões/ })).toBeVisible();
+    await expect(scopeOptions.getByRole("checkbox", { name: /Reaproveitar a evidência/ })).toBeVisible();
 
     // Full: the whole repository, recommended.
-    const modes = page.getByRole("radiogroup");
-    await modes.getByRole("radio", { name: /Projeto inteiro/ }).check();
+    await expect(page.getByTestId("semsetup-mode-full")).toContainText("Recomendado");
+    await chooseMode(page, /Projeto inteiro/);
     await toPreview(page);
     const total = Number(await page.getByTestId("semsetup-subjects").getAttribute("data-count"));
     expect(total).toBeGreaterThanOrEqual(6);
@@ -84,8 +107,8 @@ test("scope modes: full, selected and incremental each give their own impact pre
     await expect(page.getByTestId("semsetup-start")).toBeEnabled();
 
     // Selected: only what is named.
-    await page.getByRole("button", { name: "Escopo", exact: true }).click();
-    await modes.getByRole("radio", { name: /Escopo selecionado/ }).check();
+    await setupStep(page, "scope").click();
+    await chooseMode(page, /Escopo selecionado/);
     // Without a path the preview is refused with a reason.
     await expect(page.getByRole("status").filter({ hasText: "Indique ao menos um caminho" })).toBeVisible();
     await page.getByRole("textbox", { name: /Caminhos, pastas ou globs/ }).fill("src/core");
@@ -95,8 +118,8 @@ test("scope modes: full, selected and incremental each give their own impact pre
     await expect(page.getByTestId("semsetup-subjects")).not.toContainText("src/other/b.js");
 
     // Incremental: the changed file between a base and the target, never the whole repository.
-    await page.getByRole("button", { name: "Escopo", exact: true }).click();
-    await modes.getByRole("radio", { name: /Incremental/ }).check();
+    await setupStep(page, "scope").click();
+    await chooseMode(page, /Incremental/);
     await expect(page.getByRole("status").filter({ hasText: "precisa de uma referência base" })).toBeVisible();
     await page.getByPlaceholder("main", { exact: true }).fill("HEAD~1");
     await toPreview(page);
@@ -123,8 +146,8 @@ test("Semantic only: a full run with no Quality history is followed, finishes, a
     // By keyboard: the history's call to action opens the setup.
     await page.getByTestId("semhist-new-run").focus();
     await page.keyboard.press("Enter");
-    await expect(page.getByRole("heading", { name: "Prepare uma revisão semântica.", level: 1 })).toBeVisible();
-    await page.getByRole("radio", { name: /Projeto inteiro/ }).check();
+    await expect(page.getByRole("heading", { name: "Nova revisão por IA", level: 1 })).toBeVisible();
+    await chooseMode(page, /Projeto inteiro/);
     await toPreview(page);
     await page.getByTestId("semsetup-start").click();
 
@@ -134,6 +157,16 @@ test("Semantic only: a full run with no Quality history is followed, finishes, a
     await expect(page.getByTestId("semantic-mascots")).toBeVisible();
     await expect(page.getByTestId("semantic-run-state")).toHaveAttribute("data-state", "finished", { timeout: 180_000 });
     await expect(page.getByTestId("semantic-results")).toHaveAttribute("data-decision", "passed");
+    // Settled: the run screen is the review's result, its verdict without a mascot and its six phases as still cards.
+    await expect(page.getByRole("heading", { name: "Resultado da revisão por IA", level: 1 })).toBeVisible();
+    const steps = page.getByRole("navigation", { name: "Passos da revisão por IA" });
+    await expect(steps.locator('li[data-state="current"]')).toHaveAttribute("data-step", "report");
+    const verdict = page.getByTestId("semres-verdict");
+    await expect(verdict).toHaveAttribute("data-tone", "green");
+    await expect(verdict).toContainText("A revisão terminou aprovada.");
+    await expect(verdict.locator("canvas, img, .sem3d")).toHaveCount(0);
+    await expect(page.getByTestId("semantic-mascots")).toHaveAttribute("data-variant", "cards");
+    await expect(page.getByTestId("semantic-mascots").locator("li[data-mascot]")).toHaveCount(6);
 
     // The Quality gate did not run: no Quality run folder, no Quality history entry; the model was called.
     expect(fixture.runFolders("runs")).toEqual([]);
@@ -150,6 +183,10 @@ test("Semantic only: a full run with no Quality history is followed, finishes, a
     await page.goto(`${base}#/semantic/results/${runId}`);
     await expect(page.getByTestId("semantic-results")).toBeVisible();
     for (const id of ["semres-scope-completion", "semres-repository-coverage", "semres-usage"]) await expect(page.getByTestId(id)).toBeVisible();
+    await expect(page.getByTestId("semres-verdict")).toHaveAttribute("data-tone", "green");
+    await expect(page.getByTestId("semantic-mascots")).toHaveAttribute("data-variant", "cards");
+    await expect(page.getByRole("navigation", { name: "Passos da revisão por IA" }).locator('li[data-state="current"]')).toHaveAttribute("data-step", "report");
+    await expect(page.getByRole("link", { name: "Histórico das revisões por IA" })).toHaveAttribute("href", "#/semantic");
 
     // Accessibility in light and dark, and a narrow viewport without horizontal scrolling, on every Semantic screen.
     const routes = ["#/semantic", "#/semantic/config", "#/semantic/setup", `#/semantic/runs/${runId}`, `#/semantic/results/${runId}`];
@@ -184,7 +221,7 @@ test("methods are the only choice: General review is checked by default, none se
     async ({ base }) => {
       // The setup has no purpose control; the methods are checkboxes with the general review checked.
       await page.goto(`${base}#/semantic/setup`);
-      await page.getByRole("button", { name: "Avançar" }).click();
+      await page.getByRole("button", { name: NEXT }).click();
       const methods = page.getByTestId("semcfg-methods");
       await expect(methods).toBeVisible();
       await expect(page.getByText("Propósito", { exact: true })).toHaveCount(0);
@@ -214,7 +251,7 @@ test("methods are the only choice: General review is checked by default, none se
 
       // Only the Security audit: that is the one method of the run, and results and history say so.
       await page.goto(`${base}#/semantic/setup`);
-      await page.getByRole("button", { name: "Avançar" }).click();
+      await page.getByRole("button", { name: NEXT }).click();
       await page.getByTestId("semcfg-methods").locator('[data-method="security-audit"] input').check();
       await page.getByTestId("semcfg-methods").locator('[data-method="general-review"] input').uncheck();
       await page.getByTestId("semsetup-show-preview").click();
@@ -238,7 +275,7 @@ test("cancelling a running Semantic review stops it, keeps partial evidence, and
     page,
     async ({ base, fixture }) => {
       await page.goto(`${base}#/semantic/setup`);
-      await page.getByRole("radio", { name: /Projeto inteiro/ }).check();
+      await chooseMode(page, /Projeto inteiro/);
       await toPreview(page);
       await page.getByTestId("semsetup-start").click();
       await page.waitForURL(/#\/semantic\/runs\/sem_/);
@@ -359,9 +396,12 @@ test("without a provider the setup opens on 'Quem vai fazer a revisão por IA?':
       await page.goto(`${base}#/semantic/setup`);
       const step = page.getByTestId("semprov-step");
       await expect(step.getByRole("heading", { name: "Quem vai fazer a revisão por IA?" })).toBeVisible();
-      // The later steps wait for a provider.
-      await expect(page.getByRole("button", { name: "Escopo", exact: true })).toBeDisabled();
-      await expect(page.getByRole("button", { name: "Provedor", exact: true })).toHaveAttribute("aria-current", "step");
+      // The later steps wait for a provider, and say so.
+      await expect(setupStep(page, "scope")).toHaveText("O que revisar");
+      await expect(setupStep(page, "scope")).toBeDisabled();
+      await expect(setupStep(page, "scope")).toHaveAttribute("title", "Escolha quem revisa primeiro.");
+      await expect(setupStep(page, "provider")).toHaveText("Quem revisa");
+      await expect(setupStep(page, "provider")).toHaveAttribute("aria-current", "step");
 
       // The four agent CLIs with what was detected.
       await expect(card(page, "claude-code")).toHaveAttribute("data-state", "login");
@@ -452,22 +492,29 @@ test("without a provider the setup opens on 'Quem vai fazer a revisão por IA?':
       await page.setViewportSize({ width: 1280, height: 900 });
       expect(await serious(page, "provider step")).toEqual([]);
 
-      // Save: jgates.yml gets the provider and model, and the setup goes on with the summary and "trocar".
+      // Save: jgates.yml gets the provider and model, and the setup goes on with the summary and "Trocar".
       await page.getByTestId("semprov-save").click();
-      await expect(page.getByTestId("semprov-summary")).toContainText("Provedor: Codex CLI · modelo gpt-5.5 · esforço high");
-      await expect(page.getByRole("button", { name: "Escopo", exact: true })).toHaveAttribute("aria-current", "step");
+      await expect(page.getByTestId("semprov-summary")).toContainText("Quem revisa: Codex CLI · modelo gpt-5.5 · esforço high");
+      await expect(page.getByTestId("semprov-change")).toHaveText("Trocar");
+      await expect(setupStep(page, "scope")).toHaveAttribute("aria-current", "step");
+      await expect(setupStep(page, "provider")).toHaveAttribute("data-state", "done");
       const yml = fs.readFileSync(path.join(fixture.dir, "jgates.yml"), "utf8");
       expect(yml).toContain("semantic-gate:");
       expect(yml).toContain("provider: codex-cli");
       expect(yml).toContain("model: gpt-5.5");
       expect(yml).toContain("reasoningEffort: high");
       expect(yml).toContain("selection:\n  profile: seq");
+      // The ActionBar's "Voltar" goes one step back, to who reviews; "Manter o atual" comes back to the scope.
+      await page.getByTestId("semsetup-actions").getByRole("button", { name: "Voltar" }).click();
+      await expect(page.getByTestId("semprov-step")).toBeVisible();
+      await page.getByTestId("semprov-cancel").click();
+      await expect(setupStep(page, "scope")).toHaveAttribute("aria-current", "step");
       // The preview no longer says nobody is set to review.
       await toPreview(page);
       await expect(page.locator('[data-blocker="SEMANTIC_NOT_CONFIGURED"]')).toHaveCount(0);
       await expect(page.getByTestId("semsetup-preview")).not.toContainText("Nenhum provedor está configurado");
 
-      // "trocar" goes back to the provider step with the saved choice; "Manter o atual" returns.
+      // "Trocar" goes back to the provider step with the saved choice; "Manter o atual" returns.
       await page.getByTestId("semprov-change").click();
       await expect(page.getByTestId("semprov-step").getByRole("radio", { name: /Codex CLI/ })).toBeChecked();
       await expect(effort).toHaveValue("high");
@@ -505,6 +552,18 @@ test("every 'no provider' message leads to the provider step: the configuration 
       await expect(page.getByTestId("semprov-step")).toBeVisible();
       await expect(page.getByTestId("semprov-step").getByRole("radio", { name: /Codex CLI/ })).toBeChecked();
       await expect(page.getByRole("navigation", { name: "Navegação principal" }).getByRole("link", { name: "Nova revisão" })).toHaveAttribute("aria-current", "page");
+
+      // The other steps of the review are addresses too (the run and report screens link to them): ?step=scope,
+      // ?step=choices, and ?step=preview, which asks for the preview of the saved choices.
+      await page.goto(`${base}#/semantic/setup?step=choices`);
+      await expect(setupStep(page, "choices")).toHaveAttribute("aria-current", "step");
+      await expect(page.getByTestId("semcfg-methods")).toBeVisible();
+      await page.goto(`${base}#/semantic/setup?step=scope`);
+      await expect(setupStep(page, "scope")).toHaveAttribute("aria-current", "step");
+      await expect(page.getByTestId("semsetup-modes")).toBeVisible();
+      await page.goto(`${base}#/semantic/setup?step=preview`);
+      await expect(page.getByTestId("semsetup-preview")).toBeVisible({ timeout: 60_000 });
+      await expect(setupStep(page, "preview")).toHaveAttribute("aria-current", "step");
     },
     (fixture) => fixture.write("jgates.yml", NO_PROVIDER),
   );

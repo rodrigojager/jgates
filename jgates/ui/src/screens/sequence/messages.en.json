@@ -20,7 +20,8 @@
   "seq_state_not_started": "Not started",
   "seq_state_running": "In progress",
   "seq_state_passed": "Passed",
-  "seq_state_failed": "Failed",
+  "seq_state_failed": "Rejected",
+  "seq_state_failed_semantic": "Changes needed",
   "seq_state_incomplete": "Incomplete",
   "seq_state_invalid": "Invalid",
   "seq_state_cancelled": "Cancelled",
@@ -52,5 +53,9 @@
   "seq_event_semantic_not_started": "Semantic did not start",
   "seq_event_cancel": "Cancel requested",
   "seq_banner": "This run is part of a sequence of gates.",
-  "seq_banner_open": "Open the sequence overview"
+  "seq_banner_open": "Open the sequence overview",
+  "seq_banner_waiting": "This run is part of a sequence of gates that is waiting for you: Quality approved, the AI review has not started.",
+  "seq_update_failed": "This page stopped updating: the last state shown may be out of date.",
+  "seq_cancel_waiting_hint": "Cancelling closes the sequence as cancelled; the Quality run keeps its own decision.",
+  "seq_cancel_interrupted_hint": "The process that drove this sequence is gone. Cancelling closes it as cancelled; its runs keep their own decisions."
 }

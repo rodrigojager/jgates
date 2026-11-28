@@ -1,14 +1,22 @@
 import type { KeyboardEvent } from "react";
+import { Icon, type IconName } from "../../components/icons";
 import { t } from "../../i18n";
-import { navigate } from "../../app/route";
+import { currentQuery, navigate } from "../../app/route";
+import "./tabs.css";
 
 export type WorkspaceTab = "components" | "scope" | "environment";
 
 const TAB_KEY = "jgates.workspace.tab";
 const ORDER: WorkspaceTab[] = ["components", "scope", "environment"];
+const TAB_ICON: Record<WorkspaceTab, IconName> = { components: "layers", scope: "search", environment: "check-circle" };
 
-/** The tab the Workspace opens on (remembered when the user comes back from the Ambiente tab). */
+/**
+ * The tab the Workspace opens on: the one the link asks for (`#/workspace?tab=components`, as the start screen does for
+ * an ambiguous component), else the remembered one (when the user comes back from the Ambiente tab).
+ */
 export function rememberedTab(): WorkspaceTab {
+  const asked = currentQuery().get("tab");
+  if (asked === "components" || asked === "scope") return asked;
   try {
     const v = window.sessionStorage.getItem(TAB_KEY);
     return v === "scope" ? "scope" : "components";
@@ -47,7 +55,7 @@ export function WorkspaceTabs({ selected, onSelect }: { selected: WorkspaceTab; 
     (document.getElementById(`ws-tab-${next}`) as HTMLElement | null)?.focus();
   };
   return (
-    <div className="tabs" role="tablist" aria-label={t("ws_tabs_label")}>
+    <div className="tabs ws-tabs" role="tablist" aria-label={t("ws_tabs_label")}>
       {ORDER.map((tab, i) => (
         <button
           key={tab}
@@ -61,6 +69,7 @@ export function WorkspaceTabs({ selected, onSelect }: { selected: WorkspaceTab; 
           onClick={() => choose(tab)}
           onKeyDown={(e) => onKey(e, i)}
         >
+          <Icon name={TAB_ICON[tab]} />
           {t(`ws_tab_${tab}`)}
         </button>
       ))}

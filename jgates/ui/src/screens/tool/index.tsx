@@ -7,6 +7,8 @@ import { Dialog, ErrorNotice, Loading, Pill, Updating, useAsync, Spinner } from 
 import { DiffView } from "../../components/DiffView";
 import { Editor } from "../../components/Editor";
 import { Icon } from "../../components/icons";
+import { PageHeader } from "../../components/page";
+import { useReviewedSave } from "../../components/reviewed-save";
 import { t, tOr } from "../../i18n";
 import type { ScreenMeta } from "../../registry";
 import { RulesList } from "../tool-area/rules";
@@ -15,7 +17,7 @@ import { EditOwnTool } from "../tools/edit-own";
 import { OwnTest } from "../tools/own-test";
 import type { FileTarget, ToolTabModule } from "../../forms/tab";
 import { EditBar } from "../tool-area/editbar";
-import { fetchDraft, useDraftSync, type DraftView } from "../tool-area/editbar/drafts";
+import { discardDraft, fetchDraft, useDraftSync, type DraftView } from "../tool-area/editbar/drafts";
 import { eb } from "../tool-area/editbar/messages";
 import { ExecutionPanel, type ExecutionData } from "../tool-area/execution";
 import OptionsTab from "../tool-area/options";
@@ -103,9 +105,11 @@ function SelectFileDialog({ instance, binding, current, onClose, onDone }: { ins
         {error ? <Failure error={error} /> : null}
         <div className="row wrap">
           <button type="submit" className="btn primary" disabled={busy || value.trim() === ""}>
+            <Icon name="check" />
             {t("tool_select_action")}
           </button>
           <button type="button" className="btn" onClick={onClose}>
+            <Icon name="x" />
             {t("tool_cancel")}
           </button>
         </div>
@@ -128,9 +132,24 @@ function FilesTab({ instance, target, onChanged }: { instance: any; target: (Fil
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const [saved, setSaved] = useState<string | null>(null);
-  const [review, setReview] = useState<{ preview: any; allowInvalid: boolean; mode: "save" | "diff" } | null>(null);
+  const [review, setReview] = useState<{ allowInvalid: boolean; mode: "save" | "diff" } | null>(null);
   // Revision the text is typed over: the one of the file as read, or the one a restored draft was typed over.
   const [editBase, setEditBase] = useState<string | null>(null);
+  // The diff of the review dialog and the save share one snapshot: the text, the file it belongs to and the revision
+  // it was typed over. Anything that changes one of them expires the diff, so Save cannot send another text.
+  const reviewedSave = useReviewedSave<{ binding: string | null; entry: string | null; text: string; expectedRevision: string | null }, any>({
+    binding: selection?.binding ?? null,
+    entry: selection?.entry ?? null,
+    text,
+    expectedRevision: editBase,
+  });
+  const reviewed = review ? reviewedSave.reviewed : null;
+  const closeReview = () => {
+    setReview(null);
+    reviewedSave.clear();
+  };
+  // A template waiting to be reviewed: the review starts once the editor holds its text.
+  const [templateReview, setTemplateReview] = useState(false);
   const [restored, setRestored] = useState<DraftView | null>(null);
   // Syntax check of the typed text while it differs from the file, and the answer of the Validate button.
   const [live, setLive] = useState<any | null>(null);
@@ -247,19 +266,26 @@ function FilesTab({ instance, target, onChanged }: { instance: any; target: (Fil
     }
   }
 
-  async function startReview(mode: "save" | "diff" = "save", proposed?: string) {
+  async function startReview(mode: "save" | "diff" = "save") {
     if (!selection || !doc) return;
+    const binding = selection.binding;
     setBusy(true);
     setWorking(mode);
     setSaveError(null);
     setSaved(null);
     try {
-      const r = await api("POST", documentPath(instance.id, selection.binding, "/preview"), { text: proposed ?? text, ...(selection.entry ? { entry: selection.entry } : {}) });
-      if (!r.preview.changed) {
+      let preview: any = null;
+      await reviewedSave.review(async (snapshot) => {
+        const r = await api("POST", documentPath(instance.id, binding, "/preview"), { text: snapshot.text, ...(snapshot.entry ? { entry: snapshot.entry } : {}) });
+        preview = r.preview;
+        return r.preview;
+      });
+      if (!preview?.changed) {
+        reviewedSave.clear();
         setSaved(t("doc_unchanged"));
         return;
       }
-      setReview({ preview: r.preview, allowInvalid: false, mode });
+      setReview({ allowInvalid: false, mode });
     } catch (e) {
       setSaveError(e);
     } finally {
@@ -269,26 +295,27 @@ function FilesTab({ instance, target, onChanged }: { instance: any; target: (Fil
   }
 
   async function confirmSave() {
-    if (!selection || !doc || !review) return;
+    if (!selection || !doc || !review || !reviewed) return;
     setBusy(true);
     setSaveError(null);
     try {
       const r = await api("PUT", documentPath(instance.id, selection.binding), {
-        // A restored draft is saved over the revision it was typed on: a file that moved since is a conflict.
-        expectedRevision: editBase,
-        text,
+        // The text of the diff on screen, over the revision it was typed on (the one of a restored draft): a file
+        // that moved since, also between the diff and this save, is a conflict.
+        expectedRevision: reviewed.payload.expectedRevision,
+        text: reviewed.payload.text,
         ...(restored ? {} : { baseText: base }),
         ...(review.allowInvalid ? { allowInvalid: true } : {}),
-        ...(selection.entry ? { entry: selection.entry } : {}),
+        ...(reviewed.payload.entry ? { entry: reviewed.payload.entry } : {}),
       });
-      setReview(null);
+      closeReview();
       await draft.discard();
       const fresh = await api("GET", documentPath(instance.id, selection.binding) + entryQuery(selection.entry));
       await show(selection, fresh.document, false);
       setSaved(t("doc_saved", { revision: shortRevision(r.save.revision ?? fresh.document.revision) }));
       setRulesKey((n) => n + 1);
     } catch (e) {
-      setReview(null);
+      closeReview();
       if (e instanceof ApiError && e.code === "REVISION_CONFLICT") setConflict({ ...(e.body.conflict as Omit<Conflict, "diff">), diff: String(e.body.diff ?? "") });
       else setSaveError(e);
     } finally {
@@ -321,12 +348,21 @@ function FilesTab({ instance, target, onChanged }: { instance: any; target: (Fil
     try {
       const r = await api<{ template: { text: string } }>("GET", "/api/tools/" + encodeURIComponent(instance.id) + "/bindings/" + encodeURIComponent(selection.binding) + "/template");
       setText(r.template.text);
-      await startReview("save", r.template.text);
+      setTemplateReview(true);
     } catch (e) {
       setSaveError(e);
       setBusy(false);
     }
   }
+  // The review of a template is asked for after the render that put its text in the editor: the diff is then requested
+  // from the same snapshot a save sends, like any other text of the editor.
+  useEffect(() => {
+    if (!templateReview) return;
+    setTemplateReview(false);
+    void startReview("save");
+    // Only the flag starts it; startReview belongs to the render that holds the template text.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [templateReview]);
 
   /** "Criar override local": copies the read-only file into the project and points the binding at the copy. */
   async function makeOverride() {
@@ -344,6 +380,28 @@ function FilesTab({ instance, target, onChanged }: { instance: any; target: (Fil
     }
   }
 
+  /** The open rule file was renamed in the list: the editor follows it to the new name and keeps what was typed. */
+  async function followRename(from: string, to: string) {
+    if (!selection || selection.entry !== from) return;
+    const typed = text;
+    const wasDirty = dirty;
+    const next: Selection = { binding: selection.binding, entry: to };
+    setLoading(true);
+    setError(null);
+    try {
+      // The draft of the old name would be orphaned; the typed text is written again under the new one.
+      await discardDraft(instance.id, selection.binding, from).catch(() => undefined);
+      setSelection(next);
+      const r = await api("GET", documentPath(instance.id, next.binding) + entryQuery(next.entry));
+      await show(next, r.document, false);
+      if (wasDirty) setText(typed);
+    } catch (e) {
+      setError(e);
+    } finally {
+      setLoading(false);
+    }
+  }
+
   // The binding moved (override or another file selected): read the document again from where it is now.
   const bindingsKey = JSON.stringify(bindings.map((b) => [b.id, b.declared, b.root, b.exists]));
   const firstKey = useRef(bindingsKey);
@@ -357,7 +415,7 @@ function FilesTab({ instance, target, onChanged }: { instance: any; target: (Fil
 
   return (
     <div className="files">
-      {instance.adapter === "semgrep" ? <RulesList instance={instance.id} current={selection?.entry ?? null} refreshKey={rulesKey} onOpen={(binding, entry) => open({ binding, entry })} onChanged={() => setRulesKey((n) => n + 1)} /> : null}
+      {instance.adapter === "semgrep" ? <RulesList instance={instance.id} component={instance.component ?? null} current={selection?.entry ?? null} refreshKey={rulesKey} onOpen={(binding, entry) => open({ binding, entry })} onRenamed={(from, to) => void followRename(from, to)} onChanged={() => setRulesKey((n) => n + 1)} /> : null}
       <section aria-label={t("tool_files_label")} className="card flat">
         {bindings.length === 0 ? (
           <p>{t("tool_no_files")}</p>
@@ -410,7 +468,7 @@ function FilesTab({ instance, target, onChanged }: { instance: any; target: (Fil
       </section>
 
       <section className="stack" aria-live="polite">
-        {!selection ? <p>{t("tool_pick_file")}</p> : null}
+        {!selection && bindings.length > 0 ? <p>{t("tool_pick_file")}</p> : null}
         {loading ? <Loading /> : null}
         {error ? <ErrorNotice error={error} /> : null}
         {doc ? (
@@ -468,6 +526,7 @@ function FilesTab({ instance, target, onChanged }: { instance: any; target: (Fil
                           {t("tool_create_template")}
                         </button>
                         <button type="button" className="btn" disabled={busy} onClick={() => setSelecting(true)}>
+                          <Icon name="folder" />
                           {t("tool_select_file")}
                         </button>
                       </div>
@@ -551,11 +610,11 @@ function FilesTab({ instance, target, onChanged }: { instance: any; target: (Fil
         />
       ) : null}
 
-      {review ? (
-        <Dialog title={review.mode === "diff" ? eb("diff_only_title") : t("diff_title")} onClose={() => setReview(null)} wide>
-          <DiffView diff={review.preview.diff} />
-          <ValidationLine validation={review.preview.validation} />
-          {review.mode === "save" && review.preview.validation?.status === "invalid" ? (
+      {review && reviewed ? (
+        <Dialog title={review.mode === "diff" ? eb("diff_only_title") : t("diff_title")} onClose={closeReview} wide>
+          <DiffView diff={reviewed.preview.diff} />
+          <ValidationLine validation={reviewed.preview.validation} />
+          {review.mode === "save" && reviewed.preview.validation?.status === "invalid" ? (
             <label className="row">
               <input type="checkbox" checked={review.allowInvalid} onChange={(e) => setReview({ ...review, allowInvalid: e.target.checked })} />
               {t("validation_allow_invalid")}
@@ -563,12 +622,13 @@ function FilesTab({ instance, target, onChanged }: { instance: any; target: (Fil
           ) : null}
           <div className="row wrap">
             {review.mode === "save" ? (
-              <button type="button" className="btn primary" disabled={busy || (review.preview.validation?.status === "invalid" && !review.allowInvalid)} onClick={confirmSave}>
-                {busy ? <Spinner /> : null}
+              <button type="button" className="btn primary" disabled={busy || (reviewed.preview.validation?.status === "invalid" && !review.allowInvalid)} onClick={confirmSave}>
+                {busy ? <Spinner /> : <Icon name="check" />}
                 {busy ? t("saving") : t("save")}
               </button>
             ) : null}
-            <button type="button" className="btn" onClick={() => setReview(null)}>
+            <button type="button" className="btn" onClick={closeReview}>
+              <Icon name="back" />
               {t("back_to_editor")}
             </button>
           </div>
@@ -602,9 +662,11 @@ function FilesTab({ instance, target, onChanged }: { instance: any; target: (Fil
           <DiffView diff={conflict.diff} />
           <div className="row wrap">
             <button type="button" className="btn primary" onClick={() => setConflict(null)}>
+              <Icon name="edit" />
               {t("conflict_keep_editing")}
             </button>
             <button type="button" className="btn danger" onClick={reloadFromDisk}>
+              <Icon name="refresh" />
               {t("conflict_reload")}
             </button>
           </div>
@@ -617,7 +679,9 @@ function FilesTab({ instance, target, onChanged }: { instance: any; target: (Fil
 export default function ToolScreen({ params }: { params: Record<string, string> }) {
   const id = params.instance as string;
   const tools = useAsync(() => api("GET", "/api/tools/" + encodeURIComponent(id)), "tool:" + id);
-  const execution = useAsync(() => api<{ execution: ExecutionData }>("GET", "/api/tools/" + encodeURIComponent(id) + "/execution").catch(() => null), "tool-exec:" + id);
+  const execution = useAsync(() => api<{ execution: ExecutionData }>("GET", "/api/tools/" + encodeURIComponent(id) + "/execution"), "tool-exec:" + id);
+  // A tool the project does not know at all answers 404 here too (the page already says so); any other failure is shown.
+  const executionFailed = execution.error !== null && !(execution.error instanceof ApiError && execution.error.status === 404);
   const origins = useAsync(() => api<{ tested: Record<string, string> }>("GET", "/api/tool-origins").catch(() => null), "tool-origins");
   const [editing, setEditing] = useState(false);
   const failure = tools.error instanceof ApiError && tools.error.status === 404;
@@ -629,12 +693,16 @@ export default function ToolScreen({ params }: { params: Record<string, string> 
   };
   return (
     <div className="stack">
-      <div>
-        <div className="crumbs">
-          <a href="#/tools">{t("tool_all_tools")}</a>
-        </div>
-        <h1>{t("tool_title", { tool: id })}</h1>
-      </div>
+      <PageHeader
+        icon="tools"
+        title={t("tool_title", { tool: id })}
+        actions={
+          <a className="btn" href="#/tools">
+            <Icon name="back" />
+            {t("tool_all_tools")}
+          </a>
+        }
+      />
       <Updating active={tools.reloading || execution.reloading} />
       {tools.loading && !instance ? <Loading /> : null}
       {failure ? <DeclaredInstance id={id} /> : tools.error ? <ErrorNotice error={tools.error} onRetry={tools.reload} /> : null}
@@ -642,6 +710,7 @@ export default function ToolScreen({ params }: { params: Record<string, string> 
       {instance?.adapter === "generic-command" ? <OwnToolPanel id={id} tested={origins.data ? id in origins.data.tested : null} onEdit={() => setEditing(true)} onTested={reloadAll} /> : null}
       {instance ? <ToolTabs instance={instance} onChanged={reloadAll} /> : null}
       {execution.data?.execution ? <ExecutionPanel execution={execution.data.execution} /> : null}
+      {executionFailed ? <ErrorNotice error={execution.error} onRetry={execution.reload} /> : null}
       {editing ? (
         <EditOwnTool
           id={id}
@@ -670,7 +739,7 @@ function OwnToolPanel({ id, tested, onEdit, onTested }: { id: string; tested: bo
       <p className="small">{t("tools_own_edit_lead")}</p>
       <div className="row wrap">
         <button type="button" className="btn primary" disabled={governed} data-testid="own-tool-edit" onClick={onEdit}>
-          <Icon name="file" />
+          <Icon name="terminal" />
           {t("tools_card_edit_own", { tool: id })}
         </button>
       </div>
@@ -720,7 +789,10 @@ function ToolHeader({ instance, execution, loading }: { instance: any; execution
         ) : loading ? (
           <Pill>{t("tools_availability_checking")}</Pill>
         ) : null}
-        <Pill tone={instance.enabled ? "green" : "gold"}>{instance.enabled ? t("tools_enabled") : t("tools_disabled")}</Pill>
+        <Pill tone={instance.enabled ? "green" : "gold"}>
+          <Icon name={instance.enabled ? "check" : "power"} />
+          {instance.enabled ? t("tools_enabled") : t("tools_disabled")}
+        </Pill>
       </div>
       <dl className="kv">
         <dt>{t("tool_header_adapter")}</dt>

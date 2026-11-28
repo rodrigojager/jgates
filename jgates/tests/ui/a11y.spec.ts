@@ -1,6 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
-import { createFixture, startServer, type Fixture, type UiServer } from "./support";
+import { createFixture, startServer, toolsTab, type Fixture, type UiServer } from "./support";
 
 // Every screen is checked by axe in the Light, Dark and System themes (System in both color schemes of the
 // operating system), the editor and the diff included, and is operable with the keyboard alone with a visible focus.
@@ -88,7 +88,7 @@ test.beforeAll(async ({ browser }) => {
   // One real run, so the result screen has data.
   await page.goto(`${base}#/plan`);
   await expect(page.getByTestId("plan-hash")).toHaveText(/^\S{16,}$/, { timeout: 60_000 });
-  await page.getByRole("button", { name: "Executar" }).click();
+  await page.getByRole("button", { name: "Executar" }).first().click();
   await expect(page.getByTestId("run-state")).toHaveAttribute("data-state", "finished", { timeout: 120_000 });
   resultHash = new URL(page.url()).hash;
 });
@@ -115,6 +115,13 @@ for (const mode of MODES) {
   test(`axe covers the editor, the diff and the dialogs (${mode.name})`, async () => {
     test.setTimeout(240_000);
     const found: string[] = [];
+    // Ferramentas: the two lists behind its tabs (the first one is checked with the screens).
+    await open("#/tools");
+    await applyMode(mode);
+    for (const list of ["instances", "catalog"] as const) {
+      await toolsTab(page, list);
+      found.push(...(await seriousViolations(`${mode.name} tools ${list}`)));
+    }
     await open("#/tools/ruff");
     await applyMode(mode);
     await page.getByRole("tab", { name: "Arquivos" }).click();

@@ -1,5 +1,5 @@
 // Runs started from the UI. The server never runs tools itself: it hands the reviewed plan to the same CLI
-// (`jgates run --plan <file> --json`) in a child process, so the UI does exactly what the CLI does, and
+// (`jgates run --gates quality --plan <file> --json`) in a child process, so the UI does exactly what the CLI does, and
 // cancelling stops that child.
 import { spawn, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
@@ -77,13 +77,22 @@ export class RunManager {
     job.waiters.clear();
   }
 
-  /** Starts the run of a plan in a child process; one run at a time per server (the caller checks `active`). */
-  start(plan: Plan): RunJob {
-    const id = `job_${crypto.randomBytes(8).toString("hex")}`;
+  /**
+   * Writes a reviewed plan where a child CLI can read it with `--plan` (one file per hash, 0600). Used by the Quality
+   * run below and by the start of a sequence (routes/sequence.ts), so both hand over exactly the plan that was shown.
+   */
+  writePlanFile(plan: Plan): string {
     fs.mkdirSync(this.opts.plansDir, { recursive: true, mode: 0o700 });
     const hex = plan.planHash.replace(/^sha256:/, "");
     const planFile = path.join(this.opts.plansDir, `${hex}.json`);
     fs.writeFileSync(planFile, `${JSON.stringify(plan, null, 2)}\n`, { mode: 0o600 });
+    return planFile;
+  }
+
+  /** Starts the run of a plan in a child process; one run at a time per server (the caller checks `active`). */
+  start(plan: Plan): RunJob {
+    const id = `job_${crypto.randomBytes(8).toString("hex")}`;
+    const planFile = this.writePlanFile(plan);
 
     const job: RunJob = {
       id,
@@ -104,7 +113,9 @@ export class RunManager {
     this.jobs.set(id, job);
 
     // The run speaks the UI's language: its stage reasons and messages reach the screen as they are written.
-    const args = [cliMain(), "run", "--cwd", this.opts.projectDir, "--plan", planFile, "--no-interactive", "--json", "--events-jsonl", job.eventsFile, "--locale", getLocale()];
+    // `--gates quality`: this is a Quality plan the person reviewed alone; without it the CLI resolves the project's saved
+    // gate selection first and, when that includes Semantic, would start a sequence (or refuse the plan) instead.
+    const args = [cliMain(), "run", "--cwd", this.opts.projectDir, "--gates", "quality", "--plan", planFile, "--no-interactive", "--json", "--events-jsonl", job.eventsFile, "--locale", getLocale()];
     const child = spawn(process.execPath, args, {
       cwd: this.opts.projectDir,
       env: this.opts.env ?? process.env,

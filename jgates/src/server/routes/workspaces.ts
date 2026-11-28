@@ -13,6 +13,8 @@ import { modeOf, policyEditingDir } from "../policy-mode.js";
 import { readGitContext } from "../git.js";
 import { UiError, launchUi, type LaunchOutcome } from "../index.js";
 import type { RouteDefinition, ServerContext } from "../types.js";
+import { activeSemanticWork } from "./semantic-runs.js";
+import { activeSequenceWork } from "./sequence.js";
 
 const t = translator("shell");
 
@@ -146,7 +148,19 @@ export const routes: RouteDefinition[] = [
       const dirty = git ? await gitDirty(server.projectDir, { refresh: query.git !== "cached" }) : null;
       // The first screen comes right after the frame: start reading the engine for it.
       if (!server.policyMode) warmEngineFacts({ version: server.version, gitDir: server.projectDir });
-      const active = server.runs.active;
+      const job = server.runs.active;
+      // The AI review this server runs, so the frame never says "no run in progress" while one is going (the same
+      // lookup as GET /api/semantic/active; it reads nothing when this server has no AI review child).
+      const review = activeSemanticWork(server);
+      // A sequence this server started runs both gates inside its own child: its Quality run and its AI review are
+      // reported in the same two fields (the run ID stands where the job ID does; the run screen follows either).
+      const sequence = job && review ? null : activeSequenceWork(server);
+      const active = job ? { id: job.id, startedAt: job.startedAt } : sequence?.quality ? { id: sequence.quality.runId, startedAt: sequence.quality.startedAt } : null;
+      const semantic = review
+        ? { runId: review.runId, method: review.method, position: review.position, total: review.total }
+        : sequence?.semantic
+          ? { runId: sequence.semantic.runId, method: sequence.semantic.method, position: 1, total: 1 }
+          : null;
       const { mode, governed } = modeOf();
       return {
         status: 200,
@@ -159,7 +173,11 @@ export const routes: RouteDefinition[] = [
           policyMode: policyEditingDir() !== null,
           workspace: { ...server.workspace, configured: fs.existsSync(path.join(server.projectDir, ROOT_FILE)) },
           git: git ? { branch: git.branch, detached: git.detached, commit: git.commit, dirty } : null,
-          runs: { count: countRuns(server), active: active ? { id: active.id, startedAt: active.startedAt } : null },
+          runs: {
+            count: countRuns(server),
+            active,
+            semantic,
+          },
           workspaces: knownWorkspaces(server),
         },
       };
@@ -188,7 +206,14 @@ export const routes: RouteDefinition[] = [
       } catch {
         dir = asked;
       }
-      return { status: 200, json: browse(dir) };
+      try {
+        return { status: 200, json: browse(dir) };
+      } catch (error) {
+        // No folder was asked for and the one beside the workspace cannot be listed (a system folder): the picker
+        // starts from the person's own folder, so there is always somewhere to walk from.
+        if (query.path === undefined && error instanceof HttpError && error.code === "FOLDER_UNREADABLE") return { status: 200, json: browse(os.homedir()) };
+        throw error;
+      }
     },
   },
   {

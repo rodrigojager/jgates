@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import { navigate } from "../../app/route";
 import { ErrorNotice, Loading, Spinner } from "../../components/common";
+import { GovernedNotice } from "../../components/GovernedNotice";
 import { Icon } from "../../components/icons";
 import { t } from "../../i18n";
 import type { ScreenMeta } from "../../registry";
 import { STEPS, fetchSetup, reopenSetup, type SetupView, type StepId } from "./api";
+import { useWizardLock } from "./parts";
 import Wizard from "./Wizard";
 import "./wizard.css";
 
@@ -18,6 +20,8 @@ export default function WizardScreen() {
   const [error, setError] = useState<unknown>(null);
   const [opening, setOpening] = useState(false);
   const [step, setStep] = useState<StepId>("docker");
+  // Governed: the wizard still opens (it checks and prepares the machine), but no step can be concluded; said up front.
+  const lock = useWizardLock(view);
   useEffect(() => {
     let alive = true;
     fetchSetup().then(
@@ -47,6 +51,7 @@ export default function WizardScreen() {
     <section className="wizard stack" aria-labelledby="wizard-reopen-title" data-state="wizard-reopen">
       <p className="eyebrow">{t("wizard_eyebrow")}</p>
       <h1 id="wizard-reopen-title">{t("wizard_redo")}</h1>
+      <GovernedNotice reason={lock.reason} testId="wizard-governed" />
       <div className="card stack">
         <p>{t("wizard_reopen_lead")}</p>
         <label className="stack wizard-reopen-step">

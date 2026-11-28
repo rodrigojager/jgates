@@ -36,3 +36,5 @@
 .semprov-api-title { font-weight: 620; font-size: 14px; }
 .semprov-api[open] > summary { margin-bottom: 8px; }
 .detect-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 4px 0 8px; }
+/* The scope modes: three choice cards (HubCard) in the grid of a hub. */
+.semsetup-modes { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr)); gap: 12px; }

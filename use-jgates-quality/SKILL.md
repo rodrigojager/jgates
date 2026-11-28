@@ -74,13 +74,13 @@ The native `jgates run` pipeline enables Go data race detection with `builtin:st
 
 ## Preflight
 
-Check readiness (Node, Python, the sidecar, Docker and the tools):
+Check readiness for the main JGates CLI, including Node.js, Git, the container engine, the tools image and the workspace's tools:
 
 ```bash
 jgates doctor --cwd . --json
 ```
 
-`jgates doctor` classifies what is missing as essential, optional or unused and shows the recipe that would install it. Install or change local tools only with explicit user authorization: `jgates doctor --fix --yes` installs the essential items (`--include-optional` adds the optional ones). When `quality-gate` is run directly without Docker and the local sidecar lacks a tool, it offers to install it on a terminal (through `jgates doctor --fix`) or to try Docker; in headless mode it only prints the error and the hint, and `jgates run` behaves the same way.
+`jgates doctor` classifies what is missing as essential, optional or unused and shows the recovery steps. With the user's authorization, run `jgates doctor --fix` to prepare the engine, tools image or tool data as needed. `--yes` accepts essential preparation without prompting, and `--include-optional` includes optional preparation. For the standalone `quality-gate`, check its own runtime and tool requirements below.
 
 If the command is missing, install JGates from its repository (this also provides `quality-gate` and `semantic-gate`):
 
@@ -132,7 +132,7 @@ Use the existing primary location and fingerprint for baseline and waiver refere
 4. Rerun the same command.
 5. Repeat until approved or until the blocker is external.
 
-When part of a full approval workflow, prefer the main `jgates` command, which runs this gate through the quality bridge:
+For deterministic validation in a JGates workspace, use the main `jgates` command with the individual tool adapters:
 
 ```bash
 jgates run --cwd . --scope changed --json --no-interactive
@@ -140,7 +140,7 @@ jgates run --cwd . --scope changed --json --no-interactive
 
 ## JGates and the Fix Loop
 
-The `jgates` CLI is the main way to validate a project (discover, plan, run, report) with its own exit codes and result JSON. It runs this quality gate through the quality bridge; the `quality-gate` component keeps its commands and contracts. See the `use-jgates` skill (`jgates/skill/SKILL.md`) for the `jgates` cycle.
+The `jgates` CLI is the main way to validate a project (discover, plan, run, report) with its own exit codes and result JSON. Regular workspace plans use individual adapters. Governed CI can use the legacy quality bridge. The standalone `quality-gate` component keeps its commands and contracts. See the `use-jgates` skill (`jgates/skill/SKILL.md`) for the `jgates` cycle.
 
 Rules that apply to both CLIs during a fix loop:
 

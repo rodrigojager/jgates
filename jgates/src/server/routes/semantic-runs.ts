@@ -162,6 +162,22 @@ function startResumed(server: ServerContext, resume: string, others: string[]): 
   if (busy) throw busy;
   const availability = resumeAvailability(server.home, server.workspace.id, resume);
   if (!availability.available) throw fail(availability.code === "RESUME_RUN_NOT_FOUND" ? 404 : 409, availability.code, { runId: resume }, { runId: resume });
+  // The child rebuilds the plan from the kept choices and refuses it before writing any record when it is no longer
+  // ready (the provider was switched off, the Quality run is gone...). The same plan is built here first, so the
+  // refusal reaches the result screen with its blockers instead of a run ID that never comes to exist.
+  const request = availability.request;
+  const plan = buildSemanticPlan({
+    workspacePath: server.workspace.path,
+    home: server.home,
+    quality: request.quality,
+    ...(request.purpose ? { purpose: request.purpose } : {}),
+    ...(request.rigor ? { rigor: request.rigor } : {}),
+    ...(request.budget ? { budget: request.budget } : {}),
+    scope: request.scope,
+    methods: [request.method],
+    reproduction: null,
+  });
+  if (!plan.ready) throw fail(422, "SEMANTIC_NOT_READY", { detail: plan.blockers.map((b) => b.message).join(" ") }, { blockers: plan.blockers, runId: resume });
   const runId = newGateRunId("semantic");
   launchRun(server, runId, ["--resume", resume], [availability.request.method]);
   server.log(`semantic run ${runId} started (resumes ${resume})`);
@@ -261,12 +277,18 @@ export function semanticRunRoutes({ cancelGraceMs = CANCEL_GRACE_MS } = {}): Rou
   {
     method: "GET",
     path: "/api/semantic/runs",
-    query: { type: "object", properties: { limit: { type: "string", pattern: "^[1-9][0-9]{0,3}$" } }, additionalProperties: false },
+    // limit and offset page the history (newest first), so a screen can reach every retained review as the CLI's
+    // `semantic history --limit` does; total says how many there are, so a list can say it shows only part of them.
+    query: { type: "object", properties: { limit: { type: "string", pattern: "^[1-9][0-9]{0,3}$" }, offset: { type: "string", pattern: "^[0-9]{1,6}$" } }, additionalProperties: false },
     handler({ query, server }) {
       const limit = Number(query.limit ?? "50");
-      // Each run with the reproduction state of its findings (read from the reproduction runs that name it).
-      const runs = withReproduction(server.home, server.workspace.id, listSemanticRuns(server.home, server.workspace.id).slice(0, limit)).map(publicRun);
-      return { status: 200, json: { schemaVersion: 1, status: "OK", gate: "semantic", runs } };
+      const offset = Number(query.offset ?? "0");
+      const all = listSemanticRuns(server.home, server.workspace.id);
+      // Each run with the reproduction state of its findings (read from the reproduction runs that name it) and the
+      // queue it belongs to (null for a run started on its own), so a finished queue stays reachable from the history.
+      const runs = withReproduction(server.home, server.workspace.id, all.slice(offset, offset + limit)).map((r) => ({ ...publicRun(r), selection: queueOf(server, r.runId) }));
+      const next = offset + runs.length;
+      return { status: 200, json: { schemaVersion: 1, status: "OK", gate: "semantic", runs, total: all.length, offset, nextOffset: next < all.length ? next : null } };
     },
   },
   {

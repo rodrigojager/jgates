@@ -112,7 +112,7 @@
   "pk_addkey_submit": "Gravar no cofre",
   "pk_nav": "Provedores e chaves",
   "pk_defaults_badge": "Padrões para todos os projetos",
-  "pk_project_note": "O provedor que revisa este projeto é escolhido na preparação da revisão semântica e fica no jgates.yml dele; ele vence estes padrões.",
+  "pk_project_note": "O provedor que revisa este projeto é escolhido na preparação da revisão por IA e fica no jgates.yml dele; ele vence estes padrões.",
   "pk_project_link": "Escolher o provedor deste projeto",
   "pk_cli_path": "Executável:",
   "pk_cli_model_follow": "Padrão do próprio {name}",

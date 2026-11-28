@@ -12,6 +12,7 @@ import { isYes, lineTerminal } from "../../core/install/index.js";
 import { applyFix, checkPii, FIX_ID, PiiCommandError, prepareFix, undoFix, type LeftOut, type PiiScopeInput } from "../../core/pii-fix/index.js";
 
 const t = translator("pii");
+const SUBCOMMANDS = ["check", "fix"] as const;
 
 const ERROR_KEYS: Record<string, string> = {
   CONFIG_INVALID: "pii_cmd_config_invalid",
@@ -167,22 +168,23 @@ function runUndo(ctx: CommandContext, projectDir: string, fixId: string | undefi
 
 export const command: CommandModule = {
   name: "pii",
-  description: t("pii_cmd_description"),
+  subcommands: SUBCOMMANDS,
+  get description() { return t("pii_cmd_description"); },
   options: [
-    { name: "cwd", type: "string", description: t("pii_cmd_option_cwd") },
-    { name: "staged", type: "boolean", description: t("pii_cmd_option_staged") },
-    { name: "changed", type: "boolean", description: t("pii_cmd_option_changed") },
-    { name: "all", type: "boolean", description: t("pii_cmd_option_all") },
-    { name: "dry-run", type: "boolean", description: t("pii_cmd_option_dry_run") },
-    { name: "diff", type: "boolean", description: t("pii_cmd_option_diff") },
-    { name: "yes", type: "boolean", description: t("pii_cmd_option_yes") },
-    { name: "undo", type: "boolean", description: t("pii_cmd_option_undo") },
+    { name: "cwd", type: "string", get description() { return t("pii_cmd_option_cwd"); } },
+    { name: "staged", type: "boolean", get description() { return t("pii_cmd_option_staged"); } },
+    { name: "changed", type: "boolean", get description() { return t("pii_cmd_option_changed"); } },
+    { name: "all", type: "boolean", get description() { return t("pii_cmd_option_all"); } },
+    { name: "dry-run", type: "boolean", get description() { return t("pii_cmd_option_dry_run"); } },
+    { name: "diff", type: "boolean", get description() { return t("pii_cmd_option_diff"); } },
+    { name: "yes", type: "boolean", get description() { return t("pii_cmd_option_yes"); } },
+    { name: "undo", type: "boolean", get description() { return t("pii_cmd_option_undo"); } },
   ],
   async run(ctx) {
     const usage = (code: string, key: string, params: Record<string, string> = {}, fixKey = "pii_cmd_usage_fix"): number =>
       reportError(ctx, ctx.json, code, t(key, params), t(fixKey), EXIT_USAGE);
     const [action, ...rest] = ctx.args;
-    if (action !== "check" && action !== "fix") return usage("UNKNOWN_ACTION", "pii_cmd_unknown_action", { name: action ?? "" });
+    if (!SUBCOMMANDS.some((subcommand) => subcommand === action)) return usage("UNKNOWN_ACTION", "pii_cmd_unknown_action", { name: action ?? "" });
 
     const projectDir = path.resolve(typeof ctx.options.cwd === "string" ? ctx.options.cwd : process.cwd());
     let isDir = false;

@@ -9,9 +9,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { INVESTIGATION_RECORD, RESERVE_FRACTION, DEFAULT_CALLS } from "../../core/semantic-executor/index.js";
 import { projectSemanticMascots, type SemanticMascotSnapshot, type SemanticStageInput } from "../../core/semantic-mascots/index.js";
-import { EXECUTION_FILE, INELIGIBLE_SEED_METHODS, runnerForSource } from "../../core/semantic-modules/reproduction/index.js";
+import { EXECUTION_FILE, INELIGIBLE_SEED_METHODS, REPRODUCTION_METHOD, runnerForSource } from "../../core/semantic-modules/reproduction/index.js";
 import { DEPENDENCY_DEPLOYMENT_METHOD, DEPENDENCY_DEPLOYMENT_REPORT } from "../../core/semantic-modules/dependency-deployment/index.js";
-import { FINDING_ID_PATTERN, SEMANTIC_RUN_ID_PATTERN, buildSemanticPlan, explanationOf, readSemanticRun, reproductionOf, resolveQualityRun, resumeAvailability, semanticMethodCatalog, type RunReproduction, type SemanticRunView } from "../../core/semantic/index.js";
+import { FINDING_ID_PATTERN, SEMANTIC_RUN_ID_PATTERN, buildSemanticPlan, explanationOf, findSelection, resolvedFindings, readSemanticRun, reproductionOf, resolveQualityRun, resumeAvailability, semanticMethodCatalog, type RunReproduction, type SemanticRunView } from "../../core/semantic/index.js";
 import { SCOPE_LEDGER_FILE, SCOPE_RECORD_FILE, SEMANTIC_PURPOSES, SEMANTIC_RIGORS, type SemanticPurpose } from "../../core/semantic-scope/index.js";
 import { SEQUENCE_ID_PATTERN, readSequence } from "../../core/sequence/index.js";
 import type { RunResult } from "../../core/run/types.js";
@@ -21,6 +21,7 @@ import { runMascots } from "../mascots.js";
 import type { RouteDefinition, ServerContext } from "../types.js";
 
 const tSequence = translator("sequence");
+const tSemantic = translator("semantic");
 
 type Rec = Record<string, unknown>;
 
@@ -107,7 +108,20 @@ function asvsReviewOf(view: SemanticRunView): Rec | null {
   const answers = list(ledger?.requirements).filter(isRec);
   const examined = answers.filter((a) => a.answer === "examined").map((a) => ({ id: String(a.id ?? ""), outcome: a.outcome === "finding" ? "finding" : "no-violation-found", references: list(a.references).length }));
   const notExaminable = answers.filter((a) => a.answer === "not-examinable").map((a) => ({ id: String(a.id ?? ""), reason: typeof a.reason === "string" ? a.reason : null, detail: typeof a.detail === "string" ? a.detail : null }));
-  return { asvsVersion: typeof ledger?.asvsVersion === "string" ? ledger.asvsVersion : null, level: typeof ledger?.level === "number" ? ledger.level : null, hasLedger: ledger !== null, examined, notExaminable };
+  // The Quality run and level that decided which requirements were reviewed (the module's report, else what its
+  // applicability check recorded before any context): the coverage map of this review is opened against them.
+  const investigation = investigationOf(view);
+  const recorded = [investigation?.report, investigation?.applicability].filter(isRec);
+  const qualityRun = recorded.map((r) => r.qualityRun).find((v): v is string => typeof v === "string") ?? null;
+  const recordedLevel = recorded.map((r) => r.level).find((v): v is number => typeof v === "number") ?? null;
+  return {
+    asvsVersion: typeof ledger?.asvsVersion === "string" ? ledger.asvsVersion : null,
+    level: typeof ledger?.level === "number" ? ledger.level : recordedLevel,
+    qualityRun,
+    hasLedger: ledger !== null,
+    examined,
+    notExaminable,
+  };
 }
 
 const count = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) ? v : 0);
@@ -171,16 +185,9 @@ export function semanticReportOf(view: SemanticRunView, reproduction: RunReprodu
   for (const g of list(coverage?.gaps).filter(isRec)) {
     if ((g.code === "WITHHELD" || g.code === "OUT_OF_METHOD_FOCUS") && typeof g.path === "string") apart.set(g.path, String(g.code));
   }
-  const conclusion = isRec(outcome?.conclusion) ? outcome.conclusion : null;
-  const concluded = list(conclusion?.findings).filter(isRec);
-  // The conclusion lists the candidates that were not rejected, in order: that is how a finding gets its candidate ID
-  // (and so its reproduction state) when the counts agree.
-  const live = list(investigation?.candidates).filter(isRec).filter((c) => c.status !== "rejected");
-  const idAt = (i: number): string | null => (live.length === concluded.length && typeof live[i]?.id === "string" ? String(live[i]?.id) : null);
-  const findings = concluded.map((f, i) => {
-    const recorded = typeof f.confirmation === "string" ? f.confirmation : "needs-validation";
-    const candidateId = idAt(i);
-    const link = candidateId ? (reproduction?.findings.find((r) => r.candidateId === candidateId) ?? null) : null;
+  // Each finding with its candidate ID and its confirmation resolved against the reproduction runs: the same
+  // resolution the final report and its exports use (core/semantic resolvedFindings).
+  const findings = resolvedFindings(view, reproduction).map(({ finding: f, candidateId, recorded, confirmation, link }) => {
     const file = typeof f.path === "string" ? f.path : null;
     // Whether a test runner of the container recipes runs the file (host-only: a name check, no engine call).
     const runner = file ? runnerForSource(file) : null;
@@ -188,7 +195,7 @@ export function semanticReportOf(view: SemanticRunView, reproduction: RunReprodu
       reproducible: runner === null ? { runner: null, code: "TEST_RUNNER_NOT_SUPPORTED" } : "runner" in runner ? { runner: runner.runner, code: null } : { runner: null, code: runner.code },
       severity: String(f.severity ?? "unknown"),
       // Shown as confirmed once a reproduction run confirmed it by execution; the stored run keeps what it recorded.
-      confirmation: link?.state === "confirmed" ? "confirmed" : recorded,
+      confirmation,
       recordedConfirmation: recorded,
       evidenceBasis: link?.evidenceBasis ?? null,
       category: String(f.category ?? "general"),
@@ -295,8 +302,10 @@ export const routes: RouteDefinition[] = [
           purposes: [...SEMANTIC_PURPOSES],
           rigors: SEMANTIC_RIGORS.map((id) => ({ id, reserve: RESERVE_FRACTION[id], defaultCalls: DEFAULT_CALLS[id] })),
           methods: plan.methods,
-          // Every method this build knows (the setup offers them for an explicit selection), with availability.
-          catalog: semanticMethodCatalog(),
+          // Every method this build knows (the setup offers them for an explicit selection), with availability. Not
+          // confirm-by-reproduction: it starts from a finding of an earlier run ("Try to reproduce", with its own cost
+          // confirmation), never as a method of a new review.
+          catalog: semanticMethodCatalog().filter((m) => m.id !== REPRODUCTION_METHOD),
           settings: plan.settings,
           controls: plan.scope.controls,
           prerequisites: plan.prerequisites,
@@ -325,8 +334,14 @@ export const routes: RouteDefinition[] = [
       const reproduction = reproductionOf(server.home, server.workspace.id, view);
       // Whether the run can be continued by a new one, and with which stages standing: what the result offers.
       const availability = resumeAvailability(server.home, server.workspace.id, view.runId);
-      const resume = availability.available ? { available: true, completed: availability.completed, remaining: availability.remaining } : { available: false, code: availability.code };
-      return { status: 200, json: { schemaVersion: 1, status: "OK", gate: "semantic", report: { ...semanticReportOf(view, reproduction), resume }, mascots: semanticMascotsOf(view) } };
+      // When it cannot, the reason and the next step in the person's language (the same sentences the refusal of a
+      // resume request carries), so the result always says why and what to do instead.
+      const resume = availability.available
+        ? { available: true, completed: availability.completed, remaining: availability.remaining }
+        : { available: false, code: availability.code, message: tSemantic(`semantic_api_${availability.code.toLowerCase()}`, { runId: view.runId }), fix: tSemantic(`semantic_api_${availability.code.toLowerCase()}_fix`) };
+      // selection: the queue this run belongs to (null for a run on its own), so its result leads back to the queue's report.
+      const selection = findSelection(server.home, server.workspace.id, view.runId)?.selectionId ?? null;
+      return { status: 200, json: { schemaVersion: 1, status: "OK", gate: "semantic", report: { ...semanticReportOf(view, reproduction), resume, selection }, mascots: semanticMascotsOf(view) } };
     },
   },
   {

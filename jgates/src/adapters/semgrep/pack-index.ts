@@ -111,18 +111,44 @@ export function packFixturesOf(rulesDir: string, file: string): string[] {
     .map((n) => (dir === "." ? n : `${dir}/${n}`));
 }
 
+/**
+ * A rule file as parsed, kept while the file on disk is the same (size and modification time). The pack has more than a
+ * hundred YAML files with hundreds of rules: parsing them again for every plan and every ASVS map took over a second of
+ * the process each time, and in the local server that second is one in which no other request is answered. The parsed
+ * document is only read from, never handed out.
+ */
+const parsedRuleFiles = new Map<string, { stamp: string; doc: unknown; error: string | null }>();
+function parseRuleFile(abs: string): { doc: unknown; error: string | null } {
+  let stamp = "";
+  try {
+    const stat = fs.statSync(abs);
+    stamp = `${stat.size}:${stat.mtimeMs}`;
+  } catch {
+    stamp = "";
+  }
+  const kept = parsedRuleFiles.get(abs);
+  if (kept && stamp !== "" && kept.stamp === stamp) return kept;
+  let entry: { stamp: string; doc: unknown; error: string | null };
+  try {
+    entry = { stamp, doc: parseYaml(fs.readFileSync(abs, "utf8")), error: null };
+  } catch (error) {
+    entry = { stamp, doc: null, error: (error as Error).message };
+  }
+  parsedRuleFiles.set(abs, entry);
+  return entry;
+}
+
 /** Reads the pack index from the rule files of a rules folder. */
 export function buildPackIndex(rulesDir: string): PackIndex {
   const rules: PackRule[] = [];
   const problems: PackIndex["problems"] = [];
   for (const file of listPackRuleFiles(rulesDir)) {
-    let doc: unknown;
-    try {
-      doc = parseYaml(fs.readFileSync(path.join(rulesDir, file), "utf8"));
-    } catch (error) {
-      problems.push({ file, message: (error as Error).message });
+    const parsed = parseRuleFile(path.join(rulesDir, file));
+    if (parsed.error !== null) {
+      problems.push({ file, message: parsed.error });
       continue;
     }
+    const doc = parsed.doc;
     const list = (doc as { rules?: unknown } | null)?.rules;
     if (!Array.isArray(list)) {
       problems.push({ file, message: "no rules list" });

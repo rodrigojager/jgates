@@ -30,22 +30,30 @@ export function FolderBrowser({ start, busy, onChoose, onCancel }: { start: stri
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<{ message: string; fix: string | null } | null>(null);
 
-  const load = async (target?: string) => {
+  /** Lists a folder; `kept` is an earlier error that stays on screen while this read goes on. Gives the error, or null when it worked. */
+  const load = async (target?: string, kept: { message: string; fix: string | null } | null = null): Promise<{ message: string; fix: string | null } | null> => {
     setLoading(true);
-    setError(null);
+    setError(kept);
     try {
       const query = target && target.trim() !== "" ? `?path=${encodeURIComponent(target.trim())}` : "";
       setListing(await api<Listing>("GET", `/api/workspaces/browse${query}`));
+      return null;
     } catch (e) {
-      setError(errorText(e));
+      const failed = errorText(e);
+      setError(failed);
+      return failed;
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    // Start where the typed path points when it is a folder; otherwise beside the current workspace.
-    void load(start).then(undefined, () => undefined);
+    // Start where the typed path points when it is a folder. When it is not (or cannot be read), say so and list the
+    // folder beside the current workspace instead, so Up, Home and the drives work and the person can walk out of it.
+    void load(start).then((failed) => {
+      if (failed && start.trim() !== "") return load(undefined, failed);
+      return undefined;
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

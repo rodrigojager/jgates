@@ -175,7 +175,7 @@ jgates coverage asvs undo <token>
 
 ## A tela
 
-**Validações > Mapa de cobertura ASVS** mostra a versão e o nível (uma chave de três posições que grava a escolha do
+**Validar > Cobertura ASVS** mostra a versão e o nível (uma chave de três posições que grava a escolha do
 projeto), as execuções que ele lê, com links, a chave "só determinístico", um contador por estado (cada um é um filtro,
 sem percentual e sem nota de corte) e os requisitos agrupados por capítulo e seção ou por subdimensão de Segurança. Abrir
 uma linha mostra as verificações (quais rodaram, a base, o que cada uma cobre e deixa de fora, os achados abertos, com

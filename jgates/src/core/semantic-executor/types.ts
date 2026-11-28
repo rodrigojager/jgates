@@ -144,9 +144,14 @@ export interface InvestigationStageSpec {
   required: boolean;
   /**
    * once: one context for the stage; per-candidate: one fresh context per open candidate (independent judgement);
-   * per-unit: one fresh context per review unit the module establishes from its applicable inputs (reviewUnits).
+   * per-unit: one fresh context per review unit the module establishes from its applicable inputs (reviewUnits);
+   * coverage: a coverage pass over the subjects the method must read (its focus) that no context has read yet. One
+   * fresh context per batch of them, each told which files to read, repeated while such subjects remain, the last
+   * context read at least one of them and the budget of the stage's role allows. No context starts when every one was
+   * already read. A subject counts as read as in any other stage, and the candidates the pass reports wait for the
+   * deciding stages that follow like any other candidate.
    */
-  contexts: "once" | "per-candidate" | "per-unit";
+  contexts: "once" | "per-candidate" | "per-unit" | "coverage";
   /** What this responsibility does (the stage part of the system prompt). */
   instructions: string;
   /** Offers the report_candidate tool (candidates may also be listed in an exploration artifact). */
@@ -175,6 +180,8 @@ export interface ModuleBriefInput {
   candidate: Candidate | null;
   /** The review unit of a per-unit context (absent or null otherwise). */
   unit?: ReviewUnit | null;
+  /** A context of a coverage stage: the files it is asked to read (the host's brief already lists them). */
+  unread?: readonly string[];
   accepted: Readonly<Record<string, Record<string, unknown>>>;
   candidates: readonly Candidate[];
   scope: ScopeRunPreparation;
@@ -199,6 +206,8 @@ export interface ModuleFinalizeInput {
   usage: { calls: number };
   /** Workspace-relative files the investigation read. */
   read: readonly string[];
+  /** The subjects the method must read (every subject, or the ones of its focus) that no context read. */
+  unread: readonly string[];
   readable(path: string): boolean;
   /** Reads a readable workspace file for the host (masked like any read; null when it cannot be read). */
   readFile(path: string): string | null;
@@ -231,6 +240,15 @@ export interface InvestigationModule {
    * every subject must have been read.
    */
   focus?: string;
+  /**
+   * For a method with a `focus` that still reads whole kinds of file and not only what its plan selects (the security
+   * audit reads the code, the manifests and the deployment files, not the documentation): whether a subject of the
+   * scope belongs to that focus. A subject it keeps must have been read for the work to be complete; one it leaves out
+   * is reported as outside what the method examines when nobody read it (a file a context did read counts as read all
+   * the same). The answer must depend only on the path and the content. Absent: a method with a focus is measured
+   * against its own plan, and no subject is due.
+   */
+  inFocus?(subject: { path: string; readFile(): string | null }): boolean;
   stages: InvestigationStageSpec[];
   /**
    * The method also exists as a context-only review: a provider without a tool-enabled backend (a command provider)

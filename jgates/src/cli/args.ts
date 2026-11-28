@@ -15,75 +15,66 @@ export interface Parsed {
 
 export const GLOBAL_OPTIONS: OptionSpec[] = [
   { name: "json", type: "boolean", description: "global_option_json" },
-  { name: "version", type: "boolean", description: "global_option_version" },
-  { name: "help", type: "boolean", description: "global_option_help" },
-  { name: "locale", type: "string", description: "global_option_locale" },
+  { name: "version", type: "boolean", alias: "-v", description: "global_option_version" },
+  { name: "help", type: "boolean", alias: "-h", description: "global_option_help" },
+  { name: "locale", type: "string", valueName: "en|pt-BR", description: "global_option_locale" },
 ];
-
-/** Cheap pre-scan of --locale <value> / --locale=<value>, so even a usage error is written in the chosen language. */
-export function localeFromArgv(argv: string[]): string | undefined {
-  let found: string | undefined;
-  for (let i = 0; i < argv.length; i++) {
-    const token = argv[i] as string;
-    if (token === "--locale") {
-      const next = argv[i + 1];
-      if (next !== undefined && !next.startsWith("--")) found = next;
-    } else if (token.startsWith("--locale=")) found = token.slice("--locale=".length);
-  }
-  return found;
-}
-
-/** Cheap pre-scan: --json must shape errors even when the rest of the line is invalid. */
-export function wantsJson(argv: string[]): boolean {
-  return argv.includes("--json");
-}
 
 export function parseArgs(argv: string[], specsFor: (command: string | null) => OptionSpec[]): Parsed {
   const out: Parsed = { command: null, args: [], options: {}, lists: {}, problem: null };
-  const keep = (name: string, value: string): void => {
-    out.options[name] = value;
-    (out.lists[name] ??= []).push(value);
+  type Flag = { name: string; value: string | undefined; index: number };
+  const pending: Flag[] = [];
+  let specs = GLOBAL_OPTIONS;
+  let problemIndex = argv.length;
+  const invalid = (flag: Flag, kind: NonNullable<Parsed["problem"]>["kind"]): void => {
+    if (flag.index >= problemIndex) return;
+    problemIndex = flag.index;
+    out.problem = { kind, name: `--${flag.name}` };
   };
-  const first = argv.find((a) => !a.startsWith("-"));
-  out.command = first ?? null;
-  const specs = [...GLOBAL_OPTIONS, ...specsFor(out.command)];
-  let commandSeen = false;
-  for (let i = 0; i < argv.length; i++) {
-    const token = argv[i] as string;
-    if (token === "-v") {
-      out.options.version = true;
-      continue;
-    }
-    if (token === "-h") {
-      out.options.help = true;
-      continue;
-    }
-    if (!token.startsWith("--")) {
-      if (!commandSeen && token === first) commandSeen = true;
-      else out.args.push(token);
-      continue;
-    }
-    const eq = token.indexOf("=");
-    const name = eq === -1 ? token.slice(2) : token.slice(2, eq);
-    const spec = specs.find((s) => s.name === name);
-    if (!spec) {
-      out.problem ??= { kind: "unknown_flag", name: `--${name}` };
-      continue;
-    }
-    if (spec.type === "boolean") {
-      if (eq !== -1) out.problem ??= { kind: "unexpected_value", name: `--${name}` };
-      else out.options[name] = true;
-      continue;
-    }
-    if (eq !== -1) keep(name, token.slice(eq + 1));
-    else {
-      const next = argv[i + 1];
-      if (next === undefined || next.startsWith("--")) out.problem ??= { kind: "missing_value", name: `--${name}` };
+  const readFlag = (flag: Flag, spec: OptionSpec | undefined, next?: string): boolean => {
+    if (!spec) invalid(flag, "unknown_flag");
+    else if (spec.type === "boolean") {
+      if (flag.value === undefined) out.options[flag.name] = true;
+      else invalid(flag, "unexpected_value");
+    } else {
+      const value = flag.value ?? next;
+      if (value === undefined) invalid(flag, "missing_value");
       else {
-        keep(name, next);
-        i++;
+        out.options[flag.name] = value;
+        (out.lists[flag.name] ??= []).push(value);
+        return flag.value === undefined;
       }
     }
+    return false;
+  };
+  const resolvePending = (): void => {
+    specs = [...GLOBAL_OPTIONS, ...specsFor(out.command)];
+    for (const flag of pending) readFlag(flag, specs.find((spec) => spec.name === flag.name));
+  };
+  for (let index = 0; index < argv.length; index++) {
+    const token = argv[index] as string;
+    const alias = specs.find((spec) => spec.alias === token);
+    if (alias) out.options[alias.name] = true;
+    else if (token.startsWith("--")) {
+      const equals = token.indexOf("=");
+      const flag = {
+        name: token.slice(2, equals === -1 ? undefined : equals),
+        value: equals === -1 ? undefined : token.slice(equals + 1),
+        index,
+      };
+      const spec = specs.find((option) => option.name === flag.name);
+      const next = argv[index + 1];
+      const nextIsOption = next !== undefined && (next.startsWith("--") || specs.some((option) => option.alias === next));
+      // Command-specific flags before the command can use inline values. Only known global flags can take a separate value there.
+      if (!spec && out.command === null) pending.push(flag);
+      else if (readFlag(flag, spec, nextIsOption ? undefined : next)) index++;
+    } else if (out.command === null && !token.startsWith("-")) {
+      out.command = token;
+      resolvePending();
+    } else {
+      out.args.push(token);
+    }
   }
+  if (out.command === null) resolvePending();
   return out;
 }

@@ -209,8 +209,18 @@ const READY_LINGER_MS = 4_000;
  * `showReady` keeps an all-clear line when nothing is missing; `inEnvironment` is the bar inside the Environment screen,
  * which has its own "check again" and is where "see in Environment" leads.
  */
-export function PrerequisitesBar({ showReady = false, inEnvironment = false, onChanged, onVisibleChange }: { showReady?: boolean; inEnvironment?: boolean; onChanged?: () => void; onVisibleChange?: (visible: boolean) => void }) {
-  const loaded = useAsync(() => api<Report>("GET", "/api/prerequisites"), "prerequisites");
+/** What the bar lists, for the screen that hosts it: whether something essential is missing, and how many optional items. */
+export interface PrerequisitesFacts {
+  essential: boolean;
+  optional: number;
+  /** The report has arrived. */
+  known: boolean;
+  /** The request failed and no report came (the bar shows the error with its retry): the host must not call this "ready". */
+  failed: boolean;
+}
+
+export function PrerequisitesBar({ showReady = false, inEnvironment = false, plain = false, onChanged, onVisibleChange, onReport }: { showReady?: boolean; inEnvironment?: boolean; plain?: boolean; onChanged?: () => void; onVisibleChange?: (visible: boolean) => void; onReport?: (facts: PrerequisitesFacts) => void }) {
+  const loaded = useAsync((signal) => api<Report>("GET", "/api/prerequisites", undefined, signal), "prerequisites");
   // Back to the tab (or the window): check again, so a Docker installed or started meanwhile is seen without a restart.
   useRecheckOnFocus(() => {
     if (!loaded.loading) loaded.reload();
@@ -265,6 +275,14 @@ export function PrerequisitesBar({ showReady = false, inEnvironment = false, onC
     onVisibleChange?.(!hidden);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hidden]);
+  // The facts of the list, told to the host each time they change (the Overview folds the bar when nothing essential is missing).
+  const essentialMissing = report !== null && (report.items.some((i) => i.classification === "essential") || (report.ready === false && (report.notReady?.length ?? 0) > 0));
+  const optionalCount = report?.items.filter((i) => i.classification === "optional").length ?? 0;
+  const failed = report === null && Boolean(loaded.error);
+  useEffect(() => {
+    onReport?.({ essential: essentialMissing, optional: optionalCount, known: report !== null, failed });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [essentialMissing, optionalCount, report !== null, failed]);
 
   const done = (r: FixResponse) => {
     setConfirm(null);
@@ -312,15 +330,16 @@ export function PrerequisitesBar({ showReady = false, inEnvironment = false, onC
     state = "needs-you";
     body = (
       <>
-        <span className="eyebrow">{t("prq_eyebrow").toUpperCase()}</span>
-        <h2 id="prq-title">{essential > 0 ? (essential === 1 ? t("prq_title_one") : t("prq_title", { count: essential })) : t("prq_title_optional")}</h2>
+        {/* Plain: the host already says what is missing (with the Doctor and "check again"); here are only the items. */}
+        {plain ? null : <span className="eyebrow">{t("prq_eyebrow").toUpperCase()}</span>}
+        {plain ? null : <h2 id="prq-title">{essential > 0 ? (essential === 1 ? t("prq_title_one") : t("prq_title", { count: essential })) : t("prq_title_optional")}</h2>}
         <ul className="prq-list">
           {report.items.map((item) => (
             <Row key={item.id} item={item} platform={report.platform} onRun={() => setConfirm(item)} waiting={item.id === "docker" && dockerSince !== null} inEnvironment={inEnvironment} />
           ))}
         </ul>
         <div className="between wrap prq-foot">
-          {inEnvironment ? (
+          {inEnvironment || plain ? (
             <span />
           ) : (
             <button type="button" className="btn" onClick={loaded.reload} disabled={loaded.loading}>
@@ -336,6 +355,15 @@ export function PrerequisitesBar({ showReady = false, inEnvironment = false, onC
   }
 
   // One section and one Doctor for every state, so the mascot stays mounted and plays the change between states.
+  // `plain` is the bar under a host that already shows the Doctor and the sentence (the start screen's next step): the
+  // same items and actions, without a second mascot or a second title for the same thing.
+  if (plain) {
+    return (
+      <section className={`${className} prq-plain`} data-testid="prerequisites" data-plain="true" data-state={state} aria-live="polite" aria-label={t("prq_eyebrow")}>
+        <div className="grow prq-body">{body}</div>
+      </section>
+    );
+  }
   return (
     <section className={className} data-testid="prerequisites" data-state={state} aria-live="polite" {...(state === "needs-you" ? { "aria-labelledby": "prq-title" } : {})}>
       <DoctorAvatar state={state} />

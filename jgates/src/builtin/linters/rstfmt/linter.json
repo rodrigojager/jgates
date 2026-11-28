@@ -70,7 +70,7 @@
       "needs": "Nothing beyond the tools image: no network and no project dependencies."
     },
     "pt-BR": {
-      "label": "rstfmt (reStructuredText format)",
+      "label": "rstfmt (formatação de reStructuredText)",
       "purpose": "Verifica se os arquivos reStructuredText estão formatados como o rstfmt os escreveria. Só reporta a diferença; nunca reescreve um arquivo.",
       "limitation": "Reporta os arquivos que diferem, não as linhas uma a uma; um arquivo que ele não consegue ler é um erro da etapa.",
       "needs": "Nada além da imagem de ferramentas: sem rede e sem as dependências do projeto."

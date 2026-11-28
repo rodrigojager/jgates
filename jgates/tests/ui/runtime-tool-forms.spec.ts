@@ -47,7 +47,7 @@ async function review(page: Page) {
   await page.evaluate(([key, value]) => window.sessionStorage.setItem(key as string, value as string), [REQUEST_KEY, JSON.stringify(STRICT)]);
   await page.goto(`${base(page)}#/validations/review`);
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Revisar a validação", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Plano da validação", level: 1 })).toBeVisible();
   await expect(page.getByText("Montando o plano...")).toHaveCount(0, { timeout: 60_000 });
   await expect(page.getByTestId("capability-states")).toBeVisible();
   await openGroups(page);

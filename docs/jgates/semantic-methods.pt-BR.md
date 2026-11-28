@@ -40,7 +40,7 @@ determinística.
 | Método | Escolhido | O que faz |
 | --- | --- | --- |
 | `general-review` | por padrão | Seis dimensões (correção, testes, segurança, manutenibilidade, arquitetura, desempenho): planejamento de evidência, caça e uma etapa de contestação; o host decide o que foi examinado e o que está pendente. |
-| `security-audit` | sob demanda | A base de auditoria de segurança da Cloudflare: reconhecimento, planejamento de cobertura, caça, crítico de cobertura, refutação por candidato e verificação. |
+| `security-audit` | sob demanda | A base de auditoria de segurança da Cloudflare: reconhecimento, planejamento de cobertura, caça, crítico de cobertura, uma passada de cobertura que lê o que ficou sem ler enquanto houver orçamento, refutação por candidato e verificação. Regras de ignore do controle de versão, dicionários de ortografia, documentação e arquivos sem código ficam fora do que ela examina (aparecem como fora do foco do método) e nunca a tornam incompleta; manifestos de dependências, lockfiles e arquivos de build ou deploy são examinados. |
 | `differential-review` | sob demanda | Revisa uma mudança (escopo incremental) pelo que ela quebra. Adaptado da Trail of Bits. |
 | `variant-analysis` | sob demanda | Parte de um achado conhecido e procura a mesma causa raiz em outros lugares. Adaptado da Trail of Bits. |
 | `insecure-defaults` | sob demanda | Procura configurações padrão inseguras que falham aberto. Adaptado da Trail of Bits. |
@@ -54,7 +54,7 @@ determinística.
 
 ### Confirmar por reprodução
 
-O décimo método parte de uma execução Semantic concluída, de um método que lê o código, e tenta resolver por execução os achados `needs-validation` dela. Nada é reproduzido sem você pedir: nenhum perfil, modelo ou padrão o liga. No resultado Semantic, cada um desses achados tem **Tentar reproduzir** e a lista tem **Tentar reproduzir todos (N)**; o terminal faz o mesmo:
+Este método parte de uma execução Semantic concluída, de um método que lê o código, e tenta resolver por execução os achados `needs-validation` dela. Nada é reproduzido sem você pedir: nenhum perfil, modelo ou padrão o liga. No resultado Semantic, cada um desses achados tem **Tentar reproduzir** e a lista tem **Tentar reproduzir todos (N)**; o terminal faz o mesmo:
 
 ```bash
 jgates semantic run --method confirm-by-reproduction --from <sem_...> [--finding C1]
@@ -70,7 +70,7 @@ jgates semantic run --method confirm-by-reproduction --from <sem_...> [--finding
 
 ### Revisão ASVS
 
-O décimo primeiro método lê o código contra os requisitos do OWASP ASVS que o mapa de cobertura da última execução Quality não mostra como examinados por uma verificação determinística e que você não registrou como não se aplicando. Nada o executa se você não pedir: nenhum perfil, modelo ou padrão o escolhe, e `jgates ci` nunca o executa. Escolha **Revisão ASVS** na lista de métodos das telas Semantic (dá para marcar pelo teclado, como os outros) ou no terminal:
+Este método lê o código contra os requisitos do OWASP ASVS que o mapa de cobertura da última execução Quality não mostra como examinados por uma verificação determinística e que você não registrou como não se aplicando. Nada o executa se você não pedir: nenhum perfil, modelo ou padrão o escolhe, e `jgates ci` nunca o executa. Escolha **Revisão ASVS** na lista de métodos das telas Semantic (dá para marcar pelo teclado, como os outros) ou no terminal:
 
 ```bash
 jgates semantic plan --method asvs-review

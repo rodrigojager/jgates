@@ -38,7 +38,7 @@ Cada instância mostra o quanto o JGates entende da ferramenta:
 | Nível | Significa |
 | --- | --- |
 | integração completa | A configuração assistida mais a prévia da configuração efetiva; só quando o adaptador declara as duas coisas e tem teste para elas. |
-| configuração assistida | O arquivo editável mais um formulário que grava no arquivo (hoje Ruff e pytest). |
+| configuração assistida | Campos guiados adicionais para a configuração própria da ferramenta. Toda instância tem um formulário derivado. |
 | arquivo editável | O JGates conhece o arquivo de configuração e o edita como texto, com validação quando o formato permite. |
 | indisponível, incompatível | A ferramenta não foi achada, ou a versão está fora da faixa que o adaptador declara. A etapa sai como bloqueada, nunca como aprovada. |
 
@@ -66,7 +66,7 @@ O adaptador do Semgrep também pode rodar o pacote de regras do JGates (`tools.<
 
 ### A ponte de qualidade foi aposentada
 
-A ponte do quality-gate (o MegaLinter e a imagem do sidecar) não participa mais dos planos. Cada scanner é uma instância do próprio adaptador, executada na imagem de ferramentas: Semgrep (`sast`), Gitleaks (`secrets`), OSV-Scanner e Trivy (`dependencies`), Trivy e Checkov (`iac`), jscpd (`duplication`) e file-size (`file-size`) vêm do template base; o lint vem do linter de cada stack (Ruff, ESLint, golangci-lint, Clippy, os analisadores do .NET, ShellCheck, Hadolint) e os testes e a cobertura do executor de testes de cada stack. Nenhuma imagem de MegaLinter ou de sidecar é iniciada.
+Validações comuns do workspace usam adaptadores individuais. Cada scanner é uma instância do próprio adaptador, executada na imagem de ferramentas: Semgrep (`sast`), Gitleaks (`secrets`), OSV-Scanner e Trivy (`dependencies`), Trivy e Checkov (`iac`), jscpd (`duplication`) e file-size (`file-size`) vêm do template base; o lint vem do linter de cada stack (Ruff, ESLint, golangci-lint, Clippy, os analisadores do .NET, ShellCheck, Hadolint) e os testes e a cobertura do executor de testes de cada stack.
 
 - Um `.jgates/tools.yml` que ainda declara uma instância do adaptador `quality-bridge` é lido como as instâncias individuais que cobrem as mesmas capacidades; o arquivo em disco não é reescrito, e a visão geral mostra um aviso que nomeia as instâncias. As verificações de um perfil que citam `tool:quality-bridge.<subverificação>` são lidas como o seletor da instância que assumiu a subverificação.
 - O `jgates ci` (modo governado) continua lendo as subverificações da ponte do quality-gate legado, com a configuração empacotada e confiável; os scanners dos adaptadores individuais que leem configuração da árvore analisada não são permitidos sob uma política.

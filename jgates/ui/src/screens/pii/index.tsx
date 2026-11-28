@@ -1,7 +1,10 @@
 import { useState } from "react";
 import { ApiError, api } from "../../api";
 import { ErrorNotice, Loading, Pill, Updating, useAsync } from "../../components/common";
+import { GovernedNotice } from "../../components/GovernedNotice";
+import { useGoverned } from "../../components/useGoverned";
 import { Icon } from "../../components/icons";
+import { IconButton, PageHeader } from "../../components/page";
 import { DerivedFormView } from "../../forms/derived/DerivedForm";
 import { loadForm } from "../../forms/derived/api";
 import { useKeyEditor } from "../../forms/derived/editor";
@@ -33,6 +36,8 @@ export default function PiiScreen() {
   const [saved, setSaved] = useState<string | null>(null);
   const [problem, setProblem] = useState<unknown>(null);
   const [conflict, setConflict] = useState(false);
+  // A project governed by a CI policy: PUT /api/pii is refused, so the controls are disabled with the reason up front.
+  const governed = useGoverned("pii_governed_reason");
 
   if (loaded.loading && !loaded.data) return <Loading />;
   if (loaded.error && !loaded.data) return <ErrorNotice error={loaded.error} onRetry={loaded.reload} />;
@@ -56,17 +61,19 @@ export default function PiiScreen() {
     }
   }
 
+  // While the file is being read again (after a change saved by the form below), a write here would carry the revision
+  // of before that change and be refused as a conflict: the controls wait for the new revision.
+  const locked = busy || loaded.reloading || governed.governed;
   const name = (id: string) => tpOr(`pii_entity_${id}`, id);
   const entities: any[] = data.entities ?? [];
 
   return (
     <div className="stack" aria-busy={loaded.reloading || form.reloading ? true : undefined}>
       <Updating active={loaded.reloading || form.reloading} />
-      <div className="stack">
-        <h1>{tp("pii_title")}</h1>
-        <p>{tp("pii_lead")}</p>
+      <PageHeader icon="lock" title={tp("pii_title")} purpose={tp("pii_lead")} actions={<IconButton icon="back" label={t("nav_rules")} href="#/config" />}>
         <p className="small muted">{data.exists ? tp("pii_file", { file: data.file }) : tp("pii_file_new")}</p>
-      </div>
+      </PageHeader>
+      <GovernedNotice reason={governed.reason} />
       {data.valid === false ? (
         <div className="notice warn" role="status">
           <Icon name="alert" />
@@ -129,7 +136,7 @@ export default function PiiScreen() {
                       <input
                         type="checkbox"
                         checked={e.enabled}
-                        disabled={busy}
+                        disabled={locked}
                         aria-label={tp("pii_switch", { entity: name(e.id) })}
                         onChange={(ev) => void save([{ op: "set", path: ["entities", e.id, "enabled"], value: ev.target.checked }])}
                       />
@@ -137,7 +144,7 @@ export default function PiiScreen() {
                     <td data-label={tp("pii_col_severity")}>
                       <select
                         value={e.severity}
-                        disabled={busy}
+                        disabled={locked}
                         aria-label={tp("pii_severity_of", { entity: name(e.id) })}
                         onChange={(ev) => void save([{ op: "set", path: ["entities", e.id, "severity"], value: ev.target.value }])}
                       >
@@ -174,7 +181,7 @@ export default function PiiScreen() {
         <div className="card flat stack">
           <label className="stack">
             <span>{tp("pii_locale")}</span>
-            <select value={data.detection.locale} disabled={busy} onChange={(ev) => void save([{ op: "set", path: ["detection", "locale"], value: ev.target.value }])}>
+            <select value={data.detection.locale} disabled={locked} onChange={(ev) => void save([{ op: "set", path: ["detection", "locale"], value: ev.target.value }])}>
               {(data.supported?.locales ?? []).map((l: string) => (
                 <option key={l} value={l}>
                   {l}
@@ -191,7 +198,7 @@ export default function PiiScreen() {
               <input
                 type="checkbox"
                 checked={data.detection.validateCheckDigits}
-                disabled={busy}
+                disabled={locked}
                 onChange={(ev) => void save([{ op: "set", path: ["detection", "validateCheckDigits"], value: ev.target.checked }])}
               />
               {tp("pii_check_digits")}

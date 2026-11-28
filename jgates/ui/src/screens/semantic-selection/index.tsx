@@ -6,14 +6,18 @@ import { useEffect, useRef, useState } from "react";
 import { ApiError, api } from "../../api";
 import { currentQuery } from "../../app/route";
 import { ErrorNotice, Loading, Pill } from "../../components/common";
-import { Icon } from "../../components/icons";
+import { semanticSteps } from "../../components/flows";
+import { Icon, type IconName } from "../../components/icons";
+import { FlowSteps, IconButton, PageHeader } from "../../components/page";
 import { t, tOr } from "../../i18n";
 import type { ScreenMeta } from "../../registry";
 import { FinalReportView, loadFinalReport, reportMeta } from "../semantic-results/FinalReport";
 import { verdictOf, type FinalReport } from "../semantic-results/handover";
 import { methodName } from "../semantic-results/method-name";
 import { notApplicableText } from "../semantic-results/reasons";
+import { newReviewWith } from "../semantic-results/Resume";
 import { SemanticRunBody } from "../semantic-run";
+import "../../components/mascot-strip.css";
 import "./selection.css";
 
 export const screen: ScreenMeta = { id: "semantic-selection", path: "/semantic/selections/:id", area: "semantic", order: 53 };
@@ -175,9 +179,34 @@ function useFinalReport(selection: SelectionView | null): { report: FinalReport 
   return { report, error };
 }
 
+/** The icon of each state of a review in the queue. */
+const STATE_ICONS: Record<SelectionEntryState, IconName> = { waiting: "hourglass", running: "refresh", passed: "check", failed: "alert", incomplete: "hourglass", invalid: "alert", cancelled: "stop", "not-applicable": "info", "not-run": "stop" };
+/** States that ask for the person's attention: their name is written beside the icon; the others are the icon alone. */
+const ATTENTION: ReadonlySet<SelectionEntryState> = new Set<SelectionEntryState>(["running", "failed", "incomplete", "invalid", "cancelled"]);
+
 function StatePill({ entry }: { entry: SelectionEntryView }) {
   const tone = TONES[entry.state];
-  return <Pill {...(tone ? { tone } : {})}>{stateText(entry)}</Pill>;
+  return (
+    <Pill {...(tone ? { tone } : {})}>
+      {/* A review that runs turns its icon, like the mascot at work below it. */}
+      <span className={entry.state === "running" ? "icon-turning" : undefined} data-testid="semsel-state-icon" data-turning={entry.state === "running" ? "true" : "false"}>
+        <Icon name={STATE_ICONS[entry.state]} />
+      </span>
+      {stateText(entry)}
+    </Pill>
+  );
+}
+
+/** The state of a row of the queue: always its icon, its name only when it needs attention (the name stays as a tooltip and for assistive technology). */
+function RowState({ entry }: { entry: SelectionEntryView }) {
+  const text = stateText(entry);
+  const shown = ATTENTION.has(entry.state);
+  return (
+    <span className={entry.state === "running" ? "semsel-state icon-turning" : "semsel-state"} data-tone={TONES[entry.state] ?? "neutral"} data-testid="semsel-row-state" {...(shown ? {} : { title: text })}>
+      <Icon name={STATE_ICONS[entry.state]} />
+      {shown ? <span>{text}</span> : <span className="sr-only">{text}</span>}
+    </span>
+  );
 }
 
 /** What the final report says in two words, beside its row. */
@@ -245,14 +274,25 @@ function FollowLine({ selection, following, onFollow }: { selection: SelectionVi
 }
 
 /** One review as its own screen shows it; an entry without a run says why there is nothing to show. */
-function EntryBody({ entry }: { entry: SelectionEntryView }) {
+function EntryBody({ entry, notRun }: { entry: SelectionEntryView; notRun: string[] }) {
   if (entry.state === "waiting" || entry.state === "not-run" || entry.state === "not-applicable") {
     // What a method lacks to apply is worded by its code; the recorded text only when the code has no wording.
     const text = entry.state === "waiting" ? t("semsel_entry_waiting") : entry.state === "not-run" ? t("semsel_entry_not_run") : [t("semsel_entry_not_applicable"), notApplicableText(entry.reasonCode, entry.reason)].filter(Boolean).join(" ");
     return (
-      <p className="muted" data-testid="semsel-no-run">
-        {text}
-      </p>
+      <div className="stack" style={{ gap: 8 }}>
+        <p className="muted" data-testid="semsel-no-run">
+          {text}
+        </p>
+        {/* A method the queue never reached has a way on: a new review with the methods that did not run. */}
+        {entry.state === "not-run" && notRun.length > 0 ? (
+          <div>
+            <button type="button" className="btn" data-testid="semsel-run-rest" onClick={() => newReviewWith(notRun)}>
+              <Icon name="spark" />
+              {t("semres_run_rest", { count: notRun.length })}
+            </button>
+          </div>
+        ) : null}
+      </div>
     );
   }
   return <SemanticRunBody key={entry.runId} id={entry.runId} embedded />;
@@ -271,6 +311,7 @@ export default function SemanticSelectionScreen({ params }: { params: Record<str
   const [cancelError, setCancelError] = useState<unknown>(null);
   const foldButton = useRef<HTMLButtonElement>(null);
   const unfoldButton = useRef<HTMLButtonElement>(null);
+  const reportRow = useRef<HTMLButtonElement>(null);
   const focusAfterFold = useRef(false);
 
   // Folding replaces the button that was clicked by its counterpart: the focus goes with it.
@@ -318,23 +359,42 @@ export default function SemanticSelectionScreen({ params }: { params: Record<str
   const following = pinned === null;
   const cancelRequested = cancelAsked !== null && cancelAsked === selection?.current;
   const follow = selection ? <FollowLine selection={selection} following={following} onFollow={() => setPinned(null)} /> : null;
+  const ended = selection !== null && !selection.live;
 
   return (
     <div className="stack semsel">
-      <div className="semsel-titlebar">
-        <div className="semsel-title">
-          <h1>{selection ? t("semsel_title", { total: selection.total }) : t("semsel_title_loading")}</h1>
-          {/* Who reviews and how, once the report says it; the queue's ID until then. */}
-          <p className="muted small" data-testid="semsel-meta">{final.report ? reportMeta(final.report) : <code>{selection?.selectionId ?? id}</code>}</p>
-          {selection?.live ? <p className="muted small">{cancelRequested ? t("semsel_cancelling") : t("semsel_cancel_hint")}</p> : null}
-        </div>
-        {selection?.live ? (
-          <button type="button" className="btn" onClick={cancelQueue} disabled={cancelBusy || cancelRequested || selection.current === null} data-testid="semsel-cancel">
-            <Icon name="stop" />
-            {t("semsel_cancel")}
-          </button>
-        ) : null}
-      </div>
+      <PageHeader
+        icon={ended ? "doc" : "refresh"}
+        title={ended ? t("semsel_title_report") : t("semsel_title_running")}
+        purpose={
+          // Who reviews and how, once the report says it; how many methods and the queue's ID until then.
+          <span data-testid="semsel-meta">
+            {final.report ? (
+              reportMeta(final.report)
+            ) : (
+              <>
+                {selection ? `${t("semsel_queued", { total: selection.total })} · ` : null}
+                <code style={{ overflowWrap: "anywhere" }}>{selection?.selectionId ?? id}</code>
+              </>
+            )}
+          </span>
+        }
+        actions={
+          <>
+            {selection?.live ? (
+              <button type="button" className="btn danger" onClick={cancelQueue} disabled={cancelBusy || cancelRequested || selection.current === null} data-testid="semsel-cancel">
+                <Icon name="stop" />
+                {t("semsel_cancel")}
+              </button>
+            ) : null}
+            <IconButton icon="history" label={t("semsel_history")} href="#/semantic" />
+          </>
+        }
+      >
+        {selection?.live ? <p className="muted small">{cancelRequested ? t("semsel_cancelling") : t("semsel_cancel_hint")}</p> : null}
+      </PageHeader>
+      {/* The queue is the run of this review and, once it ended, its report: both steps lead here, never to a new setup. */}
+      <FlowSteps steps={semanticSteps({ runHref: `#/semantic/selections/${encodeURIComponent(id)}`, reportHref: ended ? `#/semantic/selections/${encodeURIComponent(id)}` : null })} current={ended ? "report" : "run"} label={t("flow_semantic_label")} />
       {notFound ? (
         <p>
           {t("semsel_not_found")} <a href="#/semantic">{t("semsel_history")}</a>
@@ -392,9 +452,11 @@ export default function SemanticSelectionScreen({ params }: { params: Record<str
                 <Overall selection={selection} withNow={false} />
                 {follow}
                 {selection.live ? null : (
-                  <button type="button" className="semsel-row semsel-report-row" aria-current={showReport ? "true" : undefined} onClick={() => setPinned(REPORT)} data-testid="semsel-report-row">
+                  <button ref={reportRow} type="button" className="semsel-row semsel-report-row" aria-current={showReport ? "true" : undefined} onClick={() => setPinned(REPORT)} data-testid="semsel-report-row">
                     <span className="semsel-row-top">
-                      <span className="semsel-row-name">{t("semsel_report_row")}</span>
+                      <span className="semsel-row-name">
+                        <Icon name="doc" /> {t("semsel_report_row")}
+                      </span>
                       {final.report ? <ReportPill report={final.report} /> : null}
                     </span>
                   </button>
@@ -416,7 +478,7 @@ export default function SemanticSelectionScreen({ params }: { params: Record<str
                           <span className="semsel-row-name">
                             <span className="semsel-row-n">{index + 1}</span> {methodName(entry.method)}
                           </span>
-                          <StatePill entry={entry} />
+                          <RowState entry={entry} />
                         </span>
                         <progress className="semsel-mini" max={1} value={shareOf(entry)} aria-hidden="true" />
                       </button>
@@ -440,8 +502,23 @@ export default function SemanticSelectionScreen({ params }: { params: Record<str
                     {selectedIndex + 1}. {methodName(selected.method)}
                   </h2>
                   <StatePill entry={selected} />
+                  {ended ? (
+                    <button
+                      type="button"
+                      className="btn"
+                      onClick={() => {
+                        setPinned(REPORT);
+                        // This button leaves with the click: the focus goes to the way back to the report that stays.
+                        (folded ? unfoldButton : reportRow).current?.focus();
+                      }}
+                      data-testid="semsel-back-to-report"
+                    >
+                      <Icon name="back" />
+                      {t("semsel_back_to_report")}
+                    </button>
+                  ) : null}
                 </div>
-                <EntryBody entry={selected} />
+                <EntryBody entry={selected} notRun={entries.filter((e) => e.state === "not-run").map((e) => e.method)} />
               </section>
             )}
           </div>

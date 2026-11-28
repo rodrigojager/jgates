@@ -16,9 +16,12 @@
   "prefs_concurrency_same": "O número nunca muda o resultado: mesmos achados, mesma ordem das verificações, mesma decisão. Cancelar para todas as verificações em andamento.",
   "prefs_concurrency_link": "Defina o número em Configuração > Execução",
   "prefs_more": "O que não é preferência pessoal",
-  "prefs_network_note": "O acesso à rede é política de execução do repositório: ele é editado na Configuração e aparece na revisão do plano. A retenção dos runs é da sua pasta de dados e fica em Armazenamento.",
+  "prefs_network_note": "O acesso à rede é política de execução do repositório: ele é editado na Configuração e aparece na revisão do plano. A retenção das execuções é da sua pasta de dados: o Armazenamento a mostra (só leitura); mude com jgates gc ou com as variáveis JGATES_RETENTION_*.",
   "prefs_storage_link": "Abrir Armazenamento",
+  "prefs_storage_text": "Espaço usado na sua pasta de dados, limpeza e a retenção das execuções em vigor (só leitura).",
+  "prefs_about_link": "Abrir Sobre",
+  "prefs_about_text": "Versão, modo de uso, atualizações e documentação.",
   "prefs_providers": "Provedores de IA e chaves",
-  "prefs_providers_note": "Mudaram para a área Semântica (IA). Lá ficam os padrões para todos os projetos (chaves de API, modelos padrão, conexões) e a escolha do provedor de cada projeto.",
+  "prefs_providers_note": "Mudaram para Revisar com IA, no menu. Lá ficam os padrões para todos os projetos (chaves de API, modelos padrão, conexões) e a escolha do provedor de cada projeto.",
   "prefs_providers_link": "Abrir Provedores e chaves"
 }

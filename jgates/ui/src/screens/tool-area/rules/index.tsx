@@ -5,13 +5,29 @@ import { Icon } from "../../../components/icons";
 import { t } from "../../../i18n";
 
 /** Starting text of a new rule: valid against the rule contract, with a pattern the author replaces. */
-const NEW_RULE = (id: string) => `rules:
+const NEW_RULE = (id: string, message: string, language: string) => `rules:
   - id: ${id}
-    message: Descreva o problema encontrado
+    message: ${JSON.stringify(message)}
     severity: WARNING
-    languages: [python]
-    pattern: substitua(...)
+    languages: [${language}]
+    pattern: replace_me(...)
 `;
+
+/** Semgrep names a few languages differently from the discovery of the workspace. */
+const SEMGREP_LANGUAGE: Record<string, string> = { "c#": "csharp", "c++": "cpp", js: "javascript", ts: "typescript" };
+
+/** The language of a new rule: the one of the component the tool runs on, else the one the project has most of. */
+function ruleLanguage(classifications: Array<{ id: string; language: string | null }>, component: string | null): string {
+  const named = (l: string | null | undefined): string | null => (l ? (SEMGREP_LANGUAGE[l.toLowerCase()] ?? l.toLowerCase().replace(/[^a-z0-9]/g, "")) : null);
+  const own = component ? named(classifications.find((c) => c.id === component)?.language) : null;
+  if (own) return own;
+  const counts = new Map<string, number>();
+  for (const c of classifications) {
+    const l = named(c.language);
+    if (l) counts.set(l, (counts.get(l) ?? 0) + 1);
+  }
+  return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "python";
+}
 
 interface RuleFileInfo {
   entry: string | null;
@@ -44,7 +60,9 @@ function slug(name: string): string {
  * List of the local rule files of a Semgrep instance: search, syntax and contract status of each file, create and
  * rename. Opening a file hands the entry to the document editor of the tool area (`onOpen`).
  */
-export function RulesList({ instance, onOpen, current, refreshKey, onChanged }: { instance: string; onOpen: (binding: string, entry: string | null) => void; current: string | null; refreshKey?: number; onChanged?: () => void }) {
+export function RulesList({ instance, onOpen, current, refreshKey, onChanged, onRenamed, component = null }: { instance: string; onOpen: (binding: string, entry: string | null) => void; current: string | null; refreshKey?: number; onChanged?: () => void; onRenamed?: (from: string, to: string) => void; component?: string | null }) {
+  // Only the language of the starting text of a new rule comes from here: when discovery is unavailable it is the default.
+  const discovery = useAsync(() => api<{ inventory: { classifications: Array<{ id: string; language: string | null }> } }>("GET", "/api/workspace/discovery").catch(() => null), "rules-discovery");
   const [query, setQuery] = useState("");
   const [applied, setApplied] = useState("");
   const [tick, setTick] = useState(0);
@@ -68,7 +86,7 @@ export function RulesList({ instance, onOpen, current, refreshKey, onChanged }: 
     setNotice(null);
     try {
       // Creating is an explicit action: expectedRevision null means "the file must not exist yet".
-      await api("PUT", documentPath(instance, binding), { expectedRevision: null, text: NEW_RULE(id), entry: `${id}.yml` });
+      await api("PUT", documentPath(instance, binding), { expectedRevision: null, text: NEW_RULE(id, t("rules_new_message"), ruleLanguage(discovery.data?.inventory.classifications ?? [], component)), entry: `${id}.yml` });
       setCreating(false);
       setNewName("");
       setNotice(t("rules_created", { file: `${id}.yml` }));
@@ -92,8 +110,11 @@ export function RulesList({ instance, onOpen, current, refreshKey, onChanged }: 
       const r = await api("POST", rulesPath(instance, "/rename"), { from: renaming.file.entry, to, expectedRevision: renaming.file.revision, binding });
       const pending = (r.rename.pending as Array<{ file: string; line: number }>) ?? [];
       setNotice(pending.length ? t("rules_renamed_pending", { file: to, count: pending.length, where: pending.map((p) => `${p.file}:${p.line}`).join(", ") }) : t("rules_renamed", { file: to }));
+      const from = renaming.file.entry;
       setRenaming(null);
       setTick((n) => n + 1);
+      // The editor may have this very file open: it follows the file to its new name.
+      onRenamed?.(from, to);
       onChanged?.();
     } catch (e) {
       setFailure(e instanceof ApiError && e.code === "REVISION_CONFLICT" ? new ApiError(e.status, e.code, t("rules_conflict"), null, e.body) : e);

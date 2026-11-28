@@ -15,6 +15,10 @@ export class MascotGallery {
   /** Dims a mascot that waits for its turn in a run (eased; `immediate` shows it at once). */
   setDimmed(domain: MascotDomain, dimmed: boolean, options?: { immediate?: boolean }): void;
   invalidate(): void;
+  /** Draws one frame now (`dt` seconds of animation; 0 redraws the current picture). */
+  render(dt?: number): void;
+  /** Where the echoes of the mascots are looked for (`canvas[data-mascot-echo]`); null: no echo is painted. */
+  echoRoot?: ParentNode | null;
   setReducedMotion(value: boolean): void;
   dispose(): void;
 }

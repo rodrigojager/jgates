@@ -66,7 +66,7 @@ O `setup` prepara esta máquina em cinco passos e imprime cada um: **Engine** (a
 
 O `status` responde "esta máquina consegue rodar verificações?" numa tela: o motor (versão, memória, CPUs), a imagem de ferramentas e a versão dela, as imagens de extensão, a idade de cada base de vulnerabilidades em relação ao limite, as dependências e os serviços do workspace atual e o disco que o JGates usa. Não muda nada.
 
-O `doctor` mantém o fluxo próprio: diagnostica as mesmas coisas, classifica o que falta como essencial, opcional ou não usado para o plano do projeto atual, oferece preparar (num terminal, ou com `--fix`) e imprime o bloco do status no fim. Nunca instala uma ferramenta na sua máquina; o que ele pode oferecer é instalar ou iniciar o motor de contêineres (o comando oficial do sistema, mostrado antes de rodar e nunca executado em silêncio), baixar a imagem de ferramentas e preparar os dados.
+O `doctor` mantém o fluxo próprio: diagnostica as mesmas coisas, classifica o que falta como essencial, opcional ou não usado para o plano do projeto atual, oferece preparar (num terminal, ou com `--fix`) e imprime o bloco do status no fim. Scanners, linters e executores de testes rodam em contêineres. O doctor pode oferecer instalar ou iniciar o motor de contêineres (o comando oficial do sistema, mostrado antes de rodar e nunca executado em silêncio), baixar a imagem de ferramentas e preparar os dados.
 
 ```bash
 jgates doctor
@@ -85,7 +85,7 @@ Na interface (`jgates ui`), um projeto que ainda não terminou de ser configurad
 5. **Dependências**: mostra, por unidade, o gerenciador, o lockfile, o que é instalado, o volume e a rede, e prepara as dependências em volumes (a primeira vez leva alguns minutos).
 6. **Revisão**: o gate e o alvo, o plano por categoria, cada verificação que não vai rodar com o motivo e a ação, e o que ainda falta preparar; inicia a primeira validação, agora ou assim que a preparação terminar.
 
-**Abrir o assistente** (na tela Workspace) abre o assistente de novo com os seus valores atuais. Tudo o que o assistente faz tem um comando: `jgates setup`, `jgates init`, `jgates deps prepare` e `jgates run`. Cada passo, as telas de configuração, o editor de YAML e o resultado estão descritos em [a interface local](local-ui.pt-BR.md).
+Em **Projeto > Workspace**, selecione **Refazer a configuração guiada**, escolha em `#/setup` o passo inicial e selecione **Abrir o assistente**. O assistente abre com os valores atuais e mantém o Início disponível. A configuração guiada mostra comandos de terminal para passos como a preparação da máquina e a primeira validação. Veja [a interface local](local-ui.pt-BR.md).
 
 ## Descobrir e configurar
 
@@ -203,6 +203,8 @@ jgates report <runId> --format sarif --out ./relatorio.sarif
 
 Cada execução grava um `result.json` na pasta de dados. O `report --format json` devolve esse arquivo sem mudar um byte, e o `--format sarif` produz um SARIF 2.1.0 para ferramentas de revisão de código. O `report <runId> --agent-context` produz o resumo seguro para colar num agente; o mesmo resumo é gravado em `agent-context.md` na pasta da execução, e a saída do `jgates run` termina com o caminho dele ("Para corrigir... leia"). Num terminal, o `run` mostra cores e uma linha ao vivo com o tempo do passo em andamento; `--plain` dá a saída enxuta para agentes e logs.
 
+Use `jgates help` para encontrar comandos e `jgates tools --help` ou `jgates help tools` para ver os subcomandos e opções de um comando. Use `jgates help --json` para consultar o catálogo em formato estruturado. O CLI usa `--locale`, depois `JGATES_LOCALE`, depois o idioma salvo nas Preferências, e por padrão usa português do Brasil (`pt-BR`). Use `jgates --locale en help` para escolher inglês em uma chamada, ou defina `JGATES_LOCALE=en`.
+
 ## A interface
 
 ```bash
@@ -211,7 +213,7 @@ jgates ui --no-open
 
 O `ui` inicia um servidor local só neste computador (`127.0.0.1`). Ele não imprime o segredo da sessão: o link de entrada, de uso único e válido por 10 minutos, está num arquivo da pasta de dados (o campo `launcher` da saída `--json`). Abra esse arquivo no navegador. Sem `--no-open`, o JGates abre o navegador sozinho.
 
-Telas principais: Visão geral (`#/overview`), Workspace (`#/workspace`), Ferramentas (`#/tools`), Configuração (`#/config`), com Serviços (`#/config/services`), Ambiente (`#/environment`), Semantic (IA) (a configuração da revisão em `#/semantic/setup` e a tela Providers e chaves em `#/semantic/providers`), Preferências (`#/preferences`), com Armazenamento (`#/preferences/storage`), e Ajuda (`#/help`). Tudo o que a interface faz tem um comando equivalente. Os formulários de configuração, o editor de YAML e a leitura do resultado estão em [a interface local](local-ui.pt-BR.md).
+Abra **Início** para ver o workspace atual. Use **Validar > Nova validação**, **Validar > Histórico** e **Validar > Cobertura ASVS** para as verificações determinísticas. Use **Revisar com IA > Nova revisão**, **Revisar com IA > Histórico** e **Revisar com IA > Provedores e chaves** para as revisões por IA. **Projeto > Workspace**, **Projeto > Regras e configuração** e **Projeto > Ferramentas** cobrem as configurações do projeto. **Preferências** abre os ajustes pessoais, além de Armazenamento e Sobre. **Ajuda e CLI** traz exemplos de comandos. Veja cada fluxo em [a interface local](local-ui.pt-BR.md).
 
 O botão do workspace no topo da barra lateral troca para outro projeto: escolha um dos workspaces conhecidos, digite o caminho de uma pasta ou use **Procurar...** para percorrer as pastas desta máquina (os drives no Windows) e abrir uma. Uma pasta que já tem configuração do JGates ou do Git aparece marcada na lista. Um projeto sem configuração abre na configuração guiada.
 

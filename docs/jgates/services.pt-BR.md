@@ -19,7 +19,7 @@ Ela também aponta as configurações que alcançam a sua máquina, para que a r
 
 ## Configurar
 
-Na interface, abra **Configuração > Serviços** (`#/config/services`). A tela lista os arquivos de compose (a ordem é a ordem de uso), os serviços encontrados com os papéis sugeridos, a aplicação sob teste (serviço, porta, caminho base e caminho de saúde), os efeitos de cada serviço na sua máquina e um botão **Testar subida** que sobe os serviços, espera por eles, mostra os logs e desliga tudo. **Pré-visualizar mudanças** mostra o que vai mudar no `jgates.yml` antes de salvar. O assistente oferece a mesma escolha no passo Projeto.
+Na interface, abra **Projeto > Regras e configuração** e depois **Serviços** (`#/config/services`). A tela lista os arquivos do Compose na ordem de sobreposição, os serviços e seus papéis, a aplicação sob teste e os efeitos na sua máquina. **Testar subida** sobe os serviços listados em um projeto isolado e informa os logs e se a limpeza foi concluída. **Pré-visualizar mudanças** mostra as alterações no `jgates.yml` e nas configurações de ferramentas afetadas. Para salvar, os arquivos revisados precisam estar nas mesmas revisões. O assistente oferece a configuração de serviços no passo Projeto.
 
 À mão, a seção é opcional e fica no `jgates.yml`:
 
@@ -41,13 +41,19 @@ services:
 
 Uma verificação de execução pode nomear o alvo como `service:<nome>:<porta>` (com um caminho opcional) em vez de uma URL: `service:api:8000` ou `service:api:8000/v1`. A configuração `target` das instâncias do ZAP, do Schemathesis e do Playwright aceita esse formato, e o JGates o resolve na rede própria da execução (`http://api:8000`). Um alvo digitado errado é apontado, nunca tomado por uma URL.
 
+Omita `compose` para descobrir os arquivos automaticamente. Uma lista usa os arquivos na ordem informada, e `compose: []` não seleciona nenhum. Omita `start` para o JGates escolher os serviços pelos alvos da aplicação e das verificações ou pela configuração ativa do Compose quando não houver alvos nomeados. Uma lista não vazia sobe os serviços indicados e suas dependências. Com `start: []`, nenhum serviço sobe.
+
+Alterar apenas outras configurações no formulário mantém os modos de seleção salvos. Ao editar os arquivos, o formulário salva a ordem escolhida. Ao editar as funções, salva os serviços selecionados para subir com suas dependências.
+
+Ao atualizar um `jgates.yml` existente, remova `compose: []` se o projeto dependia da descoberta automática. Se `start: []` antes subia todos os serviços elegíveis, remova a chave para usar a seleção automática. Para manter o mesmo conjunto mesmo quando uma verificação indicar um alvo, liste os serviços desejados explicitamente.
+
 ## O que acontece numa execução
 
 1. Antes do primeiro passo que precisa de serviços, o JGates sobe os serviços escolhidos com `docker compose` num projeto próprio (`jgates-<workspace>-<execução>`), com os rótulos dele adicionados por um arquivo de sobreposição que fica na pasta da execução, nunca no seu projeto.
 2. O Compose só constrói uma imagem com `build: allow`; a revisão então diz quantas imagens serão construídas a partir dos seus Dockerfiles (isso executa o Dockerfile do projeto).
 3. Os passos que precisam de serviços entram na rede interna da execução e os alcançam pelo nome. As portas não são publicadas na sua máquina, então uma execução nunca colide com a pilha que você está usando.
 4. O JGates espera pelos healthchecks do compose e pelo caminho `health` do alvo. Se não responderem dentro do limite de tempo, os passos dependentes ficam `incomplete` com o motivo `SERVICES_NOT_READY` e os logs dos serviços vão anexados.
-5. No fim, sempre (também em cancelamento e falha), tudo da execução é removido, inclusive os volumes que pertencem ao projeto da execução.
+5. No fim, inclusive em caso de cancelamento ou falha, o JGates tenta remover o projeto do Compose da execução e seus volumes. Uma falha no motor de contêineres pode deixar recursos para trás.
 
 ## Efeitos na sua máquina
 

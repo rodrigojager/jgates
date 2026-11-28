@@ -16,8 +16,9 @@ import { onlyFileProblems, resolveReadable } from "../../core/config/resolve/ind
 import { resolveSelection } from "../../core/selection/index.js";
 import { HttpError, refuseMsg } from "../http.js";
 import type { RouteDefinition, ServerContext } from "../types.js";
-import { assertWritable, patchConfigFile } from "./templates.js";
+import { assertWritable, conflict, patchConfigFile } from "./templates.js";
 import { modeOf } from "./workspaces.js";
+import { assertReviewedRevisions } from "./reviewed-save.js";
 
 type Rec = Record<string, unknown>;
 
@@ -323,28 +324,30 @@ export const routes: RouteDefinition[] = [
     path: "/api/config/architecture/preview",
     body: editSchema,
     handler({ body, server }) {
-      const plan = planArchitecture(server, body as EditBody);
+      const b = body as EditBody;
+      const plan = planArchitecture(server, b);
+      if (b.expectedRevision !== undefined && b.expectedRevision !== plan.revision) throw conflict(plan.revision, ARCHITECTURE_FILE);
       return { status: 200, json: { schemaVersion: 1, status: "OK", file: ARCHITECTURE_FILE, exists: plan.exists, revision: plan.revision, changed: plan.after !== plan.before, diff: unifiedDiff(plan.exists ? plan.before : "", plan.after, { oldLabel: plan.exists ? `a/${ARCHITECTURE_FILE}` : "/dev/null", newLabel: `b/${ARCHITECTURE_FILE}` }) } };
     },
   },
   {
     method: "PUT",
     path: "/api/config/architecture",
-    body: editSchema,
+    body: { ...editSchema, required: [...editSchema.required, "expectedRevision"] },
     handler({ body, server }) {
       assertWritable();
-      const b = body as EditBody;
+      const b = body as EditBody & { expectedRevision: string | null };
+      const abs = path.join(server.projectDir, ARCHITECTURE_FILE);
+      const expected = { [ARCHITECTURE_FILE]: b.expectedRevision };
+      const files = { [ARCHITECTURE_FILE]: abs };
+      assertReviewedRevisions(expected, files);
       const plan = planArchitecture(server, b);
+      if (plan.revision !== b.expectedRevision) throw conflict(plan.revision, ARCHITECTURE_FILE);
       if (plan.exists && plan.after === plan.before) return { status: 200, json: describe(server) };
-      if (plan.exists) patchConfigFile(server, ARCHITECTURE_FILE, "architecture", plan.edits, b.expectedRevision ?? (plan.revision as string));
+      if (plan.exists) patchConfigFile(server, ARCHITECTURE_FILE, "architecture", plan.edits, b.expectedRevision);
       else {
-        const abs = path.join(server.projectDir, ARCHITECTURE_FILE);
         fs.mkdirSync(path.dirname(abs), { recursive: true });
-        writeBytesAtomic(abs, Buffer.from(plan.after, "utf8"), {
-          verify: () => {
-            if (readRevision(abs).exists) throw refuseMsg(409, "FILE_EXISTS", "route_architecture_exists", { file: ARCHITECTURE_FILE });
-          },
-        });
+        writeBytesAtomic(abs, Buffer.from(plan.after, "utf8"), { verify: () => assertReviewedRevisions(expected, files) });
       }
       server.log("architecture layers and rules saved");
       return { status: 200, json: describe(server) };

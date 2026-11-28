@@ -50,9 +50,11 @@ export const choiceProperties = {
   scope: scopeSchema,
 };
 
-const previewBody = { type: "object", additionalProperties: false, properties: choiceProperties };
+// quality: the Quality run the setup will attach (its run ID), so the preview resolves the same evidence the start sends.
+const previewBody = { type: "object", additionalProperties: false, properties: { ...choiceProperties, quality: { type: "string", pattern: "^(latest|run_[0-9]{8}T[0-9]{6}Z_[0-9a-f]{8})$" } } };
 
 interface PreviewBody {
+  quality?: string;
   purpose?: SemanticPurpose;
   methods?: string[];
   rigor?: SemanticRigor;
@@ -81,6 +83,7 @@ export const routes: RouteDefinition[] = [
       const plan = buildSemanticPlan({
         workspacePath: server.workspace.path,
         home: server.home,
+        quality: request.quality ?? null,
         ...(request.purpose ? { purpose: request.purpose } : {}),
         ...(request.rigor ? { rigor: request.rigor } : {}),
         ...(request.budget ? { budget: request.budget } : {}),
@@ -104,6 +107,8 @@ export const routes: RouteDefinition[] = [
           ready: plan.ready,
           blockers: plan.blockers,
           planHash: plan.planHash,
+          // The Quality run attached as evidence (the ID asked for, once found), so the preview names what Start sends.
+          quality: plan.quality.attached,
           // Only with asvs-review planned: how many requirements it will review and what it may cost.
           ...(plan.asvsReview ? { asvsReview: plan.asvsReview } : {}),
         },

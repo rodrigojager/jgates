@@ -8,6 +8,9 @@
 .prq-checking { border-color: var(--line); background: var(--surface); }
 .prq-ready { border-color: var(--line); background: var(--mint); }
 .prq-error { border-color: var(--line); background: var(--surface); }
+/* Under a host that already shows the Doctor and the sentence: the items and their actions, with no box of its own. */
+.prq.prq-plain { border: 0; background: transparent; padding: 0; margin-bottom: 10px; }
+.prq.prq-plain .prq-list { margin-top: 0; }
 /* The Doctor's slot: a transparent square the Three.js canvas fills; an icon in a circle when WebGL is unavailable. */
 .prq-avatar { position: relative; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; width: 104px; height: 104px; margin: -6px 0 -6px -6px; }
 .prq-avatar.fallback { width: 48px; height: 48px; margin: 0; border-radius: 50%; background: var(--surface); color: var(--gold); border: 1px solid var(--line); }

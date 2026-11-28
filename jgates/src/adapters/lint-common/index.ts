@@ -208,7 +208,7 @@ export function makeLintAdapter(spec: LintSpec): ExternalAdapter {
     let availability: ExternalPlan["availability"];
     if (probe.problem === "not_found") availability = { status: "unavailable", reason: t("lint_missing", { tool: spec.tool, detail: probe.detail }) };
     else if (probe.version !== null && satisfiesRange(probe.version, spec.manifest.toolVersionRange) !== true) {
-      availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: spec.tool, version: probe.version, range: spec.manifest.toolVersionRange, what: ADAPTER_ID }) };
+      availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: spec.tool, version: probe.version, range: spec.manifest.toolVersionRange, what: ADAPTER_ID }), code: "VERSION_OUT_OF_RANGE" };
     } else if ("skip" in prepared) availability = { status: "unavailable", reason: prepared.skip };
     else availability = { status: "available", reason: null };
 

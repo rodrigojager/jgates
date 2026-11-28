@@ -4,7 +4,8 @@ import { externalAdapter } from "../plan/adapters.js";
 import { resolveReadable } from "../config/resolve/index.js";
 import { builtinManifests } from "../../adapters/manifests.js";
 import { localizedAdapterName } from "../catalog/index.js";
-import { resolveToolBindings } from "./index.js";
+import { discoverWorkspace } from "../discovery/index.js";
+import { resolveToolBindings, type ToolInstance } from "./index.js";
 
 const DEFAULT_TIMEOUT_SECONDS = 30 * 60;
 // The defaults of the step container (core/engine DEFAULT_RESOURCES).
@@ -15,8 +16,8 @@ export interface ExecutionLimits {
   memoryMb: number;
   cpus: number;
   timeoutSeconds: number;
-  /** "adapter": the adapter's manifest; "configuration": execution.timeoutSeconds in jgates.yml; "default": JGates' own. */
-  origin: { memoryMb: "adapter" | "default"; cpus: "adapter" | "default"; timeoutSeconds: "configuration" | "default" };
+  /** "adapter": the adapter's manifest; "tool": `tools.<id>.timeoutSeconds`; "configuration": execution.timeoutSeconds in jgates.yml; "default": JGates' own. */
+  origin: { memoryMb: "adapter" | "default"; cpus: "adapter" | "default"; timeoutSeconds: "tool" | "configuration" | "default" };
 }
 
 export interface RenderedCommand {
@@ -63,8 +64,33 @@ export function commandLine(executable: string, args: readonly string[]): string
   return [executable, ...args].map(quote).join(" ");
 }
 
+/**
+ * A tool that only a template declares has no entry in tools.yml and so no binding, but it runs and has limits and a
+ * command like any other: its adapter, component and runner come from the effective configuration.
+ */
+function declaredByTemplate(dir: string, config: Record<string, unknown>, id: string): Pick<ToolInstance, "id" | "adapter" | "component" | "componentRoot" | "runner"> | null {
+  const tools = typeof config.tools === "object" && config.tools !== null ? (config.tools as Record<string, unknown>) : {};
+  const body = tools[id];
+  if (typeof body !== "object" || body === null) return null;
+  const entry = body as Record<string, unknown>;
+  if (typeof entry.adapter !== "string") return null;
+  const component = typeof entry.component === "string" ? entry.component : null;
+  let componentRoot: string | null = null;
+  if (component !== null) {
+    try {
+      componentRoot = discoverWorkspace(dir).inventory.classifications.find((c) => c.id === component)?.componentRoot ?? null;
+    } catch {
+      // The root is context only: without discovery the command is still rendered.
+    }
+  }
+  return { id, adapter: entry.adapter, component, componentRoot, runner: "container" };
+}
+
 export function renderExecution(dir: string, instanceId: string, env: NodeJS.ProcessEnv = process.env): ExecutionView | null {
-  const bound = resolveToolBindings(dir).instances.find((i) => i.id === instanceId);
+  // What the files hold, also while a key written by hand makes the configuration invalid.
+  const resolved = resolveReadable(dir);
+  const config = resolved.config as Record<string, unknown>;
+  const bound = resolveToolBindings(dir).instances.find((i) => i.id === instanceId) ?? declaredByTemplate(dir, config, instanceId);
   if (!bound) return null;
   const manifest = builtinManifests().find((m) => m.id === bound.adapter);
   const base = {
@@ -80,11 +106,13 @@ export function renderExecution(dir: string, instanceId: string, env: NodeJS.Pro
   const adapter = externalAdapter(bound.adapter);
   if (!adapter || !manifest) return none("NO_OWN_PROCESS");
 
-  // What the files hold, also while a key written by hand makes the configuration invalid.
-  const resolved = resolveReadable(dir);
-  const config = resolved.config as Record<string, unknown>;
   const execution = typeof config.execution === "object" && config.execution !== null ? (config.execution as Record<string, unknown>) : {};
-  const timeoutSeconds = typeof execution.timeoutSeconds === "number" ? execution.timeoutSeconds : DEFAULT_TIMEOUT_SECONDS;
+  // The same order the plan uses (core/plan/build.ts): the tool's own limit, then the global one, then JGates' default.
+  const tools = typeof config.tools === "object" && config.tools !== null ? (config.tools as Record<string, unknown>) : {};
+  const toolBody = tools[bound.id];
+  const toolTimeout = typeof toolBody === "object" && toolBody !== null ? (toolBody as Record<string, unknown>).timeoutSeconds : undefined;
+  const hasToolTimeout = typeof toolTimeout === "number" && Number.isFinite(toolTimeout) && toolTimeout >= 1;
+  const timeoutSeconds = hasToolTimeout ? (toolTimeout as number) : typeof execution.timeoutSeconds === "number" ? execution.timeoutSeconds : DEFAULT_TIMEOUT_SECONDS;
   const own = manifest.resources;
   const limits: ExecutionLimits = {
     memoryMb: own?.memoryMb ?? DEFAULT_MEMORY_MB,
@@ -93,7 +121,7 @@ export function renderExecution(dir: string, instanceId: string, env: NodeJS.Pro
     origin: {
       memoryMb: own?.memoryMb !== undefined ? "adapter" : "default",
       cpus: own?.cpus !== undefined ? "adapter" : "default",
-      timeoutSeconds: typeof execution.timeoutSeconds === "number" ? "configuration" : "default",
+      timeoutSeconds: hasToolTimeout ? "tool" : typeof execution.timeoutSeconds === "number" ? "configuration" : "default",
     },
   };
   const planned = adapter.plan({ dir, env, tool: bound.id, capability: manifest.capabilities[0] ?? "", componentRoot: bound.componentRoot, timeoutSeconds, config });

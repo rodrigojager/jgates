@@ -1,24 +1,27 @@
 // Configuração > Serviços (PLAN-guided-ux.md section 8): the compose files and services of the project with the role of
 // each one (dependency, application under test, not used), the host effects they carry, the application under test, a
 // preview of the `services:` section (and of the ZAP/Schemathesis targets) as a diff of jgates.yml, the save, and a
-// start-up test in an isolated compose project that is always taken down. The section is written with the YAML patcher
+// start-up test in an isolated compose project with its own cleanup result. The section is written with the YAML patcher
 // at its own keys only; a file that moved meanwhile is a conflict, never overwritten.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { patchYamlText, readRevision, writeFileAtomic, YamlPatchError, type YamlEdit } from "../../core/codecs/yaml/index.js";
+import { hashBytes, patchYamlText, readRevision, writeFileAtomic, YamlPatchError, type YamlEdit } from "../../core/codecs/yaml/index.js";
 import { ROOT_FILE, parseYamlText, validateDocument } from "../../core/config/load/index.js";
-import { discoverCompose, HOST_EFFECT_KINDS, listComposeFiles, withDependencies, type ComposeDiscovery, type ComposeService, type HostEffect } from "../../core/discovery/compose.js";
+import { discoverCompose, HOST_EFFECT_KINDS, listComposeFiles, type ComposeDiscovery, type ComposeService, type HostEffect } from "../../core/discovery/compose.js";
+import { writeBytesAtomic } from "../../core/documents/atomic.js";
 import { unifiedDiff } from "../../core/documents/diff.js";
-import { composeDown, engineCommand, engineLabels, engineRuntime, inspectImageSync, runInEngine, type EngineContext } from "../../core/engine/index.js";
+import { engineCommand, engineLabels, engineRuntime, inspectImageSync, runInEngine, type EngineContext } from "../../core/engine/index.js";
 import { workspaceDir } from "../../core/home/index.js";
 import { HEALTH_POLL, readServicesConfig, servicesOverride, servicesProjectName, DEFAULT_SERVICES_TIMEOUT_SECONDS, type ServicesConfig } from "../../core/services/index.js";
+import { selectServiceRoles, type ServiceRole } from "../../core/services/compose-selection.js";
 import { resolveToolBindings } from "../../core/tools/index.js";
 import { toolsImageTarget } from "../../core/tools-image/index.js";
 import { HttpError, refuseMsg } from "../http.js";
 import type { RouteDefinition, ServerContext } from "../types.js";
+import { assertReviewedRevisions } from "./reviewed-save.js";
 
-export type ServiceRole = "dependency" | "application" | "unused";
+export type { ServiceRole } from "../../core/services/compose-selection.js";
 const ROLES: ServiceRole[] = ["dependency", "application", "unused"];
 const SERVICE_NAME = "^[A-Za-z0-9][A-Za-z0-9_.-]*$";
 /** The tools that take the application as their target (`tools.<id>.target` in jgates.yml). */
@@ -26,6 +29,9 @@ const TARGET_TOOLS = ["zap", "schemathesis"] as const;
 
 interface SectionInput {
   compose: string[];
+  automaticCompose: boolean;
+  /** Undefined selects guided roles; null keeps automatic start. */
+  start: string[] | null | undefined;
   roles: Record<string, ServiceRole>;
   target: { port: number; path?: string; health?: string } | null;
   build: "allow" | "forbid";
@@ -50,13 +56,13 @@ function pathOf(value: string | undefined, fallback: string | null): string | nu
 
 /** The role each service has now: the configuration says it, or (without `start`) the suggestion of the discovery. */
 function currentRoles(discovery: ComposeDiscovery, config: ServicesConfig | null): Record<string, ServiceRole> {
-  const out: Record<string, ServiceRole> = {};
-  for (const s of discovery.services) {
-    if (config?.target?.service === s.name) out[s.name] = "application";
-    else if (config && config.start !== null) out[s.name] = config.start.includes(s.name) ? "dependency" : "unused";
-    else out[s.name] = s.role === "application" ? "application" : "dependency";
-  }
-  return out;
+  const application = config
+    ? config.target?.service
+    : discovery.services.find((s) => s.role === "application")?.name;
+  return Object.fromEntries(discovery.services.map(({ name }) => [
+    name,
+    name === application ? "application" : config?.start && !config.start.includes(name) ? "unused" : "dependency",
+  ]));
 }
 
 /** Ports an application can listen on, from what the compose file says (published target ports and `expose`). */
@@ -103,12 +109,6 @@ function acknowledged(server: ServerContext): string | null {
   }
 }
 
-function startedOf(discovery: ComposeDiscovery, input: SectionInput): string[] {
-  const names = new Set(discovery.services.map((s) => s.name));
-  const wanted = Object.entries(input.roles).filter(([n, r]) => names.has(n) && r !== "unused").map(([n]) => n);
-  return withDependencies(discovery, wanted).filter((n) => names.has(n));
-}
-
 function checkInput(discovery: ComposeDiscovery, input: SectionInput): { application: string | null } {
   const names = new Set(discovery.services.map((s) => s.name));
   for (const name of Object.keys(input.roles)) if (!names.has(name)) throw fail(422, "SERVICE_UNKNOWN", "service_unknown", { service: name }, { name });
@@ -121,13 +121,10 @@ function checkInput(discovery: ComposeDiscovery, input: SectionInput): { applica
 }
 
 /** The `services:` mapping this input produces (defaults are left out so the file stays short). */
-function sectionOf(input: SectionInput, discovery: ComposeDiscovery, application: string | null): Record<string, unknown> {
+function sectionOf(input: SectionInput, roots: string[], application: string | null): Record<string, unknown> {
   const section: Record<string, unknown> = {};
-  if (input.compose.length > 0) section.compose = input.compose;
-  const started = Object.entries(input.roles).filter(([, r]) => r !== "unused").map(([n]) => n).sort();
-  const unused = Object.values(input.roles).some((r) => r === "unused");
-  const everything = discovery.services.length > 0 && started.length === discovery.services.length;
-  if (unused || (started.length > 0 && !everything)) section.start = started;
+  if (!input.automaticCompose) section.compose = input.compose;
+  if (input.start !== null) section.start = input.start ?? roots;
   if (application && input.target) {
     const target: Record<string, unknown> = { service: application, port: input.target.port };
     const base = pathOf(input.target.path, null);
@@ -153,13 +150,11 @@ const OWNED_KEYS = ["compose", "start", "target", "build", "writableBinds", "all
  * (`profiles` is owned only when the request carries it).
  */
 function servicesEdits(current: unknown, section: Record<string, unknown>, owned: readonly string[] = OWNED_KEYS): YamlEdit[] {
-  if (!isRecord(current)) return Object.keys(section).length > 0 ? [{ op: "set", path: ["services"], value: section }] : [];
+  if (!isRecord(current)) return [{ op: "set", path: ["services"], value: section }];
   const edits: YamlEdit[] = [];
   for (const [key, value] of Object.entries(section)) if (JSON.stringify(current[key]) !== JSON.stringify(value)) edits.push({ op: "set", path: ["services", key], value });
   for (const key of owned) if (key in current && !(key in section)) edits.push({ op: "delete", path: ["services", key] });
-  const remaining = new Set([...Object.keys(current).filter((k) => !owned.includes(k)), ...Object.keys(section)]);
-  // Nothing left in the block: the block goes too, instead of `services: {}`.
-  return remaining.size === 0 ? [{ op: "delete", path: ["services"] }] : edits;
+  return edits;
 }
 
 /** The workspace-relative tools file (where the instances of zap and schemathesis live). */
@@ -189,34 +184,52 @@ interface Preview {
   before: string;
   after: string;
   /** The tools file to write too, when "usar como alvo" changes instances. */
-  tools: { file: string; absolute: string; hash: string | null; after: string } | null;
+  tools: { absolute: string; after: string } | null;
   diff: string;
-  revision: string | null;
+  revisions: Record<string, string | null>;
   targets: Array<{ tool: string; before: string | null; after: string }>;
   effects: HostEffect[];
   hash: string;
   confirmed: boolean;
 }
 
-function buildPreview(server: ServerContext, input: SectionInput): Preview {
+function reviewSources(server: ServerContext, input: SectionInput) {
+  checkAutomaticComposeFiles(server, input);
+  const compose = composePaths(server, input.compose);
+  const binding = input.setTargets && input.target && Object.values(input.roles).includes("application")
+    ? resolveToolBindings(server.projectDir, { skipInventory: true })
+    : null;
+  const tools = binding ? binding.configFile ?? ".jgates/tools.yml" : null;
+  const files = { ...compose, [ROOT_FILE]: rootAbs(server), ...(tools ? { [tools]: path.join(server.projectDir, tools) } : {}) };
+  return { compose, binding, tools, files };
+}
+
+function buildPreview(server: ServerContext, input: SectionInput, sources: ReturnType<typeof reviewSources>): Preview {
   const root = readRevision(rootAbs(server));
   if (!root.exists) throw fail(409, "CONFIG_MISSING", "config_missing");
+  const revisions: Preview["revisions"] = Object.fromEntries(Object.entries(sources.compose).map(([file, absolute]) => [file, readRevision(absolute).hash]));
+  revisions[ROOT_FILE] = root.hash;
   const discovery = discoverCompose(server.projectDir, input.compose);
-  if (discovery.services.length === 0) throw fail(422, "COMPOSE_EMPTY", "compose_empty", { problems: discovery.problems });
+  if (input.compose.length > 0 && discovery.services.length === 0) throw fail(422, "COMPOSE_EMPTY", "compose_empty", { problems: discovery.problems });
   const { application } = checkInput(discovery, input);
-  const section = sectionOf(input, discovery, application);
+  const profiles = input.profiles ?? readServicesConfig(server.projectDir)?.profiles ?? [];
+  const { roots, started } = selectServiceRoles(discovery.services, input.roles, profiles, input.start);
+  const section = sectionOf(input, roots, application);
   const parsedRoot = parseYamlText(root.text.charCodeAt(0) === 0xfeff ? root.text.slice(1) : root.text, ROOT_FILE).value;
   const edits = servicesEdits(isRecord(parsedRoot) ? parsedRoot.services : undefined, section, input.profiles === null ? OWNED_KEYS : [...OWNED_KEYS, "profiles"]);
   // "usar como alvo": the existing instances of zap and schemathesis (tools.yml, under the ids the user gave them) get the target.
   const targets: Preview["targets"] = [];
   const toolsEdits: YamlEdit[] = [];
-  const toolsFile = toolsFileOf(server);
-  const toolsRev = readRevision(path.join(server.projectDir, toolsFile));
-  if (application && input.target && input.setTargets && toolsRev.exists) {
+  const binding = sources.binding;
+  const toolsFile = sources.tools ?? ".jgates/tools.yml";
+  const toolsAbs = path.join(server.projectDir, toolsFile);
+  const toolsRev = sources.tools ? readRevision(toolsAbs) : null;
+  if (toolsRev) revisions[toolsFile] = toolsRev.hash;
+  if (application && input.target && binding && toolsRev?.exists) {
     const parsed = parseYamlText(toolsRev.text.charCodeAt(0) === 0xfeff ? toolsRev.text.slice(1) : toolsRev.text, toolsFile).value;
     const tools = isRecord(parsed) && isRecord(parsed.tools) ? parsed.tools : {};
     const value = targetText(application, input.target);
-    for (const instance of resolveToolBindings(server.projectDir, { skipInventory: true }).instances) {
+    for (const instance of binding.instances) {
       if (!(TARGET_TOOLS as readonly string[]).includes(instance.adapter)) continue;
       const body = tools[instance.id];
       if (!isRecord(body)) continue;
@@ -227,10 +240,11 @@ function buildPreview(server: ServerContext, input: SectionInput): Preview {
     }
   }
   let after: string;
-  let toolsAfter: string = toolsRev.text;
+  const toolsBefore = toolsRev?.text ?? "";
+  let toolsAfter = toolsBefore;
   try {
     after = patchYamlText(root.text, edits).text;
-    if (toolsEdits.length > 0) toolsAfter = patchYamlText(toolsRev.text, toolsEdits).text;
+    if (toolsEdits.length > 0) toolsAfter = patchYamlText(toolsBefore, toolsEdits).text;
   } catch (error) {
     if (error instanceof YamlPatchError) throw fail(422, "CONFIG_INVALID", error.message);
     throw error;
@@ -242,20 +256,20 @@ function buildPreview(server: ServerContext, input: SectionInput): Preview {
   };
   checkText("root", after, ROOT_FILE);
   if (toolsEdits.length > 0) checkText("tools", toolsAfter, toolsFile);
-  const effects = effectsOf(discovery, startedOf(discovery, input));
+  const effects = effectsOf(discovery, started);
   const hash = effectsHash(input.compose, effects);
   return {
     section,
     before: root.text,
     after,
-    tools: toolsEdits.length > 0 ? { file: toolsFile, absolute: path.join(server.projectDir, toolsFile), hash: toolsRev.hash, after: toolsAfter } : null,
+    tools: toolsBefore !== toolsAfter ? { absolute: toolsAbs, after: toolsAfter } : null,
     diff: [
       unifiedDiff(root.text, after, { oldLabel: `a/${ROOT_FILE}`, newLabel: `b/${ROOT_FILE}` }),
-      ...(toolsEdits.length > 0 ? [unifiedDiff(toolsRev.text, toolsAfter, { oldLabel: `a/${toolsFile}`, newLabel: `b/${toolsFile}` })] : []),
+      ...(toolsBefore !== toolsAfter ? [unifiedDiff(toolsBefore, toolsAfter, { oldLabel: `a/${toolsFile}`, newLabel: `b/${toolsFile}` })] : []),
     ]
       .filter((d) => d !== "")
       .join("\n"),
-    revision: root.hash,
+    revisions,
     targets,
     effects,
     hash,
@@ -267,6 +281,8 @@ const inputSchema = {
   type: "object",
   properties: {
     compose: { type: "array", maxItems: 32, items: { type: "string", minLength: 1, maxLength: 512 } },
+    automaticCompose: { type: "boolean" },
+    start: { anyOf: [{ type: "null" }, { type: "array", maxItems: 256, uniqueItems: true, items: { type: "string", pattern: SERVICE_NAME } }] },
     roles: { type: "object", maxProperties: 256, additionalProperties: { type: "string", enum: ROLES }, propertyNames: { pattern: SERVICE_NAME } },
     target: {
       anyOf: [
@@ -290,10 +306,14 @@ const inputSchema = {
   additionalProperties: false,
 };
 
+const revisionSchema = { anyOf: [{ type: "string", maxLength: 128 }, { type: "null" }] };
+
 function inputOf(body: unknown): SectionInput {
   const b = body as Partial<SectionInput>;
   return {
     compose: b.compose ?? [],
+    automaticCompose: b.automaticCompose === true,
+    start: b.start,
     roles: b.roles ?? {},
     target: b.target ?? null,
     build: b.build ?? "forbid",
@@ -305,13 +325,25 @@ function inputOf(body: unknown): SectionInput {
   };
 }
 
-/** Safe compose files: project-relative, inside the project, existing files. */
-function checkFiles(server: ServerContext, files: string[]): void {
+/** Paths are project-relative and stay inside the project. */
+function composePaths(server: ServerContext, files: string[]): Record<string, string> {
   const root = path.resolve(server.projectDir);
-  for (const file of files) {
+  return Object.fromEntries(files.map((file) => {
     const abs = path.resolve(root, file);
     const rel = path.relative(root, abs);
     if (path.isAbsolute(file) || rel.startsWith("..") || path.isAbsolute(rel)) throw fail(422, "COMPOSE_PATH_INVALID", `${file} is not inside the project.`, { file });
+    return [file, abs];
+  }));
+}
+
+function checkAutomaticComposeFiles(server: ServerContext, input: SectionInput): void {
+  if (input.automaticCompose && JSON.stringify(listComposeFiles(server.projectDir)) !== JSON.stringify(input.compose)) {
+    throw refuseMsg(409, "REVISION_CONFLICT", "route_revision_conflict", { file: ROOT_FILE });
+  }
+}
+
+function checkFiles(compose: Record<string, string>): void {
+  for (const [file, abs] of Object.entries(compose)) {
     let isFile = false;
     try {
       isFile = fs.statSync(abs).isFile();
@@ -330,11 +362,11 @@ export const routes: RouteDefinition[] = [
     handler({ server }) {
       const config = readServicesConfig(server.projectDir);
       const found = listComposeFiles(server.projectDir);
-      const selected = config && config.compose.length > 0 ? config.compose : found;
+      const selected = !config || config.automaticCompose ? found : config.compose;
       const discovery = discoverCompose(server.projectDir, selected);
       const roles = currentRoles(discovery, config);
       const root = readRevision(rootAbs(server));
-      const started = withDependencies(discovery, Object.entries(roles).filter(([, r]) => r !== "unused").map(([n]) => n));
+      const { started } = selectServiceRoles(discovery.services, roles, config?.profiles ?? [], config?.start);
       const effects = effectsOf(discovery, started);
       return {
         status: 200,
@@ -366,10 +398,9 @@ export const routes: RouteDefinition[] = [
     body: { type: "object", properties: { compose: inputSchema.properties.compose }, required: ["compose"], additionalProperties: false },
     handler({ body, server }) {
       const compose = (body as { compose: string[] }).compose;
-      checkFiles(server, compose);
+      checkFiles(composePaths(server, compose));
       const discovery = discoverCompose(server.projectDir, compose);
-      const roles: Record<string, ServiceRole> = {};
-      for (const s of discovery.services) roles[s.name] = s.role === "application" ? "application" : "dependency";
+      const roles = currentRoles(discovery, null);
       return { status: 200, json: { schemaVersion: 1, status: "OK", roles, discovery: describe(discovery) } };
     },
   },
@@ -380,11 +411,12 @@ export const routes: RouteDefinition[] = [
     body: inputSchema,
     handler({ body, server }) {
       const input = inputOf(body);
-      checkFiles(server, input.compose);
-      const p = buildPreview(server, input);
+      const sources = reviewSources(server, input);
+      checkFiles(sources.compose);
+      const p = buildPreview(server, input, sources);
       return {
         status: 200,
-        json: { schemaVersion: 1, status: "OK", section: p.section, diff: p.diff, revision: p.revision, targets: p.targets, effects: p.effects, confirmed: p.confirmed, changed: p.before !== p.after },
+        json: { schemaVersion: 1, status: "OK", section: p.section, diff: p.diff, revision: p.revisions[ROOT_FILE], revisions: p.revisions, targets: p.targets, effects: p.effects, confirmed: p.confirmed, changed: p.before !== p.after || p.tools !== null },
       };
     },
   },
@@ -392,22 +424,50 @@ export const routes: RouteDefinition[] = [
     method: "PUT",
     path: "/api/services",
     timeoutMs: 30_000,
-    body: { ...inputSchema, properties: { ...inputSchema.properties, revision: { anyOf: [{ type: "string", maxLength: 128 }, { type: "null" }] }, acknowledged: { type: "boolean" } }, required: ["compose", "roles", "revision"] },
+    body: { ...inputSchema, properties: { ...inputSchema.properties, revision: revisionSchema, revisions: { type: "object", maxProperties: 34, additionalProperties: revisionSchema }, acknowledged: { type: "boolean" } } },
     handler({ body, server }) {
       const input = inputOf(body);
-      const b = body as { revision: string | null; acknowledged?: boolean };
-      checkFiles(server, input.compose);
-      if (readRevision(rootAbs(server)).hash !== b.revision) throw fail(409, "REVISION_CONFLICT", "jgates.yml changed since it was read.");
-      const p = buildPreview(server, input);
-      if (!p.confirmed) {
-        if (b.acknowledged !== true) throw fail(409, "ACK_REQUIRED", "ack_required", { effects: p.effects });
-        fs.mkdirSync(path.dirname(ackFile(server)), { recursive: true });
-        fs.writeFileSync(ackFile(server), `${JSON.stringify({ schemaVersion: 1, hash: p.hash })}\n`, { mode: 0o600 });
+      const b = body as { revisions?: Record<string, string | null>; revision?: string | null; acknowledged?: boolean };
+      // Report a changed root even if it no longer parses or routes the tools file the same way.
+      const root = { [ROOT_FILE]: rootAbs(server) };
+      const expected = b.revisions ?? (b.revision !== undefined ? { [ROOT_FILE]: b.revision } : {});
+      assertReviewedRevisions(Object.hasOwn(expected, ROOT_FILE) ? { [ROOT_FILE]: expected[ROOT_FILE] ?? null } : {}, root);
+      const sources = reviewSources(server, input);
+      // The previous single-file contract remains usable for callers that do not request tool targets.
+      const reviewedFiles = b.revisions || sources.tools ? sources.files : root;
+      assertReviewedRevisions(expected, reviewedFiles);
+      checkFiles(sources.compose);
+      const p = buildPreview(server, input, sources);
+      let committedRevisions = expected;
+      const verify = () => {
+        checkAutomaticComposeFiles(server, input);
+        assertReviewedRevisions(committedRevisions, reviewedFiles);
+      };
+      verify();
+      if (!p.confirmed && b.acknowledged !== true) throw fail(409, "ACK_REQUIRED", "ack_required", { effects: p.effects });
+      const rootPath = root[ROOT_FILE];
+      const rootChange = p.before !== p.after ? { mode: fs.statSync(rootPath).mode & 0o777, hash: hashBytes(p.after) } : null;
+      if (rootChange) {
+        writeBytesAtomic(rootPath, Buffer.from(p.after, "utf8"), { mode: rootChange.mode, verify });
+        committedRevisions = { ...expected, [ROOT_FILE]: rootChange.hash };
       }
-      writeFileAtomic(rootAbs(server), p.after);
-      if (p.tools) {
-        if (readRevision(p.tools.absolute).hash !== p.tools.hash) throw fail(409, "REVISION_CONFLICT", `${p.tools.file} changed since it was read.`);
-        writeFileAtomic(p.tools.absolute, p.tools.after);
+      try {
+        if (p.tools) {
+          const mode = fs.statSync(p.tools.absolute).mode & 0o777;
+          writeBytesAtomic(p.tools.absolute, Buffer.from(p.tools.after, "utf8"), { mode, verify });
+        }
+      } catch (error) {
+        if (rootChange && readRevision(rootPath).hash === rootChange.hash) {
+          writeBytesAtomic(rootPath, Buffer.from(p.before, "utf8"), {
+            mode: rootChange.mode,
+            verify: () => assertReviewedRevisions({ [ROOT_FILE]: rootChange.hash }, root),
+          });
+        }
+        throw error;
+      }
+      if (!p.confirmed) {
+        fs.mkdirSync(path.dirname(ackFile(server)), { recursive: true });
+        writeFileAtomic(ackFile(server), `${JSON.stringify({ schemaVersion: 1, hash: p.hash })}\n`);
       }
       server.log("services saved");
       return { status: 200, json: { schemaVersion: 1, status: "OK", section: p.section, targets: p.targets, revision: readRevision(rootAbs(server)).hash } };
@@ -415,29 +475,36 @@ export const routes: RouteDefinition[] = [
   },
   {
     // "Testar subida": starts the services in an isolated compose project, waits for the healthchecks and for the health
-    // path of the application, returns the states and the logs, and always takes the project down.
+    // path of the application, returns the states and the logs, and attempts to take the project down.
     method: "POST",
     path: "/api/services/test",
     timeoutMs: 900_000,
-    body: inputSchema,
+    body: { ...inputSchema, properties: { ...inputSchema.properties, expectedServices: { type: "array", maxItems: 256, uniqueItems: true, items: { type: "string", pattern: SERVICE_NAME } } } },
     async handler({ body, server }) {
       const input = inputOf(body);
-      checkFiles(server, input.compose);
+      checkAutomaticComposeFiles(server, input);
+      checkFiles(composePaths(server, input.compose));
       const discovery = discoverCompose(server.projectDir, input.compose);
-      if (discovery.services.length === 0) throw fail(422, "COMPOSE_EMPTY", "compose_empty", { problems: discovery.problems });
+      if (input.compose.length > 0 && discovery.services.length === 0) throw fail(422, "COMPOSE_EMPTY", "compose_empty", { problems: discovery.problems });
       const { application } = checkInput(discovery, input);
-      const started = startedOf(discovery, input);
+      const profiles = input.profiles ?? readServicesConfig(server.projectDir)?.profiles ?? [];
+      const { started } = selectServiceRoles(discovery.services, input.roles, profiles, input.start);
+      const { expectedServices } = body as { expectedServices?: string[] };
+      if (expectedServices && JSON.stringify(expectedServices) !== JSON.stringify(started)) {
+        throw refuseMsg(409, "REVISION_CONFLICT", "route_revision_conflict", { file: input.compose.join(", ") });
+      }
       if (started.length === 0) throw fail(422, "SERVICES_NONE", "services_none");
       const env = process.env;
       const engine: EngineContext = { runtime: engineRuntime(env), runnerOptions: { parentEnv: env } };
-      const project = servicesProjectName(server.workspace.id, "test");
-      const labels = engineLabels({ kind: "services", version: server.version, workspace: server.workspace.id, run: "services-test" });
+      const attempt = `test-${crypto.randomBytes(10).toString("hex")}`;
+      const project = servicesProjectName(server.workspace.id, attempt);
+      const labels = engineLabels({ kind: "services", version: server.version, workspace: server.workspace.id, run: attempt });
       const dir = path.join(server.serverDir, "services-test");
       fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-      const overrideFile = path.join(dir, "compose.jgates.yml");
-      fs.writeFileSync(overrideFile, servicesOverride({ discovery, services: started, labels, writable: input.writableBinds }), { mode: 0o600 });
+      const overrideFile = path.join(dir, `${attempt}.compose.yml`);
+      fs.writeFileSync(overrideFile, servicesOverride({ discovery, services: started, labels, writable: input.writableBinds }), { mode: 0o600, flag: "wx" });
       const files = [...discovery.files.map((f) => path.resolve(server.projectDir, f)), overrideFile];
-      const base = ["compose", "--project-name", project, ...files.flatMap((f) => ["-f", f])];
+      const base = ["compose", "--project-name", project, ...files.flatMap((f) => ["-f", f]), ...profiles.flatMap((profile) => ["--profile", profile])];
       const log: string[] = [];
       const record = (args: string[], r: { stdout: string; stderr: string; exitCode: number | null }): void => {
         log.push(`$ docker ${args.join(" ")}\n${r.stdout}${r.stderr}[exit ${r.exitCode ?? "-"}]`);
@@ -446,6 +513,7 @@ export const routes: RouteDefinition[] = [
       let state: "ready" | "not-ready" = "ready";
       let failed: string | null = null;
       let states: unknown = [];
+      let stopped = false;
       try {
         const up = ["up", "--detach", "--wait", "--wait-timeout", String(timeout), "--pull", "missing", "--quiet-pull", ...(input.build === "allow" ? [] : ["--no-build"]), ...started];
         const upArgs = [...base, ...up];
@@ -463,7 +531,7 @@ export const routes: RouteDefinition[] = [
                 {
                   image: image.id,
                   command: ["python3", "-c", HEALTH_POLL, health, String(timeout)],
-                  labels: engineLabels({ kind: "helper", version: server.version, workspace: server.workspace.id, run: "services-test" }),
+                  labels: engineLabels({ kind: "helper", version: server.version, workspace: server.workspace.id, run: attempt }),
                   network: `${project}_default`,
                   resources: { memoryMb: 128, cpus: 1, pids: 32 },
                   timeoutMs: (timeout + 30) * 1000,
@@ -499,13 +567,23 @@ export const routes: RouteDefinition[] = [
         if (logs) record(logsArgs, logs);
       } finally {
         try {
-          const args = await composeDown({ project, files, labels }, engine);
-          log.push(`$ docker ${args.join(" ")}\n[exit 0]`);
+          const args = [...base, "down", "--volumes", "--remove-orphans", "--timeout", "10"];
+          const down = await engineCommand(args, engine, 180_000);
+          record(args, down);
+          stopped = !down.spawnError && down.exitCode === 0;
+          if (down.spawnError) log.push(`compose down failed: ${down.spawnError.message}`);
         } catch (error) {
           log.push(`compose down failed: ${error instanceof Error ? error.message : String(error)}`);
         }
       }
-      return { status: 200, json: { schemaVersion: 1, status: "OK", result: { state, failed, services: started, states, log: log.join("\n\n").slice(-60_000), stopped: true } } };
+      if (stopped) {
+        try {
+          fs.unlinkSync(overrideFile);
+        } catch (error) {
+          log.push(`override cleanup failed: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+      return { status: 200, json: { schemaVersion: 1, status: "OK", result: { state, failed, services: started, states, log: log.join("\n\n").slice(-60_000), stopped } } };
     },
   },
 ];

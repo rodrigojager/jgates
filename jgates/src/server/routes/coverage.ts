@@ -3,6 +3,7 @@
 // anything is written, the write with what an undo needs, and the undo. Every route calls the same functions as the command
 // (core/coverage/asvs), so the screen and the terminal give the same answer. No handler calls the engine or git (ADR-0010):
 // the map is built from stored files. A write is refused in governed (read-only) mode (ADR-0006).
+import { createHash } from "node:crypto";
 import path from "node:path";
 import { invalidateProjectCache } from "../../core/cache/project.js";
 import {
@@ -25,8 +26,9 @@ import {
   type PreparedDecision,
 } from "../../core/coverage/asvs/index.js";
 import { normalizeLocale, translator, withLocale, type Locale } from "../../i18n/index.js";
-import { HttpError } from "../http.js";
+import { HttpError, refuseMsg } from "../http.js";
 import type { RouteDefinition, ServerContext } from "../types.js";
+import { assertRevisionMap } from "./reviewed-save.js";
 import { assertWritable } from "./templates.js";
 
 const FILE = ".jgates/asvs.json";
@@ -147,6 +149,7 @@ export const routes: RouteDefinition[] = [
         id: { type: "string", minLength: 1, maxLength: 32 },
         reason: { type: "string", maxLength: 4000 },
         expectedRevision: REVISION,
+        reviewHash: { type: "string", pattern: "^[a-f0-9]{64}$" },
         preview: { type: "boolean" },
       },
       required: ["action"],
@@ -154,7 +157,7 @@ export const routes: RouteDefinition[] = [
     },
     handler({ body, query, server }) {
       assertWritable();
-      const b = body as { action: "level" | "not-applicable" | "remove"; level?: number | string; id?: string; reason?: string; expectedRevision?: string; preview?: boolean };
+      const b = body as { action: "level" | "not-applicable" | "remove"; level?: number | string; id?: string; reason?: string; expectedRevision?: string; reviewHash?: string; preview?: boolean };
       const expected = b.expectedRevision !== undefined ? { expectedRevision: b.expectedRevision } : {};
       let prepared: PreparedDecision | AsvsDecisionRefusal;
       if (b.action === "level") {
@@ -167,7 +170,13 @@ export const routes: RouteDefinition[] = [
         prepared = prepareNotApplicable(server.projectDir, { data: dataFor(server), id: b.id, reason: b.reason, now: new Date(), ...expected });
       }
       if (!prepared.ok) throw failure(prepared, query.lang);
-      if (b.preview === true) return { status: 200, json: { ...base(server), preview: true, written: false, ...describe(prepared) } };
+      const reviewHash = createHash("sha256").update(prepared.diff).digest("hex");
+      if (b.preview === true) return { status: 200, json: { ...base(server), preview: true, written: false, ...describe(prepared), reviewHash } };
+      // This also detects a change to the server-generated date between review and save.
+      if (b.reviewHash !== undefined) inLocale(query.lang, () => {
+        assertRevisionMap(b.expectedRevision === undefined ? {} : { [FILE]: b.expectedRevision }, { [FILE]: prepared.revision });
+        if (b.reviewHash !== reviewHash) throw refuseMsg(409, "REVISION_CONFLICT", "route_revision_conflict", { file: FILE });
+      });
       const outcome = commitDecision(prepared);
       if (!outcome.ok) throw failure(outcome, query.lang);
       invalidateProjectCache();

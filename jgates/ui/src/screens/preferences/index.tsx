@@ -1,6 +1,7 @@
 import { api } from "../../api";
 import { ErrorNotice, Loading, useAsync } from "../../components/common";
 import { Icon } from "../../components/icons";
+import { HubCard, HubGrid, PageHeader } from "../../components/page";
 import { useToast } from "../../components/Toast";
 import { t } from "../../i18n";
 import { getLocale, LOCALES, rememberLocale, type Locale } from "../../i18n/locale";
@@ -39,10 +40,7 @@ export default function PreferencesScreen() {
 
   return (
     <div className="stack">
-      <div>
-        <h1>{t("prefs_title")}</h1>
-        <p>{t("prefs_lead")}</p>
-      </div>
+      <PageHeader icon="settings" title={t("prefs_title")} purpose={t("prefs_lead")} />
 
       <section className="card flat stack" aria-labelledby="prefs-theme">
         <h2 id="prefs-theme">{t("theme_label")}</h2>
@@ -77,7 +75,7 @@ export default function PreferencesScreen() {
         <p>{t("prefs_providers_note")}</p>
         <div>
           <a className="btn" href="#/semantic/providers" data-testid="prefs-providers-link">
-            <Icon name="lock" />
+            <Icon name="key" />
             {t("prefs_providers_link")}
           </a>
         </div>
@@ -106,12 +104,10 @@ export default function PreferencesScreen() {
       <section className="card flat stack" aria-labelledby="prefs-more">
         <h2 id="prefs-more">{t("prefs_more")}</h2>
         <p>{t("prefs_network_note")}</p>
-        <div>
-          <a className="btn" href="#/preferences/storage">
-            <Icon name="folder" />
-            {t("prefs_storage_link")}
-          </a>
-        </div>
+        <HubGrid>
+          <HubCard icon="archive" title={t("prefs_storage_link")} text={t("prefs_storage_text")} href="#/preferences/storage" testId="prefs-storage-link" />
+          <HubCard icon="info" title={t("prefs_about_link")} text={t("prefs_about_text")} href="#/about" testId="prefs-about-link" />
+        </HubGrid>
       </section>
     </div>
   );

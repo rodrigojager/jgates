@@ -1,13 +1,15 @@
 import { useState } from "react";
 import { api } from "../../api";
 import { ErrorNotice, Loading, Pill, Spinner, Updating, useAsync } from "../../components/common";
+import { GovernedNotice } from "../../components/GovernedNotice";
+import { useGoverned } from "../../components/useGoverned";
 import { Icon } from "../../components/icons";
+import { IconButton, PageHeader } from "../../components/page";
 import { DerivedFormView } from "../../forms/derived/DerivedForm";
 import { loadForm } from "../../forms/derived/api";
 import { useKeyEditor } from "../../forms/derived/editor";
 import { t } from "../../i18n";
 import type { ScreenMeta } from "../../registry";
-import { useShell } from "../../app/shell-context";
 import "./dependencies.css";
 
 // Configuração > Dependências: .jgates/dependencies.yml as the derived form of the file (private registries by ecosystem
@@ -87,19 +89,21 @@ function Managers() {
         </div>
       )}
       <p className="small">
-        <a href="#/workspace">{t("dep_managers_edit")}</a>
+        <a href="#/workspace">
+          <Icon name="folder" /> {t("dep_managers_edit")}
+        </a>
       </p>
     </section>
   );
 }
 
 export default function DependenciesScreen() {
-  const { info } = useShell();
   const form = useAsync(() => loadForm({ file: FILE }), "dep-form");
   const editor = useKeyEditor(form.reload);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const governed = info?.mode === "governed";
+  // A project governed by a CI policy: creating or editing the file is refused, and the screen says why before a click.
+  const { governed, reason } = useGoverned("dep_governed_reason");
 
   const create = async () => {
     setCreating(true);
@@ -116,11 +120,10 @@ export default function DependenciesScreen() {
 
   return (
     <div className="stack" aria-busy={form.reloading ? true : undefined}>
-      <div>
-        <h1>{t("dep_title")}</h1>
-        <p>{t("dep_lead")}</p>
-      </div>
-      <Updating active={form.reloading} />
+      <PageHeader icon="package" title={t("dep_title")} purpose={t("dep_lead")} actions={<IconButton icon="back" label={t("nav_rules")} href="#/config" />}>
+        <Updating active={form.reloading} />
+      </PageHeader>
+      <GovernedNotice reason={reason} />
       <Managers />
       <section className="stack" aria-labelledby="dep-registries">
         <h2 id="dep-registries">{t("dep_registries_title")}</h2>

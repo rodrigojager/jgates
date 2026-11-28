@@ -166,7 +166,7 @@ function planTrivyImage(input: ExternalPlanInput, settings: TrivyImageSettings):
   if (availability.status === "available") {
     if (probe.problem !== null) availability = { status: "unavailable", reason: translator("security")("security_not_in_image", { tool: trivyManifest.displayName, instance: input.tool, runtime: probe.runtimeName, image: probe.image ?? "-", detail: probe.detail }) };
     else if (probe.version === null || satisfiesRange(probe.version, trivyManifest.toolVersionRange) !== true) {
-      availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: trivyManifest.toolName, version: probe.version ?? "?", range: trivyManifest.toolVersionRange, what: trivyManifest.id }) };
+      availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: trivyManifest.toolName, version: probe.version ?? "?", range: trivyManifest.toolVersionRange, what: trivyManifest.id }), code: "VERSION_OUT_OF_RANGE" };
     }
   }
   const uncredited: Record<string, string> = {};

@@ -1,17 +1,20 @@
 // Storage (Preferences > Storage): where the data folder is, the space of each workspace and of the JGates images, the
 // retention, and the workspaces whose path no longer exists (relink them, or delete their artifacts after a
-// confirmation). Deleting only ever happens inside <data folder>/workspaces (applyRetention checks it again).
+// confirmation). Workspace artifact deletion stays inside <data folder>/workspaces.
+import { createHash } from "node:crypto";
 import fs from "node:fs";
-import { applyRetention, dirBytes, listRuns, planRetention } from "../../core/artifacts/index.js";
+import { dirBytes, isRunActive, planRetention, readMarks, readRunsOf, removeWorkspaceArtifacts, workspaceArtifactFolders } from "../../core/artifacts/index.js";
 import { KEPT_CONFIG, applyCleanup, checkHome, effectiveRetention, engineContextFor, homeBytes, itemsJson, keyStoreFacts, planCleanup, removeHome, removeKeyStore, storageReport, type CleanScope } from "../../core/cleanup/index.js";
 import { engineCommand, engineRuntime } from "../../core/engine/index.js";
 import { invalidateEngineFacts, withEngineFacts } from "../../core/engine/facts.js";
 import { RelinkError, readRegistry, relinkWorkspace, workspaceDir, workspaceLineage, type WorkspaceEntry } from "../../core/home/index.js";
+import { readSemanticRunsOf } from "../../core/semantic/store.js";
 import { translator } from "../../i18n/index.js";
 import { HttpError } from "../http.js";
 import type { RouteDefinition, ServerContext } from "../types.js";
 
 const t = translator("history");
+const storageText = translator("storage");
 const ID = "^[A-Za-z0-9_.-]{1,128}$";
 const IMAGE_LABEL = "org.jgates.dev=true";
 
@@ -40,24 +43,27 @@ async function readImages(env: NodeJS.ProcessEnv = process.env): Promise<{ avail
   return { available: true, items };
 }
 
-function groupIds(server: ServerContext, id: string): string[] {
-  return workspaceLineage(server.home, id);
-}
-
-function describe(server: ServerContext, entry: WorkspaceEntry) {
-  const ids = groupIds(server, entry.id);
-  const runs = ids.flatMap((id) => listRuns(server.home, id).filter((r) => r.workspaceId === id));
-  return {
-    id: entry.id,
-    name: entry.name,
-    path: entry.path,
-    exists: isDirectory(entry.path),
-    current: entry.id === server.workspace.id,
-    lastAccess: entry.lastAccess,
+function artifactInventory(home: string, ids: string[]) {
+  const { folders, skipped } = workspaceArtifactFolders(home, ids);
+  const runs = folders.flatMap(({ id }) => readRunsOf(home, id));
+  const reviews = folders.flatMap(({ id }) => readSemanticRunsOf(home, id)).map((review) => ({ ...review, marks: readMarks(review.dir) }));
+  const marked = ({ marks }: { marks: { baseline: boolean; preserved: boolean } }) => marks.baseline || marks.preserved;
+  const describe = (artifact: (typeof runs)[number] | (typeof reviews)[number]) => ({
+    id: artifact.runId,
+    workspaceId: artifact.workspaceId,
+    marked: marked(artifact),
+  });
+  const counts = {
     runs: runs.length,
-    marked: runs.filter((r) => r.marks.baseline || r.marks.preserved).length,
-    bytes: ids.reduce((n, id) => n + dirBytes(workspaceDir(server.home, id)), 0),
-    folder: workspaceDir(server.home, entry.id),
+    marked: runs.filter(marked).length,
+    reviews: reviews.length,
+    markedReviews: reviews.filter(marked).length,
+    bytes: folders.reduce((sum, { real }) => sum + dirBytes(real), 0),
+  };
+  const active = runs.some((run) => isRunActive(run)) || reviews.some((review) => review.live);
+  return {
+    counts, folders: folders.map(({ target }) => target), active, skipped,
+    qualityRuns: runs.map(describe), aiReviews: reviews.map(describe),
   };
 }
 
@@ -101,6 +107,7 @@ export const routes: RouteDefinition[] = [
           type: "object",
           properties: {
             images: { type: "boolean" },
+            toolsVersion: { type: "string", minLength: 1, maxLength: 256 },
             data: { type: "boolean" },
             toolchains: { type: "boolean" },
             caches: { type: "boolean" },
@@ -142,7 +149,7 @@ export const routes: RouteDefinition[] = [
       const confirmed = uninstall ? UNINSTALL_WORDS.has((input.confirm ?? "").trim().toLowerCase()) : input.confirm === CLEAN_WORD;
       if (!confirmed || (wanted.size === 0 && !uninstall)) throw new HttpError(400, "CONFIRMATION_REQUIRED", t("storage_confirm_required"), t("storage_confirm_required_fix"));
       // Only what the person saw and is still removable now; nothing else.
-      const items = plan.items.filter((i) => i.action === "remove" && wanted.has(itemKey(i)));
+      const items = plan.items.map((i) => wanted.has(itemKey(i)) ? i : { ...i, action: "skip" as const });
       let applied: Awaited<ReturnType<typeof applyCleanup>>;
       try {
         applied = await applyCleanup({ ...plan, items, retention: plan.retention ? { ...plan.retention, missingWorkspaces: [] } : null }, home, engineContextFor(process.env));
@@ -187,10 +194,15 @@ export const routes: RouteDefinition[] = [
       const { report, images } = await withEngineFacts(async () => ({ report: await storageReport(process.env, engineContextFor(process.env)), images: await readImages() }));
       const workspaces = entries
         .map((w) => {
-          const own = describe(server, w);
-          const ids = new Set(groupIds(server, w.id));
+          const lineage = workspaceLineage(server.home, w.id);
+          const ids = new Set(lineage);
+          const inventory = artifactInventory(server.home, lineage);
           const volumes = report.workspaces.filter((v) => ids.has(v.workspace)).flatMap((v) => v.volumes);
-          return { ...own, engine: { bytes: volumes.reduce((n, v) => n + v.sizeBytes, 0), volumes } };
+          return {
+            id: w.id, name: w.name, path: w.path, exists: isDirectory(w.path), current: ids.has(server.workspace.id),
+            lastAccess: w.lastAccess, folder: workspaceDir(server.home, w.id), ...inventory.counts,
+            engine: { bytes: volumes.reduce((n, v) => n + v.sizeBytes, 0), volumes },
+          };
         })
         .sort((a, b) => Number(b.current) - Number(a.current) || (a.lastAccess < b.lastAccess ? 1 : -1));
       const { policy, fromEnvironment } = effectiveRetention();
@@ -250,33 +262,40 @@ export const routes: RouteDefinition[] = [
     },
   },
   {
-    // Without `dryRun: false` and `confirm` equal to the id, it only says what would go.
+    // Apply requires explicit confirmation of the current inventory and lineage.
     method: "POST",
     path: "/api/storage/delete-artifacts",
     body: {
       type: "object",
-      properties: { id: { type: "string", pattern: ID }, dryRun: { type: "boolean" }, confirm: { type: "string", maxLength: 128 } },
+      properties: {
+        id: { type: "string", pattern: ID }, dryRun: { type: "boolean" }, confirm: { type: "string", maxLength: 128 },
+        revision: { type: "string", pattern: "^[a-f0-9]{64}$" },
+      },
       required: ["id"],
       additionalProperties: false,
     },
     timeoutMs: 120_000,
     handler({ body, server }) {
-      const input = body as { id: string; dryRun?: boolean; confirm?: string };
+      const input = body as { id: string; dryRun?: boolean; confirm?: string; revision?: string };
       const entry = missingTarget(server, input.id);
-      const ids = groupIds(server, entry.id);
-      const runs = ids.flatMap((id) => listRuns(server.home, id).filter((r) => r.workspaceId === id));
-      const preview = { id: entry.id, path: entry.path, runs: runs.length, marked: runs.filter((r) => r.marks.baseline || r.marks.preserved).length, bytes: ids.reduce((n, id) => n + dirBytes(workspaceDir(server.home, id)), 0), folders: ids.map((id) => workspaceDir(server.home, id)) };
+      const ids = workspaceLineage(server.home, entry.id);
+      const inventory = artifactInventory(server.home, ids);
+      if (inventory.skipped.length > 0) throw new HttpError(409, "DELETE_REFUSED", t("storage_delete_refused"), t("storage_delete_refused_fix"), { skipped: inventory.skipped });
+      const summary = {
+        id: entry.id, path: entry.path, ...inventory.counts, folders: inventory.folders,
+        qualityRuns: inventory.qualityRuns, aiReviews: inventory.aiReviews,
+        inUse: ids.includes(server.workspace.id) || inventory.active,
+      };
+      const revision = createHash("sha256").update(JSON.stringify({ ids, summary })).digest("hex");
+      const preview = { ...summary, revision };
       if (input.dryRun !== false) return { status: 200, json: { schemaVersion: 1, status: "OK", dryRun: true, preview } };
-      if (input.confirm !== entry.id) throw new HttpError(400, "CONFIRMATION_REQUIRED", t("storage_confirm_required"), t("storage_confirm_required_fix"));
-      const applied = applyRetention(server.home, {
-        policy: effectiveRetention().policy,
-        runs: [],
-        missingWorkspaces: [{ id: entry.id, path: entry.path, keptRuns: [], removable: true }],
-        freedBytes: preview.bytes,
-      });
-      server.log(`delete-artifacts ${entry.id} removed=${applied.removedWorkspaces.length} skipped=${applied.skipped.length}`);
-      if (applied.removedWorkspaces.length === 0) throw new HttpError(409, "DELETE_REFUSED", t("storage_delete_refused"), t("storage_delete_refused_fix"), { skipped: applied.skipped });
-      return { status: 200, json: { schemaVersion: 1, status: "OK", dryRun: false, preview, freedBytes: preview.bytes, skipped: applied.skipped } };
+      if (input.confirm !== entry.id || !input.revision) throw new HttpError(400, "CONFIRMATION_REQUIRED", t("storage_confirm_required"), t("storage_confirm_required_fix"));
+      if (summary.inUse) throw new HttpError(409, "ARTIFACTS_IN_USE", storageText("storage_delete_in_use"), storageText("storage_delete_in_use_fix"));
+      if (input.revision !== revision) throw new HttpError(409, "ARTIFACTS_CHANGED", storageText("storage_delete_changed"), storageText("storage_delete_changed_fix"));
+      const applied = removeWorkspaceArtifacts(server.home, ids);
+      server.log(`delete-artifacts ${entry.id} removed=${applied.removedFolders.length} skipped=${applied.skipped.length}`);
+      if (applied.removedFolders.length === 0 && applied.skipped.length > 0) throw new HttpError(409, "DELETE_REFUSED", t("storage_delete_refused"), t("storage_delete_refused_fix"), { skipped: applied.skipped });
+      return { status: 200, json: { schemaVersion: 1, status: "OK", dryRun: false, preview, ...applied } };
     },
   },
 ];

@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, api } from "../../api";
+import { fetchEnvironmentState } from "../../api/environment";
 import { Pill, useAsync } from "../../components/common";
 import { Icon } from "../../components/icons";
 import { t, tOr } from "../../i18n";
 import { ActiveWorkNotice, type ActiveWork } from "./active";
+import { notApplicableText } from "./reasons";
 
 /** The method a reproduction run is (core/semantic-modules/reproduction). */
 const METHOD = "confirm-by-reproduction";
@@ -39,7 +41,12 @@ interface EnvironmentState {
 const ENV_RETRY_MS = 8000;
 
 interface PlanPreview {
-  plan: { reproduction?: { seedRun: string | null; findingsToTry: number; budget: { maxCalls: number }; execution: { network: string } } | null; blockers: Array<{ message: string }> };
+  plan: {
+    reproduction?: { seedRun: string | null; findingsToTry: number; budget: { maxCalls: number }; execution: { network: string } } | null;
+    blockers: Array<{ message: string }>;
+    /** The method's own applicability check: with nothing to try, it says why. */
+    methods?: Array<{ id: string; applicability: { state: string; code?: string; reason?: string } }>;
+  };
 }
 
 interface Evidence {
@@ -48,7 +55,8 @@ interface Evidence {
   reproductionRunId: string;
 }
 
-const pending = (f: ReproFinding): boolean => (f.recordedConfirmation ?? f.confirmation) === "needs-validation" && f.reproduction?.state !== "confirmed";
+/** A finding that still waits for validation and was not confirmed by a reproduction: the one a reproduction can try. */
+export const pending = (f: ReproFinding): boolean => (f.recordedConfirmation ?? f.confirmation) === "needs-validation" && f.reproduction?.state !== "confirmed";
 
 /** Why a finding cannot be tried right now, or null when it can. */
 function blockedReason(f: ReproFinding, gate: Gate, active: ActiveWork | null = null): { key: string; action?: { href: string; label: string } } | null {
@@ -184,7 +192,8 @@ export function useReproduction(report: ReproReport, active: ActiveWork | null =
   note: ReactNode;
 } {
   const offered = report.lifecycle === "settled" && report.reproducible === true && report.reproduction?.reproduces == null && report.findings.some(pending);
-  const env = useAsync(() => (offered ? api<EnvironmentState>("GET", "/api/environment/state") : Promise.resolve(null)), `repro-env:${report.runId}:${offered}`);
+  // One request answers every finding that asks at the same moment (a final report shows several of them).
+  const env = useAsync<EnvironmentState | null>(() => (offered ? fetchEnvironmentState() : Promise.resolve(null)), `repro-env:${report.runId}:${offered}`);
   // The engine is there and gave no answer about the tools image (it is busy): not "no engine", still checking.
   const unanswered = env.data?.reasons?.some((r) => r.code === "IMAGE_UNANSWERED") === true;
   const gate: Gate = !offered
@@ -259,7 +268,12 @@ function ConfirmPanel({ runId, finding, fallbackCount, active, onClose }: { runI
   }, []);
   const plan = preview.data?.plan ?? null;
   const reproduction = plan?.reproduction ?? null;
-  const count = reproduction && reproduction.findingsToTry > 0 ? reproduction.findingsToTry : fallbackCount;
+  // The planner's count is the truth, zero included: the findings the screen thought eligible are only a stand-in for
+  // a server that sends no reproduction preview, and then nothing can start (the cost is not known either).
+  const count = reproduction ? reproduction.findingsToTry : fallbackCount;
+  const nothing = reproduction !== null && reproduction.findingsToTry === 0;
+  const applicability = plan?.methods?.find((m) => m.id === METHOD)?.applicability ?? null;
+  const why = nothing ? notApplicableText(applicability?.code, applicability?.reason) : "";
   const blockers = plan?.blockers ?? [];
 
   async function start() {
@@ -301,6 +315,12 @@ function ConfirmPanel({ runId, finding, fallbackCount, active, onClose }: { runI
           <li>{t("semres_repro_never_rejects")}</li>
         </ul>
       ) : null}
+      {nothing ? (
+        <div className="notice warn" role="status" data-testid="repro-nothing">
+          <Icon name="alert" />
+          <span>{[t("semres_repro_nothing_to_try"), why].filter(Boolean).join(" ")}</span>
+        </div>
+      ) : null}
       {blockers.length > 0 ? (
         <div className="notice warn" role="status">
           <Icon name="alert" />
@@ -315,7 +335,7 @@ function ConfirmPanel({ runId, finding, fallbackCount, active, onClose }: { runI
         </p>
       ) : null}
       <div className="row wrap">
-        <button type="button" className="btn primary" data-testid="repro-confirm-start" disabled={!plan || blockers.length > 0 || starting || active !== null} onClick={() => void start()}>
+        <button type="button" className="btn primary" data-testid="repro-confirm-start" disabled={!plan || !reproduction || nothing || blockers.length > 0 || starting || active !== null} onClick={() => void start()}>
           <Icon name="play" />
           {starting ? t("semres_repro_starting") : t("semres_repro_start")}
         </button>

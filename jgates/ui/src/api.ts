@@ -27,6 +27,18 @@ async function ensureCsrf(): Promise<{ header: string; token: string }> {
 /** Event fired after every write the server accepted, so the frame reads what an action may have changed (Git state). */
 export const CHANGED_EVENT = "jgates:changed";
 
+/**
+ * The rejection of a request that was aborted on purpose (the screen that asked was left, or asked again with another
+ * key): never an error to show, and never a sign that the server stopped.
+ */
+export function isAbortError(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { name?: unknown }).name === "AbortError";
+}
+
+/**
+ * One request to the local server. `signal` aborts it (useAsync hands its loader one that fires when the key changes or
+ * the screen is left); the rejection is then an AbortError, which `isAbortError` recognises.
+ */
 export async function api<T = any>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const headers: Record<string, string> = { Accept: "application/json" };
   if (method !== "GET") {

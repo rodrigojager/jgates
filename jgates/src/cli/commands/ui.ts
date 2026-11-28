@@ -21,13 +21,13 @@ const str = (options: Record<string, string | boolean>, name: string): string | 
  */
 export const command: CommandModule = {
   name: "ui",
-  description: t("ui_description"),
+  get description() { return t("ui_description"); },
   options: [
-    { name: "cwd", type: "string", description: t("ui_option_cwd") },
-    { name: "policy", type: "string", description: t("ui_option_policy") },
-    { name: "port", type: "string", description: t("ui_option_port") },
-    { name: "host", type: "string", description: t("ui_option_host") },
-    { name: "no-open", type: "boolean", description: t("ui_option_no_open") },
+    { name: "cwd", type: "string", get description() { return t("ui_option_cwd"); } },
+    { name: "policy", type: "string", get description() { return t("ui_option_policy"); } },
+    { name: "port", type: "string", get description() { return t("ui_option_port"); } },
+    { name: "host", type: "string", get description() { return t("ui_option_host"); } },
+    { name: "no-open", type: "boolean", get description() { return t("ui_option_no_open"); } },
   ],
   async run(ctx) {
     const usage = (code: string, params: Record<string, string | number> = {}) => {

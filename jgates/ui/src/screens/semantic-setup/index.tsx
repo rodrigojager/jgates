@@ -2,7 +2,8 @@ import { useEffect, useState, type ReactNode } from "react";
 import { api } from "../../api";
 import { currentQuery, navigate } from "../../app/route";
 import { ErrorNotice, Loading, Pill, Spinner, useAsync } from "../../components/common";
-import { Icon } from "../../components/icons";
+import { Icon, type IconName } from "../../components/icons";
+import { ActionBar, Fold, HubCard, IconButton, PageHeader } from "../../components/page";
 import { Stepper } from "../../components/Stepper";
 import { t, tOr } from "../../i18n";
 import type { ScreenMeta } from "../../registry";
@@ -13,7 +14,7 @@ import { PROVIDER_BLOCKERS, providerSummary, useSemanticInfo, type SemanticInfo 
 import { ProviderPicker } from "./provider-step";
 import "./setup.css";
 
-export const screen: ScreenMeta = { id: "semantic-setup", path: "/semantic/setup", area: "semantic", navLabel: "semsetup_nav", navPath: "/semantic/setup", order: 52, icon: "play" };
+export const screen: ScreenMeta = { id: "semantic-setup", path: "/semantic/setup", area: "semantic", navLabel: "semsetup_nav", navPath: "/semantic/setup", order: 52, icon: "spark" };
 
 type Step = "provider" | "scope" | "choices" | "preview";
 const STEPS: Step[] = ["provider", "scope", "choices", "preview"];
@@ -44,6 +45,8 @@ interface Preview {
   };
   ready: boolean;
   blockers: Array<{ code: string; message: string }>;
+  /** The Quality run attached as evidence, as the server resolved the ID sent (null: none attached or not found). */
+  quality?: string | null;
   /** Only with asvs-review chosen: the requirements it will review and what it may cost. */
   asvsReview?: { qualityRun: string | null; asvsVersion: string | null; level: number | null; count: number; units: Array<{ id: string }>; budget: { maxCalls: number } } | null;
 }
@@ -72,30 +75,31 @@ function PreviewList({ id, title, count, children }: { id: string; title: string
 
 const reasonText = (reasons: Reason[]): string => reasons.map((r) => (r.via ? `${r.message} (${r.via})` : r.message)).join("; ");
 
+const MODE_ICONS: Record<ScopeMode, IconName> = { full: "folder", selected: "list", incremental: "compare" };
+
 function ScopeStep({ scope, onChange }: { scope: ScopeChoices; onChange: (next: ScopeChoices) => void }) {
   const set = (patch: Partial<ScopeChoices>) => onChange({ ...scope, ...patch });
+  // The rare options start open only when they already hold a choice, so nothing chosen is hidden.
+  const [optionsOpen] = useState(() => scope.exclusions.trim() !== "" || scope.baseline);
   return (
-    <section className="card flat stack" aria-labelledby="semsetup-scope">
+    <section className="stack" aria-labelledby="semsetup-scope">
       <h2 id="semsetup-scope">{t("semsetup_scope_title")}</h2>
-      <div role="radiogroup" aria-labelledby="semsetup-scope" className="stack" style={{ gap: 8 }}>
+      <div role="group" aria-labelledby="semsetup-scope" className="semsetup-modes" data-testid="semsetup-modes">
         {MODES.map((mode) => (
-          <label key={mode} className="row" style={{ gap: 8, alignItems: "flex-start" }} data-mode={mode}>
-            <input type="radio" name="semsetup-mode" value={mode} checked={scope.mode === mode} onChange={() => set({ mode })} />
-            <span>
-              <strong>{t(`semsetup_mode_${mode}`)}</strong>
-              {mode === "full" ? (
-                <>
-                  {" "}
-                  <Pill tone="green">{t("semsetup_recommended")}</Pill>
-                </>
-              ) : null}
-              <span className="muted small"> · {t(`semsetup_mode_${mode}_hint`)}</span>
-            </span>
-          </label>
+          <HubCard
+            key={mode}
+            icon={MODE_ICONS[mode]}
+            title={t(`semsetup_mode_${mode}`)}
+            text={t(`semsetup_mode_${mode}_hint`)}
+            selected={scope.mode === mode}
+            onClick={() => set({ mode })}
+            badge={mode === "full" ? <Pill tone="green">{t("semsetup_recommended")}</Pill> : undefined}
+            testId={`semsetup-mode-${mode}`}
+          />
         ))}
       </div>
       {scope.mode === "selected" ? (
-        <div style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))" }}>
+        <div className="card flat" style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))" }} data-testid="semsetup-mode-fields">
           <Field label={t("semsetup_subjects")} hint={t("semsetup_one_per_line")}>
             <textarea rows={4} value={scope.subjects} onChange={(e) => set({ subjects: e.target.value })} placeholder="src/core" />
           </Field>
@@ -105,7 +109,7 @@ function ScopeStep({ scope, onChange }: { scope: ScopeChoices; onChange: (next: 
         </div>
       ) : null}
       {scope.mode === "incremental" ? (
-        <div className="stack" style={{ gap: 8 }}>
+        <div className="card flat stack" style={{ gap: 8 }} data-testid="semsetup-mode-fields">
           <div style={{ display: "grid", gap: 12, gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))" }}>
             <Field label={t("semsetup_base")} hint={t("semsetup_base_hint")}>
               <input value={scope.base} onChange={(e) => set({ base: e.target.value })} placeholder="main" />
@@ -126,29 +130,32 @@ function ScopeStep({ scope, onChange }: { scope: ScopeChoices; onChange: (next: 
           </fieldset>
         </div>
       ) : null}
-      <Field label={t("semsetup_exclusions")} hint={t("semsetup_exclusions_hint")}>
-        <textarea rows={2} value={scope.exclusions} onChange={(e) => set({ exclusions: e.target.value })} placeholder="**/fixtures/**" />
-      </Field>
-      <label className="row" style={{ gap: 8 }}>
-        <input type="checkbox" checked={scope.baseline} onChange={(e) => set({ baseline: e.target.checked })} />
-        <span>
-          {t("semsetup_baseline")}
-          <span className="muted small"> · {t("semsetup_baseline_hint")}</span>
-        </span>
-      </label>
+      <Fold summary={t("semsetup_scope_options")} icon="sliders" open={optionsOpen} testId="semsetup-scope-options">
+        <Field label={t("semsetup_exclusions")} hint={t("semsetup_exclusions_hint")}>
+          <textarea rows={2} value={scope.exclusions} onChange={(e) => set({ exclusions: e.target.value })} placeholder="**/fixtures/**" />
+        </Field>
+        <label className="row" style={{ gap: 8 }}>
+          <input type="checkbox" checked={scope.baseline} onChange={(e) => set({ baseline: e.target.checked })} />
+          <span>
+            {t("semsetup_baseline")}
+            <span className="muted small"> · {t("semsetup_baseline_hint")}</span>
+          </span>
+        </label>
+      </Fold>
     </section>
   );
 }
 
-/** "Provedor: Codex CLI · modelo X" with "trocar": the saved provider, always visible after the provider step. */
+/** "Quem revisa: Codex CLI · modelo X" with "Trocar": the saved provider, always visible after the provider step. */
 function ProviderBar({ semantic, onChange }: { semantic: SemanticInfo; onChange: () => void }) {
   return (
-    <div className="notice semprov-bar" data-testid="semprov-summary">
+    <div className="notice ok semprov-bar" data-testid="semprov-summary">
       <Icon name="check-circle" />
-      <p className="small grow">
+      <p className="grow">
         <strong>{providerSummary(semantic)}</strong>
       </p>
-      <button type="button" className="semprov-linkbtn" data-testid="semprov-change" onClick={onChange}>
+      <button type="button" className="btn" data-testid="semprov-change" onClick={onChange}>
+        <Icon name="edit" />
         {t("semprov_change")}
       </button>
     </div>
@@ -172,12 +179,16 @@ function AsvsReviewConfirm({ plan, confirmed, onChange }: { plan: NonNullable<Pr
   );
 }
 
-function PreviewStep({ preview, options, choices, onProvider, asvsConfirmed, onAsvsConfirmed }: { preview: Preview; options: SemanticOptions; choices: RunChoices; onProvider: () => void; asvsConfirmed: boolean; onAsvsConfirmed: (next: boolean) => void }) {
+function PreviewStep({ preview, options, choices, attachedQuality, onProvider, asvsConfirmed, onAsvsConfirmed }: { preview: Preview; options: SemanticOptions; choices: RunChoices; attachedQuality: string | null; onProvider: () => void; asvsConfirmed: boolean; onAsvsConfirmed: (next: boolean) => void }) {
   const r = preview.resolution;
   const rigor = options.rigors.find((x) => x.id === choices.rigor);
+  // The ceiling of one review: each selected method runs as its own review with this same budget, so pressing Start
+  // can spend it once per method. The figures shown are the total of the selection, with the share of one review.
   const calls = preview.budget?.maxCalls ?? rigor?.defaultCalls ?? options.settings.limits?.maxCalls ?? 0;
+  const reviews = Math.max(preview.methods?.length ?? 1, 1);
   const reserved = rigor ? Math.ceil(calls * rigor.reserve) : 0;
   const cost = options.settings.costPerCall !== null ? calls * options.settings.costPerCall : null;
+  const perReview = (total: number, each: number): string => (reviews > 1 ? t("semsetup_est_total_value", { total, each, reviews }) : String(each));
   const contextBytes = r.context.reduce((sum, c) => sum + c.bytes, 0);
   const gaps = r.impact.unknowns.length + r.impact.recommendedExpansion.length + r.warnings.length;
   return (
@@ -211,12 +222,19 @@ function PreviewStep({ preview, options, choices, onProvider, asvsConfirmed, onA
           <dt>{t("semsetup_est_context")}</dt>
           <dd>{t("semsetup_est_context_value", { files: r.context.length, kb: Math.round(contextBytes / 1024) })}</dd>
           <dt>{t("semsetup_est_calls")}</dt>
-          <dd>{calls}</dd>
+          <dd data-testid="semsetup-calls" data-total={calls * reviews} data-each={calls}>{perReview(calls * reviews, calls)}</dd>
           <dt>{t("semsetup_est_reserve")}</dt>
-          <dd data-testid="semsetup-reserve">{rigor ? t("semsetup_est_reserve_value", { calls: reserved, percent: Math.round(rigor.reserve * 100) }) : "-"}</dd>
+          <dd data-testid="semsetup-reserve">{rigor ? t(reviews > 1 ? "semsetup_est_reserve_value_each" : "semsetup_est_reserve_value", { calls: reserved, percent: Math.round(rigor.reserve * 100) }) : "-"}</dd>
           <dt>{t("semsetup_est_cost")}</dt>
-          <dd>{cost !== null ? String(cost) : t("semres_usage_cost_unreported")}</dd>
+          <dd data-testid="semsetup-cost">{cost !== null ? perReview(cost * reviews, cost) : t("semres_usage_cost_unreported")}</dd>
+          {attachedQuality ? (
+            <>
+              <dt>{t("semsetup_est_quality")}</dt>
+              <dd data-testid="semsetup-quality">{preview.quality ? <code>{preview.quality}</code> : t("semsetup_est_quality_missing", { runId: attachedQuality })}</dd>
+            </>
+          ) : null}
         </dl>
+        {reviews > 1 ? <p className="small muted" data-testid="semsetup-budget-each">{t("semsetup_est_each_review", { reviews })}</p> : null}
         {r.completion.claim === "scope-only" ? <p className="small muted">{t("semres_claim_scope_only")}</p> : null}
       </section>
       {preview.asvsReview ? <AsvsReviewConfirm plan={preview.asvsReview} confirmed={asvsConfirmed} onChange={onAsvsConfirmed} /> : null}
@@ -296,17 +314,26 @@ function PreviewStep({ preview, options, choices, onProvider, asvsConfirmed, onA
 /** Setup of a Semantic run: the scope, the run-only choices, then the impact and context preview before starting. */
 export default function SemanticSetupScreen() {
   const semantic = useSemanticInfo();
-  // ?step=provider (the link of every "no provider" message) opens the provider step; otherwise it opens by itself
-  // when the project has no provider yet.
-  const [step, setStep] = useState<Step | null>(() => (currentQuery().get("step") === "provider" ? "provider" : null));
+  // ?step=provider (the link of every "no provider" message) opens the provider step; ?step=scope|choices|preview (the
+  // steps of the review shown on the other screens) open theirs once the project has a provider. Without it the screen
+  // opens on the scope, or on the provider step when the project has no provider yet.
+  const [asked, setAsked] = useState<Step | null>(requestedStep);
+  const [step, setStep] = useState<Step | null>(() => (requestedStep() === "provider" ? "provider" : null));
   const sem = semantic.data;
   const configured = sem !== null && sem.provider !== null && sem.state !== "off";
+  // The address can change while the screen is open (a link to another step of the same setup).
   useEffect(() => {
-    if (step === null && sem) setStep(configured ? "scope" : "provider");
-  }, [step, sem, configured]);
+    const onHash = (): void => {
+      const next = requestedStep();
+      if (next) setAsked(next);
+    };
+    window.addEventListener("hashchange", onHash);
+    return () => window.removeEventListener("hashchange", onHash);
+  }, []);
   const [scope, setScope] = useState<ScopeChoices>(() => readScope());
   const [choices, setChoices] = useState<RunChoices>(() => readChoices());
-  const [attachQuality, setAttachQuality] = useState(false);
+  // The Quality run the person ticked, by the ID the box showed: a newer run finishing before Start never replaces it.
+  const [attachedQuality, setAttachedQuality] = useState<string | null>(null);
   const [preview, setPreview] = useState<Preview | null>(null);
   // The ASVS review starts only after the person confirmed its cost; any new preview asks again.
   const [asvsConfirmed, setAsvsConfirmed] = useState(false);
@@ -322,7 +349,7 @@ export default function SemanticSetupScreen() {
       writeScope(scope);
       writeChoices(choices);
       setAsvsConfirmed(false);
-      setPreview(await api<Preview>("POST", "/api/semantic/scope/preview", requestBody(choices, scope)));
+      setPreview(await api<Preview>("POST", "/api/semantic/scope/preview", { ...requestBody(choices, scope), ...(attachedQuality ? { quality: attachedQuality } : {}) }));
       setStep("preview");
     } catch (e) {
       setFailure(e);
@@ -335,7 +362,8 @@ export default function SemanticSetupScreen() {
     setBusy("start");
     setFailure(null);
     try {
-      const body = { ...requestBody(choices, scope), ...(attachQuality ? { quality: "latest" } : {}) };
+      // The ID that was displayed and previewed, never "latest": what starts is what the preview showed.
+      const body = { ...requestBody(choices, scope), ...(attachedQuality ? { quality: attachedQuality } : {}) };
       const started = await api<{ run: { runId: string }; selection?: string | null }>("POST", "/api/semantic/runs", body);
       // Several methods run one after the other as a queue, which has a screen of its own; one method is one run.
       navigate(started.selection ? `/semantic/selections/${encodeURIComponent(started.selection)}` : `/semantic/runs/${encodeURIComponent(started.run.runId)}`);
@@ -350,20 +378,47 @@ export default function SemanticSetupScreen() {
     else setStep(next);
   };
 
+  // The step the address asked for, once the provider is known: a later step needs a provider, the preview needs
+  // choices without problems (otherwise the person lands on the choices, which say what is missing).
+  useEffect(() => {
+    if (!sem) return;
+    if (asked === null) {
+      if (step === null) setStep(configured ? "scope" : "provider");
+      return;
+    }
+    setAsked(null);
+    if (asked === "provider" || !configured) setStep("provider");
+    else if (asked === "preview") {
+      setStep("choices");
+      if (problems.length === 0) void showPreview();
+    } else setStep(asked);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asked, step, sem, configured]);
+
+  const at = step === null ? -1 : STEPS.indexOf(step);
+  const stepHint = (s: Step): string | undefined => (busy !== null ? undefined : s !== "provider" && !configured ? t("semsetup_step_needs_provider") : s === "preview" && problems.length > 0 ? t("semsetup_step_needs_choices") : undefined);
+  const stepLabels: Record<Step, string> = { provider: t("flow_s_who"), scope: t("flow_s_what"), choices: t("flow_s_methods"), preview: t("flow_s_preview") };
+  const back: Partial<Record<Step, Step>> = { scope: "provider", choices: "scope", preview: "choices" };
+  const previous = step !== null ? back[step] : undefined;
+
   return (
     <div className="stack">
-      <div>
-        <div className="crumbs">
-          <a href="#/semantic">{t("semsetup_back")}</a>
-        </div>
-        <h1>{t("semsetup_title")}</h1>
-        <p>{t("semsetup_lead")}</p>
-      </div>
+      <PageHeader icon="spark" title={t("semsetup_title")} purpose={t("semsetup_lead")} actions={<IconButton icon="history" label={t("semsetup_back")} href="#/semantic" />} />
       <Stepper
         label={t("semsetup_steps")}
         current={step}
-        onSelect={(id) => go(id as Step)}
-        steps={STEPS.map((s) => ({ id: s, label: t(`semsetup_step_${s}`), disabled: busy !== null || (s !== "provider" && !configured) || (s === "preview" && problems.length > 0) }))}
+        onSelect={(id) => {
+          if ((STEPS as string[]).includes(id)) go(id as Step);
+        }}
+        steps={[
+          ...STEPS.map((s, i) => {
+            const hint = stepHint(s);
+            return { id: s, label: stepLabels[s], done: i < at, disabled: busy !== null || (s !== "provider" && !configured) || (s === "preview" && problems.length > 0), ...(hint ? { hint } : {}) };
+          }),
+          // The run and its report follow the preview on screens of their own: shown, so the whole task is in view.
+          { id: "run", label: t("flow_s_run"), disabled: true, hint: t("semsetup_step_run_hint") },
+          { id: "report", label: t("flow_s_report"), disabled: true, hint: t("semsetup_step_report_hint") },
+        ]}
       />
       {(options.loading && !options.data) || (!sem && !semantic.error) ? <Loading /> : null}
       {options.error ? <ErrorNotice error={options.error} onRetry={options.reload} /> : null}
@@ -415,44 +470,67 @@ export default function SemanticSetupScreen() {
             <Pill tone="blue">{t("semcfg_run_badge")}</Pill>
           </div>
           <RunChoicesForm options={options.data} choices={choices} onChange={(next) => { setChoices(next); setPreview(null); }} />
-          {options.data.latestQualityRun ? (
+          {options.data.latestQualityRun || attachedQuality ? (
             <label className="row" style={{ gap: 8 }}>
-              <input type="checkbox" checked={attachQuality} onChange={(e) => setAttachQuality(e.target.checked)} />
+              <input
+                type="checkbox"
+                data-testid="semsetup-attach-quality"
+                checked={attachedQuality !== null}
+                onChange={(e) => {
+                  setAttachedQuality(e.target.checked ? options.data?.latestQualityRun ?? null : null);
+                  setPreview(null);
+                }}
+              />
               <span>
-                {t("semsetup_attach_quality", { runId: options.data.latestQualityRun })}
+                {t("semsetup_attach_quality", { runId: attachedQuality ?? options.data.latestQualityRun ?? "-" })}
                 <span className="muted small"> · {t("semsetup_attach_quality_hint")}</span>
               </span>
             </label>
           ) : null}
         </section>
       ) : null}
-      {step === "preview" && preview && options.data ? <PreviewStep preview={preview} options={options.data} choices={choices} onProvider={() => setStep("provider")} asvsConfirmed={asvsConfirmed} onAsvsConfirmed={setAsvsConfirmed} /> : null}
+      {step === "preview" && preview && options.data ? <PreviewStep preview={preview} options={options.data} choices={choices} attachedQuality={attachedQuality} onProvider={() => setStep("provider")} asvsConfirmed={asvsConfirmed} onAsvsConfirmed={setAsvsConfirmed} /> : null}
       {step !== null && step !== "provider" ? (
-      <div className="row wrap">
-        {step !== "scope" ? (
-          <button type="button" className="btn" onClick={() => setStep(step === "preview" ? "choices" : "scope")} disabled={busy !== null}>
-            {t("semsetup_previous")}
-          </button>
-        ) : null}
-        {step === "scope" ? (
-          <button type="button" className="btn primary" onClick={() => setStep("choices")}>
-            {t("semsetup_next")}
-          </button>
-        ) : null}
-        {step === "choices" ? (
-          <button type="button" className="btn primary" onClick={() => void showPreview()} disabled={busy !== null || problems.length > 0} data-testid="semsetup-show-preview">
-            {busy === "preview" ? <Spinner /> : <Icon name="plan" />}
-            {t("semsetup_show_preview")}
-          </button>
-        ) : null}
-        {step === "preview" && preview ? (
-          <button type="button" className="btn primary" onClick={() => void start()} disabled={busy !== null || !preview.ready || (preview.asvsReview != null && preview.asvsReview.count > 0 && !asvsConfirmed)} data-testid="semsetup-start">
-            {busy === "start" ? <Spinner /> : <Icon name="play" />}
-            {t("semsetup_start")}
-          </button>
-        ) : null}
-      </div>
+        <ActionBar
+          testId="semsetup-actions"
+          secondary={
+            previous ? (
+              <button type="button" className="btn" onClick={() => setStep(previous)} disabled={busy !== null}>
+                <Icon name="back" />
+                {t("semsetup_previous")}
+              </button>
+            ) : null
+          }
+          primary={
+            <>
+              {step === "scope" ? (
+                <button type="button" className="btn primary" onClick={() => setStep("choices")}>
+                  <Icon name="arrow" />
+                  {t("semsetup_next")}
+                </button>
+              ) : null}
+              {step === "choices" ? (
+                <button type="button" className="btn primary" onClick={() => void showPreview()} disabled={busy !== null || problems.length > 0} data-testid="semsetup-show-preview">
+                  {busy === "preview" ? <Spinner /> : <Icon name="plan" />}
+                  {t("semsetup_show_preview")}
+                </button>
+              ) : null}
+              {step === "preview" && preview ? (
+                <button type="button" className="btn primary" onClick={() => void start()} disabled={busy !== null || !preview.ready || (preview.asvsReview != null && preview.asvsReview.count > 0 && !asvsConfirmed)} data-testid="semsetup-start">
+                  {busy === "start" ? <Spinner /> : <Icon name="play" />}
+                  {t("semsetup_start")}
+                </button>
+              ) : null}
+            </>
+          }
+        />
       ) : null}
     </div>
   );
+}
+
+/** The setup step named by the address (`?step=`), if it names one. */
+function requestedStep(): Step | null {
+  const asked = currentQuery().get("step");
+  return asked !== null && (STEPS as string[]).includes(asked) ? (asked as Step) : null;
 }

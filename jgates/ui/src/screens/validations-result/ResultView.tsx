@@ -1,15 +1,17 @@
 import { QualityMascotStrip } from "../../components/QualityMascotStrip";
 import { NewChecks } from "../../components/NewChecks";
 import { formatDateTime } from "../../components/format";
-import type { MascotSnapshot } from "../../../../src/core/mascots/index";
-import { useMemo, useState } from "react";
+import type { MascotDomain, MascotSnapshot } from "../../../../src/core/mascots/index";
+import { useId, useMemo, useState, type ReactNode } from "react";
 import { formatLocale } from "../../i18n/locale";
 import { api } from "../../api";
 import { ErrorNotice, Pill } from "../../components/common";
 import { Icon, type IconName } from "../../components/icons";
+import { IconButton } from "../../components/page";
 import { useToast } from "../../components/Toast";
 import { t, tOr } from "../../i18n";
-import { WaiveBlock, WaiveProvider, WaiveSummary, useReviewedFindings } from "./waive";
+import { WaiveBlock, WaiveButton, WaiveProvider, WaiveSummary, useReviewedFindings } from "./waive";
+import { validateAgain } from "../validations-review/request";
 import "./result-cards.css";
 
 type Tone = "green" | "gold" | "red" | "blue";
@@ -62,7 +64,25 @@ export function approvedWithWaiversText(approval: Approval): string {
 export const isInformationalFinding = (f: any): boolean => f.informational === true && f.review !== true && f.blocking !== true && f.waived !== true;
 export const isReviewFinding = (f: any): boolean => f.review === true && f.blocking !== true && f.waived !== true;
 
-function Banner({ result, crashed, onShowWaived }: { result: any; crashed: boolean; onShowWaived?: () => void }) {
+/** A finding that counts in the verdict line and on the category cards: not waived, not informational, not to review. */
+const isActiveFinding = (f: any): boolean => f.waived !== true && !isInformationalFinding(f) && !isReviewFinding(f);
+
+/** The active findings of each category of the strip, matched by the ids of the checks the category holds. */
+export function countsByDomain(snapshot: MascotSnapshot | null | undefined, findings: any[]): Partial<Record<MascotDomain, number>> | undefined {
+  if (!snapshot) return undefined;
+  const counts: Partial<Record<MascotDomain, number>> = {};
+  for (const d of snapshot.domains) {
+    const ids = new Set(d.checks.map((c) => c.id));
+    counts[d.domain] = findings.filter((f) => ids.has(f.stageId) && isActiveFinding(f)).length;
+  }
+  return counts;
+}
+
+/**
+ * The verdict of the result: an icon in a square (never a mascot: the categories under it say who found what), the
+ * decision in words, how many findings in how many categories when it failed, and what to do now.
+ */
+function Banner({ result, crashed, onShowWaived, actions, counts }: { result: any; crashed: boolean; onShowWaived?: () => void; actions?: ReactNode; counts?: Partial<Record<MascotDomain, number>> }) {
   const findings = useReviewedFindings(result.findings ?? []);
   const review = findings.filter(isReviewFinding).length;
   const runDisabled: any[] = (result.disabled ?? []).filter((d: any) => d.origin === "run");
@@ -106,15 +126,25 @@ function Banner({ result, crashed, onShowWaived }: { result: any; crashed: boole
   }
   // The verdict counts only the blocking findings; the ones that do not block are added as "and N informational".
   const informational = !partial && (result.decision === "passed" || result.decision === "failed") ? ((result.findings ?? []) as any[]).filter(isInformationalFinding).length : 0;
+  // When it failed: how many findings, and in how many of the categories under the verdict.
+  const active = result.decision === "failed" && !partial ? findings.filter(isActiveFinding).length : 0;
+  const categories = counts ? Object.values(counts).filter((n) => (n ?? 0) > 0).length : 0;
   return (
-    <div className={`notice ${tone === "green" ? "ok" : tone === "red" ? "error" : "warn"}`} role="status" data-testid="result-banner" data-kind={kind}>
-      <Icon name={icon} />
-      <div className="grow stack" style={{ gap: 6 }}>
+    <div className={`notice vres-verdict ${tone === "green" ? "ok" : tone === "red" ? "error" : "warn"}`} role="status" data-testid="result-banner" data-kind={kind}>
+      <span className="vres-verdict-icon" data-tone={tone} aria-hidden="true">
+        <Icon name={icon} />
+      </span>
+      <div className="grow stack vres-verdict-text" style={{ gap: 6 }}>
         <strong data-testid="result-banner-title">
           {title}
            {informational > 0 ? <span data-testid="result-banner-informational">{` ${t("vres_banner_informational", { count: informational })}`}</span> : null}
            {review > 0 ? <span data-testid="result-banner-review">{` ${t("vres_banner_review", { count: review })}`}</span> : null}
         </strong>
+        {active > 0 ? (
+          <p className="vres-verdict-spread" data-testid="result-banner-spread" data-findings={active} data-categories={categories}>
+            {categories > 0 ? t("vres_verdict_spread", { count: active, categories }) : t("vres_verdict_count", { count: active })}
+          </p>
+        ) : null}
         <p>{text}</p>
         {kind === "passed-waivers" && onShowWaived ? (
           <p>
@@ -145,6 +175,7 @@ function Banner({ result, crashed, onShowWaived }: { result: any; crashed: boole
         ) : null}
         {!result.complete && !partial && result.decision !== "incomplete" ? <p className="small">{t("vres_complete_no")}</p> : null}
       </div>
+      {actions ? <div className="vres-verdict-actions">{actions}</div> : null}
     </div>
   );
 }
@@ -228,6 +259,15 @@ function Stages({ result, domainFilter }: { result: any; domainFilter: DomainFil
   );
 }
 
+/**
+ * How a metric was measured, in the interface's language. The adapters store these words in English (`lines`,
+ * `statements`, `mean per iteration`...) and the exports keep them as stored; only the screen translates the known
+ * ones, and an unknown basis (a new adapter's) is shown as written.
+ */
+const metricKey = (value: string): string => value.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+export const metricBasisText = (basis: unknown): string => (typeof basis === "string" && basis !== "" ? tOr(`vres_basis_${metricKey(basis)}`, basis) : "");
+export const metricScopeText = (scope: unknown): string => (typeof scope === "string" && scope !== "" ? tOr(`vres_metric_scope_${metricKey(scope)}`, scope) : "");
+
 function Metrics({ result }: { result: any }) {
   const metrics: any[] = (result.metrics ?? []).filter((m: any) => !String(m.id).startsWith("findings."));
   return (
@@ -256,7 +296,7 @@ function Metrics({ result }: { result: any }) {
                     {metricText(m)}
                     {m.measured !== false && m.numerator !== undefined && m.denominator !== undefined ? <span className="muted"> ({t("vres_metric_of", { numerator: m.numerator, denominator: m.denominator })})</span> : null}
                   </td>
-                  <td>{[m.basis, m.scope].filter(Boolean).join(" / ")}</td>
+                  <td>{[metricBasisText(m.basis), metricScopeText(m.scope)].filter(Boolean).join(" / ")}</td>
                 </tr>
               ))}
             </tbody>
@@ -319,18 +359,29 @@ function FindingCard({ f, workspacePath }: { f: any; workspacePath: string | und
   const hasDetails = f.evidence || f.waived || f.docsUrl;
   const informational = isInformationalFinding(f);
   const requirements: string[] = Array.isArray(f.asvsRequirements) ? f.asvsRequirements.map(String) : [];
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const detailsId = useId();
   return (
     <li className="res-card res-finding" data-testid="finding-card" data-severity={f.normalizedSeverity} data-tool={f.tool} data-rule={f.ruleId} data-informational={informational ? "true" : "false"}>
       <div className="res-card-head">
-        <Pill tone={SEV_TONE[f.normalizedSeverity]}>
-          <Icon name={SEV_ICON[f.normalizedSeverity] ?? "info"} />
-          <span data-testid="finding-severity">{tOr(`vres_sev_${f.normalizedSeverity}`, String(f.normalizedSeverity))}</span>
-        </Pill>
-        {f.blocking ? <Pill tone="red">{t("vres_blocking")}</Pill> : null}
-        {informational ? <Pill tone="blue">{t("vres_informational_pill")}</Pill> : null}
-        {isReviewFinding(f) ? <Pill tone="blue">{t("vres_review_pill")}</Pill> : null}
-        {f.waived ? <Pill tone="blue">{t(f.review === true ? "vres_reviewed" : "vres_waived")}</Pill> : null}
-        {f.baselineState ? <Pill>{f.baselineState === "new" ? t("vres_baseline_new") : t("vres_baseline_unchanged")}</Pill> : null}
+        <div className="res-finding-pills">
+          <Pill tone={SEV_TONE[f.normalizedSeverity]}>
+            <Icon name={SEV_ICON[f.normalizedSeverity] ?? "info"} />
+            <span data-testid="finding-severity">{tOr(`vres_sev_${f.normalizedSeverity}`, String(f.normalizedSeverity))}</span>
+          </Pill>
+          {f.blocking ? <Pill tone="red">{t("vres_blocking")}</Pill> : null}
+          {informational ? <Pill tone="blue">{t("vres_informational_pill")}</Pill> : null}
+          {isReviewFinding(f) ? <Pill tone="blue">{t("vres_review_pill")}</Pill> : null}
+          {f.waived ? <Pill tone="blue">{t(f.review === true ? "vres_reviewed" : "vres_waived")}</Pill> : null}
+          {f.baselineState ? <Pill>{f.baselineState === "new" ? t("vres_baseline_new") : t("vres_baseline_unchanged")}</Pill> : null}
+        </div>
+        {hasDetails || !informational ? (
+          // The actions of a finding as icons with their names as tooltips: its details, and dismissing it.
+          <div className="res-finding-actions">
+            {hasDetails ? <IconButton icon="eye" label={t("vres_finding_details")} expanded={detailsOpen} {...(detailsOpen ? { controls: detailsId } : {})} onClick={() => setDetailsOpen((v) => !v)} testId="finding-details-toggle" /> : null}
+            {informational ? null : <WaiveButton f={f} />}
+          </div>
+        ) : null}
       </div>
       <p className="res-finding-message" data-testid="finding-message">{f.message}</p>
       {informational ? (
@@ -359,21 +410,20 @@ function FindingCard({ f, workspacePath }: { f: any; workspacePath: string | und
             <code data-testid="finding-rule">{f.ruleId}</code>
           </dd>
         </div>
-        {loc ? (
-          <div>
-            <dt>{t("vres_col_location")}</dt>
-            <dd>
-              {href ? (
-                <a href={href} data-testid="finding-location" data-file={f.location.path} data-line={f.location.line ?? ""} aria-label={t("vres_open_at_line", { location: loc })}>
-                  <code>{loc}</code>
-                </a>
-              ) : (
-                <code data-testid="finding-location">{loc}</code>
-              )}
-            </dd>
-          </div>
-        ) : null}
       </dl>
+      {/* Where: its own column of the row (the label is read, and shown when the row stacks on a narrow screen). */}
+      {loc ? (
+        <p className="res-finding-where">
+          <span className="res-finding-where-label">{t("vres_col_location")}</span>{" "}
+          {href ? (
+            <a href={href} data-testid="finding-location" data-file={f.location.path} data-line={f.location.line ?? ""} aria-label={t("vres_open_at_line", { location: loc })}>
+              <code>{loc}</code>
+            </a>
+          ) : (
+            <code data-testid="finding-location">{loc}</code>
+          )}
+        </p>
+      ) : null}
       {f.waived ? (
         <p className="small" data-testid="finding-waiver">
           <strong>{t(f.review === true ? "vres_reviewed" : "vres_waived")}</strong>
@@ -388,9 +438,8 @@ function FindingCard({ f, workspacePath }: { f: any; workspacePath: string | und
           <strong>{t("vres_finding_remediation")}:</strong> {f.remediation}
         </p>
       ) : null}
-      {hasDetails ? (
-        <details>
-          <summary>{t("vres_finding_details")}</summary>
+      {hasDetails && detailsOpen ? (
+        <div id={detailsId} className="res-finding-details" data-testid="finding-details">
           <dl className="kv">
             {f.waived ? (
               <>
@@ -419,9 +468,21 @@ function FindingCard({ f, workspacePath }: { f: any; workspacePath: string | und
               </>
             ) : null}
           </dl>
-        </details>
+        </div>
       ) : null}
     </li>
+  );
+}
+
+/** The names of the columns of a list of findings (a wide screen shows each finding as one row). */
+function FindingColumns() {
+  return (
+    <div className="res-findings-head" aria-hidden="true">
+      <span>{t("vres_col_severity")}</span>
+      <span>{t("vres_col_message")}</span>
+      <span>{t("vres_col_location")}</span>
+      <span />
+    </div>
   );
 }
 
@@ -435,6 +496,8 @@ function Findings({ result, domainFilter, onClear, waivedOnly, onWaivedOnly }: {
   const [component, setComponent] = useState("");
   const [tool, setTool] = useState("");
   const [toolQuery, setToolQuery] = useState("");
+  const [query, setQuery] = useState("");
+  const needle = query.trim().toLowerCase();
   const severities = useMemo(() => [...new Set(findings.map((f) => String(f.normalizedSeverity)))], [findings]);
   const categories = useMemo(() => [...new Set(findings.map((f) => String(f.category ?? "")))], [findings]);
   const components = useMemo(() => [...new Set(findings.map((f) => String(f.component ?? "")).filter(Boolean))], [findings]);
@@ -446,7 +509,9 @@ function Findings({ result, domainFilter, onClear, waivedOnly, onWaivedOnly }: {
       (!severity || String(f.normalizedSeverity) === severity) &&
       (!category || String(f.category ?? "") === category) &&
       (!component || String(f.component ?? "") === component) &&
-      (!tool || String(f.origin ?? f.tool) === tool),
+      (!tool || String(f.origin ?? f.tool) === tool) &&
+      // The search box: the rule or the file of the finding.
+      (needle === "" || String(f.ruleId ?? "").toLowerCase().includes(needle) || String(f.location?.path ?? "").toLowerCase().includes(needle)),
   );
   const blockingShown = shown.filter((f) => !isInformationalFinding(f) && !isReviewFinding(f));
   const informationalShown = shown.filter(isInformationalFinding);
@@ -454,9 +519,22 @@ function Findings({ result, domainFilter, onClear, waivedOnly, onWaivedOnly }: {
   return (
     <section className="stack" aria-labelledby="vres-findings">
       <h3 id="vres-findings">{t("vres_findings")}</h3>
-      {domainFilter ? <p>{t(`mascot_domain_${domainFilter.domain}`)} <button className="btn" type="button" onClick={onClear}>{t("mascot_clear_filter")}</button></p> : null}
+      {domainFilter ? (
+        <p className="row wrap" data-testid="findings-domain">
+          <span>{t(`mascot_domain_${domainFilter.domain}`)}</span>
+          <button className="btn" type="button" onClick={onClear}>
+            <Icon name="x" />
+            {t("mascot_clear_filter")}
+          </button>
+        </p>
+      ) : null}
       {findings.length > 0 ? (
         <div className="row wrap" role="group" aria-label={t("vres_filters")}>
+          <label className="row vres-search">
+            <Icon name="search" />
+            <span className="sr-only">{t("vres_search_label")}</span>
+            <input type="search" className="input search" value={query} placeholder={t("vres_search_label")} onChange={(e) => setQuery(e.target.value)} data-testid="filter-search" />
+          </label>
           <label className="row">
             <span className="muted">{t("vres_filter_severity")}</span>
             <select value={severity} onChange={(e) => setSeverity(e.target.value)} data-testid="filter-severity">
@@ -530,7 +608,8 @@ function Findings({ result, domainFilter, onClear, waivedOnly, onWaivedOnly }: {
           {blockingShown.length > 0 ? (
             <section className="stack">
             <h4>{t("vres_other_findings")}</h4>
-            <ul className="res-cards" aria-label={t("vres_findings")} data-testid="finding-cards">
+            <FindingColumns />
+            <ul className="res-cards res-findings" aria-label={t("vres_findings")} data-testid="finding-cards">
               {blockingShown.map((f, i) => (
                 <FindingCard key={`${f.fingerprint ?? f.ruleId}:${i}`} f={f} workspacePath={result.workspace?.path} />
               ))}
@@ -541,7 +620,8 @@ function Findings({ result, domainFilter, onClear, waivedOnly, onWaivedOnly }: {
             <section className="stack" aria-labelledby="vres-informational" data-testid="informational-findings">
               <h4 id="vres-informational">{t("vres_informational_title", { count: informationalShown.length })}</h4>
               <p className="muted small">{t("vres_informational_lead")}</p>
-              <ul className="res-cards" aria-label={t("vres_informational_list")} data-testid="informational-cards">
+              <FindingColumns />
+              <ul className="res-cards res-findings" aria-label={t("vres_informational_list")} data-testid="informational-cards">
                 {informationalShown.map((f, i) => (
                   <FindingCard key={`${f.fingerprint ?? f.ruleId}:${i}`} f={f} workspacePath={result.workspace?.path} />
                 ))}
@@ -552,7 +632,8 @@ function Findings({ result, domainFilter, onClear, waivedOnly, onWaivedOnly }: {
             <section className="stack" aria-labelledby="vres-review" data-testid="review-findings">
               <h4 id="vres-review">{t("vres_review_title", { count: reviewShown.length })}</h4>
               <p className="muted small">{t("vres_review_lead")}</p>
-              <ul className="res-cards" aria-label={t("vres_review_list")} data-testid="review-cards">
+              <FindingColumns />
+              <ul className="res-cards res-findings" aria-label={t("vres_review_list")} data-testid="review-cards">
                 {reviewShown.map((f, i) => (
                   <FindingCard key={`${f.fingerprint ?? f.ruleId}:${i}`} f={f} workspacePath={result.workspace?.path} />
                 ))}
@@ -777,10 +858,17 @@ function download(filename: string, content: string) {
   URL.revokeObjectURL(url);
 }
 
-function Actions({ runId }: { runId: string }) {
+/**
+ * What to do with a result, shown in its verdict: copy the safe context for an agent (the main action), export it as
+ * JSON or SARIF, open its folder, validate again. `buttons` sit in the verdict; `after` (an error, the text to copy by
+ * hand when the clipboard refused) comes right under it.
+ */
+function useResultActions(result: any, primary: boolean): { buttons: ReactNode; after: ReactNode } {
+  const runId = String(result.runId);
   const toast = useToast();
   const [error, setError] = useState<unknown>(null);
   const [manual, setManual] = useState<string | null>(null);
+  const hintId = useId();
 
   async function copyAgent() {
     setError(null);
@@ -817,37 +905,46 @@ function Actions({ runId }: { runId: string }) {
       setError(e);
     }
   }
-  return (
-    <section className="stack" aria-labelledby="vres-actions">
-      <h3 id="vres-actions">{t("vres_actions")}</h3>
-      <div className="row wrap">
-        <button type="button" className="btn" onClick={copyAgent}>
+  const buttons = (
+    <div className="stack vres-actions" style={{ gap: 6 }} data-testid="result-actions">
+      <div className="row wrap vres-actions-row">
+        <button type="button" className={primary ? "btn primary" : "btn"} onClick={copyAgent} aria-describedby={hintId}>
           <Icon name="copy" />
           {t("vres_copy_agent")}
         </button>
-        <button type="button" className="btn" onClick={() => exportAs("json")}>
-          <Icon name="file" />
-          {t("vres_export_json")}
-        </button>
-        <button type="button" className="btn" onClick={() => exportAs("sarif")}>
-          <Icon name="file" />
-          {t("vres_export_sarif")}
-        </button>
-        <button type="button" className="btn" onClick={openFolder}>
-          <Icon name="folder" />
-          {t("vres_open_folder")}
+        <IconButton icon="download" label={t("vres_export_json")} onClick={() => void exportAs("json")} testId="export-json" />
+        <IconButton icon="file" label={t("vres_export_sarif")} onClick={() => void exportAs("sarif")} testId="export-sarif" />
+        <IconButton icon="folder" label={t("vres_open_folder")} onClick={() => void openFolder()} testId="open-folder" />
+        {/* The same action as the one after a dismissal (waive.tsx): the plan of this validation, not the last form. */}
+        <button type="button" className="btn" onClick={() => validateAgain(result)} data-testid="result-validate-again">
+          <Icon name="refresh" />
+          {t("vres_validate_again")}
         </button>
       </div>
-      <p className="muted small">{t("vres_copy_agent_hint")}</p>
-      {error ? <ErrorNotice error={error} /> : null}
-      {manual !== null ? (
-        <label className="stack" style={{ gap: 6 }}>
-          <span>{t("vres_agent_text_label")}</span>
-          <textarea readOnly rows={12} value={manual} data-testid="agent-context-text" onFocus={(e) => e.currentTarget.select()} />
-        </label>
-      ) : null}
-    </section>
+      <p className="muted small" id={hintId}>
+        {t("vres_copy_agent_hint")}
+      </p>
+    </div>
   );
+  const after =
+    error || manual !== null ? (
+      <>
+        {error ? <ErrorNotice error={error} /> : null}
+        {manual !== null ? (
+          <label className="stack" style={{ gap: 6 }}>
+            <span>{t("vres_agent_text_label")}</span>
+            <textarea readOnly rows={12} value={manual} data-testid="agent-context-text" onFocus={(e) => e.currentTarget.select()} />
+          </label>
+        ) : null}
+      </>
+    ) : null;
+  return { buttons, after };
+}
+
+/** The categories of the result as cards under the verdict, tinted by their outcome, each with its count of findings; a card filters. */
+function Categories({ snapshot, counts, selected, onSelect }: { snapshot: MascotSnapshot | null | undefined; counts: Partial<Record<MascotDomain, number>> | undefined; selected: string | null; onSelect: (filter: DomainFilter) => void }) {
+  if (!snapshot) return null;
+  return <QualityMascotStrip snapshot={snapshot} variant="cards" counts={counts} selected={(selected as MascotDomain | null) ?? null} onSelect={(domain, ids) => onSelect({ domain, ids })} />;
 }
 
 /** The Resultado of a run: the decision, the steps, metrics, findings, what was turned off and what was left behind. */
@@ -864,13 +961,15 @@ export function ResultView({ result, previous, crashed = false, compact = false,
   const finished = Date.parse(result.finishedAt ?? "");
   const duration = Number.isFinite(started) && Number.isFinite(finished) ? finished - started : undefined;
   const git = result.analyzed?.git;
-  return (
-    <WaiveProvider result={result}>
-    <section className="stack" aria-labelledby="result-title">
-      <h2 id="result-title">{t("vres_title")}</h2>
-      <Banner result={result} crashed={crashed} onShowWaived={showWaived} />
-      <WaiveSummary result={result} />
-      <QualityMascotStrip snapshot={mascots} onSelect={(domain, ids) => setDomainFilter({ domain, ids })} />
+  const counts = useMemo(() => countsByDomain(mascots, result.findings ?? []), [mascots, result]);
+  // On the run page the big strip above is the categories and the run's header holds the main action.
+  const actions = useResultActions(result, !compact);
+  // A category card toggles its filter: a second press on the chosen one clears it.
+  const chooseDomain = (filter: DomainFilter) => {
+    if (selectedDomain !== undefined) return;
+    setDomainFilter((now) => (now?.domain === filter.domain ? null : filter));
+  };
+  const summary = (
       <div className="card flat">
         <dl className="kv">
           <dt>{t("vres_decision")}</dt>
@@ -921,10 +1020,22 @@ export function ResultView({ result, previous, crashed = false, compact = false,
           ) : null}
         </dl>
       </div>
-      <Actions runId={result.runId} />
+  );
+  return (
+    <WaiveProvider result={result}>
+    <section className="stack" aria-labelledby="result-title">
+      {/* On its own page the title of the screen already says "result": the heading stays for the outline only. */}
+      <h2 id="result-title" className={compact ? undefined : "sr-only"}>
+        {t("vres_title")}
+      </h2>
+      <Banner result={result} crashed={crashed} onShowWaived={showWaived} actions={actions.buttons} counts={counts} />
+      {actions.after}
+      <WaiveSummary result={result} />
+      {compact ? null : <Categories snapshot={mascots} counts={counts} selected={domainFilter?.domain ?? null} onSelect={chooseDomain} />}
       <NewChecks checks={previous?.newChecks} where="result" />
-      {compact ? null : <Stages result={result} domainFilter={domainFilter} />}
       <Findings result={result} waivedOnly={waivedOnly} onWaivedOnly={setWaivedOnly} domainFilter={domainFilter} onClear={() => { setDomainFilter(null); onClearDomain?.(); }} />
+      {compact ? null : <Stages result={result} domainFilter={domainFilter} />}
+      {summary}
       <Metrics result={result} />
       <Architecture result={result} />
       {compact ? (

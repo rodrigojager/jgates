@@ -59,9 +59,9 @@ jgates clean --workspace <id> --dry-run
 - `--orphans`: the objects of workspaces whose folder is gone;
 - `--runs`: only the runs retention.
 
-The interface does the same: each row of the Storage screen has Remove, Clean or Update, every action shows the list and the total first.
+In **Preferences**, open **Storage** to see space by workspace and category, relink a moved workspace or remove the stored artifacts of a missing workspace after reviewing the preview. The general cleanup shows what it would remove before confirmation. The retention section shows the current limits, any environment overrides in use and the projected cleanup. Use the environment variables listed in [the data folder guide](data-folder.en.md) to configure limits, or pass limit flags to `jgates gc` for a single cleanup.
 
-The sidecar image of the old quality gate (`jgates/quality-sidecar:latest`) was built by hand and has no JGates label, so it is never removed by default. It is listed separately, and `jgates clean --legacy-sidecar --yes` removes it.
+After updating JGates, run `jgates setup` to prepare the matching tools image. The sidecar image of the old standalone quality gate (`jgates/quality-sidecar:latest`) was built by hand and has no JGates label, so it is never removed by default. It is listed separately, and `jgates clean --legacy-sidecar --yes` removes it.
 
 ## Remove everything JGates created
 

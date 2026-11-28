@@ -21,7 +21,7 @@ import { probeZap } from "../../adapters/zap/probe.js";
 import { readVersion } from "../../cli/version.js";
 import { findOnPath, sidecarAvailability } from "../bridge/index.js";
 import { detectEngineSync, engineRuntime, queryImageSync, type EngineContext } from "../engine/index.js";
-import { resolveReason } from "../reasons/index.js";
+import { engineLabel, resolveReason } from "../reasons/index.js";
 import { readImageJson, stepMode } from "../runner/in-image.js";
 import { IMAGE_VERSION_LABEL, toolsImageTarget } from "../tools-image/index.js";
 import type { AdapterManifest } from "../catalog/index.js";
@@ -193,7 +193,9 @@ function diagnoseRuntimes(env: NodeJS.ProcessEnv): RuntimeStatus[] {
  */
 function engineRuntimes(env: NodeJS.ProcessEnv): RuntimeStatus[] {
   const t = translator("prepare");
-  const reason = (code: string, params: Record<string, string | number> = {}) => resolveReason(code, params);
+  // The engine codes name the executable that was checked (Podman, a custom one), not always Docker.
+  const engineName = engineLabel(engineRuntime(env));
+  const reason = (code: string, params: Record<string, string | number> = {}) => resolveReason(code, { engine: engineName, ...params });
   if (stepMode(env) === "in-image") {
     const own = readImageJson(env);
     const version = typeof own?.imageVersion === "string" ? own.imageVersion : null;
@@ -211,8 +213,11 @@ function engineRuntimes(env: NodeJS.ProcessEnv): RuntimeStatus[] {
   if (engine.code === "ENGINE_NOT_INSTALLED" || engine.code === "ENGINE_STOPPED") {
     const r = reason(engine.code);
     const stopped = engine.code === "ENGINE_STOPPED";
+    // The fix names the engine that was checked. Only Docker has a start command JGates knows (the recipe
+    // `jgates doctor --fix` offers), so the text of another engine promises none.
+    const fix = !stopped ? t("prepare_fix_docker_required", { engine: engineName }) : t(engineName === "Docker" ? "prepare_fix_docker_stopped" : "prepare_fix_engine_stopped", { engine: engineName });
     return [
-      { id: "docker", state: "absent", version: null, path: client, optional: false, ...(stopped ? { stopped: true } : {}), reasonCode: engine.code, message: r.message, fix: stopped ? t("prepare_fix_docker_stopped") : t("prepare_fix_docker_required") },
+      { id: "docker", state: "absent", version: null, path: client, optional: false, ...(stopped ? { stopped: true } : {}), reasonCode: engine.code, message: r.message, fix },
       notChecked,
     ];
   }
@@ -220,7 +225,7 @@ function engineRuntimes(env: NodeJS.ProcessEnv): RuntimeStatus[] {
     const r = reason(engine.code, { platform: `${engine.facts.os ?? "?"}/${engine.facts.arch ?? "?"}` });
     return [{ id: "docker", state: "incompatible", version: engine.facts.serverVersion, path: client, optional: false, reasonCode: engine.code, message: r.message, fix: r.action.url ?? null }, notChecked];
   }
-  const docker: RuntimeStatus = { id: "docker", state: "ready", version: engine.facts.serverVersion, path: client, optional: false, message: t("prepare_runtime_ready", { name: "Docker", version: engine.facts.serverVersion ?? "-" }), fix: null };
+  const docker: RuntimeStatus = { id: "docker", state: "ready", version: engine.facts.serverVersion, path: client, optional: false, message: t("prepare_runtime_ready", { name: engineName, version: engine.facts.serverVersion ?? "-" }), fix: null };
   const query = queryImageSync(target.reference, context);
   if (query.state === "unanswered") {
     // The engine is there and did not answer about the image (busy, slow): nothing to download, check again.

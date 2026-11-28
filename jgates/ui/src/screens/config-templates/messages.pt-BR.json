@@ -99,6 +99,8 @@
   "cft_w_capability_help": "A capacidade diz que tipo de prova o comando dá (testes, lint, segurança...).",
   "cft_w_match_title": "Onde o template vale",
   "cft_w_match_help": "Escolha as linguagens e os frameworks que ele casa. Os componentes do projeto com essa stack passam a usá-lo.",
+  "cft_w_match_edit": "O registro mantém a forma de ativação quando você edita o nome ou o comando.",
+  "cft_w_review_again": "O formulário mudou. Volte e revise as alterações atuais.",
   "cft_w_match_none": "Sem linguagem nem framework, o template só vale quando alguém o pedir.",
   "cft_w_match_some": "Ele vale para os componentes que tiverem as linguagens e os frameworks escolhidos.",
   "cft_w_command_title": "O comando",

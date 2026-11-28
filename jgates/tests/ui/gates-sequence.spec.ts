@@ -21,17 +21,17 @@ async function withGates(page: Page, body: (ctx: { fixture: GateFixture; server:
   }
 }
 
-/** Chooses the gates in "Escolher a validação", reviews the plan and starts it. */
+/** Chooses the gates in "Nova validação" (the gate cards are radios named by their title), reviews the plan and starts it. */
 async function startFromChoose(page: Page, base: string, gates: "quality" | "both", options: { manual?: boolean } = {}) {
   await page.goto(`${base}#/validations/choose`);
-  await expect(page.getByRole("heading", { name: "Escolher a validação", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Nova validação", level: 1 })).toBeVisible();
   const choice = page.getByTestId("gate-choice");
-  await choice.getByRole("radio", { name: gates === "both" ? /Quality e depois Semantic/ : /^Quality ·/ }).check();
+  await choice.getByRole("radio", { name: gates === "both" ? /^Quality e depois Semantic$/ : /^Quality$/ }).check();
   if (options.manual) await choice.getByRole("checkbox", { name: /Pausar após a aprovação de Quality/ }).check();
-  await page.getByRole("button", { name: "Revisar o plano" }).click();
+  await page.getByRole("button", { name: "Continuar: ver o plano" }).click();
   await expect(page.getByTestId("plan-hash")).toHaveText(/^\S{16,}$/, { timeout: 90_000 });
   if (gates === "both") await expect(page.getByTestId("sequence-plan")).toContainText("Dois gates, duas execuções");
-  await page.getByRole("button", { name: "Executar" }).click();
+  await page.getByRole("button", { name: "Executar" }).first().click();
 }
 
 const gateCard = (page: Page, gate: "quality" | "semantic") => page.getByTestId(`sequence-${gate}`);
@@ -50,7 +50,7 @@ test("Quality only: one Quality run, nothing of Semantic is created and the mode
 
     // The Semantic history is empty; the Quality one lists the run.
     await page.goto(`${base}#/semantic`);
-    await expect(page.getByRole("heading", { name: /semântic/i, level: 1 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Histórico de revisões por IA", level: 1 })).toBeVisible();
     await expect(page.locator("tr[data-run]")).toHaveCount(0);
     await page.goto(`${base}#/validations`);
     await expect(page.locator("tr[data-run]")).toHaveCount(1);
@@ -134,7 +134,7 @@ test("both gates with a Quality run that fails: Semantic is never started and th
 
       // Semantic can still be run on its own, with its own run and no change to the Quality decision.
       await page.goto(`${base}#/semantic/setup`);
-      await expect(page.getByRole("heading", { name: /revisão semântica/i, level: 1 })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Nova revisão por IA", level: 1 })).toBeVisible();
     },
     (fixture) => fixture.setMode("fail"),
   );

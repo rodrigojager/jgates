@@ -1,0 +1,21 @@
+/* Ferramentas. Tokens from theme.css (light and dark). */
+
+/* The search comes first and takes the width; the filters sit beside it. */
+.tools-search { align-items: flex-end; }
+.tools-search-field { flex: 1 1 320px; min-width: 0; }
+.tools-search-box { position: relative; display: block; }
+.tools-search-box > svg.icon { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: var(--muted); pointer-events: none; }
+.tools-search-box > .input { width: 100%; padding-top: 10px; padding-bottom: 10px; padding-left: 36px; font-size: 15px; }
+
+/* The three lists as tabs, each with its count. */
+.tools-tabs { flex-wrap: wrap; }
+.tools-tabs .tab { display: inline-flex; align-items: center; gap: 8px; }
+.tools-tab-count { min-width: 22px; padding: 1px 7px; border-radius: 999px; background: var(--mint); color: var(--accent); font-size: 12px; text-align: center; }
+.tools-tabs .tab[aria-selected="true"] .tools-tab-count { background: var(--accent); color: var(--surface); }
+
+/* A row: the name on the left; the state, the way to adjust it and the rare actions on the right. */
+.tools-row-side { gap: 6px; align-items: center; }
+.tools-row-side .btn { padding: 5px 10px; font-size: 12px; }
+
+/* The name of a row, led by the mascot of its category in miniature (an echo of the strip's animated model). */
+.tools-row-name { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }

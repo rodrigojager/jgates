@@ -1,7 +1,5 @@
 /* The queue of a Semantic selection: the panel of one review with the queue card on its right; folded, a compact block
    above the panel, which takes the whole width. Only the layout is here: cards, buttons, pills and bars are the theme's. */
-.semsel-titlebar { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
-.semsel-title { display: grid; gap: 4px; min-width: 0; }
 
 /* The queue comes first in the document (it is the way to the panel) and sits on the right. */
 .semsel-layout { display: grid; grid-template-columns: minmax(0, 1fr) 296px; gap: 16px; align-items: start; }
@@ -34,6 +32,15 @@
 .semsel-row-name { font-size: 13px; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
 .semsel-row-n { color: var(--muted); font-size: 12px; font-weight: 400; margin-right: 4px; font-variant-numeric: tabular-nums; }
 .semsel-row .pill { white-space: normal; }
+.semsel-row-name svg.icon { width: 15px; height: 15px; vertical-align: -2px; color: var(--accent); }
+/* The state of a row: an icon, with its name when it needs attention; coloured by the outcome. */
+.semsel-state { display: inline-flex; gap: 4px; align-items: center; font-size: 12px; font-weight: 600; color: var(--muted); }
+.semsel-state svg.icon { width: 15px; height: 15px; }
+.semsel-state[data-tone="green"] { color: var(--accent); }
+.semsel-state[data-tone="red"] { color: var(--red); }
+.semsel-state[data-tone="gold"] { color: var(--gold); }
+.semsel-panel-head > .btn { margin-left: auto; }
+.semsel-panel-head .pill svg.icon { width: 13px; height: 13px; }
 progress.semsel-mini { height: 4px; }
 /* The final report, first in the queue once it ended: set apart from the reviews it sums up. */
 .semsel-report-row { border-color: var(--line); background: var(--bg); }

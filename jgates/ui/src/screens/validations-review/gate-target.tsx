@@ -1,14 +1,22 @@
-// The choice of the gate and of the target, one component for the wizard's review (step 6) and for Escolher: radios for
-// the gate (Quality, Semantic, both; Semantic is offered disabled, with the reason and its action, while it has no
-// provider) and for the target (workspace, last commit, branch changes naming their base, comparison, pull request,
-// folder), selects of branches, tags and recent commits instead of typed references, the folder picker for a folder,
-// and "Usar como padrão do projeto", which saves the choice in jgates.yml > selection.
+// The choice of the gate and of the target, one component for the wizard's review (step 6) and for Nova validação:
+// radios for the gate (Quality, Semantic, both; Semantic is offered disabled, with the reason and its action, while it
+// has no provider) and for the target (workspace, last commit, branch changes naming their base, comparison, pull
+// request, folder), selects of branches, tags and recent commits instead of typed references, the folder picker for a
+// folder, and the button that saves the choice as the project's default in jgates.yml > selection.
+//
+// Two layouts: "rows" (the wizard: every radio as a line, the save button under the target) and "cards" (Nova
+// validação: the gates as three cards with an icon, the three most used targets in sight and the rare ones folded, the
+// save button in the screen's ActionBar through `useDefaultSaver` and `SaveDefaultButton`).
 import { useEffect, useState } from "react";
 import { api } from "../../api";
 import { ErrorNotice } from "../../components/common";
+import { Icon, type IconName } from "../../components/icons";
+import { Fold } from "../../components/page";
 import { ValuePicker, usePicker } from "../../components/pickers";
 import { t } from "../../i18n";
+import { useShell } from "../../app/shell-context";
 import type { GateChoice, TargetKind, ValidationRequest } from "./request";
+import "./gate-target.css";
 
 /** What GET /api/validations/choose says about the gates and the saved default (the rest of it is Escolher's). */
 export interface ChooseSelection {
@@ -17,7 +25,11 @@ export interface ChooseSelection {
 }
 
 const GATES: GateChoice[] = ["quality", "semantic", "both"];
+const GATE_ICONS: Record<GateChoice, IconName> = { quality: "check-circle", semantic: "spark", both: "arrow" };
 const TARGETS: TargetKind[] = ["full", "last-commit", "changed", "compare", "pr", "paths"];
+/** The targets used every day; the others are one click away in the cards layout. */
+const COMMON_TARGETS: TargetKind[] = ["full", "last-commit", "changed"];
+const RARE_TARGETS: ReadonlySet<TargetKind> = new Set(["compare", "pr", "paths"]);
 const NEEDS_GIT: ReadonlySet<TargetKind> = new Set(["last-commit", "changed", "compare", "pr"]);
 /** The branches a base is looked for in, first match wins. */
 const BASES = ["main", "master", "trunk", "develop"];
@@ -36,9 +48,12 @@ export function savedRequest(saved: ChooseSelection["saved"] | undefined): Parti
   return out;
 }
 
-/** Why the chosen target cannot be reviewed yet, or null: the folder and the two ends of a pull request are needed. */
+/**
+ * Why the chosen target cannot be reviewed yet, or null: the folder and the two ends of a pull request are needed. The
+ * AI review alone needs the folder too: the target becomes the starting scope of its setup (Nova validação hands it over).
+ */
 export function targetProblem(request: ValidationRequest): "path" | "refs" | null {
-  if (request.gates !== "semantic" && request.target === "paths" && request.path.trim() === "") return "path";
+  if (request.target === "paths" && request.path.trim() === "") return "path";
   if (request.target === "pr" && (request.base.trim() === "" || request.head.trim() === "")) return "refs";
   return null;
 }
@@ -47,6 +62,70 @@ const key = (target: TargetKind): string => target.replace(/-/g, "_");
 
 /** "Quality, Semantic or both" as the list the project saves. */
 const gatesList = (gates: GateChoice): string[] => (gates === "both" ? ["quality", "semantic"] : [gates]);
+
+/** Saving the gate and the target as the project's default: its state, shared by the choice and the button. */
+export interface DefaultSaver {
+  saveable: boolean;
+  /** The project is governed by a CI policy: its configuration is not written from here (the reason is shown). */
+  locked: boolean;
+  /** Why the save is locked (governed mode), or null. */
+  lockedReason: string | null;
+  saving: boolean;
+  saved: boolean;
+  failure: unknown;
+  save: () => Promise<void>;
+  /** The choice changed after a save: the "saved" status no longer applies. */
+  dirty: () => void;
+}
+
+export function useDefaultSaver(request: ValidationRequest, onSaved?: () => void): DefaultSaver {
+  const { info } = useShell();
+  // The server refuses the write in governed mode (GOVERNED_LOCKED); the button says so before the click.
+  const locked = info?.mode === "governed";
+  const lockedReason = locked ? t("gtc_governed_locked", { policy: info?.governed?.policy ?? "" }) : null;
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [failure, setFailure] = useState<unknown>(null);
+  const saveable = request.target === "full" || request.target === "changed" || (request.target === "paths" && request.path.trim() !== "");
+
+  async function save() {
+    setSaving(true);
+    setFailure(null);
+    try {
+      const scope = request.target === "paths" ? "paths" : request.target === "changed" ? "changed" : "full";
+      await api("PUT", "/api/validations/selection", { gates: gatesList(request.gates), scope, ...(scope === "paths" ? { paths: [request.path.trim()] } : {}) });
+      setSaved(true);
+      onSaved?.();
+    } catch (e) {
+      setFailure(e);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return { saveable: saveable && !locked, locked, lockedReason, saving, saved, failure, save, dirty: () => setSaved(false) };
+}
+
+/**
+ * The button that saves the choice as the project's default, for a screen that shows it outside the choice (its
+ * ActionBar). The note it refers to stays under the target (`${idPrefix}-default-note`).
+ */
+export function SaveDefaultButton({ saver, idPrefix, label }: { saver: DefaultSaver; idPrefix: string; label: string }) {
+  return (
+    <div className="row wrap gtc-save" data-testid="save-default-block">
+      <button type="button" className="btn" disabled={!saver.saveable || saver.saving} aria-describedby={`${idPrefix}-default-note`} onClick={() => void saver.save()} data-testid="save-default">
+        <Icon name="star" />
+        {label}
+      </button>
+      {saver.saved ? (
+        <span className="small" role="status" data-testid="default-saved">
+          {t("gtc_default_saved")}
+        </span>
+      ) : null}
+      {saver.failure ? <ErrorNotice error={saver.failure} /> : null}
+    </div>
+  );
+}
 
 interface Props {
   request: ValidationRequest;
@@ -58,9 +137,13 @@ interface Props {
   idPrefix: string;
   /** Called after the default was saved, so the caller can read it again. */
   onSaved?: () => void;
+  /** "rows" (default): every radio a line; "cards": the gates as cards and the rare targets folded. */
+  layout?: "rows" | "cards";
+  /** The caller shows the save button itself (SaveDefaultButton) with this state; the choice keeps only its note. */
+  saver?: DefaultSaver;
 }
 
-export function GateTargetChoice({ request, set, data, git, idPrefix, onSaved }: Props) {
+export function GateTargetChoice({ request, set, data, git, idPrefix, onSaved, layout = "rows", saver: external }: Props) {
   const semantic = data?.gates.semantic ?? null;
   const semanticOff = semantic !== null && !semantic.configured;
   const repository = git !== null;
@@ -69,9 +152,14 @@ export function GateTargetChoice({ request, set, data, git, idPrefix, onSaved }:
   const base = BASES.find((b) => branches.includes(b)) ?? null;
   const current = git?.detached ? null : (git?.branch ?? null);
   const problem = targetProblem(request);
-  const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
-  const [failure, setFailure] = useState<unknown>(null);
+  const own = useDefaultSaver(request, onSaved);
+  const saver = external ?? own;
+  const cards = layout === "cards";
+  // The rare targets open by themselves once one of them is the choice (and stay open: closing is the person's call).
+  const [rareOpen, setRareOpen] = useState(() => RARE_TARGETS.has(request.target));
+  useEffect(() => {
+    if (RARE_TARGETS.has(request.target)) setRareOpen(true);
+  }, [request.target]);
 
   // The base a branch is compared with, and the branch of a pull request, start at what the repository says.
   useEffect(() => {
@@ -98,24 +186,6 @@ export function GateTargetChoice({ request, set, data, git, idPrefix, onSaved }:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [repository, request.target]);
 
-  const saveable = request.target === "full" || request.target === "changed" || (request.target === "paths" && request.path.trim() !== "");
-  const dirty = (): void => setSaved(false);
-
-  async function saveDefault() {
-    setSaving(true);
-    setFailure(null);
-    try {
-      const scope = request.target === "paths" ? "paths" : request.target === "changed" ? "changed" : "full";
-      await api("PUT", "/api/validations/selection", { gates: gatesList(request.gates), scope, ...(scope === "paths" ? { paths: [request.path.trim()] } : {}) });
-      setSaved(true);
-      onSaved?.();
-    } catch (e) {
-      setFailure(e);
-    } finally {
-      setSaving(false);
-    }
-  }
-
   const targetLabel = (target: TargetKind): string => {
     if (target === "changed") return base || request.base ? t("gtc_target_changed_named", { base: request.base || (base as string) }) : t("vch_target_changed");
     return t(`gtc_target_${key(target)}`);
@@ -123,35 +193,138 @@ export function GateTargetChoice({ request, set, data, git, idPrefix, onSaved }:
   const noGit = !repository;
   const id = (name: string) => `${idPrefix}-${name}`;
 
+  const gateRow = (gates: GateChoice) => {
+    const off = semanticOff && gates !== "quality";
+    return (
+      <label key={gates} className="row" style={{ gap: 8, alignItems: "flex-start" }} data-gate={gates} data-disabled={off ? "true" : undefined}>
+        <input
+          type="radio"
+          name={id("gates")}
+          value={gates}
+          checked={request.gates === gates}
+          disabled={off}
+          aria-describedby={off ? id("semantic-off") : undefined}
+          onChange={() => {
+            set({ gates });
+            saver.dirty();
+          }}
+        />
+        <span>
+          <strong>{t(`vch_gates_${gates}`)}</strong>
+          <span className="muted small"> · {t(`vch_gates_${gates}_hint`)}</span>
+        </span>
+      </label>
+    );
+  };
+
+  // A card is a native radio stretched over the card: the arrow keys, the checked state and the accessible name (the
+  // title; the sentence describes it) are the platform's; the card only draws it with the look of a HubCard.
+  const gateCard = (gates: GateChoice) => {
+    const off = semanticOff && gates !== "quality";
+    const checked = request.gates === gates;
+    return (
+      <label key={gates} className="hub-card gtc-card" data-gate={gates} data-checked={checked ? "true" : "false"} data-disabled={off ? "true" : undefined}>
+        <input
+          type="radio"
+          className="gtc-card-input"
+          name={id("gates")}
+          value={gates}
+          checked={checked}
+          disabled={off}
+          aria-labelledby={id(`gate-${gates}-title`)}
+          aria-describedby={[id(`gate-${gates}-text`), off ? id("semantic-off") : ""].filter(Boolean).join(" ")}
+          onChange={() => {
+            set({ gates });
+            saver.dirty();
+          }}
+        />
+        <span className="hub-card-icon" aria-hidden="true">
+          <Icon name={GATE_ICONS[gates]} />
+        </span>
+        <span className="hub-card-title" id={id(`gate-${gates}-title`)}>
+          {t(`vch_gates_${gates}`)}
+          {checked ? <Icon name="check" /> : null}
+        </span>
+        <span className="hub-card-text" id={id(`gate-${gates}-text`)}>
+          {t(`gtc_gate_${gates}_text`)}
+        </span>
+      </label>
+    );
+  };
+
+  const targetRow = (target: TargetKind) => {
+    const off = NEEDS_GIT.has(target) && noGit;
+    return (
+      <div key={target} className="stack tight" data-target={target}>
+        <label className="row" style={{ gap: 8, alignItems: "flex-start" }}>
+          <input
+            type="radio"
+            name={id("target")}
+            value={target}
+            checked={request.target === target}
+            disabled={off}
+            aria-describedby={off ? id("no-git") : undefined}
+            onChange={() => {
+              set({ target });
+              saver.dirty();
+            }}
+          />
+          <span>
+            <strong>{targetLabel(target)}</strong>
+            <span className="muted small"> · {t(`gtc_target_${key(target)}_hint`)}</span>
+          </span>
+        </label>
+        {request.target === target && target === "last-commit" ? <p className="small muted gtc-sub">{t("gtc_last_commit_note")}</p> : null}
+        {request.target === target && target === "changed" ? (
+          <div className="gtc-sub stack tight">
+            <label htmlFor={id("changed-base")}>{t("vch_field_base")}</label>
+            <ValuePicker id={id("changed-base")} source={{ name: "git-ref" }} value={request.base || null} fieldLabel={t("vch_field_base")} placeholder={t("gtc_choose_ref")} onChange={(base) => set({ base })} />
+            {!base && !request.base ? <p className="small muted">{t("gtc_changed_no_base")}</p> : null}
+          </div>
+        ) : null}
+        {request.target === target && (target === "compare" || target === "pr") ? (
+          <div className="gtc-sub stack tight">
+            <label htmlFor={id(`${target}-base`)}>{t(target === "pr" ? "gtc_pr_base" : "vch_field_base")}</label>
+            <ValuePicker id={id(`${target}-base`)} source={{ name: "git-ref" }} value={request.base || null} fieldLabel={t(target === "pr" ? "gtc_pr_base" : "vch_field_base")} placeholder={t("gtc_choose_ref")} onChange={(next) => set({ base: next })} />
+            <label htmlFor={id(`${target}-head`)}>{t(target === "pr" ? "gtc_pr_head" : "vch_field_head")}</label>
+            <ValuePicker id={id(`${target}-head`)} source={{ name: "git-ref" }} value={request.head || null} fieldLabel={t(target === "pr" ? "gtc_pr_head" : "vch_field_head")} placeholder={t(target === "pr" ? "gtc_choose_ref" : "gtc_work_tree")} onChange={(next) => set({ head: next })} />
+            {target === "pr" && problem === "refs" ? (
+              <p className="small field-problem" role="status" data-testid="refs-problem">
+                {t("gtc_pr_required")}
+              </p>
+            ) : null}
+            <p className="muted small">{t(target === "pr" ? "gtc_pr_note" : "gtc_compare_note")}</p>
+          </div>
+        ) : null}
+        {request.target === target && target === "paths" ? (
+          <div className="gtc-sub stack tight">
+            <label htmlFor={id("path")}>{t("vch_field_path")}</label>
+            <ValuePicker id={id("path")} source={{ name: "project-folder" }} value={request.path || null} fieldLabel={t("vch_field_path")} placeholder={t("gtc_choose_folder")} describedBy={problem === "path" ? "vch-path-problem" : undefined} onChange={(path) => set({ path })} />
+            {problem === "path" ? (
+              <span className="small field-problem" id="vch-path-problem" role="status" data-testid="path-problem">
+                {t("vch_path_required")}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
+      </div>
+    );
+  };
+
+  const note = (
+    <p className="small muted" id={id("default-note")} data-testid="default-note">
+      {saver.locked ? saver.lockedReason : saver.saveable ? t("gtc_default_note") : t("gtc_default_not_saveable")}
+      {data?.saved.scope ? ` ${t("gtc_default_current", { gates: gatesText(data.saved.gates), scope: t(`gtc_scope_${data.saved.scope}`) })}` : ""}
+    </p>
+  );
+
   return (
     <>
-      <section className="card flat stack" aria-labelledby={id("gates")} data-testid="gate-choice">
+      <section className={cards ? "stack" : "card flat stack"} aria-labelledby={id("gates")} data-testid="gate-choice">
         <h2 id={id("gates")}>{t("vch_gates_title")}</h2>
         <p className="muted small">{t("vch_gates_lead")}</p>
-        <div role="radiogroup" aria-labelledby={id("gates")} className="stack" style={{ gap: 8 }}>
-          {GATES.map((gates) => {
-            const off = semanticOff && gates !== "quality";
-            return (
-              <label key={gates} className="row" style={{ gap: 8, alignItems: "flex-start" }} data-gate={gates} data-disabled={off ? "true" : undefined}>
-                <input
-                  type="radio"
-                  name={id("gates")}
-                  value={gates}
-                  checked={request.gates === gates}
-                  disabled={off}
-                  aria-describedby={off ? id("semantic-off") : undefined}
-                  onChange={() => {
-                    set({ gates });
-                    dirty();
-                  }}
-                />
-                <span>
-                  <strong>{t(`vch_gates_${gates}`)}</strong>
-                  <span className="muted small"> · {t(`vch_gates_${gates}_hint`)}</span>
-                </span>
-              </label>
-            );
-          })}
+        <div role="radiogroup" aria-labelledby={id("gates")} className={cards ? "gtc-cards" : "stack"} style={cards ? undefined : { gap: 8 }}>
+          {GATES.map(cards ? gateCard : gateRow)}
         </div>
         {semanticOff ? (
           <div className="notice warn" role="status" id={id("semantic-off")} data-testid="semantic-off">
@@ -160,6 +333,7 @@ export function GateTargetChoice({ request, set, data, git, idPrefix, onSaved }:
               {semantic?.action ? (
                 <div>
                   <a className="btn" href={`#/${semantic.action.route}`}>
+                    <Icon name="settings" />
                     {semantic.action.label}
                   </a>
                 </div>
@@ -181,64 +355,16 @@ export function GateTargetChoice({ request, set, data, git, idPrefix, onSaved }:
       <section className="card flat stack" aria-labelledby={id("target")} data-testid="target-choice">
         <h2 id={id("target")}>{t("vch_target_title")}</h2>
         <div role="radiogroup" aria-labelledby={id("target")} className="stack" style={{ gap: 8 }}>
-          {TARGETS.map((target) => {
-            const off = NEEDS_GIT.has(target) && noGit;
-            return (
-              <div key={target} className="stack tight" data-target={target}>
-                <label className="row" style={{ gap: 8, alignItems: "flex-start" }}>
-                  <input
-                    type="radio"
-                    name={id("target")}
-                    value={target}
-                    checked={request.target === target}
-                    disabled={off}
-                    aria-describedby={off ? id("no-git") : undefined}
-                    onChange={() => {
-                      set({ target });
-                      dirty();
-                    }}
-                  />
-                  <span>
-                    <strong>{targetLabel(target)}</strong>
-                    <span className="muted small"> · {t(`gtc_target_${key(target)}_hint`)}</span>
-                  </span>
-                </label>
-                {request.target === target && target === "last-commit" ? <p className="small muted gtc-sub">{t("gtc_last_commit_note")}</p> : null}
-                {request.target === target && target === "changed" ? (
-                  <div className="gtc-sub stack tight">
-                    <label htmlFor={id("changed-base")}>{t("vch_field_base")}</label>
-                    <ValuePicker id={id("changed-base")} source={{ name: "git-ref" }} value={request.base || null} fieldLabel={t("vch_field_base")} placeholder={t("gtc_choose_ref")} onChange={(base) => set({ base })} />
-                    {!base && !request.base ? <p className="small muted">{t("gtc_changed_no_base")}</p> : null}
-                  </div>
-                ) : null}
-                {request.target === target && (target === "compare" || target === "pr") ? (
-                  <div className="gtc-sub stack tight">
-                    <label htmlFor={id(`${target}-base`)}>{t(target === "pr" ? "gtc_pr_base" : "vch_field_base")}</label>
-                    <ValuePicker id={id(`${target}-base`)} source={{ name: "git-ref" }} value={request.base || null} fieldLabel={t(target === "pr" ? "gtc_pr_base" : "vch_field_base")} placeholder={t("gtc_choose_ref")} onChange={(next) => set({ base: next })} />
-                    <label htmlFor={id(`${target}-head`)}>{t(target === "pr" ? "gtc_pr_head" : "vch_field_head")}</label>
-                    <ValuePicker id={id(`${target}-head`)} source={{ name: "git-ref" }} value={request.head || null} fieldLabel={t(target === "pr" ? "gtc_pr_head" : "vch_field_head")} placeholder={t(target === "pr" ? "gtc_choose_ref" : "gtc_work_tree")} onChange={(next) => set({ head: next })} />
-                    {target === "pr" && problem === "refs" ? (
-                      <p className="small field-problem" role="status" data-testid="refs-problem">
-                        {t("gtc_pr_required")}
-                      </p>
-                    ) : null}
-                    <p className="muted small">{t(target === "pr" ? "gtc_pr_note" : "gtc_compare_note")}</p>
-                  </div>
-                ) : null}
-                {request.target === target && target === "paths" ? (
-                  <div className="gtc-sub stack tight">
-                    <label htmlFor={id("path")}>{t("vch_field_path")}</label>
-                    <ValuePicker id={id("path")} source={{ name: "project-folder" }} value={request.path || null} fieldLabel={t("vch_field_path")} placeholder={t("gtc_choose_folder")} describedBy={problem === "path" ? "vch-path-problem" : undefined} onChange={(path) => set({ path })} />
-                    {problem === "path" ? (
-                      <span className="small field-problem" id="vch-path-problem" role="status" data-testid="path-problem">
-                        {t("vch_path_required")}
-                      </span>
-                    ) : null}
-                  </div>
-                ) : null}
-              </div>
-            );
-          })}
+          {cards ? (
+            <>
+              {COMMON_TARGETS.map(targetRow)}
+              <Fold summary={t("gtc_more_targets")} icon="more" open={rareOpen} testId="more-targets">
+                {TARGETS.filter((target) => RARE_TARGETS.has(target)).map(targetRow)}
+              </Fold>
+            </>
+          ) : (
+            TARGETS.map(targetRow)
+          )}
         </div>
         {noGit ? (
           <p className="small muted" id={id("no-git")}>
@@ -246,23 +372,25 @@ export function GateTargetChoice({ request, set, data, git, idPrefix, onSaved }:
           </p>
         ) : null}
 
-        <div className="stack tight gtc-default" data-testid="save-default-block">
-          <div className="row wrap">
-            <button type="button" className="btn" disabled={!saveable || saving} aria-describedby={id("default-note")} onClick={() => void saveDefault()} data-testid="save-default">
-              {t("gtc_save_default")}
-            </button>
-            {saved ? (
-              <span className="small" role="status" data-testid="default-saved">
-                {t("gtc_default_saved")}
-              </span>
-            ) : null}
+        {external ? (
+          <div className="gtc-default">{note}</div>
+        ) : (
+          <div className="stack tight gtc-default" data-testid="save-default-block">
+            <div className="row wrap">
+              <button type="button" className="btn" disabled={!saver.saveable || saver.saving} aria-describedby={id("default-note")} onClick={() => void saver.save()} data-testid="save-default">
+                <Icon name="star" />
+                {t("gtc_save_default")}
+              </button>
+              {saver.saved ? (
+                <span className="small" role="status" data-testid="default-saved">
+                  {t("gtc_default_saved")}
+                </span>
+              ) : null}
+            </div>
+            {note}
+            {saver.failure ? <ErrorNotice error={saver.failure} /> : null}
           </div>
-          <p className="small muted" id={id("default-note")}>
-            {saveable ? t("gtc_default_note") : t("gtc_default_not_saveable")}
-            {data?.saved.scope ? ` ${t("gtc_default_current", { gates: gatesText(data.saved.gates), scope: t(`gtc_scope_${data.saved.scope}`) })}` : ""}
-          </p>
-          {failure ? <ErrorNotice error={failure} /> : null}
-        </div>
+        )}
       </section>
     </>
   );

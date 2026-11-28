@@ -5,7 +5,7 @@ import { EXIT_USAGE, errorPayload, reportError, writeJson } from "../output.js";
 import { translator, type Translator } from "../../i18n/index.js";
 import { resolveHome, workspaceDir } from "../../core/home/index.js";
 import { workspaceId } from "../../core/ids/index.js";
-import { createProfile, deleteProfile, listProfiles, ProfileError, setDefaultProfile } from "../../core/profiles/index.js";
+import { createProfile, deleteProfile, listProfiles, ProfileError, renameProfile, setDefaultProfile } from "../../core/profiles/index.js";
 import { parseSkipList } from "../../core/selection/index.js";
 
 const tr = translator("profiles");
@@ -23,6 +23,7 @@ const SUBCOMMANDS: Record<string, Subcommand> = {
   create: { run: runCreate, args: 1, options: ["from", "skip", "label", "description", "replace", "if-match"] },
   save: { run: runSave, args: 0, options: ["run", "as", "label", "description", "replace", "if-match"] },
   "set-default": { run: runSetDefault, args: 1, options: ["if-match"] },
+  rename: { run: runRename, args: 2, options: ["if-match"] },
   delete: { run: runDelete, args: 1, options: ["if-match"] },
 };
 const VALUE_OPTIONS = ["from", "skip", "run", "as", "label", "description", "replace", "if-match"];
@@ -55,7 +56,8 @@ function runList(ctx: CommandContext, projectDir: string, t: Translator): number
   }
   ctx.stdout(t("profiles_listed", { count: list.profiles.length, default: list.default }) + "\n");
   for (const p of list.profiles) {
-    ctx.stdout(t("profiles_line", { marker: p.isDefault ? "*" : "-", ref: p.ref, label: p.label ? `  ${p.label}` : "", extends: p.extends ? `  (herda de ${p.extends})` : "" }) + "\n");
+    const inherited = p.extends ? t("profiles_line_extends", { profile: p.extends }) : "";
+    ctx.stdout(t("profiles_line", { marker: p.isDefault ? "*" : "-", ref: p.ref, label: p.label ? `  ${p.label}` : "", extends: inherited }) + "\n");
   }
   return 0;
 }
@@ -131,20 +133,42 @@ function runDelete(ctx: CommandContext, projectDir: string, t: Translator): numb
   return 0;
 }
 
+function runRename(ctx: CommandContext, projectDir: string, t: Translator): number {
+  const [, id, to] = ctx.args;
+  if (id === undefined || to === undefined) {
+    const code = id === undefined ? "PROFILE_ID_REQUIRED" : "PROFILE_NEW_ID_REQUIRED";
+    const key = id === undefined ? "profiles_missing_id" : "profiles_rename_missing_to";
+    return reportError(ctx, ctx.json, code, t(key), t("profiles_rename_usage"), EXIT_USAGE);
+  }
+  const result = renameProfile(projectDir, id, to, ifMatch(ctx));
+  if (ctx.json) ok(ctx, { projectDir, ...result });
+  else ctx.stdout(t("profiles_renamed", { id: result.id, to: result.to, file: result.file }) + "\n");
+  return 0;
+}
+
 export const command: CommandModule = {
   name: "profiles",
-  description: tr("profiles_description"),
+  subcommands: Object.keys(SUBCOMMANDS),
+  positionals: "[<subcommand>]",
+  subcommandArgs: {
+    create: "<id> --from <profile>",
+    save: "--run <run-id> --as <id>",
+    "set-default": "<id>",
+    rename: "<id> <new-id>",
+    delete: "<id>",
+  },
+  get description() { return tr("profiles_description"); },
   options: [
-    { name: "cwd", type: "string", description: tr("profiles_option_cwd") },
-    { name: "from", type: "string", description: tr("profiles_option_from") },
-    { name: "skip", type: "string", description: tr("profiles_option_skip") },
-    { name: "run", type: "string", description: tr("profiles_option_run") },
-    { name: "as", type: "string", description: tr("profiles_option_as") },
-    { name: "label", type: "string", description: tr("profiles_option_label") },
-    { name: "description", type: "string", description: tr("profiles_option_description") },
-    { name: "replace", type: "boolean", description: tr("profiles_option_replace") },
-    { name: "if-match", type: "string", description: tr("profiles_option_if_match") },
-    { name: "no-interactive", type: "boolean", description: tr("profiles_option_no_interactive") },
+    { name: "cwd", type: "string", get description() { return tr("profiles_option_cwd"); } },
+    { name: "from", type: "string", get description() { return tr("profiles_option_from"); } },
+    { name: "skip", type: "string", get description() { return tr("profiles_option_skip"); } },
+    { name: "run", type: "string", get description() { return tr("profiles_option_run"); } },
+    { name: "as", type: "string", get description() { return tr("profiles_option_as"); } },
+    { name: "label", type: "string", get description() { return tr("profiles_option_label"); } },
+    { name: "description", type: "string", get description() { return tr("profiles_option_description"); } },
+    { name: "replace", type: "boolean", get description() { return tr("profiles_option_replace"); } },
+    { name: "if-match", type: "string", get description() { return tr("profiles_option_if_match"); } },
+    { name: "no-interactive", type: "boolean", get description() { return tr("profiles_option_no_interactive"); } },
   ],
   run(ctx) {
     const t = tr;

@@ -9,8 +9,8 @@ const tr = translator("discover");
 
 export const command: CommandModule = {
   name: "discover",
-  description: tr("discover_description"),
-  options: [{ name: "cwd", type: "string", description: tr("discover_option_cwd") }],
+  get description() { return tr("discover_description"); },
+  options: [{ name: "cwd", type: "string", get description() { return tr("discover_option_cwd"); } }],
   run(ctx) {
     const usage = (code: string, key: string, params: Record<string, string> = {}) =>
       reportError(ctx, ctx.json, code, tr(key, params), tr(`${key}_fix`, params), EXIT_USAGE);

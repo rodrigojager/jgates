@@ -324,7 +324,12 @@ test("verifyMatrix refuses a cited test whose title does not say it exercises th
   const bridge = fresh.adapters.find((a) => a.id === "quality-bridge");
   const status = Object.fromEntries(bridge.capabilities.map((c) => [c.id, c.status]));
   assert.equal(status["file-size"], "integrated");
-  for (const id of ["lint", "sast", "secrets", "dependencies", "duplication", "iac", "coverage", "unit"]) {
+  // Lint is declared for another reason: the bridge's MegaLinter subcheck is off, JGates runs its own lint tools.
+  const lint = bridge.capabilities.find((x) => x.id === "lint");
+  assert.equal(lint.status, "declared");
+  assert.match(lint.note.ptBR, /MegaLinter da ponte está desativada/);
+  assert.match(lint.note.en, /MegaLinter subcheck is disabled/);
+  for (const id of ["sast", "secrets", "dependencies", "duplication", "iac", "coverage", "unit"]) {
     const c = bridge.capabilities.find((x) => x.id === id);
     assert.equal(c.status, "declared", id);
     assert.match(c.note.ptBR, /smoke com Docker da ponte/, id);

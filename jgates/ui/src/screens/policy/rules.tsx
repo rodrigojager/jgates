@@ -11,6 +11,26 @@ import { t } from "../../i18n";
 
 const POLICY_FILE = ".jgates/policy.yml";
 
+/** The rule keys whose `enabled` and `threshold` the engine reads (the minimum coverage of the test adapters). */
+const MINIMUM_RULE = /^(coverage|mutation)\.minimum(\.|$)/;
+
+/**
+ * What the engine reads of policy.yml: `requiredEvidence`, `rules.<selector>.locked` and, for the minimum-coverage
+ * rules, `enabled` and `threshold`. The `exceptions` list and the `severity` of any rule are only stored (the plan
+ * review lists them), and so is the `enabled` of every other rule key: nothing decides anything from them yet.
+ * `data-control-unavailable` is how the product marks a control that changes nothing (see the execution screen).
+ */
+export function notAppliedByEngine(field: { path: ReadonlyArray<string | number> }): boolean {
+  const [head, rule, key] = field.path;
+  if (head === "exceptions") return true;
+  if (head !== "rules") return false;
+  if (key === "severity") return true;
+  return key === "enabled" && !(typeof rule === "string" && MINIMUM_RULE.test(rule));
+}
+
+/** The reason shown on a control the engine does not read; null for one it does. */
+const unavailableReason = (field: { path: ReadonlyArray<string | number> }): string | null => (notAppliedByEngine(field) ? t("pol_not_applied") : null);
+
 /**
  * The policy file of this project as a form (rules, required evidence, exceptions), derived from its schema and written
  * one key at a time. A missing file is created from its template on request. Under a governed policy (the policy comes
@@ -68,7 +88,7 @@ export function ProjectPolicyRules({ governed }: { governed: { policy: string } 
           {!readOnly ? (
             <div>
               <button type="button" className="btn primary" disabled={creating} aria-busy={creating || undefined} onClick={() => void create()} data-testid="policy-create">
-                {creating ? <Spinner /> : null}
+                {creating ? <Spinner /> : <Icon name="file" />}
                 {t("pol_rules_create", { file: POLICY_FILE })}
               </button>
             </div>
@@ -78,7 +98,12 @@ export function ProjectPolicyRules({ governed }: { governed: { policy: string } 
       {loaded.data && loaded.data.file.exists ? (
         <div aria-busy={loaded.reloading ? true : undefined}>
           <Updating active={loaded.reloading} />
-          <DerivedFormView form={loaded.data} editor={editor} reload={loaded.reload} readOnly={readOnly} headingLevel={3} />
+          <div className="notice" role="note" data-testid="policy-not-applied-note">
+            <Icon name="info" />
+            <p className="small">{t("pol_not_applied_note")}</p>
+          </div>
+          {/* `unavailable` is read by DerivedFormView to mark each control the engine does not read (data-control-unavailable). */}
+          <DerivedFormView form={loaded.data} editor={editor} reload={loaded.reload} readOnly={readOnly} headingLevel={3} unavailable={unavailableReason} />
         </div>
       ) : null}
     </section>

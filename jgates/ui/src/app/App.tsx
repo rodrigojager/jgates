@@ -1,16 +1,13 @@
 import { Suspense, useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
 import { useFocusTrap } from "../components/useFocusTrap";
 import { t } from "../i18n";
-import { areaOfPath } from "./areas";
+import { POLICY_UNAVAILABLE_SCREENS, areaOfPath } from "./areas";
 import { currentPath, navigate, redirectOf, resolveScreen, startPath, useRoute } from "./route";
 import { useShell } from "./shell-context";
 import { Sidebar } from "./Sidebar";
 import { ActiveRunBanner, AreaUnavailable, ServerStopped, SessionExpired, SetupGate } from "./states";
 import { Topbar } from "./Topbar";
 import { PolicyUnavailable } from "../screens/policy/PolicyBand";
-
-/** The screens that need a project to validate: unavailable while the interface edits the CI policy. */
-const PROJECT_ONLY_SCREENS = new Set(["overview", "history", "validations-choose", "validations-review", "validations-run", "validations-result", "plan"]);
 
 /** Width under which the menu is a drawer (the narrowest layout width). */
 const NARROW = "(max-width: 700px)";
@@ -92,7 +89,8 @@ export function App() {
   if (connection === "stopped") body = <ServerStopped path={info?.workspace.path ?? ""} />;
   else if (connection === "expired") body = <SessionExpired />;
   else if (!info) body = <p className="spinner-text" role="status">{t("loading")}</p>;
-  else if (found && policyMode && PROJECT_ONLY_SCREENS.has(found.mod.screen.id)) body = <PolicyUnavailable />;
+  // A screen whose actions the server refuses while a CI policy is edited says so at entry (areas.ts lists them).
+  else if (found && policyMode && POLICY_UNAVAILABLE_SCREENS.has(found.mod.screen.id)) body = <PolicyUnavailable />;
   else if (found) {
     const Screen = found.mod.default;
     body = (

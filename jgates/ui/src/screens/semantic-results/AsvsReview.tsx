@@ -5,6 +5,8 @@ import { t, tOr } from "../../i18n";
 export interface AsvsReviewReport {
   asvsVersion: string | null;
   level: number | null;
+  /** The Quality run whose map decided what was reviewed (null for older runs that did not record it). */
+  qualityRun?: string | null;
   hasLedger: boolean;
   examined: Array<{ id: string; outcome: "finding" | "no-violation-found"; references: number }>;
   notExaminable: Array<{ id: string; reason: string | null; detail: string | null }>;

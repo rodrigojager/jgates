@@ -3,9 +3,11 @@ import { ApiError, api } from "../../api";
 import { Dialog, ErrorNotice, Loading, Pill, Spinner, Updating, useAsync } from "../../components/common";
 import { DiffView } from "../../components/DiffView";
 import { Icon } from "../../components/icons";
+import { ActionBar, IconButton, PageHeader } from "../../components/page";
 import { LockedField } from "../../components/LockedField";
 import { OriginLine, type OriginRef, type SaveTarget } from "../../components/origin";
 import { useToast } from "../../components/Toast";
+import { useReviewedSave } from "../../components/reviewed-save";
 import { t, tOr } from "../../i18n";
 import type { ScreenMeta } from "../../registry";
 import { ConfigDiagnostics, type ConfigDiagnostic } from "../config-profiles/diagnostics";
@@ -31,6 +33,7 @@ interface Field {
   /** The value the engine uses when nothing is set. */
   default: Value;
   explicit: boolean;
+  inheritedConcurrency?: number | null;
   origin: OriginRef;
   saveTo: SaveTarget;
 }
@@ -38,6 +41,7 @@ interface Field {
 interface View {
   mode: "local" | "governed";
   governed: { policy: string } | null;
+  file: string;
   revision: string | null;
   fields: Field[];
   /** Problems of the configuration files (file, key, line); the values above are what the files hold. */
@@ -47,6 +51,7 @@ interface View {
 interface Preview {
   changed: boolean;
   diff: string;
+  revision: string;
 }
 
 const GROUPS: Array<{ id: string; keys: string[] }> = [
@@ -57,6 +62,16 @@ const GROUPS: Array<{ id: string; keys: string[] }> = [
 
 const OTHER = "__other__";
 const UNSET = "__unset__";
+const MAX_NUMBER = 10_000_000;
+const enteredNumber = (text: string): number | undefined => {
+  const n = Number(text);
+  return Number.isInteger(n) && n >= 1 && n <= MAX_NUMBER ? n : undefined;
+};
+
+function unsetLabel(field: Field): string {
+  if (field.key !== "concurrency") return t("cfe_unset");
+  return field.inheritedConcurrency == null ? t("cfe_automatic") : t("cfe_inherited_value", { n: field.inheritedConcurrency });
+}
 
 function amount(field: Field, n: number): string {
   if (field.unit === "seconds") return t("cfe_unit_seconds", { n });
@@ -66,7 +81,7 @@ function amount(field: Field, n: number): string {
 }
 
 function show(field: Field, value: Value): string {
-  if (value === null || value === undefined) return t(field.kind === "integer" ? "cfe_unset" : "cfe_unset_choice");
+  if (value === null || value === undefined) return field.kind === "integer" ? unsetLabel(field) : t("cfe_unset_choice");
   if (field.kind === "boolean") return t(value ? "cfe_on" : "cfe_off");
   if (field.kind === "enum") return tOr(`cfe_opt_${field.key}_${value}`, String(value));
   return typeof value === "number" ? amount(field, value) : String(value);
@@ -86,22 +101,22 @@ function Switch({ id, labelId, helpId, checked, disabled, onChange }: { id: stri
 }
 
 /** A duration, size or count: presets plus "Outro valor", and "Sem limite" where the setting has no default. */
-function NumberControl({ field, id, labelId, helpId, label, value, disabled, onChange }: { field: Field; id: string; labelId: string; helpId: string; label: string; value: Value; disabled: boolean; onChange: (next: number | null) => void }) {
+function NumberControl({ field, id, labelId, helpId, label, value, raw, onRaw, onChange }: { field: Field; id: string; labelId: string; helpId: string; label: string; value: Value; raw: string | undefined; onRaw: (text: string | undefined) => void; onChange: (next: number | null) => void }) {
   const current = typeof value === "number" ? value : null;
   const presets = field.presets ?? [];
   const choices = current !== null && !presets.includes(current) ? [...presets, current].sort((a, b) => a - b) : presets;
-  const [typing, setTyping] = useState(false);
-  const [text, setText] = useState(current === null ? "" : String(current));
-  const problem = typing && text !== "" && !(Number.isInteger(Number(text)) && Number(text) >= 1) ? t("cfe_number_invalid") : null;
+  const typing = raw !== undefined;
+  const text = raw ?? (current === null ? "" : String(current));
+  const problem = typing && enteredNumber(text) === undefined ? t("cfe_number_invalid") : null;
   const box = (
     <input
       id={presets.length > 0 ? `${id}-other` : id}
       type="number"
       inputMode="numeric"
       min={1}
+      max={MAX_NUMBER}
       className="input number"
       value={text}
-      disabled={disabled}
       autoFocus={presets.length > 0}
       aria-label={presets.length > 0 ? t("cfe_other_of", { name: label }) : undefined}
       aria-labelledby={presets.length > 0 ? undefined : labelId}
@@ -109,9 +124,10 @@ function NumberControl({ field, id, labelId, helpId, label, value, disabled, onC
       aria-invalid={problem ? true : undefined}
       data-free-text="number"
       onChange={(e) => {
-        setText(e.target.value);
-        const n = Number(e.target.value);
-        if (e.target.value !== "" && Number.isInteger(n) && n >= 1) onChange(n);
+        const next = e.target.value;
+        onRaw(next);
+        const n = enteredNumber(next);
+        if (n !== undefined) onChange(n);
       }}
     />
   );
@@ -133,19 +149,18 @@ function NumberControl({ field, id, labelId, helpId, label, value, disabled, onC
         id={id}
         className="input"
         value={typing ? OTHER : current === null ? UNSET : String(current)}
-        disabled={disabled}
         aria-labelledby={labelId}
         aria-describedby={helpId}
         onChange={(e) => {
           if (e.target.value === OTHER) {
-            setText(current === null ? "" : String(current));
-            return setTyping(true);
+            onRaw(current === null ? "" : String(current));
+            return;
           }
-          setTyping(false);
+          onRaw(undefined);
           onChange(e.target.value === UNSET ? null : Number(e.target.value));
         }}
       >
-        {field.default === null ? <option value={UNSET}>{t("cfe_unset")}</option> : null}
+        {field.key === "concurrency" || field.default === null ? <option value={UNSET}>{unsetLabel(field)}</option> : null}
         {choices.map((n) => (
           <option key={n} value={String(n)}>
             {amount(field, n)}
@@ -156,8 +171,8 @@ function NumberControl({ field, id, labelId, helpId, label, value, disabled, onC
       {typing ? (
         <div className="row wrap">
           {box}
-          <button type="button" className="btn" onClick={() => setTyping(false)}>
-            {t("cfe_back_to_list")}
+          <button type="button" className="btn" onClick={() => onRaw(undefined)}>
+            <Icon name="list" /> {t("cfe_back_to_list")}
           </button>
         </div>
       ) : null}
@@ -186,17 +201,19 @@ function Choice({ field, id, labelId, helpId, value, disabled, onChange }: { fie
   );
 }
 
-function FieldRow({ field, locked, draft, onChange }: { field: Field; locked: string | null; draft: Map<string, Value>; onChange: (field: Field, next: Value) => void }) {
+function FieldRow({ field, locked, draft, raw, onRaw, onChange }: { field: Field; locked: string | null; draft: Map<string, Value>; raw: string | undefined; onRaw: (text: string | undefined) => void; onChange: (field: Field, next: Value) => void }) {
   const label = t(`cfe_f_${field.key}`);
   const id = `cfe-${field.key}`;
   const labelId = `${id}-label`;
   const helpId = `${id}-help`;
   const pending = draft.has(field.key);
-  const value = pending ? (draft.get(field.key) as Value) ?? field.default : field.value;
+  const current = field.key === "concurrency" && !field.explicit ? null : field.value;
+  const next = draft.get(field.key);
+  const value = pending ? next ?? (field.key === "concurrency" ? null : field.default) : current;
   if (locked) {
     return (
       <div data-field={field.key}>
-        <LockedField label={label} value={show(field, field.value)} reason={locked} />
+        <LockedField label={label} value={show(field, field.key === "concurrency" && field.origin.layer === "defaults" ? null : field.value)} reason={locked} />
       </div>
     );
   }
@@ -217,12 +234,12 @@ function FieldRow({ field, locked, draft, onChange }: { field: Field; locked: st
       ) : field.kind === "enum" ? (
         <Choice field={field} id={id} labelId={labelId} helpId={helpId} value={value} disabled={false} onChange={(next) => onChange(field, next)} />
       ) : (
-        <NumberControl key={`${field.key}:${String(field.value)}`} field={field} id={id} labelId={labelId} helpId={helpId} label={label} value={value} disabled={false} onChange={(next) => onChange(field, next)} />
+        <NumberControl key={`${field.key}:${String(field.value)}`} field={field} id={id} labelId={labelId} helpId={helpId} label={label} value={value} raw={raw} onRaw={onRaw} onChange={(next) => onChange(field, next)} />
       )}
       <div className="row wrap">
-        {field.explicit && !pending && field.value !== field.default ? (
-          <button type="button" className="btn" aria-label={t("cfe_reset_aria", { name: label })} onClick={() => onChange(field, null)}>
-            {t("cfe_reset")}
+        {field.explicit && !pending && (field.key === "concurrency" || field.value !== field.default) ? (
+          <button type="button" className="btn" aria-label={t("cfe_reset_aria", { name: label })} onClick={() => { onRaw(undefined); onChange(field, null); }}>
+            <Icon name="refresh" /> {t("cfe_reset")}
           </button>
         ) : null}
       </div>
@@ -235,7 +252,20 @@ export default function ConfigExecutionScreen() {
   const toast = useToast();
   const view = useAsync<View>(() => api("GET", "/api/config/execution"), "execution");
   const [draft, setDraft] = useState<Map<string, Value>>(new Map());
-  const [review, setReview] = useState<{ preview: Preview | null; error: unknown; busy: boolean } | null>(null);
+  const [raw, setRaw] = useState<Map<string, string>>(new Map());
+  const [dialog, setDialog] = useState<{ error: unknown; busy: "preview" | "save" | null } | null>(null);
+  const payload = { file: view.data?.file ?? "jgates.yml", revision: view.data?.revision ?? null, changes: Object.fromEntries(draft), raw: Object.fromEntries(raw) };
+  const { reviewed, review, clear } = useReviewedSave<typeof payload, Preview>(payload);
+  const invalid = [...raw.values()].some((text) => enteredNumber(text) === undefined);
+  const discard = () => {
+    setRaw(new Map());
+    setDraft(new Map());
+    clear();
+  };
+  const closeReview = () => {
+    clear();
+    setDialog(null);
+  };
 
   if (view.error && !view.data) return <ErrorNotice error={view.error} onRetry={view.reload} />;
   if (!view.data) return <Loading />;
@@ -246,48 +276,57 @@ export default function ConfigExecutionScreen() {
   const change = (field: Field, next: Value) => {
     setDraft((prev) => {
       const map = new Map(prev);
-      const same = next === null ? !field.explicit : next === field.value;
+      const same = next === null ? !field.explicit : next === field.value && (field.key !== "concurrency" || field.explicit);
       if (same) map.delete(field.key);
       else map.set(field.key, next);
       return map;
     });
   };
-  const changes = () => Object.fromEntries(draft);
+  const changeRaw = (key: string, text: string | undefined) => {
+    setRaw((prev) => {
+      const map = new Map(prev);
+      if (text === undefined) map.delete(key);
+      else map.set(key, text);
+      return map;
+    });
+  };
 
   const openReview = async () => {
-    setReview({ preview: null, error: null, busy: true });
+    if (invalid || draft.size === 0) return;
+    setDialog({ error: null, busy: "preview" });
     try {
-      const preview = await api<Preview>("POST", "/api/config/execution/preview", { changes: changes() });
-      setReview({ preview, error: null, busy: false });
+      await review(({ changes }) => api("POST", "/api/config/execution/preview", { changes }));
+      setDialog((current) => current && { error: null, busy: null });
     } catch (error) {
-      setReview({ preview: null, error, busy: false });
+      setDialog((current) => current && { error, busy: null });
     }
   };
 
   const save = async () => {
-    setReview((r) => (r ? { ...r, busy: true, error: null } : r));
+    if (invalid || !reviewed?.preview.changed) return;
+    setDialog({ busy: "save", error: null });
     try {
+      const { changes } = reviewed.payload;
       // The answer is the same payload as the GET: the screen takes it instead of asking again.
-      const answer = await api<View>("PUT", "/api/config/execution", { expectedRevision: v.revision, changes: changes() });
-      toast(t("cfe_saved", { count: draft.size }), "ok");
-      setDraft(new Map());
-      setReview(null);
+      const answer = await api<View>("PUT", "/api/config/execution", { expectedRevision: reviewed.preview.revision, changes });
+      toast(t("cfe_saved", { count: Object.keys(changes).length }), "ok");
+      discard();
+      closeReview();
       if (answer?.fields) view.prime(answer);
       else view.reload();
     } catch (error) {
-      setReview((r) => (r ? { ...r, busy: false, error } : r));
+      setDialog({ error, busy: null });
     }
   };
 
-  const conflict = review?.error instanceof ApiError && (review.error.status === 409 || review.error.code === "REVISION_CONFLICT");
+  const conflict = dialog?.error instanceof ApiError && dialog.error.code === "REVISION_CONFLICT";
+  const preview = reviewed?.preview;
 
   return (
     <div className="stack" aria-busy={view.reloading}>
-      <div>
-        <h1>{t("cfe_title")}</h1>
-        <p>{t("cfe_lead")}</p>
-      </div>
-      <Updating active={view.reloading} />
+      <PageHeader icon="play" title={t("cfe_title")} purpose={t("cfe_lead")} actions={<IconButton icon="back" label={t("nav_rules")} href="#/config" />}>
+        <Updating active={view.reloading} />
+      </PageHeader>
       {/* A key written by hand that the schema refuses (in any file): the values are still those the files hold. */}
       {(v.diagnostics ?? []).length > 0 ? <ConfigDiagnostics readable diagnostics={v.diagnostics ?? []} onRetry={view.reload} /> : null}
       {locked ? (
@@ -303,19 +342,25 @@ export default function ConfigExecutionScreen() {
           {group.id === "ci" ? <p className="small muted">{t("cfe_group_ci_lead")}</p> : null}
           {group.keys.map((key) => {
             const field = v.fields.find((f) => f.key === key);
-            return field ? <FieldRow key={`${key}:${v.revision}`} field={field} locked={locked} draft={draft} onChange={change} /> : null;
+            return field ? <FieldRow key={`${key}:${v.revision}`} field={field} locked={locked} draft={draft} raw={raw.get(key)} onRaw={(text) => changeRaw(key, text)} onChange={change} /> : null;
           })}
         </section>
       ))}
 
       {!locked ? (
-        <div className="row wrap cfe-actions" role="group" aria-label={t("cfe_actions")}>
-          <button type="button" className="btn primary" disabled={draft.size === 0 || review !== null} title={draft.size === 0 ? t("nothing_changed") : undefined} onClick={() => void openReview()}>
-            {t("cfe_review", { count: draft.size })}
-          </button>
-          <button type="button" className="btn" disabled={draft.size === 0} title={draft.size === 0 ? t("nothing_changed") : undefined} onClick={() => setDraft(new Map())}>
-            {t("cfe_discard")}
-          </button>
+        <div className="cfe-actions" role="group" aria-label={t("cfe_actions")}>
+          <ActionBar
+            secondary={
+              <button type="button" className="btn" disabled={draft.size === 0 && raw.size === 0} title={draft.size === 0 && raw.size === 0 ? t("nothing_changed") : undefined} onClick={discard}>
+                <Icon name="back" /> {t("cfe_discard")}
+              </button>
+            }
+            primary={
+              <button type="button" className="btn primary" disabled={draft.size === 0 || invalid || dialog !== null} title={invalid ? t("reason_fix_errors") : draft.size === 0 ? t("nothing_changed") : undefined} onClick={() => void openReview()}>
+                <Icon name="eye" /> {t("cfe_review", { count: draft.size })}
+              </button>
+            }
+          />
         </div>
       ) : null}
 
@@ -326,12 +371,12 @@ export default function ConfigExecutionScreen() {
         </p>
       </div>
 
-      {review ? (
-        <Dialog title={t("cfe_review_title")} onClose={() => setReview(null)} wide>
+      {dialog ? (
+        <Dialog title={t("cfe_review_title")} onClose={closeReview} keepOpen={dialog.busy !== null} wide>
           <div className="stack" data-testid="cfe-review">
             <p className="small">{t("cfe_review_lead", { file: "jgates.yml" })}</p>
-            {review.busy && !review.preview ? <Loading /> : null}
-            {review.preview ? review.preview.changed ? <DiffView diff={review.preview.diff} /> : <p className="notice" role="status">{t("cfe_review_unchanged")}</p> : null}
+            {dialog.busy === "preview" ? <Loading /> : null}
+            {preview?.changed ? <DiffView diff={preview.diff} /> : !dialog.busy && !dialog.error ? <p className="notice" role="status">{t(preview ? "cfe_review_unchanged" : "cfe_review_again")}</p> : null}
             {conflict ? (
               <div className="notice warn" role="alert">
                 <Icon name="alert" />
@@ -342,8 +387,8 @@ export default function ConfigExecutionScreen() {
                       type="button"
                       className="btn"
                       onClick={() => {
-                        setReview(null);
-                        setDraft(new Map());
+                        closeReview();
+                        discard();
                         view.reload();
                       }}
                     >
@@ -353,16 +398,16 @@ export default function ConfigExecutionScreen() {
                   </div>
                 </div>
               </div>
-            ) : review.error ? (
-              <ErrorNotice error={review.error} />
+            ) : dialog.error ? (
+              <ErrorNotice error={dialog.error} />
             ) : null}
             <div className="row wrap">
-              <button type="button" className="btn primary" disabled={!review.preview || !review.preview.changed || review.busy || conflict} onClick={() => void save()}>
-                {review.busy && review.preview ? <Spinner /> : null}
+              <button type="button" className="btn primary" disabled={!preview?.changed || invalid || dialog.busy !== null || conflict} onClick={() => void save()}>
+                {dialog.busy === "save" ? <Spinner /> : <Icon name="check" />}
                 {t("save")}
               </button>
-              <button type="button" className="btn" onClick={() => setReview(null)}>
-                {t("cancel")}
+              <button type="button" className="btn" disabled={dialog.busy !== null} onClick={closeReview}>
+                <Icon name="x" /> {t("cancel")}
               </button>
             </div>
           </div>

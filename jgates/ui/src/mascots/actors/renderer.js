@@ -122,10 +122,32 @@ export class MascotGallery {
         this.renderer.render(this.fadeScene, this.fadeCamera);
       }
     }
+    this.paintEchoes(rect, width);
     this.frames++;
     this.canvas.dataset.frames = String(this.frames);
     this.canvas.dataset.statuses = [...this.views.values()].map(v => v.actor.status).join(',');
     this.canvas.dataset.dimmed = [...this.views.values()].filter(v => v.dim > .5).map(v => v.domain).join(',');
+  }
+  /**
+   * Echoes: small 2D canvases elsewhere on the page (`canvas[data-mascot-echo="<domain>"]` under `echoRoot`, for
+   * instance one per row of a list) that show the same mascot. Each frame that was just drawn is copied into them, so
+   * they are the animated model itself, in miniature, at no extra 3D cost; between frames they keep the last picture.
+   */
+  paintEchoes(rect, width) {
+    if (!this.echoRoot) return;
+    const ratio = this.canvas.width / width;
+    for (const target of this.echoRoot.querySelectorAll('canvas[data-mascot-echo]')) {
+      const view = this.views.get(target.dataset.mascotEcho);
+      if (!view) continue;
+      const from = view.element.getBoundingClientRect(), to = target.getBoundingClientRect();
+      if (from.width < 1 || from.height < 1 || to.width < 1 || to.height < 1) continue;
+      const w = Math.round(to.width * ratio), h = Math.round(to.height * ratio);
+      if (target.width !== w || target.height !== h) { target.width = w; target.height = h; }
+      const ctx = target.getContext('2d');
+      ctx.clearRect(0, 0, w, h);
+      ctx.drawImage(this.canvas, (from.left - rect.left) * ratio, (from.top - rect.top) * ratio, from.width * ratio, from.height * ratio, 0, 0, w, h);
+      target.dataset.painted = 'true';
+    }
   }
   inspect() { return { frames: this.frames, contextLost: !!this.contextLost, paused: this.paused, reducedMotion: this.reducedMotion, views: [...this.views.values()].map(v => v.actor.inspect()), dimmed: Object.fromEntries([...this.views.values()].map(v => [v.domain, v.dim])), render: { calls: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles, geometries: this.renderer.info.memory.geometries, textures: this.renderer.info.memory.textures } }; }
   dispose() {

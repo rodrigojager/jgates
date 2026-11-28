@@ -42,6 +42,7 @@ function RemoveDialog({ name, onClose, onDone }: { name: string; onClose: () => 
             {t("pk_key_remove_confirm")}
           </button>
           <button type="button" className="btn" onClick={onClose}>
+            <Icon name="x" />
             {t("pk_cancel")}
           </button>
         </div>
@@ -145,6 +146,7 @@ export function KeyControl({ name, secret, writable, onChanged }: { name: string
               {t("pk_key_save")}
             </button>
             <button type="button" className="btn" onClick={close}>
+              <Icon name="x" />
               {t("pk_cancel")}
             </button>
           </div>

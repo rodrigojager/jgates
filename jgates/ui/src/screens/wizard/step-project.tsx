@@ -9,7 +9,7 @@ import { t } from "../../i18n";
 import type { Declared } from "../workspace/components-tab";
 import { DeclareDialog } from "../workspace/declare-dialog";
 import { advance, fetchProject, type FieldState, type ProjectComponent, type ProjectInfo } from "./api";
-import { EquivalentCommand, StepNav } from "./parts";
+import { EquivalentCommand, StepNav, useLockedControl } from "./parts";
 import type { StepProps } from "./Wizard";
 
 interface Edit {
@@ -54,6 +54,8 @@ export function ProjectStep({ view, act, busy, back }: StepProps) {
   const [declaring, setDeclaring] = useState<WorkspaceSettings | null>(null);
   const [opening, setOpening] = useState(false);
   const declareButton = useRef<HTMLButtonElement>(null);
+  // Declaring a component writes .jgates/workspace.yml: refused in governed mode, so the button says so before the click.
+  const lockedControl = useLockedControl();
   const servicesRead = useRef(false);
   const load = useCallback(() => {
     fetchProject().then((next) => {
@@ -65,11 +67,12 @@ export function ProjectStep({ view, act, busy, back }: StepProps) {
           next.components.map((c) => {
             const base = detectedOf(c);
             const choice = current[c.id] ?? saved.get(c.id);
-            return [c.id, { language: choice?.language ?? base.language, framework: choice?.framework ?? base.framework, manager: choice?.manager ?? base.manager }];
+            return [c.id, { language: choice?.language ?? base.language, framework: choice?.framework === null ? "" : choice?.framework ?? base.framework, manager: choice?.manager ?? base.manager }];
           }),
         ),
       );
-      if (!servicesRead.current) setUseServices(view.setup.choices.services?.use ?? next.servicesDefault);
+      const serviceChoice = view.setup.choices.services;
+      if (!servicesRead.current) setUseServices(serviceChoice?.disableConfirmed ? false : serviceChoice?.use || next.servicesDefault);
       servicesRead.current = true;
     }, setError);
     // The saved choices are read once, when the step opens; a reload after a declaration keeps the edits on screen.
@@ -79,6 +82,7 @@ export function ProjectStep({ view, act, busy, back }: StepProps) {
 
   if (!info) return error ? <ErrorNotice error={error} onRetry={load} /> : <Loading label={t("wizard_loading_project")} />;
 
+  const showServices = info.servicesDefault || info.compose.files.length > 0;
   const set = (id: string, patch: Partial<Edit>) => setEdits((all) => ({ ...all, [id]: { ...(all[id] as Edit), ...patch } }));
   // A new language takes its own frameworks and managers: the ones of the old language would be a wrong pair (D26).
   const changeLanguage = (c: ProjectComponent, language: string) => set(c.id, { language, framework: "", manager: managersFor(c, language, info.vocabulary)[0] ?? "" });
@@ -87,9 +91,14 @@ export function ProjectStep({ view, act, busy, back }: StepProps) {
       const edit = edits[c.id];
       const base = detectedOf(c);
       if (!edit || (edit.language === base.language && edit.framework === base.framework && edit.manager === base.manager)) return [];
-      return [{ id: c.id, ...(edit.language ? { language: edit.language } : {}), ...(edit.framework ? { framework: edit.framework } : {}), ...(edit.manager ? { manager: edit.manager } : {}) }];
+      return [{
+        id: c.id,
+        ...(edit.language ? { language: edit.language } : {}),
+        ...(edit.framework !== base.framework || edit.language !== base.language ? { framework: edit.framework || null } : {}),
+        ...(edit.manager ? { manager: edit.manager } : {}),
+      }];
     });
-    void act(() => advance("project", { components, services: { use: useServices } }));
+    void act(() => advance("project", { components, ...(showServices ? { services: { use: useServices } } : {}) }));
   };
   const openDeclare = async () => {
     if (opening) return;
@@ -201,7 +210,7 @@ export function ProjectStep({ view, act, busy, back }: StepProps) {
       </ul>
       <div className="row wrap">
         {/* Never disabled while it loads: a disabled button loses the focus, and the dialog gives the focus back to it. */}
-        <button type="button" className="btn" ref={declareButton} onClick={() => void openDeclare()} aria-busy={opening} data-testid="wizard-declare">
+        <button type="button" className="btn" ref={declareButton} onClick={() => void openDeclare()} aria-busy={opening} data-testid="wizard-declare" {...lockedControl}>
           {opening ? <Spinner /> : <Icon name="folder" />}
           {t("wizard_project_declare_button")}
         </button>
@@ -219,13 +228,13 @@ export function ProjectStep({ view, act, busy, back }: StepProps) {
           onSaved={load}
         />
       ) : null}
-      {info.compose.files.length > 0 ? (
+      {showServices ? (
         <div className="card flat stack" data-testid="wizard-compose">
           <label className="row">
             <input type="checkbox" checked={useServices} onChange={(e) => setUseServices(e.target.checked)} />
             <span>{t("wizard_project_services")}</span>
           </label>
-          <p className="small muted">{t("wizard_project_services_files", { files: info.compose.files.join(", ") })}</p>
+          <p className="small muted">{info.compose.files.length > 0 ? t("wizard_project_services_files", { files: info.compose.files.join(", ") }) : t("wizard_project_no_compose")}</p>
           {useServices ? (
             <ul className="wizard-plain">
               {info.compose.services.map((s) => (

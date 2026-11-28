@@ -5,11 +5,11 @@ Cada ferramenta tem uma área própria na interface (`#/tools`, depois a ferrame
 ## A área de uma ferramenta
 
 - **Opções** (a aba padrão): formulário dos campos suportados, com valor padrão, exemplo, unidade e limites. "Usar valor herdado" é um controle separado de `false`, `0` ou vazio. Os grupos "Uso comum" e "Avançado" evitam uma página com centenas de opções, e a busca acha regra, descrição e caminho do campo.
-- **Arquivos**: os arquivos vinculados à ferramenta, com editor de texto, erros de sintaxe, diff e salvar. Mostra "compartilhado com pytest" quando outra instância usa o mesmo arquivo. A edição textual existe mesmo quando não há formulário.
+- **Arquivos**: os arquivos vinculados à ferramenta, com editor de texto, erros de sintaxe, diff e salvar. Mostra "compartilhado com pytest" quando outra instância usa o mesmo arquivo.
 - **Configuração efetiva**: os valores resolvidos e de onde vieram, incluindo flags e variáveis de ambiente que prevalecem sobre o arquivo. Se a resolução não puder ser completa, a tela diz que é parcial e por quê; ela nunca inventa uma configuração final.
 - **Execução** (recolhida): versão, runtime, comando, contexto, rede e o relatório esperado.
 
-Hoje há formulário para o Ruff e o pytest (adaptadores com "configuração assistida"). Para os demais, a aba Arquivos é a porta de entrada.
+Toda instância de ferramenta tem um formulário derivado em **Opções**. Adaptadores com configuração assistida oferecem campos guiados adicionais. Use **Arquivos** para editar diretamente os arquivos de configuração vinculados à ferramenta.
 
 ## Arquivos reais, com revisão
 

@@ -1,12 +1,15 @@
 import { useEffect, useState } from "react";
 import { ApiError, api } from "../../api";
 import { ErrorNotice, Loading } from "../../components/common";
+import { semanticSteps } from "../../components/flows";
 import { Heartbeat } from "../../components/Heartbeat";
 import { Icon } from "../../components/icons";
+import { FlowSteps, IconButton, PageHeader } from "../../components/page";
 import "../../components/run-summary.css";
 import { t, tOr } from "../../i18n";
 import type { ScreenMeta } from "../../registry";
 import { SemanticResultsView, type SemanticReport } from "../semantic-results/ResultsView";
+import { ReviewVerdict } from "../semantic-results/Verdict";
 import { SemanticMascotStrip, stageLabel, type SemanticMascotSnapshot } from "./SemanticMascotStrip";
 
 export const screen: ScreenMeta = { id: "semantic-run", path: "/semantic/runs/:id", area: "semantic", order: 53 };
@@ -190,18 +193,22 @@ export function SemanticRunBody({ id, embedded = false }: { id: string; embedded
   const closed = stages.filter((s) => s.state !== "waiting" && s.state !== "working").length;
   const current = stages.find((s) => s.state === "working");
 
+  // Until the run answers it is taken as running: that is what a run's own address is opened for.
+  const ended = run !== null && !running;
   return (
     <div className="stack">
       {embedded ? null : (
-        <div>
-          <div className="crumbs">
-            <a href="#/semantic">{t("semrun_back")}</a>
-          </div>
-          <h1>{t("semrun_title")}</h1>
-          <p className="muted small">
-            <code>{id}</code>
-          </p>
-        </div>
+        <>
+          <PageHeader
+            icon={ended ? "doc" : "refresh"}
+            title={ended ? t("semrun_title_done") : t("semrun_title")}
+            purpose={<code style={{ overflowWrap: "anywhere" }}>{id}</code>}
+            actions={<IconButton icon="history" label={t("semrun_back")} href="#/semantic" />}
+          />
+          {/* This review's own steps: the preparation is not a link (the setup prepares the next review), the run is this
+              screen and the report opens once the run ended. */}
+          <FlowSteps steps={semanticSteps({ runHref: `#/semantic/runs/${encodeURIComponent(id)}`, reportHref: ended ? `#/semantic/results/${encodeURIComponent(id)}` : null })} current={ended ? "report" : "run"} label={t("flow_semantic_label")} />
+        </>
       )}
       {notFound ? <p>{t("semrun_not_found")}</p> : null}
       {error ? <ErrorNotice error={error} onRetry={() => setVersion((n) => n + 1)} /> : null}
@@ -246,7 +253,9 @@ export function SemanticRunBody({ id, embedded = false }: { id: string; embedded
           <p>{t("semrun_connection_lost")}</p>
         </div>
       ) : null}
-      <SemanticMascotStrip snapshot={mascots} />
+      {/* Settled: the verdict (never with a mascot beside it), then the six phases as cards; running: the animated strip. */}
+      {report ? <ReviewVerdict report={report} /> : null}
+      <SemanticMascotStrip snapshot={mascots} variant="cards" />
       {run ? (
         <section aria-labelledby="semrun-events" className="stack">
           <h2 id="semrun-events">{t("semrun_events")}</h2>

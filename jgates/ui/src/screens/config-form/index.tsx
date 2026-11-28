@@ -1,6 +1,9 @@
 import { api } from "../../api";
 import { currentQuery, navigate } from "../../app/route";
 import { ErrorNotice, Loading, useAsync } from "../../components/common";
+import { GovernedNotice } from "../../components/GovernedNotice";
+import { useGoverned } from "../../components/useGoverned";
+import { IconButton, PageHeader } from "../../components/page";
 import { DerivedForm } from "../../forms/derived/DerivedForm";
 import type { FormSource } from "../../forms/derived/types";
 import { t } from "../../i18n";
@@ -21,6 +24,8 @@ export default function ConfigForm() {
   const file = query.get("file");
   const instance = query.get("instance");
   const source: FormSource | null = instance ? { instance } : file ? { file } : null;
+  // A project governed by a CI policy: every form below is read-only, and the policy is the reason.
+  const governed = useGoverned("cff_governed_reason");
   const index = useAsync(() => api<FormsIndex>("GET", "/api/forms/derived/index"), "derived-index");
   const current = instance ? `instance:${instance}` : file ? `file:${file}` : "";
   const choose = (value: string) => {
@@ -31,10 +36,8 @@ export default function ConfigForm() {
   const known = data ? [...data.files.map((f) => `file:${f.file}`), ...data.instances.map((i) => `instance:${i.id}`)] : [];
   return (
     <div className="stack" data-testid="config-form">
-      <div>
-        <h1>{t("cff_title")}</h1>
-        <p className="muted">{t("cff_lead")}</p>
-      </div>
+      <PageHeader icon="sliders" title={t("cff_title")} purpose={t("cff_lead")} actions={<IconButton icon="back" label={t("nav_rules")} href="#/config" />} />
+      <GovernedNotice reason={governed.reason} />
       {index.loading && !data ? <Loading /> : null}
       {index.error ? <ErrorNotice error={index.error} onRetry={index.reload} /> : null}
       {data ? (

@@ -128,7 +128,9 @@ for (const locale of ["en", "pt-BR"]) {
       const r = spawnSync(process.execPath, [MAIN, ...args], { encoding: "utf8", env, input: "", timeout: 60_000 });
       const text = r.stdout + r.stderr;
       assert.match(text, /\brun\b/);
-      assert.doesNotMatch(text, /pela ponte|through the bridge|\bponte\b|\bbridge\b/i, `${args.join(" ")} (${locale})`);
+      // The help lists every option of the command, so the name of the flag --bridge-mode is there; what must not be
+      // there is the bridge as a way of running JGates (in the descriptions and the prose).
+      assert.doesNotMatch(text.replaceAll("--bridge-mode", "--legacy-mode"), /pela ponte|through the bridge|\bponte\b|\bbridge\b/i, `${args.join(" ")} (${locale})`);
     }
   });
 }

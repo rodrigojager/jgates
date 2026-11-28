@@ -5,11 +5,11 @@ Each tool has its own area in the interface (`#/tools`, then the tool). The edit
 ## A tool's area
 
 - **Options** (the default tab): a form of the supported fields, with default value, example, unit and limits. "Use inherited value" is a control separate from `false`, `0` or empty. The "Common use" and "Advanced" groups avoid a page with hundreds of options, and the search finds a rule, a description and the field's path.
-- **Files**: the files linked to the tool, with a text editor, syntax errors, diff and save. It shows "shared with pytest" when another instance uses the same file. Text editing exists even when there is no form.
+- **Files**: the files linked to the tool, with a text editor, syntax errors, diff and save. It shows "shared with pytest" when another instance uses the same file.
 - **Effective configuration**: the resolved values and where they came from, including flags and environment variables that take precedence over the file. If the resolution cannot be complete, the screen says it is partial and why; it never invents a final configuration.
 - **Execution** (collapsed): version, runtime, command, context, network and the expected report.
 
-Today there is a form for Ruff and pytest (adapters with "assisted configuration"). For the others, the Files tab is the way in.
+Every tool instance has a derived settings form in **Options**. Adapters with assisted configuration offer additional guided settings. Use **Files** to edit the tool’s linked configuration files directly.
 
 ## Real files, with a revision
 

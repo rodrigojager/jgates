@@ -80,12 +80,7 @@ O `THIRD_PARTY_NOTICES.md` (na raiz do repositório) lista todos os componentes.
 
 ## Controles marcados como indisponíveis na interface
 
-Alguns controles gravam o valor no arquivo, mas o motor ainda não o lê. A interface não os esconde: marca cada um com o atributo `data-control-unavailable` e mostra o motivo no campo. São eles:
-
-- `execution.runner` (Configuração, Execução): o runner de cada instância vem do binding da ferramenta, e o plano não tem onde receber um padrão sem mudar o hash.
-- Os quatro limites `execution.budgets.*` (Configuração, Execução): gravados, não aplicados.
-- `security.block-from` (Configuração, Perfis, política): o bloqueio por severidade é decidido na ponte do quality gate, que não lê essa regra.
-- `missing-check.block` (Configuração, Perfis, política): o mesmo para bloquear por verificação ausente.
+Os quatro controles de `execution.budgets.*` em **Execução**, em **Projeto > Regras e configuração**, gravam os limites no arquivo. O motor não aplica esses limites. Cada controle tem o atributo `data-control-unavailable` e mostra o motivo no campo.
 
 O que já funciona: `execution.failFast` (age como `--fail-fast`), `execution.dataMaxAgeDays` e `coverage.minimum`, com um mínimo por componente. Sem `coverage.minimum`, o `fail_under` do próprio componente (`.coveragerc`, `pyproject.toml`, `setup.cfg` ou `tox.ini`) é o mínimo.
 
@@ -107,10 +102,10 @@ O que já funciona: `execution.failFast` (age como `--fail-fast`), `execution.da
 
 ## Adaptadores
 
-- **Ponte (quality-bridge).** A ponte não participa mais dos planos do `jgates run`; ela serve ao `jgates ci`. As capacidades dela estão `declared` (declaradas, sem prova) na matriz.
+- **Ponte (quality-bridge).** Os planos comuns do workspace usam adaptadores individuais. O `jgates ci` governado usa a ponte em verificações selecionadas com configuração confiável. A [matriz de compatibilidade](compatibility.pt-BR.md) mostra as evidências de cada capacidade da ponte.
 - **ESLint em monorepo.** O ESLint dos templates roda na raiz do workspace, não na pasta de cada componente.
 - **Go, Rust e .NET** têm suporte parcial; a lista do que não é coberto está na matriz de [compatibilidade](compatibility.pt-BR.md).
-- **Suas ferramentas próprias** nunca contam como capacidades validadas, e um `timeoutSeconds` por instância é ignorado por alguns adaptadores externos.
+- **Suas ferramentas próprias** nunca contam como capacidades validadas, seja o que for que verifiquem. Um `timeoutSeconds` por instância no `.jgates/tools.yml` é aplicado pelos adaptadores externos, dentro do limite do `execution.timeoutSeconds`.
 
 ## Relacionados
 

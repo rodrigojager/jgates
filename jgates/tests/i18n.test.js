@@ -62,8 +62,13 @@ function catalogProblems(dir) {
   return problems;
 }
 
+// The CLI also reads the language saved in the interface Preferences: these tests use an empty data folder, so the
+// preferences of whoever runs them never decide the language.
+const EMPTY_HOME = fs.mkdtempSync(path.join(os.tmpdir(), "jgates-i18n-home-"));
+process.on("exit", () => fs.rmSync(EMPTY_HOME, { recursive: true, force: true }));
+
 function cli(args, env = {}) {
-  const run = spawnSync(process.execPath, [MAIN, ...args], { encoding: "utf8", env: { ...process.env, JGATES_LOCALE: "", ...env }, timeout: 60_000 });
+  const run = spawnSync(process.execPath, [MAIN, ...args], { encoding: "utf8", env: { ...process.env, JGATES_LOCALE: "", JGATES_HOME: EMPTY_HOME, ...env }, timeout: 60_000 });
   return { status: run.status, stdout: run.stdout, stderr: run.stderr };
 }
 

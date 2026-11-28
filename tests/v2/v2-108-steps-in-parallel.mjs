@@ -178,7 +178,7 @@ test("V2-108: cancelling ends every running step and the run settles as cancelle
   for (const id of ["a", "b", "c", "d"]) {
     const stage = written.stages.find((s) => s.id === `${id}#lint`);
     assert.equal(stage.state, "cancelled", id);
-    assert.equal(stage.execution.cancelled, true, `${id}: its process was ended`);
+    assert.equal(stage.execution.cancelled, true, `${id}: its process was ended (${JSON.stringify(stage.execution)})`);
   }
   const pytest = written.stages.find((s) => s.id === "pytest#lint");
   assert.equal(pytest.state, "cancelled");

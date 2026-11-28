@@ -8,12 +8,13 @@ import { WorkspaceTabs } from "../workspace/tabs";
 import { formatBytes } from "../wizard/api";
 import type { EnvironmentReason } from "../../api/environment";
 import { currentQuery } from "../../app/route";
-import { JobButton, PullProgress, ReasonAction, RecipeCommands, Reasons, SectionCard, ageText, firstActionable, mb, useSectionJob, type Sections } from "./sections";
+import { JobButton, PullProgress, ReasonAction, RecipeCommands, Reasons, SectionCard, ageText, engineName, firstActionable, mb, useSectionJob, type Sections } from "./sections";
 import { DoctorAvatar } from "../../components/DoctorAvatar";
+import { PageHeader } from "../../components/page";
 import "../../components/prerequisites.css";
 import "./environment.css";
 
-export const screen: ScreenMeta = { id: "environment", path: "/environment", area: "workspace", navLabel: "nav_environment", navPath: "/environment", order: 30, icon: "tools" };
+export const screen: ScreenMeta = { id: "environment", path: "/environment", area: "workspace", navLabel: "nav_environment", navPath: "/environment", order: 30, icon: "check-circle" };
 
 type State = EnvironmentState & { disk?: { freeMb: number | null } };
 
@@ -63,9 +64,11 @@ function Fact({ name, children }: { name: string; children: ReactNode }) {
 function Engine({ s, disk, load, checking, main }: { s: Sections["engine"]; disk: number | null; load: () => void; checking: boolean; main: string | null }) {
   const reason = firstActionable(s.reasons);
   const ready = s.state === "ready";
+  // The engine that was checked (Docker, Podman, a custom executable), by name, never always "Docker".
+  const engine = engineName(s.runtime);
   const summary = ready
-    ? t("env_engine_ready", { version: String(s.serverVersion ?? "?"), memory: mb(s.memoryMb as number | null), cpus: Number(s.cpus ?? 0) })
-    : (s.reasons[0]?.message ?? t(`env_engine_${s.state}`));
+    ? t("env_engine_ready", { engine, version: String(s.serverVersion ?? "?"), memory: mb(s.memoryMb as number | null), cpus: Number(s.cpus ?? 0) })
+    : (s.reasons[0]?.message ?? t(`env_engine_${s.state}`, { engine }));
   return (
     <SectionCard
       id="engine"
@@ -87,9 +90,9 @@ function Engine({ s, disk, load, checking, main }: { s: Sections["engine"]; disk
         <Fact name={t("env_engine_runtime")}>
           <code>{String(s.runtime ?? "-")}</code>
         </Fact>
-        <Fact name={t("env_engine_version")}>{String(s.serverVersion ?? t("env_unknown"))}</Fact>
+        <Fact name={t("env_engine_version", { engine })}>{String(s.serverVersion ?? t("env_unknown"))}</Fact>
         <Fact name={t("env_engine_system")}>{s.os ? `${s.os}/${s.arch ?? "?"}` : t("env_unknown")}</Fact>
-        <Fact name={t("env_engine_memory")}>{mb(s.memoryMb as number | null)}</Fact>
+        <Fact name={t("env_engine_memory", { engine })}>{mb(s.memoryMb as number | null)}</Fact>
         <Fact name={t("env_engine_cpus")}>{s.cpus === null || s.cpus === undefined ? t("env_unknown") : String(s.cpus)}</Fact>
         <Fact name={t("env_engine_disk")}>{mb(disk)}</Fact>
       </dl>
@@ -111,7 +114,7 @@ function Image({ s, engineReady, mode, load, checking, main }: { s: Sections["im
       : (s.reasons[0]?.message ?? t(`env_image_${s.state}`));
   const needsJob = !inImage && (s.state === "missing" || s.state === "version-mismatch");
   const action = needsJob ? (
-    <JobButton job={job} label={label} running={t("env_image_pulling")} disabled={!engineReady} reason={t("env_needs_engine")} primary={main === "image"}>
+    <JobButton job={job} label={label} icon="download" running={t("env_image_pulling")} disabled={!engineReady} reason={t("env_needs_engine")} primary={main === "image"}>
       {job.state === "running" || job.state === "starting" ? <PullProgress events={job.events} /> : null}
       {!engineReady ? <span className="small muted">{t("env_needs_engine")}</span> : null}
     </JobButton>
@@ -185,7 +188,10 @@ function Data({ s, imageReady, load, main }: { s: Sections["data"]; imageReady: 
                 <th scope="row">{d.id}</th>
                 <td>{ageText(d.ageDays)}</td>
                 <td>
-                  <Pill tone={d.state === "fresh" ? "green" : d.state === "stale" ? "gold" : "red"}>{t(`env_data_db_${d.state}`)}</Pill>
+                  <Pill tone={d.state === "fresh" ? "green" : d.state === "stale" ? "gold" : "red"}>
+                    <Icon name={d.state === "fresh" ? "check" : d.state === "stale" ? "alert" : "x"} />
+                    {t(`env_data_db_${d.state}`)}
+                  </Pill>
                 </td>
               </tr>
             ))}
@@ -203,7 +209,7 @@ function Dependencies({ s, imageReady, load, checking, main }: { s: Sections["de
   const pending = s.state === "failed" || s.state === "not-ready";
   const summary = s.state === "none" ? t("env_deps_none") : s.state === "ready" ? t("env_deps_ready", { count: units.length }) : (s.reasons[0]?.message ?? t("env_deps_not_ready"));
   const action = pending ? (
-    <JobButton job={job} label={t("env_deps_prepare")} running={t("env_deps_preparing")} disabled={!imageReady} reason={t("env_needs_image")} primary={main === "dependencies"}>
+    <JobButton job={job} label={t("env_deps_prepare")} icon="layers" running={t("env_deps_preparing")} disabled={!imageReady} reason={t("env_needs_image")} primary={main === "dependencies"}>
       {!imageReady ? <span className="small muted">{t("env_needs_image")}</span> : null}
       {job.state === "failed" ? <span className="small" role="alert">{t("env_job_failed")}</span> : null}
     </JobButton>
@@ -220,7 +226,10 @@ function Dependencies({ s, imageReady, load, checking, main }: { s: Sections["de
             const volume = volumes.find((v) => v.name.includes(u.unit));
             return (
               <li key={u.unit} data-unit={u.unit} data-state={u.state}>
-                <strong>{u.components.join(", ")}</strong> <code>{u.unit}</code> <Pill tone={u.state === "ready" ? "green" : u.state === "failed" ? "red" : "gold"}>{t(`env_deps_unit_${u.state}`)}</Pill>
+                <strong>{u.components.join(", ")}</strong> <code>{u.unit}</code> <Pill tone={u.state === "ready" ? "green" : u.state === "failed" ? "red" : "gold"}>
+                  <Icon name={u.state === "ready" ? "check" : u.state === "failed" ? "x" : "alert"} />
+                  {t(`env_deps_unit_${u.state}`)}
+                </Pill>
                 {volume ? <span className="small muted"> · {formatBytes(volume.sizeBytes)}</span> : null}
               </li>
             );
@@ -233,20 +242,25 @@ function Dependencies({ s, imageReady, load, checking, main }: { s: Sections["de
 
 function Extension({ s }: { s: Sections["extension"] }) {
   const images: Array<{ name: string; sizeBytes: number }> = s.images ?? [];
-  const outdated = firstActionable(s.reasons);
   return (
     <SectionCard
       id="extension"
       state={s.state}
-      summary={s.state === "present" ? t("env_extension_present", { count: images.length }) : t("env_extension_none")}
+      summary={s.state === "none" ? t("env_extension_none") : t("env_extension_present", { count: images.length })}
       action={
-        outdated ? (
-          <ReasonAction reason={outdated} primary={false} />
-        ) : (
+        <>
+          {/* The image is rebuilt on its own screen (the command the reason carries is what that button runs). */}
+          {s.state === "outdated" || s.state === "present" ? (
+            <a className="btn" href="#/config/image" data-testid="env-extension-image">
+              <Icon name={s.state === "outdated" ? "refresh" : "package"} />
+              {s.state === "outdated" ? t("env_extension_rebuild") : t("env_extension_image")}
+            </a>
+          ) : null}
           <a className="btn" href="#/tools">
+            <Icon name={s.state === "none" ? "plus" : "tools"} />
             {s.state === "none" ? t("env_extension_add") : t("env_extension_manage")}
           </a>
-        )
+        </>
       }
       notices={<Reasons reasons={s.reasons} />}
     >
@@ -275,6 +289,7 @@ function Services({ s }: { s: Sections["services"] }) {
       summary={s.configured ? t("env_services_configured", { count: compose.length }) : t("env_services_none")}
       action={
         <a className="btn" href="#/config/services" data-testid="env-services-configure">
+          <Icon name="sliders" />
           {t("env_services_configure")}
         </a>
       }
@@ -296,11 +311,15 @@ function Codeql({ s, imageReady, load }: { s: Sections["codeql"]; imageReady: bo
   const prepared = s.state === "prepared";
   const summary = prepared ? t("env_codeql_prepared", { version: String(s.version ?? "?") }) : s.state === "unknown" ? t("env_codeql_unknown") : (s.reasons[0]?.message ?? t("env_codeql_not_prepared"));
   const action = prepared ? (
-    <span className="small muted">{t("env_codeql_done")}</span>
+    <span className="small muted env-done">
+      <Icon name="check" />
+      {t("env_codeql_done")}
+    </span>
   ) : (
     <div className="stack tight grow">
       <p className="small">
-        <a href={String(s.termsUrl ?? "")} target="_blank" rel="noopener noreferrer">
+        <a className="env-link" href={String(s.termsUrl ?? "")} target="_blank" rel="noopener noreferrer">
+          <Icon name="link" />
           {t("env_codeql_terms_link")}
         </a>
       </p>
@@ -309,7 +328,7 @@ function Codeql({ s, imageReady, load }: { s: Sections["codeql"]; imageReady: bo
         <span>{t("env_codeql_accept")}</span>
       </label>
       <div className="row wrap">
-        <JobButton job={job} label={t("env_codeql_prepare")} running={t("env_codeql_preparing")} disabled={!accepted || !imageReady} reason={!imageReady ? t("env_needs_image") : t("env_codeql_accept_first")} primary={false}>
+        <JobButton job={job} label={t("env_codeql_prepare")} icon="download" running={t("env_codeql_preparing")} disabled={!accepted || !imageReady} reason={!imageReady ? t("env_needs_image") : t("env_codeql_accept_first")} primary={false}>
           {!imageReady ? <span className="small muted">{t("env_needs_image")}</span> : null}
           {job.state === "failed" ? <span className="small" role="alert">{t("env_job_failed")}</span> : null}
         </JobButton>
@@ -350,31 +369,40 @@ export default function EnvironmentScreen() {
   const main: string | null = state?.notReady?.[0] ?? null;
   return (
     <div className="stack">
-      <div className="between wrap env-head" data-testid="env-head">
-        <div className="row env-head-title">
-          {/* The doctor speaks for the environment: his state follows the one definition of ready. */}
+      <div className="stack env-head" data-testid="env-head">
+        <PageHeader
+          icon="check-circle"
+          title={t("env_title")}
+          purpose={t("env_lead")}
+          actions={
+            <button type="button" className="btn" onClick={load} disabled={checking}>
+              <Icon name="refresh" />
+              {t("env_recheck")}
+            </button>
+          }
+        />
+        <WorkspaceTabs selected="environment" />
+        {/* The doctor speaks for the environment, big, at the top: his state follows the one definition of ready. */}
+        <div className={`env-doctor${sections ? (notReady === 0 ? " ok" : " warn") : ""}`}>
           <DoctorAvatar state={error ? "error" : !state ? "checking" : notReady === 0 ? "ok" : "needs-you"} />
-          <div>
-            <h1>{t("env_title")}</h1>
-            <p>{t("env_lead")}</p>
-          </div>
+          {sections ? (
+            <div role="status" data-testid="env-summary" data-ready={notReady === 0}>
+              <strong className="env-doctor-state">
+                <Icon name={notReady === 0 ? "check-circle" : "alert"} />
+                {notReady === 0 ? t("env_ready") : t("env_not_ready", { count: notReady })}
+              </strong>
+              <p className="small">{t("env_three_states")}</p>
+            </div>
+          ) : (
+            <p className="small" role="status">
+              {t(error ? "env_check_failed" : "env_checking")}
+            </p>
+          )}
         </div>
-        <button type="button" className="btn" onClick={load} disabled={checking}>
-          <Icon name="refresh" />
-          {t("env_recheck")}
-        </button>
       </div>
-      <WorkspaceTabs selected="environment" />
       {error ? <ErrorNotice error={error} onRetry={load} /> : null}
       {sections ? (
         <>
-          <div className={`notice ${notReady === 0 ? "ok" : "warn"}`} role="status" data-testid="env-summary" data-ready={notReady === 0}>
-            <Icon name={notReady === 0 ? "check" : "alert"} />
-            <div>
-              <strong>{notReady === 0 ? t("env_ready") : t("env_not_ready", { count: notReady })}</strong>
-              <p className="small">{t("env_three_states")}</p>
-            </div>
-          </div>
           <Engine s={sections.engine} disk={(state as State).disk?.freeMb ?? null} load={load} checking={checking} main={main} />
           <Image s={sections.image} engineReady={engineReady} mode={state?.mode ?? "container"} load={load} checking={checking} main={main} />
           <Data s={sections.data} imageReady={imageReady} load={load} main={main} />

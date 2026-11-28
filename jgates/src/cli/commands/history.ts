@@ -10,17 +10,21 @@ import { informationalCount, reviewCount } from "../../core/results/index.js";
 import type { RunResult } from "../../core/run/types.js";
 
 const t = translator("history");
+const SUBCOMMANDS = ["preserve", "unpreserve"];
 
 export const command: CommandModule = {
   name: "history",
-  description: t("history_description"),
+  subcommands: SUBCOMMANDS,
+  positionals: "[<subcommand>]",
+  subcommandArgs: { preserve: "<run-id>", unpreserve: "<run-id>" },
+  get description() { return t("history_description"); },
   options: [
-    { name: "cwd", type: "string", description: t("history_option_cwd") },
-    { name: "limit", type: "string", description: t("history_option_limit") },
+    { name: "cwd", type: "string", get description() { return t("history_option_cwd"); } },
+    { name: "limit", type: "string", get description() { return t("history_option_limit"); } },
   ],
   run(ctx) {
     const sub = ctx.args[0];
-    if (sub !== undefined && sub !== "preserve" && sub !== "unpreserve") return reportError(ctx, ctx.json, "UNKNOWN_SUBCOMMAND", t("history_unknown_subcommand", { name: sub }), t("history_unknown_subcommand_fix"), EXIT_USAGE);
+    if (sub !== undefined && !SUBCOMMANDS.includes(sub)) return reportError(ctx, ctx.json, "UNKNOWN_SUBCOMMAND", t("history_unknown_subcommand", { name: sub }), t("history_unknown_subcommand_fix"), EXIT_USAGE);
     const cwdOption = ctx.options.cwd;
     const dir = path.resolve(typeof cwdOption === "string" ? cwdOption : process.cwd());
     if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return reportError(ctx, ctx.json, "BAD_CWD", t("history_bad_cwd", { path: dir }), t("history_bad_cwd_fix"), EXIT_USAGE);

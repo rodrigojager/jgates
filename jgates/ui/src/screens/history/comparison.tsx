@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { api } from "../../api";
 import { ErrorNotice, Loading, Pill, useAsync } from "../../components/common";
 import { Icon } from "../../components/icons";
@@ -31,12 +32,34 @@ interface Compare {
   resolvedInformational?: Brief[];
 }
 
+type FindingGroup = keyof Compare["counts"];
+interface FindingPage {
+  items: Brief[];
+  page: { total: number };
+}
+
 /** `group` is the id of the enclosing heading, so the same title in several groups still names each section apart. */
-function FindingList({ id, title, tone, items, total, group }: { id: string; title: string; tone: "green" | "red" | "blue"; items: Brief[]; total: number; group?: string }) {
+function FindingList({ id, title, tone, initial, initialTotal, group, query, category }: { id: string; title: string; tone: "green" | "red" | "blue"; initial: Brief[]; initialTotal: number; group?: string; query: string; category: FindingGroup }) {
+  const [more, setMore] = useState<Brief[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const items = [...initial, ...more];
+  const loadMore = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const answer = await api<FindingPage>("GET", `${query}&group=${category}&offset=${items.length}`);
+      setMore((previous) => [...previous, ...answer.items]);
+    } catch (failure) {
+      setError(failure);
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <section className="stack" aria-labelledby={group ? `${id} ${group}` : id} data-compare={id}>
       <h3 id={id}>
-        {title} <Pill tone={tone}>{total}</Pill>
+        {title} <Pill tone={tone}>{initialTotal}</Pill>
       </h3>
       {items.length === 0 ? (
         <p className="small muted">{t("history_compare_none")}</p>
@@ -60,16 +83,27 @@ function FindingList({ id, title, tone, items, total, group }: { id: string; tit
           ))}
         </ul>
       )}
+      {items.length < initialTotal ? (
+        <div className="row wrap">
+          <span className="small muted" role="status">{t("history_compare_shown", { count: items.length, total: initialTotal })}</span>
+          <button type="button" className="btn" aria-describedby={id} disabled={busy} aria-busy={busy || undefined} onClick={() => void loadMore()}>{t("history_compare_more")}</button>
+        </div>
+      ) : null}
+      {error ? <ErrorNotice error={error} /> : null}
     </section>
   );
 }
 
 /** The run `head` against the run `base`: what was resolved, what is new and what stayed, with the warning when they are not like for like. */
 export function Comparison({ base, head, onClose }: { base: string; head: string; onClose: () => void }) {
-  const cmp = useAsync(() => api<Compare>("GET", `/api/history/compare?base=${encodeURIComponent(base)}&head=${encodeURIComponent(head)}`), `compare:${base}:${head}`);
+  const query = `/api/history/compare?base=${encodeURIComponent(base)}&head=${encodeURIComponent(head)}&limit=100`;
+  const cmp = useAsync(() => api<Compare>("GET", query), query);
   if (cmp.loading && !cmp.data) return <Loading />;
   if (cmp.error) return <ErrorNotice error={cmp.error} onRetry={cmp.reload} />;
   const d = cmp.data as Compare;
+  const list = (category: FindingGroup, id: string, titleKey: string, tone: "green" | "red" | "blue", group?: string) => (
+    <FindingList category={category} query={query} id={id} title={t(titleKey)} tone={tone} initial={d[category] ?? []} initialTotal={d.counts[category] ?? 0} group={group} />
+  );
   return (
     <section className="card flat stack" aria-labelledby="history-compare-title" data-testid="history-compare">
       <div className="between">
@@ -99,24 +133,24 @@ export function Comparison({ base, head, onClose }: { base: string; head: string
         </div>
       )}
       <div className="history-columns">
-        <FindingList id="resolved" title={t("history_compare_resolved")} tone="green" items={d.resolved} total={d.counts.resolved} />
-        <FindingList id="new" title={t("history_compare_new")} tone="red" items={d.new} total={d.counts.new} />
-        <FindingList id="kept" title={t("history_compare_kept")} tone="blue" items={d.kept} total={d.counts.kept} />
+        {list("resolved", "resolved", "history_compare_resolved", "green")}
+        {list("new", "new", "history_compare_new", "red")}
+        {list("kept", "kept", "history_compare_kept", "blue")}
       </div>
       <section className="stack" aria-labelledby="history-compare-informational">
         <h3 id="history-compare-informational">{t("history_informational_heading")}</h3>
         <div className="history-columns">
-          <FindingList id="resolved-informational" title={t("history_compare_resolved")} tone="green" items={d.resolvedInformational ?? []} total={d.counts.resolvedInformational ?? 0} group="history-compare-informational" />
-          <FindingList id="new-informational" title={t("history_compare_new")} tone="blue" items={d.newInformational ?? []} total={d.counts.newInformational ?? 0} group="history-compare-informational" />
-          <FindingList id="kept-informational" title={t("history_compare_kept")} tone="blue" items={d.keptInformational ?? []} total={d.counts.keptInformational ?? 0} group="history-compare-informational" />
+          {list("resolvedInformational", "resolved-informational", "history_compare_resolved", "green", "history-compare-informational")}
+          {list("newInformational", "new-informational", "history_compare_new", "blue", "history-compare-informational")}
+          {list("keptInformational", "kept-informational", "history_compare_kept", "blue", "history-compare-informational")}
         </div>
       </section>
       <section className="stack" aria-labelledby="history-compare-review" data-testid="history-compare-review">
         <h3 id="history-compare-review">{t("history_review_heading")}</h3>
         <div className="history-columns">
-          <FindingList id="resolved-review" title={t("history_compare_resolved")} tone="green" items={d.resolvedReview ?? []} total={d.counts.resolvedReview ?? 0} group="history-compare-review" />
-          <FindingList id="new-review" title={t("history_compare_new")} tone="blue" items={d.newReview ?? []} total={d.counts.newReview ?? 0} group="history-compare-review" />
-          <FindingList id="kept-review" title={t("history_compare_kept")} tone="blue" items={d.keptReview ?? []} total={d.counts.keptReview ?? 0} group="history-compare-review" />
+          {list("resolvedReview", "resolved-review", "history_compare_resolved", "green", "history-compare-review")}
+          {list("newReview", "new-review", "history_compare_new", "blue", "history-compare-review")}
+          {list("keptReview", "kept-review", "history_compare_kept", "blue", "history-compare-review")}
         </div>
       </section>
     </section>

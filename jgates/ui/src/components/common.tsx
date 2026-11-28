@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ApiError } from "../api";
+import { ApiError, isAbortError } from "../api";
 import { t } from "../i18n";
 import { Icon } from "./icons";
 
-/** Loads data once per key; exposes the error and a reload function. */
-export function useAsync<T>(load: () => Promise<T>, key: string): { data: T | null; error: unknown; loading: boolean; reloading: boolean; reload: () => void; prime: (data: T, forKey?: string) => void } {
+/**
+ * Loads data once per key; exposes the error and a reload function. The loader gets an AbortSignal that fires when the
+ * key changes, on reload and when the component unmounts: a loader that passes it to `api()` stops asking for an answer
+ * nobody will read (a loader that ignores it still works; its answer is dropped). An aborted load is never an error.
+ */
+export function useAsync<T>(load: (signal: AbortSignal) => Promise<T>, key: string): { data: T | null; error: unknown; loading: boolean; reloading: boolean; reload: () => void; prime: (data: T, forKey?: string) => void } {
   const [state, setState] = useState<{ data: T | null; error: unknown; loading: boolean }>({ data: null, error: null, loading: true });
   const [tick, setTick] = useState(0);
   const primed = useRef<string | null>(null);
@@ -17,13 +21,19 @@ export function useAsync<T>(load: () => Promise<T>, key: string): { data: T | nu
     }
     let live = true;
     const mine = ++generation.current;
+    const controller = new AbortController();
     setState((s) => ({ ...s, loading: true, error: null }));
-    load().then(
+    load(controller.signal).then(
       (data) => live && mine === generation.current && setState({ data, error: null, loading: false }),
-      (error) => live && mine === generation.current && setState({ data: null, error, loading: false }),
+      (error) => {
+        if (!live || mine !== generation.current || controller.signal.aborted) return;
+        // An abort this hook did not ask for (the loader's own) still is not a failure: nothing to show, no error.
+        setState(isAbortError(error) ? (s) => ({ ...s, loading: false }) : { data: null, error, loading: false });
+      },
     );
     return () => {
       live = false;
+      controller.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, tick]);
@@ -61,10 +71,13 @@ const PROBE_EVENT = "jgates:probe";
 
 export function ErrorNotice({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
   const { message, fix } = errorText(error);
-  const unreachable = !(error instanceof ApiError);
+  // A request aborted on purpose (its screen was left) is neither an error nor a sign that the server stopped.
+  const aborted = isAbortError(error);
+  const unreachable = !aborted && !(error instanceof ApiError);
   useEffect(() => {
     if (unreachable) window.dispatchEvent(new Event(PROBE_EVENT));
   }, [unreachable]);
+  if (aborted) return null;
   return (
     <div className="notice error" role="alert">
       <Icon name="alert" />

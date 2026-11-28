@@ -3,8 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { createFixture, openApp, startServer, type Fixture, type UiServer } from "./support";
 
-// The six animated 3D Semantic mascots (one per phase) on the Semantic run and result screens, laid out like the Quality strip:
-// no proper names, each says what it does, its status is the shared icon-and-text status, no cards.
+// The six animated 3D Semantic mascots (one per phase) on the Semantic run screen, laid out like the Quality strip: no
+// proper names, each says what it does, its status is the shared icon-and-text status, no cards. A settled result shows
+// the same six phases as still cards tinted by the outcome (the pattern of the Quality categories of a result).
 // The run is a fake one: the Semantic run routes are answered in the browser with a run covering the six phases, so each
 // mascot can be shown in each of the six states. Each mascot is its own painted canvas, drawn from one shared WebGL
 // context: a working mascot keeps moving, a mascot that changes state plays a reaction and then stays still, and nothing
@@ -147,6 +148,37 @@ async function expectMascots(page: Page, locale: "pt-BR" | "en", states: Record<
   }
 }
 
+// The status of a phase card (PhaseCards): done is green with a check, a failed phase is red, one that ended any other way is the amber
+// warning, and a phase still waiting or at work keeps the strip's own status.
+const CARD_STATUS_TONES: Record<(typeof STATES)[number], string> = { waiting: "alert", working: "busy", done: "passed", incomplete: "alert", failed: "failed", cancelled: "alert" };
+const CARD_TONES: Record<(typeof STATES)[number], string> = { waiting: "neutral", working: "neutral", done: "ok", incomplete: "warn", failed: "bad", cancelled: "warn" };
+
+/**
+ * A settled review shows its six phases as cards (the pattern of the Quality categories of a result): the still picture
+ * of each mascot, what it does, its status with an icon, tinted by the outcome; no 3D canvas, nothing painted.
+ */
+async function expectPhaseCards(page: Page, locale: "pt-BR" | "en", states: Record<string, string>) {
+  const cards = page.getByTestId("semantic-mascots");
+  await expect(cards).toHaveAttribute("data-variant", "cards");
+  await expect(cards.locator("li[data-mascot]")).toHaveCount(6);
+  expect(await cards.locator("li[data-mascot]").evaluateAll((els) => els.map((e) => e.getAttribute("data-mascot")))).toEqual([...IDS]);
+  for (const name of ["Atlas", "Trace", "Verdict", "Fit", "Seal", "Folio"]) await expect(cards).not.toContainText(new RegExp(`\\b${name}\\b`));
+  await expect(cards.locator("canvas")).toHaveCount(0);
+  const text = TEXT[locale];
+  for (const id of IDS) {
+    const state = states[id] as (typeof STATES)[number];
+    const item = cards.locator(`li[data-mascot="${id}"]`);
+    await expect(item).toHaveAttribute("data-state", state);
+    await expect(item).toHaveAttribute("data-tone", CARD_TONES[state]);
+    await expect(item.locator("strong")).toHaveText(text.roles[id]);
+    const status = item.getByTestId("semantic-mascot-state");
+    await expect(status).toHaveText(text.states[state]);
+    await expect(status).toHaveAttribute("data-tone", CARD_STATUS_TONES[state]);
+    await expect(status.locator("svg.icon")).toBeVisible();
+    await expect.poll(() => item.locator("img.phase-card-picture").evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+  }
+}
+
 /** Every mascot picture has drawn pixels, and the six pictures are different. */
 async function expectSixDistinctPictures(page: Page, selector: string) {
   const pictures = await page.locator(`[data-testid="semantic-mascots"] ${selector}`).evaluateAll((els) =>
@@ -222,26 +254,21 @@ test("run and result screens: six distinct 3D mascots, one WebGL context, painte
         else if (state !== "waiting") expect(after[i], state + " is still").toBe(before[i]);
       });
 
-      // The result screen of the same run, settled.
+      // The result screen of the same run, settled: the verdict without a mascot, then the six phases as still cards
+      // (nothing moves in a settled result, so nothing is painted).
       run.lifecycle = "settled";
       run.snapshot = { ...rotated(2), running: false };
       await page.goto(`${base}#/semantic/results/${RUN}`);
       await expect(page.getByTestId("semantic-results")).toBeVisible();
-      await expectMascots(page, locale, Object.fromEntries(run.snapshot.mascots.map((m) => [m.mascot, m.state])), "webgl");
-      await expectSixDistinctPictures(page, "canvas.sem3d-model");
-      // A mascot that is first shown appears in its state as it is: no reaction is played and it is not drawn again.
-      // (The fake snapshot still has one mascot at work, which moves.)
-      expect(await moving()).toEqual({ done: "false", incomplete: "false", failed: "false", cancelled: "false", waiting: "false", working: "true" });
-      const shown = await painted();
-      await page.waitForTimeout(1000);
-      const later = await painted();
-      run.snapshot.mascots.forEach((m, i) => { if (m.state !== "working" && m.state !== "waiting") expect(later[i], m.state + " is still").toBe(shown[i]); });
+      await expect(page.getByTestId("semres-verdict").locator("canvas, img, .sem3d")).toHaveCount(0);
+      await expectPhaseCards(page, locale, Object.fromEntries(run.snapshot.mascots.map((m) => [m.mascot, m.state])));
+      await expectSixDistinctPictures(page, "img.phase-card-picture");
 
       // A stored run with the four old role ids: each resolves to its phase mascot.
       run.snapshot = { ...rotated(0, ["scout", "tracker", "challenger", "fit", "verifier", "folio"]), running: false };
       await page.reload();
       await expect(page.getByTestId("semantic-results")).toBeVisible();
-      await expectMascots(page, locale, Object.fromEntries(rotated(0).mascots.map((m) => [m.mascot, m.state])), "webgl");
+      await expectPhaseCards(page, locale, Object.fromEntries(rotated(0).mascots.map((m) => [m.mascot, m.state])));
     }
     expect(errors).toEqual([]);
   });
@@ -291,8 +318,9 @@ test("without WebGL each mascot shows its pre-rendered image with the same label
       run.snapshot = { ...rotated(3), running: false };
       await page.goto(`${base}#/semantic/results/${RUN}`);
       await expect(page.getByTestId("semantic-results")).toBeVisible();
-      await expectMascots(page, locale, Object.fromEntries(run.snapshot.mascots.map((m) => [m.mascot, m.state])), "fallback");
-      await expectSixDistinctPictures(page, "img.sem3d-model");
+      // Settled, the phases are still cards whether or not the page has WebGL.
+      await expectPhaseCards(page, locale, Object.fromEntries(run.snapshot.mascots.map((m) => [m.mascot, m.state])));
+      await expectSixDistinctPictures(page, "img.phase-card-picture");
     }
     expect(await page.evaluate(() => (window as unknown as { __glContexts: string[] }).__glContexts.length)).toBe(0);
     expect(errors).toEqual([]);

@@ -27,9 +27,23 @@ export interface ValidationRequest {
   base: string;
   /** Selectors switched off for this run only. */
   skip: string[];
+  /** With both gates: the purpose of the AI review (CLI --purpose); null leaves the server's default (general review). */
+  purpose: SemanticPurpose | null;
+  /** With both gates: the rigor of the AI review (CLI --rigor); null leaves the server's default. */
+  rigor: SemanticRigor | null;
+  /** With both gates: reuse an equivalent finished Quality run instead of running Quality again (CLI --reuse-quality). */
+  reuseQuality: boolean;
 }
 
-export const EMPTY_REQUEST: ValidationRequest = { gates: "quality", manualAdvance: false, profile: null, target: "full", path: "", head: "", base: "", skip: [] };
+/** The purposes and rigors POST /api/sequences accepts (core/semantic-scope SEMANTIC_PURPOSES and SEMANTIC_RIGORS). */
+export const SEMANTIC_PURPOSES = ["general-review", "security"] as const;
+export const SEMANTIC_RIGORS = ["quick", "standard", "deep"] as const;
+export type SemanticPurpose = (typeof SEMANTIC_PURPOSES)[number];
+export type SemanticRigor = (typeof SEMANTIC_RIGORS)[number];
+/** Model calls of one AI review when its plan sets no limit, by rigor (core/semantic-executor/budget.ts DEFAULT_CALLS). */
+export const RIGOR_DEFAULT_CALLS: Readonly<Record<SemanticRigor, number>> = { quick: 12, standard: 24, deep: 48 };
+
+export const EMPTY_REQUEST: ValidationRequest = { gates: "quality", manualAdvance: false, profile: null, target: "full", path: "", head: "", base: "", skip: [], purpose: null, rigor: null, reuseQuality: false };
 
 const KEY = "jgates.validation.request";
 let memory: ValidationRequest = EMPTY_REQUEST;
@@ -89,9 +103,66 @@ export function planBody(request: ValidationRequest): Record<string, unknown> {
   return body;
 }
 
-/** The body of POST /api/sequence/plan for a request that selects both gates (POST /api/sequences adds manualAdvance). */
+/**
+ * The body of POST /api/sequence/plan for a request that selects both gates, with the AI review's choices (POST
+ * /api/sequences adds manualAdvance, reuseQuality and the reviewed planHash: they decide how it runs, not what).
+ */
 export function sequenceBody(request: ValidationRequest): Record<string, unknown> {
-  return { ...planBody(request), gates: ["quality", "semantic"] };
+  return { ...planBody(request), gates: ["quality", "semantic"], ...(request.purpose ? { purpose: request.purpose } : {}), ...(request.rigor ? { rigor: request.rigor } : {}) };
+}
+
+/** The body of POST /api/sequences: the sequence plan's body, how it runs, and the Quality plan the person reviewed. */
+export function sequenceStartBody(request: ValidationRequest, planHash: string): Record<string, unknown> {
+  return { ...sequenceBody(request), ...(request.manualAdvance ? { manualAdvance: true } : {}), ...(request.reuseQuality ? { reuseQuality: true } : {}), planHash };
+}
+
+/**
+ * The body the equivalent command is written from: the plan request with the gates always named. A Quality-only
+ * command says `--gates quality` too, or the CLI would apply the project's saved gate selection (which may include the
+ * AI review) instead of what was chosen on screen.
+ */
+export function commandBody(request: ValidationRequest): Record<string, unknown> {
+  if (request.gates !== "both") return { ...planBody(request), gates: ["quality"] };
+  return { ...sequenceBody(request), ...(request.manualAdvance ? { manualAdvance: true } : {}), ...(request.reuseQuality ? { reuseQuality: true } : {}) };
+}
+
+/**
+ * The request of a validation like the one of `result` (a stored Quality result), to plan it again: the profile, the
+ * target (folder, last commit, comparison, branch changes or the whole workspace, with their references) and the checks
+ * switched off for that run, read from the plan request the run recorded (`selection.request`). A result written before
+ * the request was recorded gives what its summary still says (profile, scope and the base of a branch comparison).
+ */
+export function requestFromResult(result: any): ValidationRequest {
+  const selection = result?.selection ?? {};
+  const recorded = selection.request && typeof selection.request === "object" ? (selection.request as Record<string, unknown>) : null;
+  const str = (v: unknown): string => (typeof v === "string" ? v : "");
+  const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x !== "") : []);
+  const profile = str(recorded?.profile) || str(selection.profile) || null;
+  const base: ValidationRequest = { ...EMPTY_REQUEST, gates: "quality", profile, skip: recorded ? strings(recorded.skip) : [] };
+  if (!recorded) {
+    const scope = str(selection.scope) || "full";
+    const target: TargetKind = scope === "changed" ? "changed" : scope === "paths" ? "paths" : "full";
+    const gitBase = target === "changed" ? str(result?.analyzed?.git?.base) : "";
+    return { ...base, target, base: gitBase };
+  }
+  const scope = str(recorded.scope) || "full";
+  const refBase = str(recorded.base);
+  const refHead = str(recorded.head);
+  if (scope === "paths") return { ...base, target: "paths", path: strings(recorded.paths)[0] ?? "" };
+  if (scope === "changed") {
+    if (refBase === "HEAD~1" && refHead === "HEAD") return { ...base, target: "last-commit" };
+    if (refHead !== "") return { ...base, target: "compare", base: refBase, head: refHead };
+    return { ...base, target: "changed", base: refBase };
+  }
+  // The whole project at another commit: the older "commit" target, which the plan request still expresses.
+  if (refHead !== "") return { ...base, target: "commit", head: refHead };
+  return { ...base, target: "full" };
+}
+
+/** "Validar de novo" of a result (every button with that name): the plan of the same validation, ready to review. */
+export function validateAgain(result: any): void {
+  writeRequest(requestFromResult(result));
+  window.location.hash = "#/validations/review";
 }
 
 const quote = (value: string): string => quoteArg(value);
@@ -101,6 +172,9 @@ export function equivalentCommand(body: Record<string, unknown>, workspacePath: 
   const parts = ["jgates", "run", "--cwd", quote(workspacePath)];
   if (Array.isArray(body.gates)) parts.push("--gates", (body.gates as string[]).join(","));
   if (body.manualAdvance === true) parts.push("--manual-advance");
+  if (body.reuseQuality === true) parts.push("--reuse-quality");
+  if (typeof body.purpose === "string") parts.push("--purpose", body.purpose);
+  if (typeof body.rigor === "string") parts.push("--rigor", body.rigor);
   if (typeof body.profile === "string") parts.push("--profile", quote(body.profile));
   if (typeof body.scope === "string") parts.push("--scope", body.scope);
   for (const p of (body.paths as string[] | undefined) ?? []) parts.push("--path", quote(p));

@@ -14,7 +14,7 @@ export interface ExecutionData {
   runtime: { name: string; interpreter: string | null; available: boolean } | null;
   toolVersion: string | null;
   availability: { status: string; reason: string | null } | null;
-  limits?: { memoryMb: number; cpus: number; timeoutSeconds: number; origin: { memoryMb: "adapter" | "default"; cpus: "adapter" | "default"; timeoutSeconds: "configuration" | "default" } } | null;
+  limits?: { memoryMb: number; cpus: number; timeoutSeconds: number; origin: { memoryMb: "adapter" | "default"; cpus: "adapter" | "default"; timeoutSeconds: "tool" | "configuration" | "default" } } | null;
   network: boolean;
   effects: Record<string, boolean>;
   context: { granularity: string[]; minimumContext: string[]; componentRoot: string | null };
@@ -69,6 +69,9 @@ function ContainerLimits({ execution }: { execution: ExecutionData }) {
       </label>
       <p className="small">
         {t("exec_limits_hint")} <a href={yamlHref("jgates.yml", "execution")}>{t("exec_edit_yaml")}</a>
+      </p>
+      <p className="small muted" data-testid="execution-timeout-hint">
+        {t("exec_timeout_hint")}
       </p>
     </fieldset>
   );

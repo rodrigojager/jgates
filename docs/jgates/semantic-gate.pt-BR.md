@@ -1,15 +1,12 @@
 # JGates: o semantic gate
 
-O semantic gate pede a um modelo de IA uma revisão do código (correção, testes, segurança, manutenção, arquitetura, desempenho). No JGates ele é **opcional e separado da decisão**: nunca roda por padrão, nunca vem de um template, e o que ele conclui não aprova nem reprova o núcleo. O comando `semantic-gate` também pode ser usado diretamente.
+O semantic gate pede a um modelo de IA uma revisão do código (correção, testes, segurança, manutenção, arquitetura, desempenho). O JGates o executa sob demanda. A revisão independente tem seus próprios achados e sua conclusão. Uma revisão consultiva anexada à validação mantém a decisão determinística. O comando `semantic-gate` também pode ser usado diretamente.
 
 ## Quando ele roda
 
-Só quando duas coisas acontecem juntas:
+Inicie uma revisão por IA independente em **Revisar com IA > Nova revisão** ou com `jgates semantic run`. Veja [os dois gates](gates.pt-BR.md) e [os métodos de revisão por IA](semantic-methods.pt-BR.md) para consultar escopos, filas e relatórios.
 
-1. o projeto configura um provider no `jgates.yml`, no bloco `extensions.semantic-gate` (a área Semântica (IA) da interface grava isso para você, veja [escolher o provedor](#escolher-o-provedor-pela-interface); também dá para editar o arquivo);
-2. o run pede a revisão com `--semantic`.
-
-Sem a flag, o JGates nunca chama um provider. O `jgates init` não escreve nenhum provider.
+Para anexar uma revisão consultiva à validação, escolha um provedor em `extensions.semantic-gate` no `jgates.yml` e peça a revisão com `--semantic`. O `jgates init` não configura provedor. O exemplo abaixo mostra a revisão consultiva.
 
 ```yaml
 extensions:
@@ -28,26 +25,26 @@ jgates run --semantic
 
 O bloco aceita `provider`, `model`, `scope` (`changed`, `full` ou `paths`), `paths`, `excludes`, `include`, `masking` (veja abaixo), `prompts` (veja [os prompts](#os-prompts)), `objective`, `timeoutSeconds`, `maxContextChars`, `maxCalls`, `threshold`, `baseUrl`, `allowInsecureHttp`, `apiKeyEnv`, `command`, `commandArgs`, `commandPromptMode`, `commandOutput`, `costPerCall` e `enabled: false` para desligar. Uma chave desconhecida é um problema do bloco (estado `invalid`). O `provider` é um provider da tabela abaixo ou o nome de uma [conexão](#preferências-e-conexões) das suas preferências. A `baseUrl` do projeto segue a mesma regra das preferências (`http` só para loopback; `allowInsecureHttp: true` confirma outro host).
 
-Em **Configuração → Ferramentas → Semantic gate → Editar → Aprovação semântica**, escolha a nota mínima de 0 a 100 ou mantenha o valor herdado de 90. Essa configuração vale para a revisão geral que usa apenas prompts. Investigações com ferramentas usam achados e cobertura.
+Em **Projeto > Ferramentas**, edite os ajustes da revisão por IA e, em **Aprovação da revisão por IA**, escolha a nota mínima de 0 a 100 ou mantenha o valor herdado de 90. Essa configuração vale para a revisão geral que usa apenas prompts. Investigações com ferramentas usam achados e cobertura.
 
 ## Escolher o provedor pela interface
 
-No `jgates ui`, a área **Semântica (IA)** guia a escolha. Em **Nova revisão**, a etapa **Provedor** pergunta "Quem vai fazer a revisão por IA?": escolha um agente que já está no seu computador ou uma API com chave. A escolha vale para este projeto e fica no `jgates.yml` dele (`extensions.semantic-gate.provider`); ela vale mais que os seus padrões de usuário (abaixo). No modo governado, em que uma política fixa a configuração, a etapa só mostra.
+No `jgates ui`, a área **Revisar com IA** guia a escolha. Em **Nova revisão**, a primeira etapa, **Quem revisa**, pergunta "Quem vai fazer a revisão por IA?": escolha um agente que já está no seu computador ou uma API com chave. A escolha vale para este projeto e fica no `jgates.yml` dele (`extensions.semantic-gate.provider`); ela vale mais que os seus padrões de usuário (abaixo). No modo governado, em que uma política fixa a configuração, a etapa só mostra.
 
 - **Agentes de linha de comando.** A tela lista os CLIs de agente que ela suporta (`claude-code`, `codex-cli`, `gemini-cli` e `opencode`) e confere cada um neste computador: se está instalado (e a versão), se tem login e quais modelos oferece. O estado aparece como **Pronto**, **Falta entrar**, **Login não confirmado** (alguns CLIs não sabem informar o próprio estado; se você já entrou, pode usar), **Não instalado** (com o comando de instalação, para rodar num terminal e depois **Verificar de novo**) ou **Verificando…**. Nenhum precisa de chave: usam o login que você já fez no próprio CLI.
-- **Entrar.** O botão **Entrar** abre um terminal com o comando de login do próprio CLI e espera; quando você termina lá e volta para a janela, o JGates confere de novo sozinho. Se não der para abrir um terminal, ele mostra o comando para copiar e rodar. O JGates não tem OAuth próprio: nunca lê, copia nem guarda os tokens do CLI, só pergunta ao CLI se há login.
+- **Entrar.** O botão **Entrar** abre um terminal com o comando de login do próprio CLI e espera; quando você termina lá e volta para a janela, o JGates confere de novo sozinho. No seu terminal, rode o comando do provedor: `claude auth login`, `codex login`, `opencode auth login` ou `gemini` e siga as instruções para entrar. O JGates não tem OAuth próprio: nunca lê, copia nem guarda os tokens do CLI, só pergunta ao CLI se há login.
 - **APIs com chave.** Provedores que cobram por uso na sua conta. O estado diz **Falta a chave** ou **Falta configurar** (por exemplo, uma URL base) e leva a **Provedores e chaves**, onde a chave é guardada.
 - **Modelo.** O seletor de modelo é alimentado pelos modelos que o próprio CLI informa (ou pela lista do provedor, no caso de uma API); também dá para digitar um.
 - **Esforço de raciocínio.** O Codex CLI, a API da Anthropic e o OpenRouter informam os níveis aceitos por modelo. O Claude Code informa os níveis que o CLI instalado aceita, com disponibilidade conforme o modelo e a conta. OpenAI e gateways compatíveis com a OpenAI também aceitam um esforço explícito nos modelos que oferecem esse recurso. Se a API não listar os níveis exatos, informe um valor aceito pelo modelo ou mantenha o padrão do provedor.
 - **Variação do modelo.** No OpenCode, escolha entre as variações que o catálogo informa para o modelo selecionado, inclusive as de provedores configurados. Uma variação pode combinar esforço de raciocínio e outras opções. Mantenha o padrão do provedor para deixar a escolha com o OpenCode.
 
-As escolhas explícitas ficam em `extensions.semantic-gate`, como `reasoningEffort` ou `variant`, e se aplicam à revisão semântica do projeto. Ao trocar de provedor ou de modelo, os dois campos voltam ao padrão. A consulta usa catálogos e a ajuda dos CLIs, sem enviar um prompt de revisão.
+As escolhas explícitas ficam em `extensions.semantic-gate`, como `reasoningEffort` ou `variant`, e se aplicam à revisão por IA do projeto. Ao trocar de provedor ou de modelo, os dois campos voltam ao padrão. A consulta usa catálogos e a ajuda dos CLIs, sem enviar um prompt de revisão.
 
 A mesma lista existe no terminal: o `jgates providers list` mostra os providers de CLI com o estado de instalação e de login ao lado dos providers de API e das conexões. Uma ferramenta ou um CLI que você instala com a interface aberta é encontrado quando você confere de novo (o servidor relê o `PATH` antes).
 
 ### Seus padrões e a escolha do projeto
 
-A tela **Provedores e chaves** (`#/semantic/providers`, acessada pela área Semântica (IA)) guarda os **padrões para todos os projetos desta máquina**: as chaves de API, o modelo padrão de cada provedor e as conexões com um gateway. Eles ficam fora dos projetos. A escolha do próprio projeto, feita na etapa Provedor, fica no `jgates.yml` dele e vence esses padrões, campo a campo (veja a precedência abaixo). A tela avisa isso no topo e leva à etapa Provedor do projeto.
+A tela **Provedores e chaves** (`#/semantic/providers`, acessada pela área Revisar com IA) guarda os **padrões para todos os projetos desta máquina**: as chaves de API, o modelo padrão de cada provedor e as conexões com um gateway. Eles ficam fora dos projetos. A escolha do próprio projeto, feita na etapa **Quem revisa** de uma nova revisão, fica no `jgates.yml` dele e vence esses padrões, campo a campo (veja a precedência abaixo). A tela avisa isso no topo e leva a essa etapa.
 
 ## Configurar o provedor pelo terminal
 
@@ -65,9 +62,9 @@ O catálogo vem da CLI instalada ou da API do provedor. Codex e OpenCode informa
 
 A configuração guarda **só o nome** da variável (`apiKeyEnv`, ou o nome padrão do provider da tabela abaixo), nunca o valor. Há três formas de dar a chave:
 
-1. **Login do CLI.** Os providers de CLI (`codex-cli`, `claude-code`, `gemini-cli`, `opencode`) usam o login do próprio CLI e não precisam de chave; a etapa Provedor mostra se cada um está instalado e com login, e **Entrar** roda o comando de login do próprio CLI.
-2. **Variável de ambiente.** Defina a variável no ambiente que inicia a revisão semântica. No pipeline, injete-a como segredo na etapa que executa `jgates semantic run`.
-3. **Cofre do usuário.** Grave a chave uma vez pela tela **Semântica (IA) > Provedores e chaves** do `jgates ui` ou com o `jgates secrets`, e ela vale para todos os projetos da sua máquina. O cofre fica fora de qualquer projeto (veja [a segurança](security.pt-BR.md#o-cofre-de-chaves-do-usuário)), e a variável de ambiente, quando existe, vence o cofre.
+1. **Login do CLI.** Os providers de CLI (`codex-cli`, `claude-code`, `gemini-cli`, `opencode`) usam o login do próprio CLI e não precisam de chave; a etapa **Quem revisa** mostra se cada um está instalado e com login, e **Entrar** roda o comando de login do próprio CLI.
+2. **Variável de ambiente.** Defina a variável no ambiente que inicia a revisão por IA. No pipeline, injete-a como segredo na etapa que executa `jgates semantic run`.
+3. **Cofre do usuário.** Grave a chave uma vez pela tela **Revisar com IA > Provedores e chaves** do `jgates ui` ou com o `jgates secrets`, e ela vale para todos os projetos da sua máquina. O cofre fica fora de qualquer projeto (veja [a segurança](security.pt-BR.md#o-cofre-de-chaves-do-usuário)), e a variável de ambiente, quando existe, vence o cofre.
 
 ```bash
 jgates secrets set <NAME>
@@ -120,11 +117,11 @@ jgates providers remove <name>
 - O `jgates providers list` mostra cada provider e cada conexão com o valor de cada campo e de onde ele vem (sua preferência ou o padrão do provider), e o estado da chave (definida no ambiente ou no cofre, ou ausente), nunca o valor. Com `--json`, cada campo é `{ "value", "origin" }`.
 - O `set` muda um provider conhecido ou uma conexão; um valor vazio (`--model ""`) remove o campo e volta ao padrão. O `remove` apaga uma conexão, ou as preferências de um provider conhecido.
 - O `test` lista os modelos do provider ou da conexão com a base URL, os cabeçalhos e a chave das preferências, sem mandar prompt nem gastar token.
-- **Precedência, campo a campo:** o valor do projeto (`jgates.yml`), depois a sua preferência, depois o padrão do provider. Um projeto pode fixar só o modelo e herdar a base URL e a chave das suas preferências. O estado do semantic gate (o cartão da interface e `result.semantic.effective`) mostra de onde veio cada valor: `project`, `user`, `default` ou `unset`.
+- **Precedência, campo a campo:** o valor do projeto (`jgates.yml`), depois a sua preferência, depois o padrão do provider. Um projeto pode fixar só o modelo e herdar a base URL e a chave das suas preferências. O estado da revisão por IA (o cartão dela em **Projeto > Ferramentas** e `result.semantic.effective`) mostra de onde veio cada valor: `project`, `user`, `default` ou `unset`.
 - **Configuração no pipeline.** Execute `jgates semantic run` em uma etapa própria. Em um pipeline sem conexões pessoais, configure um gateway compatível com OpenAI usando `provider: openai-compatible` e `baseUrl` no projeto.
 - **O nome de uma conexão** tem letras minúsculas, dígitos e `-` (`^[a-z0-9][a-z0-9-]{0,62}$`) e não pode ser o de um provider conhecido (`openai`, `claude`, `ollama`, `command`...). A chave dela é a variável de `--key-env`; sem ela, `<NOME>_API_KEY` (para `litellm-local`, `LITELLM_LOCAL_API_KEY`), e uma conexão sem chave definida chama o gateway sem `Authorization`.
 - **Segurança.** A base URL é `http` ou `https`, sem usuário, senha, query nem fragmento; `http` só vale para loopback (`localhost`, `127.0.0.0/8`, `::1`) ou com a confirmação explícita `--allow-http`, porque a chave iria em texto claro. Mudar a base URL apaga a confirmação dada para a anterior. Um cabeçalho extra com nome de credencial (`Authorization`, `Cookie`, `*-key`, `*-token`, `*-secret`) ou com valor `Bearer ...` é recusado: a credencial vai no cofre. Cada campo recusado vem na mensagem com o nome dele (`baseUrl`, `headers.X-Api-Key`, `name`), e nada é gravado.
-- **Pela interface.** A tela **Semântica (IA) > Provedores e chaves** (padrões para todos os projetos) faz o mesmo que o `jgates providers`, mostra também se cada CLI está instalado e com login e deixa escolher o modelo padrão dele: Configurar (base URL, modelo padrão, com a lista de modelos do provider quando a chave está definida, nome da chave e cabeçalhos), Testar, Acrescentar conexão e Remover conexão. No projeto, o cartão do semantic gate em **Ferramentas** edita os campos essenciais do `extensions.semantic-gate` (ligado, provider ou conexão, modelo, escopo, limites e a base URL opcional) com o motor de formulários: o arquivo é a fonte, cada mudança é um patch mínimo do `jgates.yml` e um arquivo que mudou no meio é um conflito de revisão. O mascaramento e os prompts continuam no arquivo.
+- **Pela interface.** A tela **Revisar com IA > Provedores e chaves** (padrões para todos os projetos) faz o mesmo que o `jgates providers`, mostra também se cada CLI está instalado e com login e deixa escolher o modelo padrão dele: Configurar (base URL, modelo padrão, com a lista de modelos do provider quando a chave está definida, nome da chave e cabeçalhos), Testar, Acrescentar conexão e Remover conexão. No projeto, o cartão do semantic gate em **Ferramentas** edita os campos essenciais do `extensions.semantic-gate` (ligado, provider ou conexão, modelo, escopo, limites e a base URL opcional) com o motor de formulários: o arquivo é a fonte, cada mudança é um patch mínimo do `jgates.yml` e um arquivo que mudou no meio é um conflito de revisão. O mascaramento e os prompts continuam no arquivo.
 - O `semantic-gate` lê as mesmas preferências: `semantic-gate models list <name>` lista os modelos de uma conexão, e `--provider <name>` a usa. No `.semantic-gate.json`, no ambiente e nas flags, os valores vencem as preferências do mesmo jeito.
 
 ## Um gateway (LiteLLM ou outro)
@@ -334,11 +331,11 @@ Quando o mascaramento impede o envio, `result.semantic.code` diz por quê: `MASK
 
 `result.semantic.effective` traz o provider em vigor (`kind`: `provider`, `connection`, `other` ou `unknown`), se as preferências foram lidas (`preferences`: `used` ou `ignored`) e, para `baseUrl`, `model` e `apiKeyEnv`, o valor e a origem (`project`, `user`, `default` ou `unset`), além dos nomes dos cabeçalhos extras de uma conexão.
 
-Um provider indisponível, um timeout, um orçamento esgotado ou um bloqueio do mascaramento nunca aprovam nem reprovam o gate. A interface mostra o estado do semantic gate num cartão em Ferramentas, que edita os campos essenciais como descrito em [preferências e conexões](#preferências-e-conexões).
+Um provider indisponível, um timeout, um orçamento esgotado ou um bloqueio do mascaramento nunca aprovam nem reprovam o gate. A interface mostra o estado da revisão por IA num cartão em **Projeto > Ferramentas**, que edita os campos essenciais como descrito em [preferências e conexões](#preferências-e-conexões).
 
 ## Tentar reproduzir um achado
 
-Um achado que uma execução Semantic não conseguiu resolver continua `needs-validation`. Depois você pode pedir ao JGates que tente reproduzi-lo: no resultado Semantic (a tela da execução quando ela termina, ou o **Histórico semântico** e então a execução), cada achado `needs-validation` de um método que lê o código tem **Tentar reproduzir**, e o topo da lista tem **Tentar reproduzir todos (N)**. Nada começa nesse clique: antes, uma confirmação diz quantos achados serão tentados, o máximo de chamadas ao modelo que a tentativa pode gastar e que ela roda os testes do projeto em um contêiner sem rede. Só **Confirmar e iniciar** começa uma execução Semantic do método `confirm-by-reproduction` (veja [os métodos Semantic](semantic-methods.pt-BR.md#confirmar-por-reprodução)), que você acompanha como qualquer outra. No terminal: `jgates semantic run --method confirm-by-reproduction --from <sem_...> [--finding C1]`.
+Um achado que uma execução Semantic não conseguiu resolver continua `needs-validation`. Depois você pode pedir ao JGates que tente reproduzi-lo: no relatório da revisão por IA (a tela da execução quando ela termina, ou **Revisar com IA > Histórico** e então a execução), cada achado `needs-validation` de um método que lê o código tem **Tentar reproduzir**, e o topo da lista tem **Tentar reproduzir todos (N)**. Nada começa nesse clique: antes, uma confirmação diz quantos achados serão tentados, o máximo de chamadas ao modelo que a tentativa pode gastar e que ela roda os testes do projeto em um contêiner sem rede. Só **Confirmar e iniciar** começa uma execução Semantic do método `confirm-by-reproduction` (veja [os métodos Semantic](semantic-methods.pt-BR.md#confirmar-por-reprodução)), que você acompanha como qualquer outra. No terminal: `jgates semantic run --method confirm-by-reproduction --from <sem_...> [--finding C1]`.
 
 Quando termina, o resultado anterior mostra cada achado tentado: **confirmado por execução**, com um link para a execução da reprodução, o teste e a saída (segredos mascarados), ou **reprodução tentada** com o motivo, ainda `needs-validation`. Uma reprodução que falha nunca rejeita um achado nem reduz a sua gravidade; a execução anterior não é reescrita. A ação fica desabilitada, com o motivo, para um achado cujo arquivo nenhum executor de testes aceito (pytest, `node:test`) roda, e para todos os achados quando não há motor de contêineres pronto ou as dependências do projeto não estão preparadas (a tela então oferece **Preparar dependências**).
 
@@ -361,9 +358,9 @@ Durante uma revisão o agente roda sem os seus hooks: o Codex com o recurso de h
 ## Limites
 
 - O smoke com um provider real ainda não foi feito; os testes usam um provider falso e não gastam tokens. Veja [limitações](limitations.pt-BR.md).
-- O pedido é a flag `--semantic`, não um campo do `plan.json`: um `jgates run --plan` não carrega o pedido, e o hash do plano não muda por causa da revisão.
+- O pedido é a flag `--semantic`, não um campo do `plan.json`: um `jgates run --plan ./plan.json` não carrega o pedido, e o hash do plano não muda por causa da revisão.
 - O custo é seu: `maxCalls` limita as chamadas e `costPerCall`, quando informado, faz o resultado trazer o custo total (chamadas vezes o valor).
 
 ## Usar com um agente
 
-O contexto para agente e o ciclo de correção estão em [agentes](agents.pt-BR.md). A revisão semântica é complementar a eles, não substitui o gate determinístico.
+O contexto para agente e o ciclo de correção estão em [agentes](agents.pt-BR.md). A revisão por IA é complementar a eles, não substitui o gate determinístico.

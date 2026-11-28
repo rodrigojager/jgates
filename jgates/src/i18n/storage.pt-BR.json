@@ -1,0 +1,6 @@
+{
+  "storage_delete_in_use": "Os artefatos deste workspace estão em uso.",
+  "storage_delete_in_use_fix": "Aguarde a operação terminar e abra uma nova prévia em Armazenamento.",
+  "storage_delete_changed": "Os artefatos do workspace mudaram depois da prévia.",
+  "storage_delete_changed_fix": "Abra a prévia de exclusão novamente e confirme o inventário atual."
+}

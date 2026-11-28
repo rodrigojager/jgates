@@ -60,7 +60,7 @@ const PT: Texts = {
   incomplete: /não faz essa verificação passar/,
   noFingerprint: /não tem impressão digital/,
   governed: /travadas no modo governado/,
-  reviewTitle: "Revisar a validação",
+  reviewTitle: "Plano da validação",
 };
 
 const EN: Texts = {
@@ -82,7 +82,7 @@ const EN: Texts = {
   incomplete: /does not make that check pass/,
   noFingerprint: /has no fingerprint/,
   governed: /locked in governed mode/,
-  reviewTitle: "Review the validation",
+  reviewTitle: "Validation plan",
 };
 
 const pad = (n: number) => String(n).padStart(2, "0");

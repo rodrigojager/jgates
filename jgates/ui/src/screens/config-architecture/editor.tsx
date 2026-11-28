@@ -2,9 +2,12 @@ import { useEffect, useState } from "react";
 import { api } from "../../api";
 import { DiffView } from "../../components/DiffView";
 import { Dialog, ErrorNotice, Loading, Spinner, useAsync } from "../../components/common";
+import { Icon } from "../../components/icons";
+import { IconButton } from "../../components/page";
 import { ValuePicker } from "../../components/pickers";
 import { Stepper } from "../../components/Stepper";
 import { t } from "../../i18n";
+import { useReviewedSave } from "../../components/reviewed-save";
 
 const ID_RE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const STEPS = ["layers", "rules", "review"] as const;
@@ -66,9 +69,7 @@ function PathsField({ id, label, paths, disabled, onChange }: { id: string; labe
         {paths.map((p) => (
           <li key={p} className="row arch-path">
             <code>{p}</code>
-            <button type="button" className="btn" disabled={disabled} aria-label={t("cfa_ed_path_remove", { path: p })} onClick={() => onChange(paths.filter((x) => x !== p))}>
-              {t("cfa_ed_remove")}
-            </button>
+            <IconButton icon="x" label={t("cfa_ed_path_remove", { path: p })} disabled={disabled} onClick={() => onChange(paths.filter((x) => x !== p))} />
           </li>
         ))}
       </ul>
@@ -77,7 +78,7 @@ function PathsField({ id, label, paths, disabled, onChange }: { id: string; labe
           <ValuePicker id={id} source={{ name: "project-folder", glob: true }} value={pending} fieldLabel={label} labelledBy={`${id}-label`} disabled={disabled} placeholder={t("cfa_ed_pick_folder")} onChange={setPending} />
         </div>
         <button type="button" className="btn" disabled={disabled || pending.trim() === ""} onClick={add}>
-          {t("cfa_ed_add_folder")}
+          <Icon name="plus" /> {t("cfa_ed_add_folder")}
         </button>
       </div>
     </div>
@@ -95,7 +96,6 @@ export function ArchitectureEditor({ view, onClose, onSaved }: { view: EditorVie
   const [layers, setLayers] = useState<LayerItem[] | null>(null);
   const [rules, setRules] = useState<RuleItem[] | null>(null);
   const [newLayer, setNewLayer] = useState("");
-  const [diff, setDiff] = useState<{ diff: string; changed: boolean } | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState<"preview" | "save" | null>(null);
 
@@ -109,6 +109,24 @@ export function ArchitectureEditor({ view, onClose, onSaved }: { view: EditorVie
     const suggested: RuleItem[] = proposal.data.rules.map((r) => ({ key: `new:${r.id}`, id: r.id, from: r.from, to: r.to, existing: false, on: true }));
     setRules([...known, ...suggested]);
   }, [proposal.data, layers, view]);
+
+  const active = (layers ?? []).filter((l) => l.on);
+  const activeIds = new Set(active.map((l) => l.id));
+  const ruleUsable = (r: RuleItem): boolean => r.from !== "" && r.to.length > 0 && activeIds.has(r.from) && r.to.every((x) => activeIds.has(x)) && !r.to.includes(r.from);
+  const payload = {
+    file: view.file,
+    form: {
+      layers: active.filter((l) => !l.modulesOnly).map((l) => ({ id: l.id, paths: l.paths })),
+      rules: (rules ?? []).filter((r) => r.on && ruleUsable(r)).map((r) => ({ id: r.id, from: r.from, to: r.to, ...(r.existing ? {} : { blocking: true }) })),
+      removeLayers: (layers ?? []).filter((l) => l.existing && !l.on).map((l) => l.id),
+      removeRules: (rules ?? []).filter((r) => r.existing && !r.on).map((r) => r.id),
+      expectedRevision: view.revision,
+    },
+    // Invalid active rows are omitted from the request but still invalidate its review.
+    activeRules: (rules ?? []).filter((r) => r.on),
+  };
+  const { reviewed, review, clear } = useReviewedSave<typeof payload, { diff: string; changed: boolean; revision: string | null }>(payload);
+  const diff = reviewed?.preview;
 
   if (proposal.error) {
     return (
@@ -125,31 +143,19 @@ export function ArchitectureEditor({ view, onClose, onSaved }: { view: EditorVie
     );
   }
 
-  const active = layers.filter((l) => l.on);
-  const activeIds = new Set(active.map((l) => l.id));
   const layerOk = (l: LayerItem): boolean => ID_RE.test(l.id) && (l.paths.length > 0 || l.modulesOnly);
   const layersOk = active.every(layerOk) && new Set(active.map((l) => l.id)).size === active.length;
-  const ruleUsable = (r: RuleItem): boolean => r.from !== "" && r.to.length > 0 && activeIds.has(r.from) && r.to.every((x) => activeIds.has(x)) && !r.to.includes(r.from);
   const otherKinds = view.rules.filter((r) => r.kind !== "forbidden-dependency");
   const stepOk: Record<Step, boolean> = { layers: layersOk, rules: rules.filter((r) => r.on).every(ruleUsable), review: true };
   const index = STEPS.indexOf(step);
   const reachable = (target: Step): boolean => STEPS.slice(0, STEPS.indexOf(target)).every((s) => stepOk[s]);
-
-  const body = () => ({
-    layers: active.filter((l) => !l.modulesOnly).map((l) => ({ id: l.id, paths: l.paths })),
-    rules: rules.filter((r) => r.on && ruleUsable(r)).map((r) => ({ id: r.id, from: r.from, to: r.to, ...(r.existing ? {} : { blocking: true }) })),
-    removeLayers: layers.filter((l) => l.existing && !l.on).map((l) => l.id),
-    removeRules: rules.filter((r) => r.existing && !r.on).map((r) => r.id),
-    expectedRevision: view.revision,
-  });
 
   const go = async (target: Step) => {
     setError(null);
     if (target === "review") {
       setBusy("preview");
       try {
-        const p = await api<{ diff: string; changed: boolean }>("POST", "/api/config/architecture/preview", body());
-        setDiff(p);
+        await review(({ form }) => api("POST", "/api/config/architecture/preview", form));
         setStep("review");
       } catch (e) {
         setError(e);
@@ -158,14 +164,16 @@ export function ArchitectureEditor({ view, onClose, onSaved }: { view: EditorVie
       }
       return;
     }
+    clear();
     setStep(target);
   };
 
   const save = async () => {
+    if (!reviewed?.preview.changed) return;
     setBusy("save");
     setError(null);
     try {
-      await api("PUT", "/api/config/architecture", body());
+      await api("PUT", "/api/config/architecture", { ...reviewed.payload.form, expectedRevision: reviewed.preview.revision });
       onSaved();
     } catch (e) {
       setError(e);
@@ -226,7 +234,7 @@ export function ArchitectureEditor({ view, onClose, onSaved }: { view: EditorVie
                 <input className="input" data-free-text="identifier" value={newLayer} autoComplete="off" spellCheck={false} onChange={(e) => setNewLayer(e.target.value)} />
               </label>
               <button type="button" className="btn" disabled={!ID_RE.test(newLayer.trim()) || layers.some((l) => l.id === newLayer.trim())} onClick={addLayer}>
-                {t("cfa_ed_add_layer")}
+                <Icon name="plus" /> {t("cfa_ed_add_layer")}
               </button>
             </div>
           </section>
@@ -281,7 +289,7 @@ export function ArchitectureEditor({ view, onClose, onSaved }: { view: EditorVie
             </ul>
             <div>
               <button type="button" className="btn" disabled={active.length < 2} onClick={addRule}>
-                {t("cfa_ed_add_rule")}
+                <Icon name="plus" /> {t("cfa_ed_add_rule")}
               </button>
             </div>
             {otherKinds.length > 0 ? <p className="small muted">{t("cfa_ed_kept", { count: otherKinds.length })}</p> : null}
@@ -292,28 +300,28 @@ export function ArchitectureEditor({ view, onClose, onSaved }: { view: EditorVie
           <section className="stack" aria-labelledby="cfa-ed-review" data-testid="architecture-review">
             <h3 id="cfa-ed-review">{t("cfa_ed_review_title")}</h3>
             <p className="small muted">{t("cfa_ed_review_help", { file: view.file })}</p>
-            {diff && diff.changed ? <DiffView diff={diff.diff} /> : <p className="notice" role="status">{t("cfa_ed_unchanged")}</p>}
+            {diff?.changed ? <DiffView diff={diff.diff} /> : <p className="notice" role="status">{t(diff ? "cfa_ed_unchanged" : "cfa_ed_review_again")}</p>}
           </section>
         ) : null}
 
         {error ? <ErrorNotice error={error} /> : null}
         <div className="row wrap">
           <button type="button" className="btn" disabled={index === 0 || busy !== null} onClick={() => void go(STEPS[index - 1] as Step)}>
-            {t("back")}
+            <Icon name="back" /> {t("back")}
           </button>
           {step !== "review" ? (
             <button type="button" className="btn primary" data-testid="arch-next" disabled={!stepOk[step] || busy !== null} onClick={() => void go(STEPS[index + 1] as Step)}>
-              {busy === "preview" ? <Spinner /> : null}
+              {busy === "preview" ? <Spinner /> : <Icon name="arrow" />}
               {step === "rules" ? t("cfa_ed_to_review") : t("cfa_ed_next")}
             </button>
           ) : (
             <button type="button" className="btn primary" data-testid="arch-save" disabled={busy !== null || !diff?.changed} onClick={save}>
-              {busy === "save" ? <Spinner /> : null}
+              {busy === "save" ? <Spinner /> : <Icon name="check" />}
               {view.exists ? t("cfa_ed_save") : t("cfa_ed_create")}
             </button>
           )}
           <button type="button" className="btn" onClick={onClose}>
-            {t("cancel")}
+            <Icon name="x" /> {t("cancel")}
           </button>
         </div>
       </div>

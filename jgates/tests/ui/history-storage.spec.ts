@@ -73,9 +73,9 @@ test("comparing the run before and after the correction lists the resolved findi
   const { before, after } = beforeAndAfter(fixture);
   await withServer(fixture, async (server) => {
     await open(page, server, "#/validations");
-    await expect(page.getByRole("heading", { level: 1, name: "Cada validação conta uma história." })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Histórico de validações" })).toBeVisible();
     await expect(page.locator("tbody tr")).toHaveCount(2);
-    await expect(row(page, before)).toContainText("Ajustes necessários");
+    await expect(row(page, before)).toContainText("Reprovado");
     await expect(row(page, after)).toContainText("Aprovado");
     await expectNoAxeViolations(page);
 
@@ -229,6 +229,9 @@ test("storage shows a workspace whose path is gone; relink and delete work, dele
 
     await missing.getByRole("button", { name: /Apagar artefatos/ }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Apagar definitivamente" }).click();
+    // The dialog stays with what was removed, folder by folder; closing it refreshes the list.
+    await expect(page.getByTestId("delete-result")).toContainText("Removido");
+    await page.getByRole("dialog").getByRole("button", { name: "Fechar", exact: true }).click();
     await expect(page.locator(`tr[data-workspace="${ghost.id}"]`)).toHaveCount(0);
     expect(fs.existsSync(ghost.folder)).toBe(false);
     expect(fs.existsSync(sentinel)).toBe(true);
@@ -254,6 +257,9 @@ test("preferences, help and about show real content and no mockup talk", async (
     await expect(page.getByRole("heading", { level: 1, name: "Preferências" })).toBeVisible();
     await page.getByRole("radio", { name: "Escuro" }).check();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    // Storage and About left the menu's first level: Preferences links to both as cards.
+    await expect(page.getByTestId("prefs-storage-link")).toHaveAttribute("href", "#/preferences/storage");
+    await expect(page.getByTestId("prefs-about-link")).toHaveAttribute("href", "#/about");
     await expectNoAxeViolations(page);
     await page.getByRole("radio", { name: "Claro" }).check();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
@@ -262,8 +268,8 @@ test("preferences, help and about show real content and no mockup talk", async (
     expect(saved.theme).toBe("light");
 
     await page.evaluate(() => (window.location.hash = "#/help"));
-    await expect(page.getByRole("heading", { level: 1, name: "No navegador ou no terminal." })).toBeVisible();
-    for (const command of ["jgates init --cwd ./meu-projeto", "jgates ui --cwd ./meu-projeto", "jgates plan --profile strict --json", "jgates run --profile standard --json", "jgates run --no-cache --json"]) {
+    await expect(page.getByRole("heading", { level: 1, name: "Ajuda e CLI" })).toBeVisible();
+    for (const command of ["jgates init --cwd ./meu-projeto", "jgates ui --cwd ./meu-projeto", "jgates plan --cwd ./meu-projeto --profile strict --out ./plano.json --json", "jgates run --cwd ./meu-projeto --plan ./plano.json --no-interactive --json", "jgates run --no-cache --json"]) {
       await expect(page.locator("code", { hasText: command }).first()).toBeVisible();
     }
     const text = await page.locator("main").innerText();

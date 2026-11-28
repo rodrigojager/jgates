@@ -157,8 +157,16 @@ export interface AsvsMapAnswer {
   decisions: { file: string; exists: boolean; revision: string; level: AsvsLevel | null; notApplicable: number; problem: string | null };
   totals: AsvsTotals;
   /** A chapter or section carries `suggestion` when every one of its requirements, at every level, carries that same suggestion. */
-  chapters: Array<{ id: string; name: string; totals: AsvsTotals; suggestion?: AsvsSuggestion; sections: Array<{ id: string; name: string; totals: AsvsTotals; suggestion?: AsvsSuggestion }> }>;
+  chapters: Array<AsvsGroup & { sections: AsvsGroup[] }>;
   requirements: AsvsRequirementRow[];
+}
+
+interface AsvsGroup {
+  id: string;
+  name: string;
+  totals: AsvsTotals;
+  suggestion?: AsvsSuggestion;
+  decision?: NotApplicableEntry;
 }
 
 export type AsvsMapCode =
@@ -614,6 +622,7 @@ export function resolveAsvsMap(input: ResolveAsvsInput): AsvsMapAnswer {
 
   const entries = new Map(mapping.entries.map((e) => [e.requirement, e]));
   const notApplicable = usableDecisions?.notApplicable ?? [];
+  const decisionsById = new Map(notApplicable.map((entry) => [entry.id, entry]));
   // Every requirement of the version is decided once: a section or chapter carries a suggestion only when all of its
   // requirements, at every level, carry the same one (a decision on a section covers every level).
   const decided = new Map(data.requirements.map((r) => [r.id, decideRequirement(r, entries.get(r.id), notApplicable, ctx)]));
@@ -635,12 +644,14 @@ export function resolveAsvsMap(input: ResolveAsvsInput): AsvsMapAnswer {
       if (rows.length === 0) continue;
       const fullSection = fullChapter?.sections.find((s) => s.id === section.id);
       const suggestion = commonSuggestion((fullSection?.requirements ?? []).map((r) => r.id));
-      sections.push({ id: section.id, name: section.name, totals: totalsOf(rows), ...(suggestion ? { suggestion } : {}) });
+      const decision = decisionsById.get(section.id);
+      sections.push({ id: section.id, name: section.name, totals: totalsOf(rows), ...(suggestion ? { suggestion } : {}), ...(decision ? { decision } : {}) });
       chapterRows.push(...rows);
     }
     if (chapterRows.length === 0) continue;
     const suggestion = commonSuggestion((fullChapter?.sections ?? []).flatMap((s) => s.requirements.map((r) => r.id)));
-    chapters.push({ id: chapter.id, name: chapter.name, totals: totalsOf(chapterRows), ...(suggestion ? { suggestion } : {}), sections });
+    const decision = decisionsById.get(chapter.id);
+    chapters.push({ id: chapter.id, name: chapter.name, totals: totalsOf(chapterRows), ...(suggestion ? { suggestion } : {}), ...(decision ? { decision } : {}), sections });
     all.push(...chapterRows);
   }
 

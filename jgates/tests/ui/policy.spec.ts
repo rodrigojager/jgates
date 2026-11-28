@@ -55,8 +55,8 @@ test("the policy mode opens on the CI policy screen with the fixed band, and a p
     await expect(page.getByTestId("pol-files")).toContainText("jgates.yml");
     await expect(page.getByTestId("pol-files")).toContainText(".jgates/profiles.yml");
 
-    // The band is on every screen, and Configuração edits the policy folder.
-    await page.getByRole("link", { name: "Configuração" }).first().click();
+    // The band is on every screen, and Regras e configuração edits the policy folder.
+    await page.getByRole("navigation", { name: "Navegação principal" }).getByRole("link", { name: "Regras e configuração", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Perfis do projeto" })).toBeVisible();
     await expect(band).toBeVisible();
     const profiles = path.join(fixture.dir, ".jgates", "profiles.yml");
@@ -69,7 +69,8 @@ test("the policy mode opens on the CI policy screen with the fixed band, and a p
     expect(fs.readFileSync(profiles, "utf8")).not.toBe(fileBefore);
     expect(fs.readFileSync(profiles, "utf8")).toContain("ci-estrito:");
 
-    await page.getByRole("link", { name: "Política de CI", exact: true }).first().click();
+    // Política de CI is a card of the configuration index.
+    await page.getByTestId("config-hub-policy").click();
     await expect(page.getByTestId("pol-hash")).not.toHaveText(before);
     const after = (await page.getByTestId("pol-hash").textContent()) ?? "";
     expect(after).toMatch(/^[0-9a-f]{64}$/);
@@ -144,7 +145,10 @@ test("testing against a project shows the plan and changes no file of the projec
 test("the screens that validate a project are unavailable in the policy mode, with the reason", async ({ page }) => {
   await withPolicy(async ({ server }) => {
     await page.goto(server.bootstrapUrl);
-    await page.getByRole("link", { name: "Validações" }).first().click();
+    // The menu no longer lists what this mode cannot do; an address typed or kept from before still explains itself.
+    await expect(page.locator("#sidebar a.nav-item").first()).toBeVisible();
+    await expect(page.locator('a[data-nav="validation-history"]')).toHaveCount(0);
+    await page.goto(`${page.url().split("#")[0]}#/validations`);
     const note = page.getByTestId("policy-unavailable");
     await expect(note).toBeVisible();
     await expect(note).toContainText("não é um projeto");

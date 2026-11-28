@@ -89,8 +89,9 @@
   "ws_language_unsupported_notice": "O JGates reconhece {name}, mas não tem stack para ela: o componente aparece no inventário e as verificações que valem para qualquer projeto rodam nele. Não há lint, verificação de tipos, testes nem verificação de dependências para {name}.",
   "ws_language_unsupported_notice_pack": "O JGates reconhece {name}, mas não tem stack para ela: o componente aparece no inventário, as verificações que valem para qualquer projeto rodam nele e as regras do Semgrep do JGates para {name} rodam quando o SAST está ligado. Não há lint, verificação de tipos, testes nem verificação de dependências para {name}.",
   "ws_language_unknown_notice": "O JGates não conhece essa linguagem: o componente aparece no inventário e só rodam nele as verificações que valem para qualquer projeto.",
-  "ws_framework_none": "Nenhum (usar o detectado)",
-  "ws_help_framework": "Ativa os templates próprios do framework. Em “Nenhum (usar o detectado)”, vale o framework que a detecção encontrar na pasta, se houver.",
+  "ws_framework_detect": "Detectar pela pasta",
+  "ws_framework_none": "Nenhum",
+  "ws_help_framework": "Ativa os templates próprios do framework. “Detectar pela pasta” usa o framework que a detecção encontrar, se houver; “Nenhum” registra que o componente não tem framework, mesmo que a detecção encontre um.",
   "ws_help_framework_all": "Ativa os templates próprios do framework. Escolha a linguagem para ver só os frameworks dela.",
   "ws_help_framework_none_known": "O JGates não conhece frameworks de {name}. Se o componente usa um, registre em “Outro…”.",
   "ws_field_framework_other": "Qual framework?",
@@ -148,6 +149,7 @@
   "ws_discard": "Descartar alterações",
   "ws_state_saved": "Salvo em .jgates/workspace.yml",
   "ws_state_unsaved": "Alterações não salvas",
+  "ws_state_preview": "Só prévia: no modo governado estes padrões não são gravados",
   "ws_state_absent": "Nada gravado: valores padrão (o arquivo não existe)",
   "ws_state_conflict": "Conflito: o .jgates/workspace.yml mudou fora desta tela",
   "ws_conflict_reload": "Recarregar o arquivo",
@@ -157,5 +159,6 @@
   "ws_offer_later": "Agora não",
   "ws_fields_summary": "Mais campos de {name}",
   "ws_fields_lead": "Tipo, ativação, inclusões e exclusões, e o gerenciador de dependências do componente. Cada campo é gravado sozinho, com a diferença do arquivo à vista.",
-  "ws_discovery_title": "Detecção automática"
+  "ws_discovery_title": "Detecção automática",
+  "ws_governed": "Modo governado: a configuração do projeto segue a política {policy}, fora do repositório, e o .jgates/workspace.yml não muda aqui. Declarar, corrigir e remover componentes, o modo de detecção e o escopo ficam bloqueados. Detectar novamente e testar padrões na prévia do escopo continuam disponíveis; nada é gravado."
 }

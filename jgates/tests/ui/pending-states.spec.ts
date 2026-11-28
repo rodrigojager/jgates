@@ -39,7 +39,7 @@ test("Perfil: every write shows a busy state at once and the screen updates with
   await withServer(async ({ server }) => {
     const state = { reads: 0 };
     await openApp(page, server);
-    await page.getByRole("link", { name: "Configuração" }).first().click();
+    await page.locator('a[data-nav="rules"]').click();
     await expect(page.getByRole("heading", { name: "Perfis do projeto" })).toBeVisible();
     await expect(page.locator('[data-testid="profile-card"]').first()).toBeVisible();
     await delayCalls(page, state);
@@ -84,7 +84,7 @@ test("Perfil: every write shows a busy state at once and the screen updates with
 
     // Make default.
     viewReads = 0;
-    const makeDefault = page.locator('[data-profile="t2"]').getByRole("button", { name: /^Marcar como padrão/ });
+    const makeDefault = page.locator('[data-profile="t2"]').getByRole("button", { name: /^Tornar padrão/ });
     await makeDefault.click();
     await busy(makeDefault);
     await expect(page.locator('[data-profile="t2"]').getByText("Padrão", { exact: true })).toBeVisible();
@@ -114,7 +114,7 @@ test("Perfil: a reload keeps the previous content under an aria-busy updating in
   await withServer(async ({ server }) => {
     const state = { reads: 0 };
     await openApp(page, server);
-    await page.getByRole("link", { name: "Configuração" }).first().click();
+    await page.locator('a[data-nav="rules"]').click();
     await expect(page.getByRole("heading", { name: "Perfis do projeto" })).toBeVisible();
     const cards = page.locator('[data-testid="profile-card"]');
     await expect(cards.first()).toBeVisible();
@@ -150,7 +150,7 @@ test("Revisar: opening the review sends POST /api/plans once", async ({ page }) 
 
     // From "Escolher": its own previews are not counted, only what the review sends once it is open.
     await page.goto(`${base}#/validations/choose`);
-    await page.getByRole("button", { name: "Revisar o plano" }).click();
+    await page.getByRole("button", { name: "Continuar: ver o plano" }).click();
     await expect(page).toHaveURL(/#\/validations\/review/);
     const before = 1;
     await expect(page.getByText("Montando o plano", { exact: false })).toHaveCount(0, { timeout: 60_000 });

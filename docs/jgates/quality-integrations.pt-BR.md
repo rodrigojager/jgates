@@ -61,9 +61,9 @@ O Quality Gate pode rodar o detector de data races do Go nos testes do projeto a
 goroutines de uma função testada atualizarem a mesma variável sem sincronização, o detector pode apontar os
 acessos conflitantes. A detecção depende de os testes selecionados exercitarem o trecho de código.
 O perfil Rigoroso (`builtin:strict`) e os perfis que o estendem ativam a detecção nos testes unitários e de
-integração Go que executam. Os perfis Mínimo e Equilibrado deixam a opção desativada, salvo configuração da instância.
+integração Go que executam. Os perfis Essencial e Equilibrado deixam a opção desativada, salvo configuração da instância.
 
-Na interface, abra **Configuração → Ferramentas**, selecione a instância de testes Go e ajuste **Race
+Na interface, abra **Projeto > Ferramentas**, selecione a instância de testes Go e ajuste **Race
 detection**. Você também pode acrescentar a opção à instância existente em `.jgates/tools.yml`. O template
 padrão de Go traz instâncias separadas para testes unitários e de integração. Use `raceDetection: false`
 em uma instância para substituir o padrão do perfil Rigoroso.
@@ -147,10 +147,16 @@ requisito mapeado nomeia as suas subdimensões, e as regras do pacote Semgrep qu
 Gitleaks, do ZAP e de dependências só alimentam o mapa quando realmente rodaram. O mapa diz o que foi examinado, nunca
 que um projeto atende ao padrão.
 
+## O limite de tempo de uma ferramenta
+
+Toda ferramenta roda sob o `execution.timeoutSeconds` do `jgates.yml` (30 minutos quando ele não está definido). Um
+`timeoutSeconds` na chave da própria ferramenta no `.jgates/tools.yml` é aplicado pelos adaptadores externos: ele vale
+mais que o valor global para aquela ferramenta, aparece como o limite dos itens dela no plano e entra no hash do plano.
+A página da ferramenta mostra o limite que vale e de onde ele vem: da ferramenta, do `jgates.yml` ou do padrão do JGates.
+
 ## Limitações
 
 - Uma linha `customer-setup-required` não é provada aqui; a matriz diz isso em vez de esconder.
 - O macOS não foi testado em máquina real.
-- Um `timeoutSeconds` por instância no `tools.yml` é ignorado pelos adaptadores externos.
 - As regras oficiais do registro do Semgrep têm uma licença que não permite redistribuição, então nunca são distribuídas.
 - Os dados offline do OSV cobrem só npm, PyPI, Go, crates.io e NuGet; o Trivy usa as verificações embutidas; os testes e2e do Playwright rodam só no Chromium (veja [limitações](limitations.pt-BR.md)).

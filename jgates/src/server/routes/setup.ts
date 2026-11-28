@@ -10,7 +10,7 @@ import { BuiltinError } from "../../builtin/index.js";
 import { patchYamlText, readRevision, YamlPatchError, type YamlEdit } from "../../core/codecs/yaml/index.js";
 import { CONFIG_DIR, ROOT_FILE, parseYamlText, validateDocument } from "../../core/config/load/index.js";
 import { discoverCompose } from "../../core/discovery/compose.js";
-import { buildVocabulary, discoverWorkspace, loadWorkspaceSettings, WORKSPACE_FILE, type Classification, type DeclaredComponent } from "../../core/discovery/index.js";
+import { buildVocabulary, discoverWorkspace, loadWorkspaceSettings, NO_FRAMEWORK, WORKSPACE_FILE, type Classification, type DeclaredComponent } from "../../core/discovery/index.js";
 import { installUnits, loadDependencySettings, planUnit, readDepsState } from "../../core/deps/index.js";
 import { dependencyVolumeName, detectEngine, inspectImageSync, type EngineDetection } from "../../core/engine/index.js";
 import { NAMED_RUNTIMES, readRuntimePreference, resolveRuntime, validRuntimeValue } from "../../core/engine/runtime-preference.js";
@@ -33,9 +33,11 @@ import { buildPlan, type Plan } from "../../core/plan/index.js";
 import { cachedProject, invalidateProjectCache, projectInventory } from "../../core/cache/project.js";
 import { withEngineFacts } from "../../core/engine/facts.js";
 import { stepMode } from "../../core/runner/in-image.js";
+import { readServicesConfig } from "../../core/services/config.js";
 import { readToolsImagePin, toolsImageTarget } from "../../core/tools-image/index.js";
 import { getLocale, normalizeLocale, translator } from "../../i18n/index.js";
 import { HttpError, refuse } from "../http.js";
+import { modeOf } from "../policy-mode.js";
 import { jobView } from "../runs.js";
 import type { RouteDefinition, ServerContext } from "../types.js";
 import { environmentJob, runningEnvironmentJob, startEnvironmentJob, type EnvironmentJobView } from "./environment.js";
@@ -50,7 +52,7 @@ export type SetupStepId = (typeof SETUP_STEPS)[number];
 interface ComponentChoice {
   id: string;
   language?: string;
-  framework?: string;
+  framework?: string | null;
   manager?: string;
 }
 
@@ -64,7 +66,7 @@ interface SetupState {
   skipped: SetupStepId[];
   choices: {
     components: ComponentChoice[];
-    services: { use: boolean; compose: string[] } | null;
+    services: { use: boolean; compose: string[]; disableConfirmed?: true } | null;
     profile: string | null;
   };
   /** Ids of the environment jobs the wizard started (they live in the server's memory: unknown after a restart). */
@@ -158,8 +160,15 @@ function jobState(server: ServerContext, id: string | null): (EnvironmentJobView
   return job ? { ...job, known: true } : { id, known: false, state: "unknown" };
 }
 
+function dependencyProgress(server: ServerContext, state: SetupState): SetupState["dependencies"] | "retry" {
+  if (state.dependencies === "queued" && jobState(server, state.jobs.pull)?.state !== "running") return "retry";
+  if (state.dependencies === "started" && jobState(server, state.jobs.dependencies)?.state === "failed") return "retry";
+  return state.dependencies;
+}
+
 function view(server: ServerContext, state: SetupState | null): Record<string, unknown> {
   const s = state ?? freshState();
+  const mode = modeOf();
   return {
     schemaVersion: 1,
     status: "OK",
@@ -168,6 +177,9 @@ function view(server: ServerContext, state: SetupState | null): Record<string, u
     reopened: s.reopened === true,
     configured: configured(server),
     policyMode: server.policyMode,
+    // A project governed by a CI policy: POST /api/setup/advance is refused (it writes the project's configuration), so
+    // the wizard says why and offers no step it cannot conclude. Null outside the governed mode.
+    governed: mode.mode === "governed" ? { policy: mode.governed?.policy ?? "" } : null,
     setup: {
       step: s.step,
       completed: s.completed,
@@ -179,7 +191,7 @@ function view(server: ServerContext, state: SetupState | null): Record<string, u
       })),
       choices: s.choices,
       jobs: { pull: jobState(server, s.jobs.pull), data: jobState(server, s.jobs.data), dependencies: jobState(server, s.jobs.dependencies) },
-      dependencies: s.dependencies,
+      dependencies: dependencyProgress(server, s),
       run: s.run,
       startedAt: s.startedAt,
       updatedAt: s.updatedAt,
@@ -346,7 +358,7 @@ function afterPull(server: ServerContext, pullId: string, finished: Promise<bool
   void finished.then((ok) => {
     if (!ok) return;
     let state = readState(server);
-    if (!state) return;
+    if (!state || state.jobs.pull !== pullId) return;
     if (state.jobs.data === null || environmentJob(server, state.jobs.data)?.state !== "running") {
       state = { ...state, jobs: { ...state.jobs, data: startEnvironmentJob(server, "data", locale).job.id } };
     }
@@ -434,13 +446,19 @@ const component = (c: Classification, words?: { labels: Map<string, string>; fra
     : null,
 });
 
+function projectCompose(projectDir: string) {
+  const existing = readServicesConfig(projectDir);
+  const selected = existing && !existing.automaticCompose ? existing.compose : undefined;
+  const discovery = discoverCompose(projectDir, selected);
+  return { files: selected ?? discovery.files, services: discovery.services, enabled: existing !== null || discovery.files.length > 0 };
+}
+
 function projectInfo(server: ServerContext, state: SetupState, locale?: string): Record<string, unknown> {
   const inventory = projectInventory(server.projectDir);
   const shown = inventory.classifications.filter((c) => c.classificationStatus !== "ignored");
   // The ambiguous ones first: they are the ones that need the person.
   const ordered = [...shown.filter((c) => c.classificationStatus === "ambiguous" || c.dependencies?.state === "ambiguous"), ...shown.filter((c) => !(c.classificationStatus === "ambiguous" || c.dependencies?.state === "ambiguous"))];
-  const compose = discoverCompose(server.projectDir);
-  const existing = configured(server) ? servicesOfConfig(server) : null;
+  const compose = projectCompose(server.projectDir);
   const languages = buildVocabulary().languages;
   const labels = new Map(languages.map((l) => [l.id, l.label]));
   const frameworks = new Map(languages.flatMap((l) => l.frameworks.map((f) => [f.id, f.label] as [string, string])));
@@ -453,20 +471,10 @@ function projectInfo(server: ServerContext, state: SetupState, locale?: string):
     vocabulary: languages.map((l) => ({ ...l, managers: [...managersOfLanguage(l.id)] })),
     compose: { files: compose.files, services: compose.services.map((s) => ({ name: s.name, image: s.image, role: s.role, hostEffects: s.hostEffects.map((e) => e.kind) })) },
     // The checkbox starts checked when compose files exist (the complete path), or as the configuration already says.
-    servicesDefault: existing !== null ? existing : compose.files.length > 0,
+    servicesDefault: compose.enabled,
     choices: state.choices,
     command: "jgates discover",
   };
-}
-
-function servicesOfConfig(server: ServerContext): boolean {
-  try {
-    const parsed = parseYamlText(fs.readFileSync(path.join(server.projectDir, ROOT_FILE), "utf8"), ROOT_FILE);
-    const value = parsed.value as { services?: unknown } | undefined;
-    return value?.services !== undefined && value.services !== null;
-  } catch {
-    return false;
-  }
 }
 
 /** Writes the corrections into .jgates/workspace.yml (components[] by id), validated before anything is written. */
@@ -480,14 +488,15 @@ function writeComponentChoices(server: ServerContext, choices: ComponentChoice[]
   for (const choice of choices) {
     const found = byId.get(choice.id);
     if (!found) throw new HttpError(422, "COMPONENT_UNKNOWN", t("setup_component_unknown", { id: choice.id }), t("setup_component_unknown_fix"));
-    const language = choice.language ?? found.language ?? undefined;
-    const framework = choice.framework ?? found.framework ?? undefined;
-    const manager = choice.manager ?? found.dependencies?.manager ?? undefined;
-    const differs = language !== (found.language ?? undefined) || framework !== (found.framework ?? undefined) || manager !== (found.dependencies?.manager ?? undefined);
-    if (!differs) continue;
-    changed = true;
     const at = declared.findIndex((d) => d.id === choice.id);
     const before = at >= 0 ? declared[at] : undefined;
+    const language = choice.language ?? found.language ?? undefined;
+    const framework = choice.framework === null ? NO_FRAMEWORK : choice.framework ?? before?.framework;
+    const manager = choice.manager ?? found.dependencies?.manager ?? undefined;
+    const frameworkChanged = framework === NO_FRAMEWORK ? before?.framework !== NO_FRAMEWORK : choice.framework !== undefined && choice.framework !== found.framework;
+    const differs = language !== (found.language ?? undefined) || frameworkChanged || manager !== (found.dependencies?.manager ?? undefined);
+    if (!differs) continue;
+    changed = true;
     const entry: DeclaredComponent = {
       ...(before ?? {}),
       id: choice.id,
@@ -754,11 +763,14 @@ function chooseInDraft(server: ServerContext, draft: Draft, profile: string, byP
 /** The services chosen at step 3, applied to the draft's jgates.yml as the project will get it. */
 function withServices(server: ServerContext, draft: Draft, text: string, services: SetupState["choices"]["services"]): string {
   const edits: YamlEdit[] = [];
+  if (!services) return text;
   if (draft.meta.mode === "new") {
-    if (services?.use && services.compose.length > 0) edits.push({ op: "set", path: ["services", "compose"], value: services.compose });
+    if (services.use && services.compose.length > 0) edits.push({ op: "set", path: ["services", "compose"], value: services.compose });
   } else {
-    if (services?.use && services.compose.length > 0 && !servicesOfConfig(server)) edits.push({ op: "set", path: ["services", "compose"], value: services.compose });
-    if (services && !services.use && servicesOfConfig(server)) edits.push({ op: "delete", path: ["services"] });
+    const existing = readServicesConfig(server.projectDir);
+    if (services.use && services.compose.length > 0 && !existing) edits.push({ op: "set", path: ["services", "compose"], value: services.compose });
+    // A legacy false could have come from a hidden checkbox, so only a confirmed disable can delete this block.
+    if (!services.use && services.disableConfirmed && existing) edits.push({ op: "delete", path: ["services"] });
   }
   return edits.length > 0 ? patchYamlText(text, edits).text : text;
 }
@@ -901,16 +913,12 @@ const selectedProfile = (server: ServerContext): string | null => {
 
 /** Starts the dependencies now when the image is there, or queues them after the pull (starting the pull if needed). */
 function ensureDependencies(server: ServerContext, state: SetupState, ready: boolean, locale?: string): SetupState {
-  const running = state.jobs.dependencies ? environmentJob(server, state.jobs.dependencies) : null;
-  if (running?.state === "running") return { ...state, dependencies: "started" };
-  const pull = runningEnvironmentJob(server, "pull");
-  if (pull) {
-    afterPull(server, pull.id, startEnvironmentJob(server, "pull", locale).finished, locale);
-    return { ...state, dependencies: "queued", jobs: { ...state.jobs, pull: pull.id } };
-  }
-  if (!ready) {
-    const next = ensureDownloads(server, { ...state, dependencies: "queued" }, locale);
-    return next;
+  const running = runningEnvironmentJob(server, "dependencies");
+  if (running) return { ...state, dependencies: "started", jobs: { ...state.jobs, dependencies: running.id } };
+  if (!ready || runningEnvironmentJob(server, "pull")) {
+    const pull = startEnvironmentJob(server, "pull", locale);
+    afterPull(server, pull.job.id, pull.finished, locale);
+    return { ...state, dependencies: "queued", jobs: { ...state.jobs, pull: pull.job.id, dependencies: null } };
   }
   return { ...state, dependencies: "started", jobs: { ...state.jobs, dependencies: startEnvironmentJob(server, "dependencies", locale).job.id } };
 }
@@ -968,7 +976,7 @@ const localeOf = (value: unknown): string | undefined => normalizeLocale(typeof 
 
 const componentChoice = {
   type: "object",
-  properties: { id: { type: "string", pattern: "^[a-z0-9][a-z0-9._-]*$", maxLength: 120 }, language: NAME, framework: NAME, manager: NAME },
+  properties: { id: { type: "string", pattern: "^[a-z0-9][a-z0-9._-]*$", maxLength: 120 }, language: NAME, framework: { anyOf: [NAME, { type: "null" }] }, manager: NAME },
   required: ["id"],
   additionalProperties: false,
 };
@@ -1040,10 +1048,11 @@ export const routes: RouteDefinition[] = [
         if (stepMode(process.env) !== "in-image") state = ensureDownloads(server, state, locale);
         state = settle(state, "tools", "done");
       } else if (b.step === "project") {
-        const services = b.services ?? { use: false };
-        const compose = services.use ? discoverCompose(server.projectDir).files : [];
+        const services: SetupState["choices"]["services"] = !b.services ? null
+          : b.services.use ? { use: true, compose: projectCompose(server.projectDir).files }
+          : { use: false, compose: [], disableConfirmed: true };
         written.push(...writeComponentChoices(server, b.components ?? [], locale));
-        state = { ...state, choices: { ...state.choices, components: b.components ?? [], services: { use: services.use && compose.length > 0, compose } } };
+        state = { ...state, choices: { ...state.choices, components: b.components ?? [], services } };
         state = settle(state, "project", "done");
       } else if (b.step === "profile") {
         // A new configuration needs a choice: the draft's (the step was shown) or the one sent.
@@ -1062,10 +1071,15 @@ export const routes: RouteDefinition[] = [
       } else if (b.step === "dependencies") {
         if (b.skip) state = settle({ ...state, dependencies: "skipped" }, "dependencies", "skipped");
         else {
-          if (state.dependencies === "idle" || state.dependencies === "skipped") {
+          const needsJob = (s: SetupState) => {
+            const progress = dependencyProgress(server, s);
+            return progress === "idle" || progress === "skipped" || progress === "retry";
+          };
+          if (needsJob(state)) {
             const ready = await imageReadyNow(server);
             // Read again after the engine answered: a background job may have saved the state meanwhile.
-            state = ensureDependencies(server, current(server), ready, locale);
+            state = current(server);
+            if (needsJob(state)) state = ensureDependencies(server, state, ready, locale);
           }
           state = settle(state, "dependencies", "done");
         }
@@ -1349,7 +1363,7 @@ export const routes: RouteDefinition[] = [
           status: "OK",
           units: units.map((u) => ({ ...u, state: states.get(u.unit as string) ?? (status.image.state === "ready" ? "missing" : "not-ready") })),
           imageReady: status.image.state === "ready" || status.mode === "in-image",
-          dependencies: state.dependencies,
+          dependencies: dependencyProgress(server, state),
           jobs: { pull: jobState(server, state.jobs.pull), dependencies: jobState(server, state.jobs.dependencies) },
           command: "jgates deps prepare",
         },
@@ -1384,7 +1398,7 @@ export const routes: RouteDefinition[] = [
       const state = readState(server) ?? freshState();
       const step = b.step ?? "docker";
       if (!reachable(state, step)) throw new HttpError(409, "SETUP_STEP_UNREACHABLE", translator("setup", locale)("setup_step_unreachable"), null, { step: state.step });
-      return { status: 200, json: view(server, writeState(server, { ...state, completed: false, reopened: configured(server), step, run: null })) };
+      return { status: 200, json: view(server, writeState(server, { ...state, choices: { ...state.choices, services: null }, completed: false, reopened: configured(server), step, run: null })) };
     },
   },
   {

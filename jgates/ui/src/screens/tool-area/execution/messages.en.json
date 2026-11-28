@@ -40,7 +40,9 @@
   "exec_limit_timeout": "Time limit (minutes)",
   "exec_origin_default": "JGates default",
   "exec_origin_adapter": "Set by this tool",
+  "exec_origin_tool": "Set for this tool (timeoutSeconds under its key in tools.yml)",
   "exec_origin_configuration": "Set in jgates.yml (execution.timeoutSeconds)",
   "exec_limits_hint": "These are the limits this instance runs with; they are changed in the YAML file.",
+  "exec_timeout_hint": "The time limit of this tool alone (the \"time limit\" setting of the tool) wins over the global one; without it, the global limit applies.",
   "exec_edit_yaml": "Edit in the YAML"
 }

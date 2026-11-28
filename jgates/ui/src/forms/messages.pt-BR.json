@@ -231,5 +231,6 @@
   "df_list_is_first": "Já é o primeiro da lista.",
   "df_list_is_last": "Já é o último da lista.",
   "df_list_add_empty": "Escreva ou escolha o item antes.",
-  "nothing_to_save": "Nada foi alterado ainda."
+  "nothing_to_save": "Nada foi alterado ainda.",
+  "df_reason_governed": "Modo governado: a política {policy} fixa este arquivo; ele não muda aqui."
 }

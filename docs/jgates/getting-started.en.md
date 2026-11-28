@@ -66,7 +66,7 @@ jgates status
 
 `status` answers "can this machine run checks?" on one screen: the engine (version, memory, CPUs), the tools image and its version, the extension images, the age of each vulnerability database against its limit, the dependencies and services of the current workspace and the disk JGates uses. It changes nothing.
 
-`doctor` keeps its own flow: it diagnoses the same things, classifies what is missing as essential, optional or unused for the plan of the current project, offers to prepare it (on a terminal, or with `--fix`), and prints the status block at the end. It never installs a tool on your machine; what it may offer is to install or start the container engine (the system's official command, shown before it runs and never run silently), to download the tools image and to prepare data.
+`doctor` keeps its own flow: it diagnoses the same things, classifies what is missing as essential, optional or unused for the plan of the current project, offers to prepare it (on a terminal, or with `--fix`), and prints the status block at the end. Scanners, linters and test runners run in containers. Doctor may offer to install or start the container engine (the system's official command, shown before it runs and never run silently), to download the tools image and to prepare data.
 
 ```bash
 jgates doctor
@@ -85,7 +85,7 @@ In the interface (`jgates ui`), a project that has not finished setting up opens
 5. **Dependencies**: shows, per unit, the manager, the lockfile, what is installed, the volume and the network, and prepares the dependencies in volumes (the first time takes a few minutes).
 6. **Review**: the gate and the target, the plan by category, each check that will not run with its reason and action, and what is still to prepare; it starts the first validation, now or as soon as the preparation ends.
 
-**Open the wizard** (on the Workspace screen) opens it again with your current values. Everything the wizard does has a command: `jgates setup`, `jgates init`, `jgates deps prepare` and `jgates run`. Each step, the configuration screens, the YAML editor and the result are described in [the local interface](local-ui.en.md).
+Select **Redo the guided setup** in **Project > Workspace**, choose a starting step at `#/setup` and select **Open the wizard**. The wizard opens with your current values and keeps Home available. The guided setup shows terminal commands for steps such as machine preparation and the first validation. See [the local interface](local-ui.en.md).
 
 ## Discover and configure
 
@@ -203,6 +203,8 @@ jgates report <runId> --format sarif --out ./relatorio.sarif
 
 Each run writes a `result.json` in the data folder. `report --format json` returns that file without changing a byte, and `--format sarif` produces a SARIF 2.1.0 for code review tools. `report <runId> --agent-context` produces the safe summary to paste into an agent; the same summary is written to `agent-context.md` in the run folder, and the output of `jgates run` ends with its path ("To fix... read"). At a terminal, `run` shows colors and a live line with the time of the running step; `--plain` gives the lean output for agents and logs.
 
+Use `jgates help` to find commands and `jgates tools --help` or `jgates help tools` to see a command’s subcommands and options. Use `jgates help --json` for the machine-readable catalog. The CLI uses `--locale`, then `JGATES_LOCALE`, then the saved Preferences language, and defaults to Brazilian Portuguese (`pt-BR`). Use `jgates --locale en help` to select English for one invocation, or set `JGATES_LOCALE=en`.
+
 ## The interface
 
 ```bash
@@ -211,7 +213,7 @@ jgates ui --no-open
 
 `ui` starts a local server on this computer only (`127.0.0.1`). It does not print the session secret: the entry link, single-use and valid for 10 minutes, is in a file in the data folder (the `launcher` field of the `--json` output). Open that file in the browser. Without `--no-open`, JGates opens the browser itself.
 
-Main screens: Overview (`#/overview`), Workspace (`#/workspace`), Tools (`#/tools`), Configuration (`#/config`), with Services (`#/config/services`), Environment (`#/environment`), Semantic (AI) (the review setup at `#/semantic/setup` and the Providers and keys screen at `#/semantic/providers`), Preferences (`#/preferences`), with Storage (`#/preferences/storage`), and Help (`#/help`). Everything the interface does has an equivalent command. The configuration forms, the YAML editor and how to read a result are in [the local interface](local-ui.en.md).
+Open **Home** for the current workspace. Use **Validate > New validation**, **Validate > History** and **Validate > ASVS coverage** for deterministic checks. Use **Review with AI > New review**, **Review with AI > History** and **Review with AI > Providers and keys** for AI reviews. **Project > Workspace**, **Project > Rules and configuration** and **Project > Tools** cover project settings. **Preferences** opens personal settings, including Storage and About. **Help and CLI** has command examples. See [the local interface](local-ui.en.md) for each workflow.
 
 The workspace button at the top of the sidebar switches to another project: pick one of the known workspaces, type a folder path, or use **Browse...** to walk the folders of this machine (the drives on Windows) and open one. A folder already set up for JGates or Git is marked in the list. A project without configuration opens on the guided setup.
 

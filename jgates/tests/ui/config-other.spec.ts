@@ -43,11 +43,19 @@ async function withServer(run: (ctx: { fixture: Fixture; server: UiServer }) => 
   }
 }
 
-/** Entry of the application is the Visão geral: the tab is reached through the Configuração area, like a person would. */
+/** The card of each configuration screen in the index of Regras e configuração. */
+const INDEX_CARD: Record<string, string> = { Templates: "templates", Arquitetura: "architecture", "Execução": "execution", YAML: "yaml" };
+
+/** From any screen, the way a person goes: Regras e configuração in the menu, then the screen's card in its index. */
+async function openFromIndex(page: Page, tab: string): Promise<void> {
+  await page.getByRole("navigation", { name: "Navegação principal" }).getByRole("link", { name: "Regras e configuração", exact: true }).click();
+  await page.getByTestId(`config-hub-${INDEX_CARD[tab]}`).click();
+}
+
+/** Entry of the application is the Visão geral: the tab is reached through the configuration index, like a person would. */
 async function openTab(page: Page, server: UiServer, tab: string, heading: string): Promise<void> {
   await page.goto(server.bootstrapUrl);
-  await page.getByRole("link", { name: "Configuração" }).first().click();
-  await page.getByRole("link", { name: tab, exact: true }).click();
+  await openFromIndex(page, tab);
   await expect(page.getByRole("heading", { name: heading, exact: true, level: 1 })).toBeVisible();
 }
 
@@ -201,8 +209,7 @@ test("an unknown key in the YAML tab shows the file and the field on 'Checar est
     // The draft survives leaving the screen: it is kept outside the project.
     await expect.poll(() => fs.readdirSync(path.join(fixture.home, "workspaces")).flatMap((w) => fs.readdirSync(path.join(fixture.home, "workspaces", w, "drafts")).filter((n) => n.startsWith("config-"))).length).toBe(1);
     await page.reload();
-    await page.getByRole("link", { name: "Configuração" }).first().click();
-    await page.getByRole("link", { name: "YAML", exact: true }).click();
+    await openFromIndex(page, "YAML");
     await expect(page.getByTestId("draft-note")).toBeVisible();
     // The editor renders only the visible lines of a long file: go to its end, where the draft line was typed.
     await page.locator(".cm-content").click();
@@ -249,16 +256,16 @@ test("the governed mode shows the fields locked with the reason in the four tabs
     await expect(page.locator('[data-field="network"] [data-locked="true"]')).toContainText("fixada pela política");
     await expect(page.locator("main select")).toHaveCount(0);
 
-    await page.getByRole("link", { name: "Arquitetura", exact: true }).click();
+    await openFromIndex(page, "Arquitetura");
     await expect(page.getByTestId("toggle-domain-independent")).toBeDisabled();
     await expect(page.locator('[data-rule="domain-independent"]')).toContainText("Modo governado");
 
-    await page.getByRole("link", { name: "Templates", exact: true }).click();
+    await openFromIndex(page, "Templates");
     await expect(page.getByRole("button", { name: "Criar template" })).toBeDisabled();
     await expect(page.getByRole("switch", { name: "Usar o template base" })).toBeDisabled();
     await expect(page.locator('[data-template="base"]')).toContainText("Modo governado");
 
-    await page.getByRole("link", { name: "YAML", exact: true }).click();
+    await openFromIndex(page, "YAML");
     await expect(page.getByTestId("governed-note")).toContainText("só lê");
     await expect(page.getByRole("button", { name: "Salvar", exact: true })).toBeDisabled();
 

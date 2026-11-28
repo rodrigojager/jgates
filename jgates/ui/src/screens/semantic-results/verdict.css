@@ -1,0 +1,19 @@
+/* The verdict of AI review work (Verdict.tsx): the outcome's icon in a square, the sentence, the actions on the right.
+   The tone colours the block; no mascot sits beside it. */
+.sem-verdict { display: flex; align-items: center; justify-content: space-between; gap: 12px 16px; flex-wrap: wrap; padding: 14px 18px; border-radius: 12px; background: var(--blue-bg); color: var(--ink); }
+.sem-verdict[data-tone="green"] { background: var(--mint); }
+.sem-verdict[data-tone="red"] { background: var(--red-bg); }
+.sem-verdict[data-tone="gold"] { background: var(--gold-bg); }
+.sem-verdict-main { display: flex; align-items: center; gap: 14px; min-width: 0; flex: 1 1 320px; }
+.sem-verdict-icon { width: 44px; height: 44px; border-radius: 12px; background: var(--surface); color: var(--blue); display: grid; place-items: center; flex: none; }
+.sem-verdict-icon svg.icon { width: 22px; height: 22px; }
+.sem-verdict[data-tone="green"] .sem-verdict-icon { color: var(--accent); }
+.sem-verdict[data-tone="red"] .sem-verdict-icon { color: var(--red); }
+.sem-verdict[data-tone="gold"] .sem-verdict-icon { color: var(--gold); }
+.sem-verdict-text { display: grid; gap: 2px; min-width: 0; }
+.sem-verdict-text strong { font-size: 17px; overflow-wrap: anywhere; }
+.sem-verdict-text p { color: inherit; margin: 0; overflow-wrap: anywhere; }
+.sem-verdict-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+@media (max-width: 760px) {
+  .sem-verdict-main { align-items: flex-start; }
+}

@@ -143,19 +143,37 @@ svg.icon { width: 18px; height: 18px; flex-shrink: 0; stroke: currentColor; fill
 .nav-sub a:hover { background: var(--mint); }
 .nav-sub a[aria-current="page"] { color: var(--accent); font-weight: 620; }
 .sidebar-foot { margin-top: auto; display: flex; flex-direction: column; gap: 10px; }
-.local-card { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: 12px; font-size: 12px; display: flex; flex-direction: column; gap: 4px; }
+/* The doctor's card at the foot of the menu: the environment in one line, what runs now and the mode; it opens the
+   Environment. The doctor is a still picture here (one small image instead of a WebGL context on every screen). */
+.local-card { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); padding: 10px 12px; font-size: 12px; display: flex; flex-direction: column; gap: 6px; color: var(--ink); text-decoration: none; transition: border-color .15s, box-shadow .15s; }
+.local-card:hover { border-color: var(--focus); box-shadow: var(--shadow); }
+.local-card-head { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.local-card-head .grow { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.local-card-head strong { font-size: 12.5px; overflow-wrap: anywhere; display: flex; align-items: center; gap: 5px; }
+.local-card-head strong svg.icon { width: 14px; height: 14px; flex: none; color: var(--accent); }
+.local-card[data-environment="attention"] .local-card-head strong svg.icon { color: var(--red); }
+.local-card-head .small { color: var(--muted); }
+.local-card-doctor { width: 36px; height: 36px; object-fit: contain; flex: none; }
+.local-card-mode { display: flex; align-items: center; gap: 6px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 6px; }
+.local-card-mode svg.icon { width: 14px; height: 14px; flex: none; }
 .local-card .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
 .local-card .dot.busy { background: var(--gold); }
+.local-card .dot.warn { background: var(--red); }
+.nav-group { display: flex; flex-direction: column; gap: 2px; }
 .scrim { position: fixed; inset: 0; background: var(--scrim); z-index: 30; }
 
 .topbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 12px 36px; border-bottom: 1px solid var(--line); background: var(--bg); position: sticky; top: 0; z-index: 20; }
+/* The path keeps room for a few words; when the page is narrow the actions go to the next line instead of cutting it. */
+.topbar > .row.grow { flex: 1 1 280px; }
 .breadcrumb { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); min-width: 0; }
 .breadcrumb span[aria-current] { color: var(--ink); font-weight: 600; }
 .breadcrumb .slash { color: var(--subtle); }
 .top-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .branch { display: inline-flex; align-items: center; gap: 8px; font-size: 12px; padding: 4px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
 .badge-button { cursor: pointer; font: inherit; font-size: 11px; font-weight: 650; }
-.theme-switch select { padding: 7px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink); }
+/* The theme control: an icon button whose native list covers it (invisible, still the thing that is clicked and focused). */
+.theme-switch select { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; opacity: 0; cursor: pointer; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); color: var(--ink); font: inherit; }
+.theme-switch:focus-within { outline: 2px solid var(--focus); outline-offset: 2px; }
 /* Every screen takes the width of the page (tables, cards and mascots use the room a wide monitor gives); only running
    text keeps a line a person can read without losing their place. */
 .main { padding: 32px 36px 40px; width: 100%; flex: 1; outline: none; }

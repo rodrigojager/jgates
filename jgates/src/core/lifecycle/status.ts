@@ -18,7 +18,7 @@ import { discoverWorkspace } from "../discovery/index.js";
 import { installUnits, loadDependencySettings, planUnit, readDepsState } from "../deps/index.js";
 import { resolveHome } from "../home/index.js";
 import { workspaceId } from "../ids/index.js";
-import { formatBytes, formatMegabytes, resolveReason, type ReasonAction } from "../reasons/index.js";
+import { engineLabel, formatBytes, formatMegabytes, resolveReason, type ReasonAction } from "../reasons/index.js";
 import { dockerInstallRecipe, dockerStartRecipe, detectSystem, previewOf, type RecipePreview } from "../install/index.js";
 import { stepMode } from "../runner/in-image.js";
 import { chooseConcurrency, type ConcurrencyFacts } from "../runner/concurrency.js";
@@ -131,18 +131,21 @@ const ENGINE_STATE: Record<EngineReasonCode, EngineState> = {
 };
 
 /** The reason of an engine detection (null when the engine is usable), with the recipe that fixes it where there is one. */
-export function engineReason(detection: EngineDetection, locale?: string, requiredMemoryMb = 4096): LifecycleReason | null {
+export function engineReason(detection: EngineDetection, locale?: string, requiredMemoryMb = 4096, runtime: string = engineRuntime()): LifecycleReason | null {
   const code = detection.code;
   if (code === null || code === "DISK_LOW" || code === "IMAGE_PULL_FAILED") return null;
+  // The text names the engine that was checked (the configured one: Podman, a custom executable), not always Docker.
+  const engine = engineLabel(runtime);
   const params =
     code === "UNSUPPORTED_PLATFORM"
-      ? { platform: `${detection.facts.os ?? "?"}/${detection.facts.arch ?? "?"}` }
+      ? { engine, platform: `${detection.facts.os ?? "?"}/${detection.facts.arch ?? "?"}` }
       : code === "ENGINE_LOW_MEMORY"
-        ? { have: formatMegabytes(detection.facts.memoryMb ?? 0, locale), need: formatMegabytes(requiredMemoryMb, locale) }
-        : {};
+        ? { engine, have: formatMegabytes(detection.facts.memoryMb ?? 0, locale), need: formatMegabytes(requiredMemoryMb, locale) }
+        : { engine };
   const resolved = resolveReason(code, params, locale);
   const system = detectSystem();
-  const recipe = code === "ENGINE_NOT_INSTALLED" ? previewOf(dockerInstallRecipe(system)) : code === "ENGINE_STOPPED" ? previewOf(dockerStartRecipe(system)) : undefined;
+  // The install and start recipes are Docker's: another engine gets no Docker commands.
+  const recipe = engine !== "Docker" ? undefined : code === "ENGINE_NOT_INSTALLED" ? previewOf(dockerInstallRecipe(system)) : code === "ENGINE_STOPPED" ? previewOf(dockerStartRecipe(system)) : undefined;
   return { code, message: resolved.message, action: resolved.action, ...(recipe ? { recipe } : {}), ...(detection.details ? { details: detection.details } : {}) };
 }
 
@@ -207,7 +210,7 @@ export async function collectStatus(options: StatusOptions): Promise<StatusRepor
   }
 
   const detection = await detectEngine({ requiredDiskMb: 1 }, context);
-  const engineBlock = engineReason(detection, locale);
+  const engineBlock = engineReason(detection, locale, undefined, engineRuntime(env));
   const facts = detection.facts;
   const engine: StatusReport["engine"] = {
     state: detection.code ? (ENGINE_STATE[detection.code] ?? "ready") : "ready",

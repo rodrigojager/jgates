@@ -6,19 +6,22 @@ import fs from "node:fs";
 import path from "node:path";
 import { stringify } from "yaml";
 import { getBuiltinTemplate, listBuiltinTemplates } from "../../builtin/index.js";
-import { patchYamlFile, patchYamlText, readRevision, YamlPatchError, type YamlEdit } from "../../core/codecs/yaml/index.js";
+import { stackUncovered } from "../../core/matrix/index.js";
+import { hashBytes, patchYamlFile, patchYamlText, readRevision, YamlPatchError, type YamlEdit } from "../../core/codecs/yaml/index.js";
 import { ROOT_FILE, parseYamlText, validateDocument } from "../../core/config/load/index.js";
 import { cachedProject, invalidateProjectCache, projectInventory, projectResolve } from "../../core/cache/project.js";
 import { type ResolveIssue } from "../../core/config/resolve/index.js";
 import { templateOps } from "../../core/config/resolve/layers.js";
 import { TemplateGraph } from "../../core/config/resolve/templates.js";
 import { builtinTemplateText } from "../../core/catalog/index.js";
+import { writeBytesAtomic } from "../../core/documents/atomic.js";
 import { unifiedDiff } from "../../core/documents/diff.js";
 import type { Classification } from "../../core/discovery/types.js";
 import { getLocale } from "../../i18n/index.js";
 import { HttpError, refuseMsg, routeText } from "../http.js";
 import type { RouteDefinition, ServerContext } from "../types.js";
 import { modeOf } from "./workspaces.js";
+import { assertReviewedRevisions } from "./reviewed-save.js";
 
 type Rec = Record<string, unknown>;
 
@@ -204,7 +207,11 @@ function buildDescription(server: ServerContext): Rec {
     const activation = entry.activation === "always" || entry.activation === "manual" || entry.activation === "detected" ? entry.activation : match.languages.length + match.frameworks.length > 0 ? "detected" : "always";
     const enabled = entry.enabled !== false;
     const state = states.get(id);
-    const support = isRec(value.support) && typeof value.support.level === "string" ? { level: value.support.level, uncovered: strings(value.support.uncovered) } : null;
+    // What a built-in template does not cover is shown in the language of the interface (the template file holds one
+    // text per item; the two languages live in the catalog, as in the compatibility matrix).
+    const builtinId = listBuiltinTemplates().find((item) => item.ref === source)?.id;
+    const declaredUncovered = isRec(value.support) ? strings(value.support.uncovered) : [];
+    const support = isRec(value.support) && typeof value.support.level === "string" ? { level: value.support.level, uncovered: builtinId ? stackUncovered({ id: builtinId, uncovered: declaredUncovered }, getLocale()) : declaredUncovered } : null;
     return {
       id,
       label: builtinTemplateText(source, value).label ?? id,
@@ -256,7 +263,7 @@ function detail(server: ServerContext, id: string): Rec {
   });
   const loaded = loadSource(server, row.source);
   const yamlText = loaded ? (row.source.startsWith("builtin:") ? stringify(loaded.value, { lineWidth: 0 }) : fs.readFileSync(path.join(server.projectDir, row.source), "utf8")) : "";
-  const model = row.origin === "project" && loaded ? editableModel(loaded.value, id) : null;
+  const model = row.origin === "project" && loaded ? editableCheck(loaded.value, id)?.model ?? null : null;
   // Where the template is listed in jgates.yml (templates[<entry>]): its activation, match and priority are edited there.
   const rootValue = parseYamlText(readRevision(path.join(server.projectDir, ROOT_FILE)).text, ROOT_FILE).value;
   const listed = isRec(rootValue) && Array.isArray(rootValue.templates) ? (rootValue.templates as unknown[]).findIndex((e) => isRec(e) && e.id === id) : -1;
@@ -274,7 +281,7 @@ function checkKey(value: Rec, id: string): string | null {
 }
 
 /** What the guided editor can edit: a file with one generic-command check. A hand-written shape is edited as YAML. */
-function editableModel(value: Rec, id: string): Rec | null {
+function editableCheck(value: Rec, id: string) {
   const key = checkKey(value, id);
   if (key === null) return null;
   const tool = ((value.config as Rec).tools as Rec)[key] as Rec;
@@ -282,16 +289,18 @@ function editableModel(value: Rec, id: string): Rec | null {
   const match = isRec(value.match) ? value.match : {};
   const evidence = isRec(inner.evidence) ? inner.evidence : { kind: "exit-code" };
   const effects = isRec(inner.effects) ? inner.effects : {};
-  return {
+  const capabilities = strings(tool.capabilities);
+  const model = {
     label: typeof value.label === "string" ? value.label : id,
     languages: strings(match.languages),
     frameworks: strings(match.frameworks),
     command: [tool.command as string, ...strings(tool.args)],
-    capability: strings(tool.capabilities)[0] ?? "",
+    capability: capabilities[0] ?? "",
     effects: Object.fromEntries(EFFECTS.map((k) => [k, typeof effects[k] === "boolean" ? effects[k] : k === "readsCode" || k === "executesProjectCode"])),
     evidence: evidence.kind === "test-runner" && typeof evidence.runner === "string" ? { kind: "test-runner", runner: evidence.runner } : { kind: "exit-code" },
-    extraCapabilities: strings(tool.capabilities).length > 1,
+    extraCapabilities: capabilities.length > 1,
   };
+  return { key, model, capabilities, effects };
 }
 
 const EFFECTS = ["readsCode", "writesOutputs", "mayChangeCode", "executesProjectCode", "usesNetwork"] as const;
@@ -359,27 +368,51 @@ interface Change {
   after: string;
 }
 
+type Revisions = Record<string, string | null>;
+
 interface Plan {
   changes: Change[];
-  /** Applies the plan: writes the files, jgates.yml last; undoes the file when jgates.yml refuses. */
-  apply(expectedRevision: string): void;
+  revisions: Revisions;
+  /** Applies the reviewed plan with jgates.yml last. */
+  apply(): void;
+}
+
+function assertTemplateRevisions(server: ServerContext, expected: Revisions, source: string): void {
+  assertReviewedRevisions(expected, {
+    [ROOT_FILE]: path.join(server.projectDir, ROOT_FILE),
+    [source]: path.join(server.projectDir, source),
+  });
+}
+
+function reviewedRoot(server: ServerContext, expected?: Revisions): ReturnType<typeof rootOf> {
+  if (expected) {
+    const revision = expected[ROOT_FILE];
+    assertReviewedRevisions(revision === undefined ? {} : { [ROOT_FILE]: revision }, { [ROOT_FILE]: path.join(server.projectDir, ROOT_FILE) });
+  }
+  const root = rootOf(server);
+  if (expected && root.hash !== expected[ROOT_FILE]) throw conflict(root.hash, ROOT_FILE);
+  return root;
 }
 
 function checkBody(body: CreateBody): void {
   if (body.evidence?.kind === "test-runner" && !body.evidence.runner) throw refuseMsg(400, "EVIDENCE_RUNNER_REQUIRED", "route_evidence_runner_required");
 }
 
-function planCreate(server: ServerContext, body: CreateBody): Plan {
-  const root = rootOf(server);
+function planCreate(server: ServerContext, body: CreateBody, expected?: Revisions): Plan {
+  const root = reviewedRoot(server, expected);
+  const relative = `${TEMPLATES_DIR}/${body.id}.yml`;
+  const abs = path.join(server.projectDir, relative);
+  if (expected) assertTemplateRevisions(server, expected, relative);
   if ((root.list ?? []).some((e) => isRec(e) && e.id === body.id) || getBuiltinTemplate(body.id)) throw refuseMsg(409, "TEMPLATE_EXISTS", "route_template_exists", { id: body.id });
   checkBody(body);
   const model = templateModel(body);
   const problems = validateDocument("template", model, `${TEMPLATES_DIR}/${body.id}.yml`);
   if (problems.length > 0) throw refuseMsg(422, "TEMPLATE_INVALID", "route_template_invalid", { message: problems[0]?.message ?? "" }, { path: problems[0]?.path });
 
-  const relative = `${TEMPLATES_DIR}/${body.id}.yml`;
-  const abs = path.join(server.projectDir, relative);
-  if (fs.existsSync(abs)) throw refuseMsg(409, "TEMPLATE_FILE_EXISTS", "route_template_file_exists", { file: relative });
+  if (fs.existsSync(abs)) {
+    if (expected) throw conflict(readRevision(abs).hash, relative);
+    throw refuseMsg(409, "TEMPLATE_FILE_EXISTS", "route_template_file_exists", { file: relative });
+  }
   const text = HEADER(body.id) + stringify(model, { lineWidth: 0 });
   const edit = registerEdit(root.list, body.id, relative, body.languages ?? [], body.frameworks ?? []);
   const rootAfter = patchYamlText(root.text, [edit]).text;
@@ -388,18 +421,20 @@ function planCreate(server: ServerContext, body: CreateBody): Plan {
       { file: relative, before: null, after: text },
       { file: ROOT_FILE, before: root.text, after: rootAfter },
     ],
-    apply(expectedRevision) {
+    revisions: { [ROOT_FILE]: root.hash, [relative]: null },
+    apply() {
       fs.mkdirSync(path.dirname(abs), { recursive: true });
+      assertTemplateRevisions(server, { [ROOT_FILE]: root.hash, [relative]: null }, relative);
       try {
         fs.writeFileSync(abs, text, { flag: "wx", mode: 0o644 });
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "EEXIST") throw refuseMsg(409, "TEMPLATE_FILE_EXISTS", "route_template_file_exists_race", { file: relative });
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") throw conflict(readRevision(abs).hash, relative);
         throw error;
       }
       try {
-        patchConfigFile(server, ROOT_FILE, "root", [edit], expectedRevision);
+        patchConfigFile(server, ROOT_FILE, "root", [edit], root.hash);
       } catch (error) {
-        fs.rmSync(abs, { force: true });
+        if (readRevision(abs).hash === hashBytes(text)) fs.rmSync(abs, { force: true });
         throw error;
       }
     },
@@ -407,57 +442,106 @@ function planCreate(server: ServerContext, body: CreateBody): Plan {
 }
 
 /** Edits a project template by patch: the comments and the keys the person added by hand stay. */
-function planEdit(server: ServerContext, id: string, body: CreateBody): Plan {
+function planEdit(server: ServerContext, id: string, body: CreateBody, expected?: Revisions): Plan {
+  const root = reviewedRoot(server, expected);
   const view = describe(server) as { templates: Row[] };
   const row = view.templates.find((r) => r.id === id);
-  if (!row) throw refuseMsg(404, "TEMPLATE_NOT_FOUND", "route_template_not_found", { id });
+  if (!row) {
+    if (expected) throw conflict(null, Object.keys(expected).find((file) => file !== ROOT_FILE) ?? ROOT_FILE);
+    throw refuseMsg(404, "TEMPLATE_NOT_FOUND", "route_template_not_found", { id });
+  }
   if (row.origin !== "project") throw refuseMsg(409, "TEMPLATE_BUILTIN", "route_template_builtin_edit", { id });
   checkBody(body);
-  const abs = path.join(server.projectDir, row.source);
-  const current = readRevision(abs);
+  const source = normalizeSource(row.source);
+  const requested = path.resolve(server.projectDir, source);
+  const relative = path.relative(server.projectDir, requested);
+  if (!relative || relative.startsWith("..") || path.isAbsolute(relative) || requested === path.join(server.projectDir, ROOT_FILE)) {
+    throw refuseMsg(409, "TEMPLATE_OUTSIDE", "route_template_outside", { file: source, dir: TEMPLATES_DIR });
+  }
+  if (expected) assertTemplateRevisions(server, expected, source);
+  const current = readRevision(requested);
+  if (expected && current.hash !== expected[source]) throw conflict(current.hash, source);
   if (!current.exists) throw refuseMsg(404, "FILE_MISSING", "route_file_missing", { file: row.source });
+  const abs = fs.realpathSync(requested);
+  const project = fs.realpathSync(server.projectDir);
+  const resolved = path.relative(project, abs);
+  if (!resolved || resolved.startsWith("..") || path.isAbsolute(resolved) || resolved === ROOT_FILE) {
+    throw refuseMsg(409, "TEMPLATE_OUTSIDE", "route_template_outside", { file: source, dir: TEMPLATES_DIR });
+  }
   const parsed = parseYamlText(current.text, row.source).value;
-  const key = isRec(parsed) ? checkKey(parsed, id) : null;
-  if (!isRec(parsed) || key === null) throw refuseMsg(422, "TEMPLATE_NOT_EDITABLE", "route_template_not_editable", { id });
+  const check = isRec(parsed) ? editableCheck(parsed, id) : null;
+  if (!check) throw refuseMsg(422, "TEMPLATE_NOT_EDITABLE", "route_template_not_editable", { id });
+  const previous = check.model;
   const [command, ...args] = body.command;
-  const effects = { readsCode: true, writesOutputs: false, mayChangeCode: false, executesProjectCode: true, usesNetwork: false, ...(body.effects ?? {}) };
-  const tool = ["config", "tools", key];
-  const hasMatch = (body.languages ?? []).length + (body.frameworks ?? []).length > 0;
-  const fileEdits: YamlEdit[] = [
-    { op: "set", path: ["label"], value: body.label && body.label.trim() !== "" ? body.label.trim() : id },
-    hasMatch ? { op: "set", path: ["match"], value: matchOf(body.languages ?? [], body.frameworks ?? []) } : { op: "delete", path: ["match"] },
-    { op: "set", path: [...tool, "command"], value: command },
-    { op: "set", path: [...tool, "args"], value: args },
-    { op: "set", path: [...tool, "capabilities"], value: [body.capability] },
-    { op: "set", path: [...tool, "config", "effects"], value: effects },
-    { op: "set", path: [...tool, "config", "evidence"], value: body.evidence ?? { kind: "exit-code" } },
-  ].filter((e) => !(e.op === "delete" && !("match" in parsed))) as YamlEdit[];
-  const after = patchYamlText(current.text, fileEdits).text;
+  const [previousCommand, ...previousArgs] = previous.command;
+  const tool = ["config", "tools", check.key];
+  const languages = body.languages ?? previous.languages;
+  const frameworks = body.frameworks ?? previous.frameworks;
+  const matchChanged = JSON.stringify([languages, frameworks]) !== JSON.stringify([previous.languages, previous.frameworks]);
+  const hasMatch = languages.length + frameworks.length > 0;
+  const fileEdits: YamlEdit[] = [];
+  const setChanged = (path: string[], before: unknown, value: unknown) => {
+    if (JSON.stringify(before) !== JSON.stringify(value)) fileEdits.push({ op: "set", path, value });
+  };
+  setChanged(["label"], previous.label, body.label === undefined ? previous.label : body.label.trim() || id);
+  if (matchChanged) fileEdits.push(hasMatch ? { op: "set", path: ["match"], value: matchOf(languages, frameworks) } : { op: "delete", path: ["match"] });
+  setChanged([...tool, "command"], previousCommand, command);
+  setChanged([...tool, "args"], previousArgs, args);
+  if (body.capability !== previous.capability) {
+    fileEdits.push({ op: "set", path: [...tool, "capabilities"], value: [body.capability, ...check.capabilities.slice(1).filter((capability) => capability !== body.capability)] });
+  }
+  const effects = { ...previous.effects, ...body.effects };
+  if (EFFECTS.some((key) => effects[key] !== previous.effects[key])) {
+    if (EFFECTS.every((key) => typeof check.effects[key] === "boolean")) {
+      for (const key of EFFECTS) setChanged([...tool, "config", "effects", key], previous.effects[key], effects[key]);
+    } else {
+      fileEdits.push({ op: "set", path: [...tool, "config", "effects"], value: { ...check.effects, ...effects } });
+    }
+  }
+  if (body.evidence) {
+    const evidence = body.evidence.kind === "test-runner" ? { kind: "test-runner", runner: body.evidence.runner } : { kind: "exit-code" };
+    setChanged([...tool, "config", "evidence"], previous.evidence, evidence);
+  }
+  const after = fileEdits.length > 0 ? patchYamlText(current.text, fileEdits).text : current.text;
   const problems = validateDocument("template", parseYamlText(after, row.source).value, row.source);
   if (problems.length > 0) throw refuseMsg(422, "TEMPLATE_INVALID", "route_template_invalid", { message: problems[0]?.message ?? "" }, { path: problems[0]?.path });
 
-  const root = rootOf(server);
   const index = (root.list ?? []).findIndex((e) => isRec(e) && e.id === id);
-  const entryEdits: YamlEdit[] =
-    index < 0
-      ? []
-      : [
-          { op: "set", path: ["templates", index, "activation"], value: hasMatch ? "detected" : "manual" },
-          hasMatch ? { op: "set", path: ["templates", index, "match"], value: matchOf(body.languages ?? [], body.frameworks ?? []) } : { op: "delete", path: ["templates", index, "match"] },
-        ].filter((e) => !(e.op === "delete" && !(isRec((root.list as unknown[])[index]) && "match" in ((root.list as unknown[])[index] as Rec)))) as YamlEdit[];
+  const entry = root.list?.[index];
+  const entryEdits: YamlEdit[] = [];
+  if (matchChanged && isRec(entry)) {
+    if (entry.activation !== "always" && entry.activation !== "manual") {
+      entryEdits.push({ op: "set", path: ["templates", index, "activation"], value: hasMatch ? "detected" : "manual" });
+    }
+    if (hasMatch) entryEdits.push({ op: "set", path: ["templates", index, "match"], value: matchOf(languages, frameworks) });
+    else if ("match" in entry) entryEdits.push({ op: "delete", path: ["templates", index, "match"] });
+  }
   const rootAfter = entryEdits.length > 0 ? patchYamlText(root.text, entryEdits).text : root.text;
   return {
     changes: [
-      { file: row.source, before: current.text, after },
+      { file: source, before: current.text, after },
       ...(rootAfter !== root.text ? [{ file: ROOT_FILE, before: root.text, after: rootAfter }] : []),
     ],
-    apply(expectedRevision) {
-      patchYamlFile(abs, fileEdits, { expectedHash: current.hash as string });
+    revisions: { [ROOT_FILE]: root.hash, [source]: current.hash },
+    apply() {
+      const files = { [ROOT_FILE]: path.join(server.projectDir, ROOT_FILE), [source]: requested };
+      const revisions = { [ROOT_FILE]: root.hash, [source]: current.hash };
+      const changed = current.text !== after;
+      const verify = () => {
+        assertReviewedRevisions(revisions, files);
+        if (fs.realpathSync(requested) !== abs) throw conflict(readRevision(requested).hash, source);
+      };
+      verify();
+      const mode = fs.statSync(abs).mode & 0o777;
+      if (changed) writeBytesAtomic(abs, Buffer.from(after, "utf8"), { mode, verify });
       if (entryEdits.length === 0) return;
       try {
-        patchConfigFile(server, ROOT_FILE, "root", entryEdits, expectedRevision);
+        patchConfigFile(server, ROOT_FILE, "root", entryEdits, root.hash);
       } catch (error) {
-        fs.writeFileSync(abs, current.text);
+        const written = hashBytes(after);
+        if (changed && readRevision(abs).hash === written) {
+          writeBytesAtomic(abs, Buffer.from(current.text, "utf8"), { mode, verify: () => assertReviewedRevisions({ [source]: written }, { [source]: abs }) });
+        }
         throw error;
       }
     },
@@ -469,19 +553,19 @@ function previewOf(plan: Plan): Rec {
     schemaVersion: 1,
     status: "OK",
     changed: plan.changes.some((c) => c.before !== c.after),
+    revisions: plan.revisions,
     files: plan.changes.map((c) => ({ file: c.file, created: c.before === null, diff: unifiedDiff(c.before ?? "", c.after, { oldLabel: c.before === null ? "/dev/null" : `a/${c.file}`, newLabel: `b/${c.file}` }) })),
   };
 }
 
-function create(server: ServerContext, body: CreateBody): Rec {
-  const root = rootOf(server);
-  planCreate(server, body).apply(root.hash);
+function create(server: ServerContext, body: CreateBody, expectedRevisions: Revisions): Rec {
+  planCreate(server, body, expectedRevisions).apply();
   server.log(`project template created: ${TEMPLATES_DIR}/${body.id}.yml`);
   return describeAfterWrite(server);
 }
 
-function edit(server: ServerContext, id: string, body: CreateBody, expectedRevision: string): Rec {
-  planEdit(server, id, body).apply(expectedRevision);
+function edit(server: ServerContext, id: string, body: CreateBody, expectedRevisions: Revisions): Rec {
+  planEdit(server, id, body, expectedRevisions).apply();
   server.log(`project template edited: ${id}`);
   return describeAfterWrite(server);
 }
@@ -538,6 +622,8 @@ function setEnabled(server: ServerContext, id: string, enabled: boolean, expecte
   return describeAfterWrite(server);
 }
 
+const revisionsSchema = { type: "object", additionalProperties: { type: ["string", "null"], pattern: HASH_PATTERN } };
+
 const effectsSchema = { type: "object", additionalProperties: false, properties: Object.fromEntries(EFFECTS.map((k) => [k, { type: "boolean" }])) };
 
 function createBodySchema(required: string[], extra: Rec, withId = true): Rec {
@@ -578,10 +664,11 @@ export const routes: RouteDefinition[] = [
   {
     method: "POST",
     path: "/api/config/templates",
-    body: createBodySchema(["id", "command", "capability"], {}),
+    body: createBodySchema(["id", "command", "capability", "expectedRevisions"], { expectedRevisions: revisionsSchema }),
     handler({ body, server }) {
       assertWritable();
-      return { status: 201, json: create(server, body as CreateBody) };
+      const b = body as CreateBody & { expectedRevisions: Revisions };
+      return { status: 201, json: create(server, b, b.expectedRevisions) };
     },
   },
   {
@@ -598,11 +685,12 @@ export const routes: RouteDefinition[] = [
     method: "PUT",
     path: "/api/config/templates/:id",
     params: { type: "object", properties: { id: { type: "string", pattern: ID_PATTERN } } },
-    body: createBodySchema(["command", "capability", "expectedRevision"], { expectedRevision: { type: "string", pattern: HASH_PATTERN } }, false),
+    body: createBodySchema(["command", "capability", "expectedRevisions"], { expectedRevisions: revisionsSchema }, false),
     handler({ params, body, server }) {
       assertWritable();
-      const b = body as CreateBody & { expectedRevision: string };
-      return { status: 200, json: edit(server, params.id as string, { ...b, id: params.id as string }, b.expectedRevision) };
+      const b = body as Omit<CreateBody, "id"> & { expectedRevisions: Revisions };
+      const id = params.id as string;
+      return { status: 200, json: edit(server, id, { ...b, id }, b.expectedRevisions) };
     },
   },
   {

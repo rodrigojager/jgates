@@ -12,3 +12,5 @@
 [data-testid="history-compare"] { overflow-wrap: anywhere; }
 .history-findings { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .history-findings li { padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); overflow-wrap: anywhere; }
+.history-when { font-weight: 650; }
+.history-actions { align-items: center; flex-wrap: nowrap; }

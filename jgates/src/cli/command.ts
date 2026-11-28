@@ -4,6 +4,8 @@ export interface OptionSpec {
   /** Long name without the dashes, for example "json". */
   name: string;
   type: "boolean" | "string";
+  alias?: string;
+  valueName?: string;
   /** Message key in the "cli" catalog, or plain text. */
   description: string;
 }
@@ -13,6 +15,13 @@ export interface CommandInfo {
   /** Message key in the "cli" catalog, or plain text. */
   description: string;
   options: OptionSpec[];
+  /** Accepted subcommands from the command's dispatch table. */
+  subcommands?: readonly string[];
+  /** Usage suffix for subcommands with operands or required options. */
+  subcommandArgs?: Readonly<Record<string, string>>;
+  /** Positional syntax for the usage line, expressed in CLI tokens. */
+  positionals?: string;
+  helpNote?: () => string;
 }
 
 export interface CommandContext {

@@ -10,8 +10,28 @@ export interface ShellInfo {
   policyMode: boolean;
   workspace: { id: string; name: string; path: string; configured: boolean };
   git: { branch: string | null; detached: boolean; commit: string | null; dirty: boolean | null } | null;
-  runs: { count: number; active: { id: string; startedAt: string } | null };
+  runs: {
+    count: number;
+    /**
+     * The validation this server runs. `id` is what `#/runs/<id>` follows: the job (`job_...`) of a validation started
+     * alone, or the run (`run_...`) of the Quality gate of a sequence started by this server.
+     */
+    active: { id: string; startedAt: string } | null;
+    /**
+     * The AI review this server runs: `runId` is the review going now, `method` its method, `position` of `total` its
+     * place in the selection (1 of 1 for the AI review of a sequence). Optional for a server older than the frame.
+     */
+    semantic?: ActiveSemanticWork | null;
+  };
   workspaces: WorkspaceChoice[];
+}
+
+/** An AI review in progress on this server, as GET /api/shell reports it (the same lookup as GET /api/semantic/active). */
+export interface ActiveSemanticWork {
+  runId: string;
+  method: string | null;
+  position: number;
+  total: number;
 }
 
 export interface WorkspaceChoice {

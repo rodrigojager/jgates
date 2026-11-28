@@ -42,7 +42,7 @@ Esta matriz é gerada dos manifestos dos adaptadores e das evidências de teste 
 
 ## Suporte parcial
 
-Toda stack roda na imagem de ferramentas do JGates, só em \`linux/amd64\`. Uma stack com "partial" na segunda tabela deixa algo de fora, listado na coluna "Not covered"; nenhuma stack é apresentada como completa além do que a tabela diz. As suas ferramentas próprias (veja [suas próprias ferramentas](extension.pt-BR.md)) nunca contam aqui.
+Toda stack roda na imagem de ferramentas do JGates, só em \`linux/amd64\`. Uma stack com "parcial" na segunda tabela deixa algo de fora, listado na coluna "Não coberto"; nenhuma stack é apresentada como completa além do que a tabela diz. As suas ferramentas próprias (veja [suas próprias ferramentas](extension.pt-BR.md)) nunca contam aqui.
 
 ## Matriz
 

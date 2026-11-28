@@ -138,7 +138,7 @@ function planFormatCheck(input: ExternalPlanInput): ExternalPlan {
   else if (probe.problem === "not_found") availability = { status: "unavailable", reason: t("format_check_missing", { formatter: FORMATTER_TOOL[formatter], detail: probe.detail }) };
   else if (probe.problem === "no_answer") availability = { status: "unavailable", reason: t("format_check_probe_failed", { formatter: FORMATTER_TOOL[formatter], path: probe.detail }) };
   else if (probe.version !== null && satisfiesRange(probe.version, formatCheckManifest.toolVersionRange) !== true) {
-    availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: FORMATTER_TOOL[formatter], version: probe.version, range: formatCheckManifest.toolVersionRange, what: ADAPTER_ID }) };
+    availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: FORMATTER_TOOL[formatter], version: probe.version, range: formatCheckManifest.toolVersionRange, what: ADAPTER_ID }), code: "VERSION_OUT_OF_RANGE" };
   } else if (formatter === "rustfmt" && !fs.existsSync(path.join(scanDir, "Cargo.toml"))) availability = { status: "unavailable", reason: t("format_check_no_manifest", { file: "Cargo.toml" }) };
   else availability = { status: "available", reason: null };
 

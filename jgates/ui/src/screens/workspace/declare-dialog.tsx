@@ -1,11 +1,14 @@
 import { useState, type FormEvent } from "react";
 import { api } from "../../api";
 import { Dialog, ErrorNotice, Loading, Spinner, useAsync } from "../../components/common";
+import { GovernedNotice } from "../../components/GovernedNotice";
 import { Icon } from "../../components/icons";
 import { ValuePicker } from "../../components/pickers";
 import { useToast } from "../../components/Toast";
+import { useGoverned } from "../../components/useGoverned";
 import { t } from "../../i18n";
 import type { Declared } from "./components-tab";
+import { WS_LOCK_REASON } from "./lock";
 
 interface VocabularyFramework {
   id: string;
@@ -24,8 +27,17 @@ export interface Vocabulary {
   folders: Array<{ path: string; detected: boolean }>;
 }
 
+/** The id of the governed notice inside the dialog: the save button it locks is described by it. */
+const DIALOG_LOCK_NOTE = "ws-decl-governed-note";
+
 /** Select value of the "Outro…" option (never a canonical id: ids have no underscore at the start). */
 const OTHER = "__other__";
+
+/**
+ * The stored value of an explicit "no framework" (NO_FRAMEWORK of core/discovery, also what the guided setup saves):
+ * discovery leaves such a component without a framework even when it detects one. An omitted key lets discovery decide.
+ */
+const NO_FRAMEWORK = "none";
 
 /** The id discovery would give a folder (same rule as the core's makeId), unique among the declared ones. */
 export function suggestId(folder: string, taken: string[]): string {
@@ -95,11 +107,16 @@ function DeclareForm({
   vocabulary: Vocabulary;
 }) {
   const toast = useToast();
+  // Saving writes .jgates/workspace.yml, which the server refuses in governed mode. The buttons that open this dialog
+  // (the Workspace cards, the wizard's project step) are disabled there; this is the dialog's own guard, with the
+  // reason shown next to the save button, because the notice of the screen behind a modal dialog cannot be read.
+  const governed = useGoverned(WS_LOCK_REASON);
   const languages = vocabulary.languages;
   const taken = declared.filter((d) => d.id !== initial.id).map((d) => d.id);
   const lang0 = choiceOf(initial.language, languages);
   const allFrameworks = uniqueFrameworks(languages);
-  const fw0 = choiceOf(initial.framework, initial.language ? (languages.find((l) => l.id === initial.language)?.frameworks ?? []) : allFrameworks);
+  // The stored sentinel is the None choice, never a typed framework called "none".
+  const fw0 = initial.framework === NO_FRAMEWORK ? { choice: NO_FRAMEWORK, other: "" } : choiceOf(initial.framework, initial.language ? (languages.find((l) => l.id === initial.language)?.frameworks ?? []) : allFrameworks);
 
   const [path, setPath] = useState(initial.path);
   const [id, setId] = useState(initial.id);
@@ -144,13 +161,14 @@ function DeclareForm({
   };
   const changeLanguage = (value: string) => {
     setLanguage(value);
-    // A framework of another language would be a wrong pair: back to Nenhum (a typed one stays).
+    // A framework of another language would be a wrong pair: back to detection (a typed one and None stay).
     const next = value === "" ? allFrameworks : (languages.find((l) => l.id === value)?.frameworks ?? []);
-    if (framework !== OTHER && !next.some((f) => f.id === framework)) setFramework("");
+    if (framework !== OTHER && framework !== NO_FRAMEWORK && !next.some((f) => f.id === framework)) setFramework("");
   };
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (governed.governed) return;
     setSaving(true);
     setError(null);
     const lang = language === OTHER ? canonical(languageOther, languages) : language;
@@ -160,6 +178,7 @@ function DeclareForm({
     delete entry.language;
     delete entry.framework;
     if (lang) entry.language = lang;
+    // Detection ("") leaves the key out; None is saved as the sentinel, so a detected framework does not come back.
     if (fw) entry.framework = fw;
     const next = declared.some((d) => d.id === initial.id) ? declared.map((d) => (d.id === initial.id ? entry : d)) : [...declared, entry];
     try {
@@ -186,9 +205,11 @@ function DeclareForm({
         </div>
         <div className="row">
           <a className="btn primary" href={`#/tools?custom=1&component=${encodeURIComponent(offer.component)}`} onClick={onClose}>
+            <Icon name="plus" />
             {t("ctl_unsupported_action")}
           </a>
           <button type="button" className="btn" onClick={onClose}>
+            <Icon name="clock" />
             {t("ws_offer_later")}
           </button>
         </div>
@@ -276,7 +297,8 @@ function DeclareForm({
         <div className="ws-field">
           <label htmlFor="ws-decl-framework">{t("ws_field_framework")}</label>
           <select id="ws-decl-framework" value={framework} onChange={(e) => setFramework(e.target.value)} aria-describedby="ws-decl-framework-help">
-            <option value="">{t("ws_framework_none")}</option>
+            <option value="">{t("ws_framework_detect")}</option>
+            <option value={NO_FRAMEWORK}>{t("ws_framework_none")}</option>
             {frameworks.map((f) => (
               <option key={f.id} value={f.id}>
                 {f.label}
@@ -307,12 +329,18 @@ function DeclareForm({
       </div>
       <p className="small">{t("ws_declare_hint")}</p>
       {error ? <ErrorNotice error={error} /> : null}
+      {governed.governed ? (
+        <div id={DIALOG_LOCK_NOTE}>
+          <GovernedNotice reason={governed.reason} testId="declare-governed" />
+        </div>
+      ) : null}
       <div className="row">
-        <button type="submit" className="btn primary" disabled={saving || path.trim() === ""}>
-          {saving ? <Spinner /> : null}
+        <button type="submit" className="btn primary" disabled={saving || path.trim() === "" || governed.governed} {...(governed.governed ? { "aria-describedby": DIALOG_LOCK_NOTE } : {})}>
+          {saving ? <Spinner /> : <Icon name="check" />}
           {saving ? t("ws_saving") : t("ws_declare_save")}
         </button>
         <button type="button" className="btn" onClick={onClose}>
+          <Icon name="x" />
           {t("cancel")}
         </button>
       </div>

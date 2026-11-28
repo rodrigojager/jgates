@@ -36,7 +36,7 @@ an AI reading of the source, not a deterministic check.
 | Method | Selected | What it does |
 | --- | --- | --- |
 | `general-review` | by default | Six dimensions (correctness, tests, security, maintainability, architecture, performance): evidence planning, hunting and a challenge stage; the host decides what was examined and what is pending. |
-| `security-audit` | on request | The Cloudflare security-audit baseline: reconnaissance, coverage planning, hunting, coverage critic, per-candidate refutation and verification. |
+| `security-audit` | on request | The Cloudflare security-audit baseline: reconnaissance, coverage planning, hunting, coverage critic, a coverage pass that reads what was left unread while budget remains, per-candidate refutation and verification. Version-control ignore rules, spelling dictionaries, documentation and files with no code are outside what it examines (shown as out of the method's focus) and never make it incomplete; dependency manifests, lockfiles and build or deploy files are examined. |
 | `differential-review` | on request | Reviews a change (an incremental scope) for what it breaks. Adapted from Trail of Bits. |
 | `variant-analysis` | on request | Starts from a known finding and looks for the same root cause elsewhere. Adapted from Trail of Bits. |
 | `insecure-defaults` | on request | Looks for fail-open and insecure default configurations. Adapted from Trail of Bits. |
@@ -50,7 +50,7 @@ an AI reading of the source, not a deterministic check.
 
 ### Confirm by reproduction
 
-The tenth method starts from a finished Semantic run of a method that reads source code and tries to settle its `needs-validation` findings by execution. Nothing reproduces unless you ask: no profile, template or default turns it on. On the Semantic result each such finding has **Try to reproduce** and the list has **Try to reproduce all (N)**; the terminal does the same:
+This method starts from a finished Semantic run of a method that reads source code and tries to settle its `needs-validation` findings by execution. Nothing reproduces unless you ask: no profile, template or default turns it on. On the Semantic result each such finding has **Try to reproduce** and the list has **Try to reproduce all (N)**; the terminal does the same:
 
 ```bash
 jgates semantic run --method confirm-by-reproduction --from <sem_...> [--finding C1]
@@ -66,7 +66,7 @@ jgates semantic run --method confirm-by-reproduction --from <sem_...> [--finding
 
 ### ASVS review
 
-The eleventh method reads the source against the OWASP ASVS requirements that the latest Quality run's coverage map does not show as examined by a deterministic check and that you did not record as not applicable. Nothing runs it unless you ask: no profile, template or default selects it, and `jgates ci` never runs it. Choose **ASVS review** in the method list of the Semantic screens (it can be ticked with the keyboard, like the others), or in the terminal:
+This method reads the source against the OWASP ASVS requirements that the latest Quality run's coverage map does not show as examined by a deterministic check and that you did not record as not applicable. Nothing runs it unless you ask: no profile, template or default selects it, and `jgates ci` never runs it. Choose **ASVS review** in the method list of the Semantic screens (it can be ticked with the keyboard, like the others), or in the terminal:
 
 ```bash
 jgates semantic plan --method asvs-review

@@ -159,7 +159,7 @@ function planPytest(input: ExternalPlanInput): ExternalPlan {
   if (probe.problem === "python_missing") availability = { status: "unavailable", reason: t("pytest_python_missing", { detail: probe.detail }) };
   else if (probe.problem === "no_pytest") availability = { status: "unavailable", reason: t("pytest_missing", { python: probe.detail }) };
   else if (probe.version !== null && satisfiesRange(probe.version, pytestManifest.toolVersionRange) !== true) {
-    availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: pytestManifest.toolName, version: probe.version, range: pytestManifest.toolVersionRange, what: ADAPTER_ID }) };
+    availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: pytestManifest.toolName, version: probe.version, range: pytestManifest.toolVersionRange, what: ADAPTER_ID }), code: "VERSION_OUT_OF_RANGE" };
   } else availability = { status: "available", reason: null };
 
   const contract: PytestContract = {

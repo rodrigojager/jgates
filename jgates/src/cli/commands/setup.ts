@@ -17,12 +17,12 @@ const EXIT_NOT_READY = 2;
  */
 export const command: CommandModule = {
   name: "setup",
-  description: t("lifecycle_setup_description"),
+  get description() { return t("lifecycle_setup_description"); },
   options: [
-    { name: "cwd", type: "string", description: t("lifecycle_option_cwd") },
-    { name: "yes", type: "boolean", description: t("lifecycle_option_yes") },
-    { name: "no-data", type: "boolean", description: t("lifecycle_option_no_data") },
-    { name: "from", type: "string", description: t("lifecycle_option_from") },
+    { name: "cwd", type: "string", get description() { return t("lifecycle_option_cwd"); } },
+    { name: "yes", type: "boolean", get description() { return t("lifecycle_option_yes"); } },
+    { name: "no-data", type: "boolean", get description() { return t("lifecycle_option_no_data"); } },
+    { name: "from", type: "string", get description() { return t("lifecycle_option_from"); } },
   ],
   async run(ctx) {
     const extra = ctx.args[0];

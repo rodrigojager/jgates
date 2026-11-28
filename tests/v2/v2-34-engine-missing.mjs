@@ -32,7 +32,7 @@ function machine({ stopped }) {
   const home = tmp("v2-34-home-");
   const engine = tmp("v2-34-engine-");
   const calls = path.join(engine, "calls.jsonl");
-  const runtime = stopped ? path.join(engine, "docker.cjs") : path.join(engine, "no-such-container-engine");
+  const runtime = stopped ? path.join(engine, "docker.cjs") : path.join(engine, "absent", "docker");
   if (stopped) fs.writeFileSync(runtime, `process.env.FAKE_DOCKER_LOG = ${JSON.stringify(calls)};\nprocess.env.FAKE_DOCKER_STATE = ${JSON.stringify(engine)};\nprocess.env.FAKE_DOCKER_DAEMON = "stopped";\nrequire(${JSON.stringify(FAKE)});\n`);
   fs.writeFileSync(path.join(project, "mod.py"), "import os\n");
   const env = { ...process.env, JGATES_HOME: home, JGATES_CONTAINER_RUNTIME: runtime, JGATES_IMAGE_JSON: "", JGATES_TOOLS_IMAGE: "jgates-tools:dev", JGATES_NO_CACHE: "1", NO_COLOR: "1" };

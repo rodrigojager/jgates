@@ -6,5 +6,6 @@
   "cff_files": "Configuration files",
   "cff_instances": "Tools of the project",
   "cff_file_new": "{file} (does not exist yet)",
-  "cff_pick_first": "Choose above the file or the tool to configure."
+  "cff_pick_first": "Choose above the file or the tool to configure.",
+  "cff_governed_reason": "Governed mode: the configuration files follow the policy {policy}, outside the repository; the forms only show them."
 }

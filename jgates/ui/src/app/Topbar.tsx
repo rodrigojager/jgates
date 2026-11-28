@@ -1,21 +1,30 @@
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { Dialog } from "../components/common";
 import { Icon } from "../components/icons";
 import { LockedField } from "../components/LockedField";
+import { IconButton } from "../components/page";
+import { currentPageTitle, subscribePageTitle } from "../components/page-title";
 import { useToast } from "../components/Toast";
 import { t } from "../i18n";
 import { screens } from "../registry";
 import { THEME_CHOICES, useTheme, type ThemePreference } from "../theme/ThemeProvider";
-import { areaById, areaOfPath } from "./areas";
+import { navItemOf } from "./areas";
 import { resolveScreen } from "./route";
 import { PolicyBand } from "../screens/policy/PolicyBand";
 import { useShell } from "./shell-context";
 
+// The path: the workspace, the menu entry the screen belongs to, and the title of the page when it is not that entry
+// itself. Both names are read from where the person already sees them (the menu item and the page's own title), so the
+// path cannot call a screen by a third name.
 function Breadcrumb({ path }: { path: string }) {
   const { info } = useShell();
   const mod = resolveScreen(path)?.mod;
-  const area = areaById(mod?.screen.area) ?? areaOfPath(path);
-  const page = mod?.screen.navLabel ? t(mod.screen.navLabel) : area ? t(area.label) : "";
+  const item = navItemOf(mod?.screen.id, path);
+  const title = useSyncExternalStore(subscribePageTitle, currentPageTitle);
+  const entry = item ? t(item.label) : "";
+  // A screen whose header is not there yet (still loading) or has no plain title shows its own short name meanwhile.
+  const page = title ?? (mod?.screen.navLabel ? t(mod.screen.navLabel) : "");
+  const both = entry !== "" && page !== "" && page !== entry;
   return (
     <nav className="breadcrumb" aria-label={t("crumb_label")}>
       <Icon name="folder" />
@@ -23,7 +32,17 @@ function Breadcrumb({ path }: { path: string }) {
       <span className="slash" aria-hidden="true">
         /
       </span>
-      <span aria-current="page">{page}</span>
+      {both ? (
+        <>
+          <span data-testid="crumb-entry">{entry}</span>
+          <span className="slash" aria-hidden="true">
+            /
+          </span>
+        </>
+      ) : null}
+      <span aria-current="page" data-testid="crumb-page">
+        {page || entry}
+      </span>
     </nav>
   );
 }
@@ -60,8 +79,11 @@ function ThemeSwitch() {
   const { theme, setTheme } = useTheme();
   const toast = useToast();
   const label: Record<ThemePreference, string> = { light: t("theme_light"), dark: t("theme_dark"), system: t("theme_system") };
+  // It looks like the other icon buttons of the bar (the icon says which theme is on, the tooltip names it); the
+  // control itself is the native list, laid over the icon, so the keyboard and assistive tools use it as before.
   return (
-    <label className="theme-switch">
+    <label className="theme-switch icon-action" data-tip={`${t("theme_label")}: ${label[theme]}`} data-theme-choice={theme}>
+      <Icon name={theme === "dark" ? "moon" : theme === "light" ? "sun" : "monitor"} />
       <span className="sr-only">{t("theme_label")}</span>
       <select
         aria-label={t("theme_label")}
@@ -123,12 +145,8 @@ export function Topbar({ path, menuOpen, onMenu }: { path: string; menuOpen: boo
         <GovernedBadge />
         <GitInfo />
         <ThemeSwitch />
-        {about ? (
-          <a className="btn" href={`#${about.screen.path}`}>
-            <Icon name="info" />
-            {t("topbar_about")}
-          </a>
-        ) : null}
+        <IconButton icon="globe" label={t("topbar_language")} href="#/preferences" />
+        {about ? <IconButton icon="info" label={t("topbar_about")} href={`#${about.screen.path}`} /> : null}
       </div>
     </header>
   );

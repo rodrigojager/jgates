@@ -9,8 +9,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { workspaceDir } from "../../core/home/index.js";
 import { approvalWording, approvalWordingParams } from "../../core/results/index.js";
-import { RESULT_FILE } from "../../core/run/index.js";
+import { RESULT_FILE, readLiveness } from "../../core/run/index.js";
 import type { RunResult } from "../../core/run/types.js";
+import { findSemanticRun } from "../../core/semantic/index.js";
 import { fileURLToPath } from "node:url";
 import { newSequenceId } from "../../core/gates/ids.js";
 import { PLAN_SCOPES, type PlanScopeKind } from "../../core/plan/types.js";
@@ -51,6 +52,9 @@ const selectionProperties = {
   quality: { type: "string", pattern: "^(latest|run_[0-9]{8}T[0-9]{6}Z_[0-9a-f]{8})$" },
 };
 
+/** The hash of a Quality plan (core/plan), as POST /api/plans returns it. */
+const PLAN_HASH = "^sha256:[0-9a-f]{64}$";
+
 interface SelectionBody {
   gates?: GateKind[];
   profile?: string;
@@ -66,6 +70,8 @@ interface SelectionBody {
   quality?: string;
   manualAdvance?: boolean;
   reuseQuality?: boolean;
+  /** POST /api/sequences only: the hash of the Quality plan the person reviewed (see the start route). */
+  planHash?: string;
 }
 
 const idParams = {
@@ -109,23 +115,68 @@ function childrenOf(server: ServerContext): Map<string, ChildProcess> {
   return map;
 }
 
+/** The gate run a sequence of this server is executing now, for the frame (GET /api/shell). */
+export interface ActiveSequenceWork {
+  sequenceId: string;
+  /** Its Quality run while that run executes (it beats); `startedAt` is when the sequence recorded its start. */
+  quality: { runId: string; startedAt: string } | null;
+  /** Its AI review while that review executes. */
+  semantic: { runId: string; method: string | null } | null;
+}
+
+/**
+ * What the sequence this server drives is running now: its gates run inside the sequence's own child, so neither the
+ * job list (server.runs) nor the AI review children know them. Both are null while the sequence plans, moves from one
+ * gate to the next or uses a finished Quality run. Null when this server drives no sequence (nothing is read then).
+ */
+export function activeSequenceWork(server: ServerContext): ActiveSequenceWork | null {
+  const sequenceId = [...childrenOf(server).keys()][0];
+  if (!sequenceId) return null;
+  const work: ActiveSequenceWork = { sequenceId, quality: null, semantic: null };
+  const view = readSequence(server.home, server.workspace.id, sequenceId);
+  // The child has not written its record yet, or the sequence settled and the child is on its way out.
+  if (!view || !view.live) return work;
+  const runOf = (gate: GateKind): string | null => view.record.runs.find((r) => r.gate === gate)?.runId ?? null;
+  const semanticRunId = runOf("semantic");
+  if (semanticRunId) {
+    const run = findSemanticRun(server.home, server.workspace.id, semanticRunId);
+    if (run?.live) work.semantic = { runId: semanticRunId, method: run.methods[0] ?? null };
+    return work;
+  }
+  const qualityRunId = runOf("quality");
+  // A Quality run the sequence reused is listed too, but it finished long ago: only a run that beats is in progress.
+  if (qualityRunId && readLiveness(path.join(workspaceDir(server.home, view.workspaceId), "runs", qualityRunId)).alive) {
+    const started = (view.details?.timeline ?? []).find((e) => e.event === "quality-started" && e.runId === qualityRunId)?.at;
+    work.quality = { runId: qualityRunId, startedAt: started ?? view.record.createdAt };
+  }
+  return work;
+}
+
 function cliMain(): string {
   return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "cli", "main.js");
 }
 
-/** The CLI arguments of the same selection (always --name=value, so a value never reads as another flag). */
-function selectionArgs(body: SelectionBody): string[] {
+/**
+ * The CLI arguments of the same selection (always --name=value, so a value never reads as another flag). With
+ * `planFile` the Quality half is that saved plan (`--plan`), which carries its own profile, scope and switch-offs, so
+ * the plan flags are left out (the CLI refuses them next to --plan) and the CLI checks the plan against the workspace
+ * again before Quality starts.
+ */
+function selectionArgs(body: SelectionBody, planFile?: string): string[] {
   const args: string[] = [];
   const flag = (name: string, value: string): void => void args.push(`--${name}=${value}`);
   if (body.gates) flag("gates", body.gates.join(","));
-  if (body.profile !== undefined) flag("profile", body.profile);
-  if (body.scope !== undefined) flag("scope", body.scope);
-  for (const p of body.paths ?? []) flag("path", p);
-  if (body.base !== undefined) flag("base", body.base);
-  if (body.head !== undefined) flag("head", body.head);
-  for (const s of body.skip ?? []) flag("skip", s);
-  for (const o of body.only ?? []) flag("only", o);
-  for (const tpl of body.templates ?? []) flag("template", tpl);
+  if (planFile !== undefined) flag("plan", planFile);
+  else {
+    if (body.profile !== undefined) flag("profile", body.profile);
+    if (body.scope !== undefined) flag("scope", body.scope);
+    for (const p of body.paths ?? []) flag("path", p);
+    if (body.base !== undefined) flag("base", body.base);
+    if (body.head !== undefined) flag("head", body.head);
+    for (const s of body.skip ?? []) flag("skip", s);
+    for (const o of body.only ?? []) flag("only", o);
+    for (const tpl of body.templates ?? []) flag("template", tpl);
+  }
   args.push(...semanticChoiceArgs({ ...(body.purpose ? { purpose: body.purpose } : {}), ...(body.rigor ? { rigor: body.rigor } : {}) }));
   if (body.manualAdvance === true) args.push("--manual-advance");
   if (body.reuseQuality === true) args.push("--reuse-quality");
@@ -141,6 +192,15 @@ function spawnCli(server: ServerContext, id: string, args: string[]): void {
     detached: process.platform !== "win32",
     windowsHide: true,
   });
+  trackSequenceChild(server, id, child);
+}
+
+/**
+ * Keeps the child that drives a sequence until it exits: while it is kept, the sequence is "active" for this server
+ * (one at a time, reported in the frame, stopped by force if a cancel is not obeyed). spawnCli is its only caller in
+ * the product; the tests of the frame use it to stand a child in for a sequence without starting the CLI.
+ */
+export function trackSequenceChild(server: ServerContext, id: string, child: ChildProcess): void {
   const map = childrenOf(server);
   map.set(id, child);
   const release = (): void => void map.delete(id);
@@ -189,10 +249,17 @@ export const routes: RouteDefinition[] = [
   },
   {
     // Starts a combined sequence (both gates): answered at once with its ID; the CLI child drives it.
+    //
+    // `planHash` binds the start to the Quality plan the person reviewed (POST /api/plans of the same request): the plan
+    // is built again from the request and, when its hash differs (the configuration, the files, Git or the tools changed
+    // since the review), the start is refused with PLAN_CHANGED so that the person reviews again. When it matches, the
+    // child receives that plan file (`--plan`) instead of the plan flags, and checks it against the workspace once more
+    // before Quality starts. Without `planHash` (an API client that reviewed nothing) the sequence plans at start, as
+    // `jgates run --gates quality,semantic` does in a terminal.
     method: "POST",
     path: "/api/sequences",
     headless: "persistent",
-    body: { type: "object", properties: { ...selectionProperties, manualAdvance: { type: "boolean" }, reuseQuality: { type: "boolean" } }, additionalProperties: false },
+    body: { type: "object", properties: { ...selectionProperties, manualAdvance: { type: "boolean" }, reuseQuality: { type: "boolean" }, planHash: { type: "string", pattern: PLAN_HASH } }, additionalProperties: false },
     timeoutMs: 120_000,
     handler({ body, server }) {
       const b = { ...((body ?? {}) as SelectionBody), gates: ((body as SelectionBody | undefined)?.gates ?? ["quality", "semantic"]) as GateKind[] };
@@ -200,11 +267,16 @@ export const routes: RouteDefinition[] = [
       const active = [...childrenOf(server).keys()][0];
       if (active) throw fail(409, "SEQUENCE_ACTIVE", { id: active }, { sequenceId: active });
       const plan = gatePlanOf(server, b);
+      const current = plan.quality?.planHash ?? null;
+      if (b.planHash !== undefined && current !== b.planHash) {
+        throw fail(409, "PLAN_CHANGED", { reviewed: b.planHash, current: current ?? "-" }, { reviewedPlanHash: b.planHash, currentPlanHash: current, plan });
+      }
       if (plan.advancement.condition !== "quality-approved" || !plan.ready) {
         throw fail(422, "NOT_READY", { detail: plan.blockers.map((x) => x.message).join(" ") || plan.selection.gates.join(",") }, { blockers: plan.blockers, plan });
       }
+      const planFile = b.planHash !== undefined && plan.quality ? server.runs.writePlanFile(plan.quality) : undefined;
       const sequenceId = newSequenceId();
-      spawnCli(server, sequenceId, [...selectionArgs(b), `--sequence-id=${sequenceId}`]);
+      spawnCli(server, sequenceId, [...selectionArgs(b, planFile), `--sequence-id=${sequenceId}`]);
       server.log(`sequence ${sequenceId} started`);
       return { status: 202, json: { schemaVersion: 1, status: "OK", sequence: { sequenceId, lifecycle: "running", qualityPlanHash: plan.quality?.planHash ?? null, semanticPlanHash: plan.semantic?.planHash ?? null } } };
     },

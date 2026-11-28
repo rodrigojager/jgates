@@ -219,6 +219,7 @@ function PrefsForm({ entry, revision, models, onSaved, onCancel }: { entry: Prov
           {t("pk_save")}
         </button>
         <button type="button" className="btn" onClick={onCancel}>
+          <Icon name="x" />
           {t("pk_cancel")}
         </button>
       </div>
@@ -253,6 +254,7 @@ export function RemoveConnectionDialog({ entry, revision, onClose, onDone }: { e
             {t(connection ? "pk_remove_connection_confirm" : "pk_reset_confirm")}
           </button>
           <button type="button" className="btn" onClick={onClose}>
+            <Icon name="x" />
             {t("pk_cancel")}
           </button>
         </div>

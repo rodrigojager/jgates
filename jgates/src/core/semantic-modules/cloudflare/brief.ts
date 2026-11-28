@@ -105,6 +105,18 @@ export function moduleBrief(material: VendoredMaterial, input: ModuleBriefInput)
         blockCatalog(material),
       ].join("\n\n");
     }
+    case STAGE.coverage: {
+      // The host's brief lists the files to read; the pass also knows what the product is and what is already reported.
+      const hunt = input.accepted[STAGE.hunt] as unknown as HuntValue | undefined;
+      return [
+        scopeLine,
+        profile,
+        `architecture.md (verbatim):\n${plan?.architecture ?? "(no coverage plan was accepted)"}`,
+        `Candidates already reported (do not re-report these roots): ${json(input.candidates.map((c) => ({ fingerprint: recordOf(c)?.fingerprint ?? null, title: c.title, state: c.status })))}`,
+        `Carried and unchanged prior exclusions (do not re-report these roots):\n${json(plan?.exclusions ?? [])}`,
+        `Hardening notes of the hunting wave: ${json(hunt?.hardening ?? [])}`,
+      ].join("\n\n");
+    }
     case STAGE.refute:
     case STAGE.verify: {
       const c = input.candidate;

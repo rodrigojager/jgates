@@ -65,16 +65,23 @@ export function messagesDir(): string {
 }
 
 const cache = new Map<string, Record<string, string>>();
+/** The catalog of an (area, locale, folder), once it was found: a text is asked for thousands of times per request. */
+const resolved = new Map<string, Record<string, string>>();
 
 /** Loads the message catalog of one area (file <area>.<locale>.json), cached per process. */
 export function loadCatalog(area: string, locale: string = DEFAULT_LOCALE, dir: string = messagesDir()): Record<string, string> {
+  const key = `${dir}\0${area}\0${locale}`;
+  const known = resolved.get(key);
+  if (known) return known;
   let file = path.join(dir, `${area}.${locale}.json`);
   // A locale without its own file falls back to the default one (the catalog test keeps both complete).
   if (!fs.existsSync(file)) file = path.join(dir, `${area}.${DEFAULT_LOCALE}.json`);
-  const hit = cache.get(file);
-  if (hit) return hit;
-  const parsed = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, string>;
-  cache.set(file, parsed);
+  let parsed = cache.get(file);
+  if (!parsed) {
+    parsed = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, string>;
+    cache.set(file, parsed);
+  }
+  resolved.set(key, parsed);
   return parsed;
 }
 

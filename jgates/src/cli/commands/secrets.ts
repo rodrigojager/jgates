@@ -98,7 +98,9 @@ function renderList(list: readonly SecretInfo[], file: string): string {
 
 export const command: CommandModule = {
   name: "secrets",
-  description: t("secrets_cmd_description"),
+  subcommands: ACTIONS,
+  subcommandArgs: { set: "<name>", unset: "<name>", test: "<name>" },
+  get description() { return t("secrets_cmd_description"); },
   options: [],
   async run(ctx: CommandContext) {
     const header = (action: Action): Record<string, unknown> => ({ schemaVersion: 1, tool: "jgates", version: ctx.version, command: `secrets ${action}` });

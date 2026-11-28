@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
-import { MAIN, createFixture, openApp, pageGet, reloadPage, startServer, type Fixture, type UiServer } from "./support";
+import { MAIN, createFixture, openApp, pageGet, reloadPage, startServer, toolsTab, type Fixture, type UiServer } from "./support";
 
 // The screens of the linter engine (PLAN-engine.md section 9, slice G5): the tools catalogue by section and group with
 // "this project" read from the file census, the profile editor with the tier of a tool (off above the profile's tier, with
@@ -75,9 +75,11 @@ function useStrict(fixture: Fixture): void {
   fs.writeFileSync(file, after);
 }
 
+/** Ferramentas on the tab of its catalogue. */
 async function openTools(page: Page, base: string): Promise<void> {
   await page.goto(`${base}#/tools`);
   await expect(page.getByRole("heading", { name: "Ferramentas", level: 1 })).toBeVisible();
+  await toolsTab(page, "catalog");
 }
 
 test("the tools catalogue groups the engine's tools by section and group, and 'this project' follows the files", async ({ page }) => {
@@ -130,7 +132,7 @@ test("a project without Markdown files does not see the Markdown group until 'Al
 test("the profile editor shows a tool above the profile's tier as off with its reason, and its switch turns it on", async ({ page }) => {
   test.setTimeout(240_000);
   await withServer(page, markdownFixture(), async ({ fixture }) => {
-    await page.getByRole("link", { name: "Configuração", exact: true }).first().press("Enter");
+    await page.getByRole("link", { name: "Regras e configuração", exact: true }).first().press("Enter");
     await expect(page.getByRole("heading", { name: "Perfis do projeto" })).toBeVisible();
     const editBalanced = page.getByRole("button", { name: "Editar o perfil Equilibrado" });
     await editBalanced.press("Enter");

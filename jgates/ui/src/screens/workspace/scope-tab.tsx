@@ -7,6 +7,7 @@ import type { DerivedField } from "../../forms/derived/types";
 import { useToast } from "../../components/Toast";
 import { t } from "../../i18n";
 import { reasonText, type Classification } from "./components-tab";
+import { lockedControl } from "./lock";
 
 type Mode = "auto" | "explicit" | "report-only";
 const discoveryEnabled = (field: DerivedField) => field.path[1] === "enabled";
@@ -84,8 +85,22 @@ function FileList({ group, rows, total, limit }: { group: "included" | "excluded
   );
 }
 
-export function ScopeTab({ settings, refreshKey, onChanged }: { settings: Settings; refreshKey: number; onChanged: () => void }) {
+export function ScopeTab({
+  settings,
+  refreshKey,
+  locked,
+  onChanged,
+}: {
+  settings: Settings;
+  refreshKey: number;
+  /** The governed mode: the detection mode and the scope are written to .jgates/workspace.yml, which the server refuses. */
+  locked: boolean;
+  onChanged: () => void;
+}) {
   const toast = useToast();
+  // What saves is disabled and described by the notice at the top of the screen. The pattern fields stay editable: the
+  // preview they feed only reads (the server leaves it open), so a pattern can still be tried without being saved.
+  const lock = lockedControl(locked);
   const [include, setInclude] = useState(settings.include.join("\n"));
   const [exclude, setExclude] = useState(settings.exclude.join("\n"));
   const [preview, setPreview] = useState<Preview | null>(null);
@@ -155,7 +170,8 @@ export function ScopeTab({ settings, refreshKey, onChanged }: { settings: Settin
     return () => clearTimeout(timer);
   }, [awaiting, settings.revision]);
 
-  const state = conflict ? "conflict" : dirty ? "unsaved" : settings.exists ? "saved" : "absent";
+  // Patterns typed in governed mode are a trial for the preview, never "unsaved changes": they cannot be saved.
+  const state = conflict ? "conflict" : dirty ? (locked ? "preview" : "unsaved") : settings.exists ? "saved" : "absent";
 
   return (
     <div className="stack">
@@ -164,7 +180,7 @@ export function ScopeTab({ settings, refreshKey, onChanged }: { settings: Settin
         <p>{t("ws_scope_lead")}</p>
       </div>
 
-      <div className={`notice ${state === "conflict" ? "warn" : state === "unsaved" ? "info" : "ok"}`} role="status" data-testid="scope-state" data-state={state}>
+      <div className={`notice ${state === "conflict" ? "warn" : state === "unsaved" || state === "preview" ? "info" : "ok"}`} role="status" data-testid="scope-state" data-state={state}>
         <Icon name={state === "saved" ? "check" : "alert"} />
         <div>
           <strong>{t(`ws_state_${state}`)}</strong>
@@ -192,7 +208,7 @@ export function ScopeTab({ settings, refreshKey, onChanged }: { settings: Settin
         </legend>
         {MODES.map((mode) => (
           <label key={mode}>
-            <input type="radio" name="ws-mode" value={mode} checked={settings.mode === mode} disabled={busy} onChange={() => save({ mode })} />
+            <input type="radio" name="ws-mode" value={mode} checked={settings.mode === mode} disabled={busy} onChange={() => save({ mode })} {...lock} />
             <div>
               <strong>{t(`ws_mode_${mode}`)}</strong>
               <div className="small">{t(`ws_mode_hint_${mode}`)}</div>
@@ -259,8 +275,8 @@ export function ScopeTab({ settings, refreshKey, onChanged }: { settings: Settin
           </div>
         )}
         <div className="row">
-          <button type="button" className="btn primary" disabled={!dirty || busy || conflict} onClick={() => save({ include: includeList, exclude: excludeList })}>
-            {saving ? <Spinner /> : null}
+          <button type="button" className="btn primary" disabled={!dirty || busy || conflict} onClick={() => save({ include: includeList, exclude: excludeList })} {...lock}>
+            {saving ? <Spinner /> : <Icon name="check" />}
             {saving ? t("ws_saving") : t("ws_save")}
           </button>
           <button
@@ -273,6 +289,7 @@ export function ScopeTab({ settings, refreshKey, onChanged }: { settings: Settin
               setExclude(settings.exclude.join("\n"));
             }}
           >
+            <Icon name="x" />
             {t("ws_discard")}
           </button>
         </div>

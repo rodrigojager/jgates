@@ -10,7 +10,6 @@
   "lifecycle_status_usage": "Use: jgates status [--cwd <pasta>] [--json]",
   "lifecycle_bad_cwd": "A pasta {path} não existe.",
   "lifecycle_bad_cwd_fix": "Informe uma pasta existente em --cwd.",
-  "lifecycle_doctor_deprecated": "'jgates doctor' continua por compatibilidade; 'jgates status' mostra se esta máquina está pronta e 'jgates setup' a prepara.",
 
   "lifecycle_action": "O que fazer: {action}",
   "lifecycle_recipe": "Comando para rodar: {commands}",

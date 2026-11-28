@@ -22,15 +22,31 @@ test("the Semantic setup steps are a Stepper: one current step, moving with the 
     const nav = page.getByRole("navigation", { name: "Etapas da preparação" });
     await expect(nav).toBeVisible();
     const items = nav.locator("ol.stepper > li button");
-    await expect(items).toHaveCount(4);
+    // The four steps of the preparation, named as decisions, then the run and the report: shown, not reachable from here,
+    // each saying when it opens.
+    await expect(items).toHaveCount(6);
+    expect(await items.evaluateAll((els) => els.map((e) => e.getAttribute("data-step")))).toEqual(["provider", "scope", "choices", "preview", "run", "report"]);
+    await expect(nav.locator('button[data-step="provider"]')).toHaveText("Quem revisa");
+    await expect(nav.locator('button[data-step="scope"]')).toHaveText("O que revisar");
+    await expect(nav.locator('button[data-step="choices"]')).toHaveText("Métodos");
+    await expect(nav.locator('button[data-step="preview"]')).toHaveText("Prévia");
+    for (const [id, name, hint] of [["run", "Execução", "Abre quando a revisão começar, depois da prévia."], ["report", "Relatório", "Abre quando a revisão terminar."]] as const) {
+      const later = nav.locator(`button[data-step="${id}"]`);
+      await expect(later).toHaveText(name);
+      await expect(later).toBeDisabled();
+      await expect(later).toHaveAttribute("title", hint);
+      await expect(later).toHaveAttribute("aria-description", hint);
+    }
     // One step is current at a time, and the others are not.
     await expect(nav.locator('[aria-current="step"]')).toHaveCount(1);
     const current = await nav.locator('[aria-current="step"]').getAttribute("data-step");
     expect(["provider", "scope"]).toContain(current);
     // Without a configured provider only the provider step can be opened; with one, the scope step is current.
     if (current === "scope") {
-      await page.getByRole("button", { name: "Avançar" }).click();
+      await page.getByRole("button", { name: "Continuar: escolher os métodos" }).click();
       await expect(nav.locator('[aria-current="step"]')).toHaveAttribute("data-step", "choices");
+      // The steps before the current one are done (a check instead of the number).
+      await expect(nav.locator('button[data-step="scope"]')).toHaveAttribute("data-state", "done");
       await nav.locator('button[data-step="scope"]').focus();
       await page.keyboard.press("Enter");
       await expect(nav.locator('[aria-current="step"]')).toHaveAttribute("data-step", "scope");

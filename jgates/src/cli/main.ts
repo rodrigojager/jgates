@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import { normalizeLocale, setLocale, translator } from "../i18n/index.js";
-import { localeFromArgv, parseArgs, wantsJson } from "./args.js";
+import { parseArgs } from "./args.js";
 import type { CommandContext } from "./command.js";
 import { loadCommands, defaultCommandsDir } from "./loader.js";
+import { cliLocale } from "./locale.js";
 import { EXIT_INTERNAL, EXIT_USAGE, reportError, writeJson, type Sink } from "./output.js";
 import { readBuild, readVersion } from "./version.js";
 
@@ -12,21 +13,22 @@ const sink: Sink = {
 };
 
 export async function main(argv: string[]): Promise<number> {
-  const json = wantsJson(argv);
+  let json: boolean | undefined;
   const t = translator("cli");
-  // The language of the human text: --locale wins over JGATES_LOCALE (read at start-up) over the default. The JSON
-  // documents keep ids, codes and enums in every language; only the message and fix texts change.
-  const requested = localeFromArgv(argv);
-  const locale = normalizeLocale(requested);
-  if (locale) setLocale(locale);
+  const fallbackLocale = cliLocale();
+  setLocale(fallbackLocale);
   try {
-    if (requested !== undefined && !locale) {
-      return reportError(sink, json, "BAD_LOCALE", t("bad_locale", { value: requested }), t("bad_locale_fix"), EXIT_USAGE);
-    }
     // JGATES_EXTRA_COMMANDS_DIR adds one more folder of command modules (used by tests).
     const extra = process.env.JGATES_EXTRA_COMMANDS_DIR;
     const modules = await loadCommands(extra ? [defaultCommandsDir(), extra] : [defaultCommandsDir()]);
     const parsed = parseArgs(argv, (name) => modules.find((m) => m.name === name)?.options ?? []);
+    json = parsed.options.json === true;
+    const requested = parsed.options.locale;
+    if (typeof requested === "string") {
+      const locale = normalizeLocale(requested);
+      if (!locale) return reportError(sink, json, "BAD_LOCALE", t("bad_locale", { value: requested }), t("bad_locale_fix"), EXIT_USAGE);
+      setLocale(locale);
+    }
     const version = readVersion();
 
     if (parsed.problem) {
@@ -49,19 +51,19 @@ export async function main(argv: string[]): Promise<number> {
       return reportError(sink, json, "UNKNOWN_COMMAND", t("unknown_command", { name }), t("unknown_command_fix"), EXIT_USAGE);
     }
     const context: CommandContext = {
-      args: parsed.args,
+      args: parsed.options.help && parsed.command !== null && parsed.command !== "help" ? [parsed.command] : parsed.args,
       options: parsed.options,
       lists: parsed.lists,
       json,
       version,
-      commands: modules.filter((m) => m.hidden !== true).map(({ name, description, options }) => ({ name, description, options })),
+      commands: modules.filter((m) => m.hidden !== true),
       t,
       ...sink,
     };
     return await target.run(context);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
-    return reportError(sink, json, "INTERNAL_ERROR", t("internal_error", { detail }), t("internal_error_fix"), EXIT_INTERNAL);
+    return reportError(sink, json ?? argv.includes("--json"), "INTERNAL_ERROR", t("internal_error", { detail }), t("internal_error_fix"), EXIT_INTERNAL);
   }
 }
 

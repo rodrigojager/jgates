@@ -3,16 +3,26 @@
 import fs from "node:fs";
 import path from "node:path";
 import { listRuns, markRun, type RunInfo } from "../../core/artifacts/index.js";
-import { discoverWorkspace } from "../../core/discovery/index.js";
 import { approvalWording, approvalWordingParams, assignFingerprints, compareWithBaseline, isInformational, isReview, matchFindings } from "../../core/results/index.js";
 import type { ResultFinding, RunResult } from "../../core/run/types.js";
 import { translator } from "../../i18n/index.js";
 import { HttpError } from "../http.js";
 import type { RouteDefinition, ServerContext } from "../types.js";
+import { findingComponent } from "./finding-component.js";
 
 const t = translator("history");
 const RUN_ID = "^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$";
 const LIST_CAP = 500;
+const PAGE_QUERY = { type: "string", pattern: "^[0-9]{1,9}$" };
+const COMPARE_GROUPS = ["new", "resolved", "kept", "newInformational", "keptInformational", "resolvedInformational", "newReview", "keptReview", "resolvedReview"] as const;
+
+function pageOf(query: Record<string, string>, total: number) {
+  const limit = Math.min(Number(query.limit) || LIST_CAP, LIST_CAP);
+  const lastPage = Math.max(0, Math.ceil(total / limit) - 1) * limit;
+  const requested = Number(query.offset) || 0;
+  const offset = requested < total ? requested : lastPage;
+  return { offset, limit, total };
+}
 
 function readResult(run: RunInfo): RunResult | null {
   try {
@@ -23,24 +33,6 @@ function readResult(run: RunInfo): RunResult | null {
   }
 }
 
-/** Component of a finding: the inventory component whose root holds the file (the longest root wins). */
-function componentResolver(projectDir: string): (file: string | undefined) => string | null {
-  let roots: Array<{ id: string; root: string }> = [];
-  try {
-    roots = discoverWorkspace(projectDir)
-      .inventory.classifications.filter((c) => c.componentRoot !== ".")
-      .map((c) => ({ id: c.id, root: c.componentRoot.replace(/\\/g, "/").replace(/\/+$/, "") }))
-      .sort((a, b) => b.root.length - a.root.length);
-  } catch {
-    roots = [];
-  }
-  return (file) => {
-    if (!file) return null;
-    const normalized = file.replace(/\\/g, "/");
-    return roots.find((r) => normalized === r.root || normalized.startsWith(`${r.root}/`))?.id ?? null;
-  };
-}
-
 const distinct = (values: Array<string | null | undefined>): string[] => [...new Set(values.filter((v): v is string => typeof v === "string" && v !== ""))].sort();
 
 function approvalOf(result: RunResult | null): { kind: string; waivers: number; findings: number; more: number } {
@@ -48,7 +40,7 @@ function approvalOf(result: RunResult | null): { kind: string; waivers: number; 
   return { kind: wording.kind, ...approvalWordingParams(wording) };
 }
 
-function summary(run: RunInfo, result: RunResult | null, componentOf: (file: string | undefined) => string | null) {
+function summary(run: RunInfo, result: RunResult | null, componentOf: ReturnType<typeof findingComponent>) {
   const findings: ResultFinding[] = result?.findings ?? [];
   const active = findings.filter((f) => !f.waived);
   const started = result?.startedAt ? Date.parse(result.startedAt) : NaN;
@@ -78,7 +70,7 @@ function summary(run: RunInfo, result: RunResult | null, componentOf: (file: str
     findings: { total: findings.length, active: active.length, blocking: findings.filter((f) => f.blocking).length, informational: findings.filter(isInformational).length, review: findings.filter(isReview).length },
     severities: distinct(active.map((f) => f.normalizedSeverity)),
     categories: distinct(active.map((f) => f.category)),
-    components: distinct(active.map((f) => componentOf(f.location?.path))),
+    components: distinct(active.map((f) => componentOf(f, result?.workspace?.path))),
   };
 }
 
@@ -106,18 +98,34 @@ export const routes: RouteDefinition[] = [
   {
     method: "GET",
     path: "/api/history",
-    handler({ server }) {
-      const componentOf = componentResolver(server.projectDir);
+    query: {
+      type: "object",
+      properties: {
+        offset: PAGE_QUERY, limit: PAGE_QUERY, result: { enum: ["all", "passed", "pending"] },
+        severity: { type: "string" }, category: { type: "string" }, component: { type: "string" },
+      },
+      additionalProperties: false,
+    },
+    handler({ query, server }) {
+      const componentOf = findingComponent(server.projectDir);
       const runs = listRuns(server.home, server.workspace.id)
-        .slice(0, LIST_CAP)
         .map((run) => summary(run, readResult(run), componentOf));
+      const filtered = runs.filter((run) => (
+        (query.result !== "passed" || run.decision === "passed") &&
+        (query.result !== "pending" || run.decision !== "passed") &&
+        (!query.severity || run.severities.includes(query.severity)) &&
+        (!query.category || run.categories.includes(query.category)) &&
+        (!query.component || run.components.includes(query.component))
+      ));
+      const page = pageOf(query, filtered.length);
       return {
         status: 200,
         json: {
           schemaVersion: 1,
           status: "OK",
           workspace: server.workspace,
-          runs,
+          runs: filtered.slice(page.offset, page.offset + page.limit),
+          page: { ...page, unfilteredTotal: runs.length },
           filters: {
             severities: distinct(runs.flatMap((r) => r.severities)),
             categories: distinct(runs.flatMap((r) => r.categories)),
@@ -134,7 +142,10 @@ export const routes: RouteDefinition[] = [
     path: "/api/history/compare",
     query: {
       type: "object",
-      properties: { base: { type: "string", pattern: RUN_ID }, head: { type: "string", pattern: RUN_ID } },
+      properties: {
+        base: { type: "string", pattern: RUN_ID }, head: { type: "string", pattern: RUN_ID },
+        group: { enum: [...COMPARE_GROUPS] }, offset: PAGE_QUERY, limit: PAGE_QUERY,
+      },
       required: ["base", "head"],
       additionalProperties: false,
     },
@@ -156,7 +167,17 @@ export const routes: RouteDefinition[] = [
       const kept = after.findings.filter((_, i) => matched.keptFlags[i]);
       const resolved = matched.resolved;
       const blockingSide = (f: ResultFinding) => !isInformational(f) && f.review !== true;
-      const split = (list: ResultFinding[], predicate: (f: ResultFinding) => boolean) => list.filter(predicate).slice(0, LIST_CAP).map(brief);
+      const lists = {
+        new: added.filter(blockingSide), kept: kept.filter(blockingSide), resolved: resolved.filter(blockingSide),
+        newInformational: added.filter(isInformational), keptInformational: kept.filter(isInformational), resolvedInformational: resolved.filter(isInformational),
+        newReview: added.filter(isReview), keptReview: kept.filter(isReview), resolvedReview: resolved.filter(isReview),
+      };
+      if (query.group) {
+        const list = lists[query.group as (typeof COMPARE_GROUPS)[number]];
+        const page = pageOf(query, list.length);
+        return { status: 200, json: { schemaVersion: 1, status: "OK", page, items: list.slice(page.offset, page.offset + page.limit).map(brief) } };
+      }
+      const limit = pageOf(query, 0).limit;
       return {
         status: 200,
         json: {
@@ -166,20 +187,8 @@ export const routes: RouteDefinition[] = [
           head: headRun.runId,
           comparable: cmp.comparable,
           warnings: cmp.warnings,
-          counts: {
-            new: cmp.new, resolved: resolved.filter(blockingSide).length, kept: cmp.kept,
-            newInformational: cmp.newInformational, keptInformational: cmp.keptInformational, resolvedInformational: cmp.resolvedInformational,
-            newReview: cmp.newReview, keptReview: cmp.keptReview, resolvedReview: cmp.resolvedReview,
-          },
-          new: split(added, blockingSide),
-          resolved: split(resolved, blockingSide),
-          kept: split(kept, blockingSide),
-          newInformational: split(added, isInformational),
-          keptInformational: split(kept, isInformational),
-          resolvedInformational: split(resolved, isInformational),
-          newReview: split(added, isReview),
-          keptReview: split(kept, isReview),
-          resolvedReview: split(resolved, isReview),
+          counts: Object.fromEntries(COMPARE_GROUPS.map((group) => [group, lists[group].length])),
+          ...Object.fromEntries(COMPARE_GROUPS.map((group) => [group, lists[group].slice(0, limit).map(brief)])),
         },
       };
     },

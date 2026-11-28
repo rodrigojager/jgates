@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api } from "../../api";
 import { ErrorNotice, Loading, Pill, Spinner, Updating, useAsync } from "../../components/common";
 import { Icon } from "../../components/icons";
+import { IconButton, PageHeader } from "../../components/page";
 import { t } from "../../i18n";
 import type { ScreenMeta } from "../../registry";
 import "./extension-image.css";
@@ -31,10 +32,17 @@ export default function ExtensionImageScreen() {
   const [error, setError] = useState<unknown>(null);
   const [result, setResult] = useState<View["build"] | null>(null);
 
+  useEffect(() => {
+    if (!view.data?.building || building || view.loading) return;
+    const timer = window.setTimeout(view.reload, 1500);
+    return () => window.clearTimeout(timer);
+  }, [building, view.data, view.loading, view.reload]);
+
   if (view.error && !view.data) return <ErrorNotice error={view.error} onRetry={view.reload} />;
   if (!view.data) return <Loading />;
   const v = view.data;
   const status = v.state.status;
+  const waitingForBuild = building || v.building;
 
   const rebuild = async () => {
     setBuilding(true);
@@ -52,12 +60,10 @@ export default function ExtensionImageScreen() {
   };
 
   return (
-    <div className="stack" aria-busy={view.reloading || building ? true : undefined}>
-      <div>
-        <h1>{t("img_title")}</h1>
-        <p>{t("img_lead")}</p>
-      </div>
-      <Updating active={view.reloading} />
+    <div className="stack" aria-busy={view.reloading || waitingForBuild ? true : undefined}>
+      <PageHeader icon="terminal" title={t("img_title")} purpose={t("img_lead")} actions={<IconButton icon="back" label={t("nav_rules")} href="#/config" />}>
+        <Updating active={view.reloading} />
+      </PageHeader>
 
       <section className="card pad stack" aria-labelledby="img-state-title" data-testid="img-state" data-status={status}>
         <div className="row wrap">
@@ -73,9 +79,9 @@ export default function ExtensionImageScreen() {
         {v.exists ? (
           <>
             <div className="row wrap">
-              <button type="button" className="btn primary" disabled={building || v.building} onClick={() => void rebuild()} aria-busy={building || undefined}>
-                {building ? <Spinner /> : <Icon name="refresh" />}
-                {building ? t("img_rebuilding") : t("img_rebuild")}
+              <button type="button" className="btn primary" disabled={waitingForBuild} onClick={() => void rebuild()} aria-busy={waitingForBuild || undefined}>
+                {waitingForBuild ? <Spinner /> : <Icon name="refresh" />}
+                {waitingForBuild ? t("img_rebuilding") : t("img_rebuild")}
               </button>
             </div>
             <p className="small muted">{t("img_rebuild_note")}</p>
@@ -118,7 +124,7 @@ export default function ExtensionImageScreen() {
             <p>{t("img_missing")}</p>
             <div>
               <a className="btn primary" href="#/tools?custom=1">
-                {t("img_add_tool")}
+                <Icon name="plus" /> {t("img_add_tool")}
               </a>
             </div>
           </div>

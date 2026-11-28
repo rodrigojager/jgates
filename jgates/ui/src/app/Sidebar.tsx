@@ -1,53 +1,27 @@
-import { forwardRef } from "react";
+import { forwardRef, useSyncExternalStore } from "react";
+import { lastEnvironmentReady, subscribeEnvironmentReady } from "../api/environment";
 import { Icon } from "../components/icons";
 import { t } from "../i18n";
+import doctorStill from "../mascots/doctor/still.webp";
 import { screens } from "../registry";
-import { AREAS, areaOfPath, type Area } from "./areas";
-import { resolveScreen, routeOnly } from "./route";
+import { navForMode, navItemOf, type NavItem } from "./areas";
+import { resolveScreen } from "./route";
 import { useShell } from "./shell-context";
 import { WorkspaceSwitcher } from "./WorkspaceSwitcher";
 
-function AreaLink({ area, current, onNavigate }: { area: Area; current: boolean; onNavigate: () => void }) {
+function NavLink({ item, current, onNavigate }: { item: NavItem; current: boolean; onNavigate: () => void }) {
   const { info } = useShell();
-  const count = area.id === "validations" ? info?.runs.count : undefined;
+  const count = item.count === "runs" ? info?.runs.count : undefined;
   return (
-    <a href={`#${area.path}`} className="nav-item" onClick={onNavigate} {...(current ? { "aria-current": "page" as const } : {})}>
-      <Icon name={area.icon} />
-      <span className="grow">{t(area.label)}</span>
+    <a href={`#${item.path}`} className="nav-item" data-nav={item.id} onClick={onNavigate} {...(current ? { "aria-current": "page" as const } : {})}>
+      <Icon name={item.icon} />
+      <span className="grow">{t(item.label)}</span>
       {count !== undefined ? (
         <span className="nav-count" aria-label={t("nav_runs_count", { count })}>
           {count}
         </span>
       ) : null}
     </a>
-  );
-}
-
-/** Sub-links of an area: the screens that say `area` and have a `navLabel` (shown while the area is open). */
-function SubLinks({ areaId, path, onNavigate }: { areaId: string; path: string; onNavigate: () => void }) {
-  const items = screens.filter((s) => s.screen.area === areaId && s.screen.navLabel);
-  if (items.length === 0) return null;
-  const bare = routeOnly(path);
-  const matches = (target: string) => bare === target || bare.startsWith(`${target}/`);
-  // Only the most specific link is current (/semantic/setup, not also /semantic).
-  const current = items
-    .map((mod) => mod.screen.navPath ?? mod.screen.path)
-    .filter(matches)
-    .sort((a, b) => b.length - a.length)[0];
-  return (
-    <ul className="nav-sub">
-      {items.map((mod) => {
-        const target = mod.screen.navPath ?? mod.screen.path;
-        const active = target === current;
-        return (
-          <li key={mod.screen.id}>
-            <a href={`#${target}`} onClick={onNavigate} {...(active ? { "aria-current": "page" as const } : {})}>
-              {t(mod.screen.navLabel as string)}
-            </a>
-          </li>
-        );
-      })}
-    </ul>
   );
 }
 
@@ -61,31 +35,40 @@ const Logo = () => (
 );
 
 /**
+ * The environment in one word for the doctor's card: ready, missing something, or not known yet. The card never asks
+ * the server (the state is computed on each request): it shows the last answer a screen got (Overview, the start
+ * screen; Environment; the plan) and changes with it.
+ */
+function useEnvironmentWord(skip: boolean): "ready" | "attention" | "unknown" {
+  const ready = useSyncExternalStore(subscribeEnvironmentReady, lastEnvironmentReady);
+  return skip || ready === null ? "unknown" : ready ? "ready" : "attention";
+}
+
+/**
  * The navigation. Above 700 px it is a column; below, it is a drawer (`open` shows it) that the shell traps focus in.
  */
 export const Sidebar = forwardRef<HTMLElement, { path: string; open: boolean; onClose: () => void }>(function Sidebar({ path, open, onClose }, ref) {
   const { info } = useShell();
-  const activeArea = resolveScreen(path)?.mod.screen.area ?? areaOfPath(path)?.id;
+  const found = resolveScreen(path);
+  const current = navItemOf(found?.mod.screen.id, path);
   const legacy = screens.filter((s) => s.screen.navLabel && !s.screen.area);
-  const block = (name: Area["block"]) => AREAS.filter((a) => a.block === name);
   const running = info?.runs.active != null;
+  // An AI review runs apart from a validation (its own child, its own screen): the menu says so and links to it.
+  const review = info?.runs.semantic ?? null;
   const governed = info?.mode === "governed";
   const policyMode = info?.policyMode === true;
+  const environment = useEnvironmentWord(policyMode || info === null);
+  // In policy mode the menu leaves out what the server refuses there (validations, reviews, the start screen).
+  const nav = navForMode({ policyMode });
 
-  const group = (name: "workspace" | "quality" | "semantic", label: string) => (
-    <>
-      <div className="nav-label" id={`nav-${name}`}>
-        {label}
-      </div>
-      <ul className="nav-list" aria-labelledby={`nav-${name}`}>
-        {block(name).map((area) => (
-          <li key={area.id}>
-            <AreaLink area={area} current={activeArea === area.id} onNavigate={onClose} />
-            {activeArea === area.id ? <SubLinks areaId={area.id} path={path} onNavigate={onClose} /> : null}
-          </li>
-        ))}
-      </ul>
-    </>
+  const list = (items: NavItem[], labelledBy?: string) => (
+    <ul className="nav-list" {...(labelledBy ? { "aria-labelledby": labelledBy } : { "aria-label": t("nav_foot") })}>
+      {items.map((item) => (
+        <li key={item.id}>
+          <NavLink item={item} current={current?.id === item.id} onNavigate={onClose} />
+        </li>
+      ))}
+    </ul>
   );
 
   return (
@@ -102,9 +85,26 @@ export const Sidebar = forwardRef<HTMLElement, { path: string; open: boolean; on
       </div>
       <WorkspaceSwitcher />
       <nav className="nav" aria-label={t("nav_label")}>
-        {group("workspace", t("nav_section_workspace"))}
-        {group("quality", t("nav_section_quality"))}
-        {group("semantic", t("nav_section_semantic"))}
+        {nav.filter((g) => g.id !== "foot").map((group) =>
+          group.label ? (
+            <div key={group.id} className="nav-group" data-group={group.id}>
+              <div className="nav-label" id={`nav-${group.id}`}>
+                {t(group.label)}
+              </div>
+              {list(group.items, `nav-${group.id}`)}
+            </div>
+          ) : (
+            <div key={group.id} className="nav-group" data-group={group.id}>
+              <ul className="nav-list">
+                {group.items.map((item) => (
+                  <li key={item.id}>
+                    <NavLink item={item} current={current?.id === item.id} onNavigate={onClose} />
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ),
+        )}
         {legacy.length > 0 ? (
           <>
             <div className="nav-label" id="nav-other">
@@ -128,26 +128,32 @@ export const Sidebar = forwardRef<HTMLElement, { path: string; open: boolean; on
         ) : null}
       </nav>
       <div className="sidebar-foot">
-        <ul className="nav-list" aria-label={t("nav_foot")}>
-          {block("foot").map((area) => (
-            <li key={area.id}>
-              <AreaLink area={area} current={activeArea === area.id} onNavigate={onClose} />
-            </li>
-          ))}
-        </ul>
-        <div className="local-card" data-testid="local-card">
-          <div className="row">
-            <span className={`dot${running ? " busy" : ""}`} aria-hidden="true" />
-            <strong>{t("card_title")}</strong>
-          </div>
-          <p>{policyMode ? t("card_mode_policy") : governed ? t("card_mode_governed") : t("card_mode_local")}</p>
-          <a href="#/environment" className="small" onClick={onClose} data-testid="card-environment">
-            {t("nav_environment")}
+        {review ? (
+          <a href={`#/semantic/runs/${encodeURIComponent(review.runId)}`} className="nav-item nav-active-work" data-testid="nav-active-review" onClick={onClose}>
+            <span className="dot busy" aria-hidden="true" />
+            <span className="grow">{review.total > 1 ? t("nav_review_running_of", { position: review.position, total: review.total }) : t("nav_review_running")}</span>
           </a>
-          <p className="small" role="status">
-            {running ? t("card_running") : t("card_idle")}
-          </p>
-        </div>
+        ) : null}
+        {list(nav.find((g) => g.id === "foot")?.items ?? [])}
+        <a href="#/environment" className="local-card" data-testid="local-card" data-environment={environment} onClick={onClose}>
+          <span className="local-card-head">
+            <img className="local-card-doctor" src={doctorStill} alt="" width={36} height={36} />
+            <span className="grow">
+              <strong data-testid="card-environment">
+                {policyMode || environment === "unknown" ? null : <Icon name={environment === "ready" ? "check-circle" : "alert"} />}
+                {policyMode ? t("card_title") : environment === "ready" ? t("card_env_ready") : environment === "attention" ? t("card_env_attention") : t("nav_environment")}
+              </strong>
+              <span className="small" role="status">
+                {running ? t("card_running") : review ? t("card_review_running") : t("card_idle")}
+              </span>
+            </span>
+            <span className={`dot${running || review ? " busy" : environment === "attention" ? " warn" : ""}`} aria-hidden="true" />
+          </span>
+          <span className="local-card-mode small">
+            <Icon name={governed ? "lock" : "folder"} />
+            {policyMode ? t("card_mode_policy") : governed ? t("card_mode_governed") : t("card_mode_local")}
+          </span>
+        </a>
       </div>
     </aside>
   );

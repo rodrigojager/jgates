@@ -24,6 +24,8 @@ const WORKSPACE_YML = "# Workspace settings: keep this comment\nschemaVersion: 1
 function mainFixture(): Fixture {
   const { dir } = createMainFixture();
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "jgates-ui-home-"));
+  // The key store is a temporary folder too, so no screen reads the keys of whoever runs the spec.
+  const store = fs.mkdtempSync(path.join(os.tmpdir(), "jgates-ui-store-"));
   fs.mkdirSync(path.join(dir, ".jgates"), { recursive: true });
   fs.writeFileSync(path.join(dir, ".jgates", "workspace.yml"), WORKSPACE_YML);
   // Committed, so the top bar shows a clean tree (the dirty mark is not what this spec is about).
@@ -34,11 +36,13 @@ function mainFixture(): Fixture {
   return {
     dir,
     home,
+    store,
     pyproject: path.join(dir, "api", "pyproject.toml"),
-    env: { ...process.env, JGATES_HOME: home },
+    env: { ...process.env, JGATES_HOME: home, SEMANTIC_GATE_HOME: store },
     cleanup() {
       removeFixture(dir);
       fs.rmSync(home, { recursive: true, force: true });
+      fs.rmSync(store, { recursive: true, force: true });
     },
   };
 }
@@ -52,6 +56,8 @@ test("Workspace shows the components, the scope preview, the mode by patch and t
     await page.goto(server.bootstrapUrl);
     await page.getByRole("link", { name: "Workspace" }).first().click();
     await expect(page.getByRole("heading", { name: "Workspace", level: 1 })).toBeVisible();
+    // Each tab says what it is with an icon and its name.
+    for (const name of ["Componentes", "Detecção e escopo", "Ambiente"]) await expect(page.getByRole("tab", { name, exact: true }).locator("svg")).toHaveCount(1);
 
     // Componentes: the three components of the main fixture, each with the manifests that justify it.
     const cards = page.locator("article[data-component]");
@@ -61,7 +67,10 @@ test("Workspace shows the components, the scope preview, the mode by patch and t
       const card = page.locator(`article[data-component="${id}"]`);
       await expect(card).toBeVisible();
       await expect(card.getByTestId("status-badge")).toHaveText("detectado");
-      await card.getByRole("button", { name: "Por que foi detectado?" }).click();
+      // "Por que foi detectado?" is an icon button: its name is its tooltip.
+      const why = card.getByRole("button", { name: "Por que foi detectado?" });
+      await expect(why).toHaveAttribute("data-tip", "Por que foi detectado?");
+      await why.click();
       const dialog = page.getByTestId("why-dialog");
       await expect(dialog.getByTestId("why-evidence")).toContainText(manifest);
       await expect(dialog).toContainText("discovery/");
@@ -177,7 +186,7 @@ test("Declarar componente offers languages, frameworks and folders as choices, k
     await expect(language.locator("option").last()).toHaveText("Outro…");
     await expect(language).toHaveValue("python");
     // Python offers only Python frameworks, Nenhum and Outro….
-    await expect(framework.locator("option")).toHaveText(["Nenhum (usar o detectado)", "Django", "FastAPI", "Flask", "Starlette", "Tornado", "Outro…"]);
+    await expect(framework.locator("option")).toHaveText(["Detectar pela pasta", "Nenhum", "Django", "FastAPI", "Flask", "Starlette", "Tornado", "Outro…"]);
 
     // Keyboard only: the path field has the focus, Tab walks to the language, arrows change it.
     await expect(pathField).toBeFocused();
@@ -195,7 +204,7 @@ test("Declarar componente offers languages, frameworks and folders as choices, k
     // A recognized language without tools says what that means.
     await language.selectOption("cpp");
     await expect(dialog.getByTestId("language-notice")).toContainText("O JGates reconhece C++, mas não tem stack para ela");
-    await expect(framework.locator("option")).toHaveText(["Nenhum (usar o detectado)", "Outro…"]);
+    await expect(framework.locator("option")).toHaveText(["Detectar pela pasta", "Nenhum", "Outro…"]);
     // Outro… opens a free field with its own label and help.
     await language.selectOption({ label: "Outro…" });
     await expect(dialog.getByLabel("Qual linguagem?")).toBeVisible();

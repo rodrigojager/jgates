@@ -196,7 +196,7 @@ test("the environment routes report each section, stream the pull, and see the e
 test("with no engine on the machine the engine section is not-installed with the official link", async () => {
   const home = made("jg-env-home-");
   const project = made("jg-env-proj-");
-  const env = { ...process.env, JGATES_HOME: home, JGATES_CONTAINER_RUNTIME: path.join(home, "no-such-container-engine"), JGATES_IMAGE_JSON: "", JGATES_TOOLS_IMAGE: PINNED, JGATES_NO_CACHE: "1", JGATES_LOCALE: "en", NO_COLOR: "1", JGATES_POLICY_DIR: "", JGATES_POLICY_SHA256: "" };
+  const env = { ...process.env, JGATES_HOME: home, JGATES_CONTAINER_RUNTIME: path.join(home, "absent", "docker"), JGATES_IMAGE_JSON: "", JGATES_TOOLS_IMAGE: PINNED, JGATES_NO_CACHE: "1", JGATES_LOCALE: "en", NO_COLOR: "1", JGATES_POLICY_DIR: "", JGATES_POLICY_SHA256: "" };
   const init = spawnSync(process.execPath, [MAIN, "init", "--cwd", project, "--profile", "minimal", "--no-interactive", "--json"], { env, encoding: "utf8", timeout: 120_000 });
   assert.equal(init.status, 0, init.stdout + init.stderr);
   let ui = null;

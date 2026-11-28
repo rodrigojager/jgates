@@ -13,7 +13,9 @@ import { discoverWorkspace } from "../../core/discovery/index.js";
 import { refreshPath } from "../../core/env-refresh/index.js";
 import { testTool } from "../../core/extension/test-tool.js";
 import { createCoreCatalog } from "../../core/catalog/index.js";
-import { CustomToolError, INSTALL_METHODS, REPORT_FORMATS, hasExtension, installLines, planCustomTool, writeCustomTool, type CustomToolErrorCode, type CustomToolRequest } from "../../core/extension/index.js";
+import { CustomToolError, EXTENSION_DIR, EXTENSION_DOCKERFILE, INSTALL_METHODS, REPORT_FORMATS, TOOLS_FILE, extensionPaths, hasExtension, installLines, planCustomTool, writeCustomTool, type CustomToolErrorCode, type CustomToolPlan, type CustomToolRequest } from "../../core/extension/index.js";
+import { patchYamlText, readRevision } from "../../core/codecs/yaml/index.js";
+import { unifiedDiff } from "../../core/documents/diff.js";
 import { engineCommand, engineRuntime, inspectImage, type EngineContext } from "../../core/engine/index.js";
 import { imageToolCatalogue, NOT_IMAGE_TOOLS } from "../../core/tools-image/index.js";
 import { loadLinters } from "../../adapters/linter/descriptor.js";
@@ -29,6 +31,7 @@ import { buildPlan } from "../../core/plan/index.js";
 import { workspaceDir } from "../../core/home/index.js";
 import { HttpError, refuse, refuseMsg } from "../http.js";
 import type { RouteDefinition, ServerContext } from "../types.js";
+import { assertReviewedRevisions } from "./reviewed-save.js";
 
 /** The own tools whose test ran and could read the report (per workspace, in the data folder: never in the project). */
 const testedFile = (server: ServerContext): string => path.join(workspaceDir(server.home, server.workspace.id), "own-tools-tested.json");
@@ -66,6 +69,9 @@ function originOf(adapter: string, toolName: string, imageTools: Record<string, 
   if (PROJECT_TOOLS.has(toolName)) return { kind: "project", version: null, installRequired: false };
   if (mode === "customer-supplied") return { kind: "customer", version: null, installRequired: true };
   if (mode === "prepared-from-authorized-source") return { kind: "prepared", version: null, installRequired: false };
+  // A check that is part of JGates itself (the lockfile provenance, the file size, the personal data detector) comes with
+  // it: nothing of the project's toolchain is used and nothing is installed.
+  if (mode === "shipped") return { kind: "image", version: null, installRequired: false };
   return { kind: "project", version: null, installRequired: false };
 }
 
@@ -131,9 +137,21 @@ const customBody = {
     network: { type: "boolean" },
     timeoutSeconds: { type: "integer", minimum: 1, maximum: 86_400 },
     replace: { type: "boolean" },
+    // The id the dialog saved this tool under before the person renamed it: that entry leaves in the same write.
+    supersedes: { type: "string", pattern: "^[a-z0-9][a-z0-9._-]{0,127}$" },
   },
   required: ["id", "command", "report", "capabilities"],
   additionalProperties: false,
+};
+
+/** What a save sends on top of the reviewed request: the revision of every file the preview was built from. */
+const customSaveBody = {
+  ...customBody,
+  properties: {
+    ...customBody.properties,
+    revisions: { type: "object", maxProperties: 2, additionalProperties: { anyOf: [{ type: "string", pattern: "^[0-9a-f]{64}$" }, { type: "null" }] } },
+  },
+  required: [...customBody.required, "revisions"],
 };
 
 function customRequest(body: unknown): CustomToolRequest {
@@ -151,6 +169,61 @@ function customRequest(body: unknown): CustomToolRequest {
     ...(b.timeoutSeconds !== undefined ? { timeoutSeconds: b.timeoutSeconds } : {}),
     ...(b.replace === true ? { replace: true } : {}),
   };
+}
+
+/**
+ * The files the plan of an own tool is built from, by the name the diff shows: tools.yml always, and the Dockerfile of
+ * the extension image when the request installs something (planCustomTool reads it only then, even when it ends up
+ * with nothing to add to it). A file that does not exist yet is part of the map: its revision is null.
+ */
+function customSources(projectDir: string, request: CustomToolRequest): Record<string, string> {
+  const root = path.resolve(projectDir);
+  return {
+    [TOOLS_FILE]: path.join(root, ...TOOLS_FILE.split("/")),
+    ...(request.install.length > 0 ? { [`${EXTENSION_DIR}/${EXTENSION_DOCKERFILE}`]: extensionPaths(root).dockerfile } : {}),
+  };
+}
+
+/**
+ * A tool the dialog saved and the person then renamed: the entry under the old name leaves in the same write as the
+ * new one arrives, so the diff of the review shows both and no second, unreviewed request has to remove it. Only an
+ * own tool is removed this way; an entry that is gone, or that someone turned into another adapter by hand, is left
+ * alone (the diff then shows no removal).
+ */
+function supersede(plan: CustomToolPlan, old: string | undefined): { plan: CustomToolPlan; superseded: string | null } {
+  const change = plan.changes.find((c) => c.file === TOOLS_FILE);
+  if (old === undefined || old === plan.id || !change) return { plan, superseded: null };
+  const after = customGuarded(() => {
+    try {
+      const doc = parseYaml(change.after) as { tools?: Record<string, { adapter?: unknown } | undefined> } | null;
+      if (doc?.tools?.[old]?.adapter !== "generic-command") return null;
+      return patchYamlText(change.after, [{ op: "delete", path: ["tools", old] }]).text;
+    } catch (error) {
+      throw new CustomToolError("TOOLS_FILE_INVALID", (error as Error).message, { file: TOOLS_FILE, detail: (error as Error).message });
+    }
+  });
+  if (after === null) return { plan, superseded: null };
+  const diff = unifiedDiff(change.before ?? "", after, { oldLabel: change.before === null ? "/dev/null" : `a/${TOOLS_FILE}`, newLabel: `b/${TOOLS_FILE}` });
+  return { plan: { ...plan, changes: plan.changes.map((c) => (c === change ? { ...c, after, diff } : c)) }, superseded: old };
+}
+
+/**
+ * The plan of an own tool bound to the revision of every file it was built from (the reviewed-save contract). The
+ * preview calls it without `expected` and answers the revisions it read; the save passes the revisions of the review,
+ * and the plan it writes is then the one the person saw or nothing is written.
+ */
+function reviewedCustomPlan(projectDir: string, body: unknown, expected?: Record<string, string | null>) {
+  const request = customRequest(body);
+  const files = customSources(projectDir, request);
+  // First of all on a save: a file that moved since the review is reported as that, not as whatever planning over the
+  // new content would refuse (a name that exists now, for one).
+  if (expected) assertReviewedRevisions(expected, files);
+  const revisions = expected ?? Object.fromEntries(Object.entries(files).map(([file, absolute]) => [file, readRevision(absolute).hash]));
+  const planned = supersede(customGuarded(() => planCustomTool(projectDir, request)), (body as { supersedes?: string }).supersedes);
+  // planCustomTool reads the files itself. They have to be at these revisions still: on a preview so the diff and the
+  // revisions answered describe the same content, on a save as the last check before the write.
+  assertReviewedRevisions(revisions, files);
+  return { ...planned, revisions };
 }
 
 /** What the six-step dialog needs to edit an own tool: its entry of tools.yml in the dialog's terms. */
@@ -426,33 +499,47 @@ export const routes: RouteDefinition[] = [
     },
   },
   {
-    // The exact files an own tool would write, as a diff (the same plan as `jgates tools add-custom --dry-run`).
+    // The exact files an own tool would write, as a diff (the same plan as `jgates tools add-custom --dry-run`), with
+    // the revision of every file the diff was built from: the save sends them back and is refused when one moved.
     method: "POST",
     path: "/api/tools/custom/preview",
     timeoutMs: 30_000,
     body: customBody,
     handler({ body, server }) {
-      const plan = customGuarded(() => planCustomTool(server.projectDir, customRequest(body)));
-      return { status: 200, json: { schemaVersion: 1, status: "OK", plan: { id: plan.id, image: plan.image, entry: plan.entry, dockerfileLines: plan.dockerfileLines, needsBuild: plan.needsBuild, changes: plan.changes.map((c) => ({ file: c.file, existed: c.before !== null, diff: c.diff, after: c.after })) } } };
+      const { plan, superseded, revisions } = reviewedCustomPlan(server.projectDir, body);
+      return {
+        status: 200,
+        json: {
+          schemaVersion: 1,
+          status: "OK",
+          plan: { id: plan.id, image: plan.image, entry: plan.entry, dockerfileLines: plan.dockerfileLines, needsBuild: plan.needsBuild, superseded, changes: plan.changes.map((c) => ({ file: c.file, existed: c.before !== null, diff: c.diff, after: c.after })) },
+          revisions,
+        },
+      };
     },
   },
   {
-    // Writes the own tool ("Salvar"). Not `POST /api/tools/custom`: that path is also `GET /api/tools/:instance`, so a
-    // GET of it would reach the instance lookup instead of being refused as a read of a mutation-only route.
+    // Writes the own tool ("Salvar"): the request of the preview plus the `revisions` that preview answered. Not
+    // `POST /api/tools/custom`: that path is also `GET /api/tools/:instance`, so a GET of it would reach the instance
+    // lookup instead of being refused as a read of a mutation-only route.
     method: "POST",
     path: "/api/tools/custom/save",
     timeoutMs: 30_000,
-    body: customBody,
+    body: customSaveBody,
     handler({ body, server }) {
-      const plan = customGuarded(() => planCustomTool(server.projectDir, customRequest(body)));
+      // The body schema requires `revisions`; a caller that reaches the handler without them (the routes are also
+      // called in process) is refused like one whose files moved, never written unreviewed.
+      const { plan, superseded } = reviewedCustomPlan(server.projectDir, body, (body as { revisions?: Record<string, string | null> }).revisions ?? {});
       const written = writeCustomTool(server.projectDir, plan);
+      // The saved tool was not tested as it is now, and a superseded name must not leave a record behind.
       const tested = readTested(server);
-      if (plan.id in tested) {
-        delete tested[plan.id];
+      const stale = [plan.id, ...(superseded ? [superseded] : [])].filter((id) => id in tested);
+      if (stale.length > 0) {
+        for (const id of stale) delete tested[id];
         writeTested(server, tested);
       }
       server.log(`own tool created ${plan.id}`);
-      return { status: 201, json: { schemaVersion: 1, status: "OK", created: { id: plan.id, image: plan.image, needsBuild: plan.needsBuild, written } } };
+      return { status: 201, json: { schemaVersion: 1, status: "OK", created: { id: plan.id, image: plan.image, needsBuild: plan.needsBuild, superseded, written } } };
     },
   },
   {
@@ -498,6 +585,15 @@ export const routes: RouteDefinition[] = [
     body: { type: "object", properties: { name: { type: "string", pattern: ID_PATTERN } }, required: ["name"], additionalProperties: false },
     handler({ params, body, server }) {
       const renamed = guarded(() => renameInstance(server.projectDir, params.instance as string, (body as { name: string }).name));
+      // The "tested" record follows the tool: the renamed tool keeps its state and the old id leaves nothing behind.
+      const tested = readTested(server);
+      const oldId = params.instance as string;
+      if (oldId in tested) {
+        const stamp = tested[oldId] as string;
+        delete tested[oldId];
+        tested[renamed.id] = stamp;
+        writeTested(server, tested);
+      }
       server.log(`tool renamed ${params.instance as string}`);
       return { status: 200, json: { schemaVersion: 1, status: "OK", renamed } };
     },
@@ -508,6 +604,12 @@ export const routes: RouteDefinition[] = [
     params: instanceParams,
     handler({ params, server }) {
       const removed = guarded(() => removeInstance(server.projectDir, params.instance as string));
+      // A tool created later with the same id must not show as tested.
+      const tested = readTested(server);
+      if ((params.instance as string) in tested) {
+        delete tested[params.instance as string];
+        writeTested(server, tested);
+      }
       server.log(`tool removed ${params.instance as string}`);
       return { status: 200, json: { schemaVersion: 1, status: "OK", removed } };
     },

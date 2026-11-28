@@ -13,21 +13,74 @@ export function artifactShape(contract: ArtifactContract): string {
   return contract.kind === "exploration" ? EXPLORATION_SHAPE : contract.kind === "verdict" ? VERDICT_SHAPE : contract.shape;
 }
 
-/** Parses the final text of a context as one JSON object (a fenced block is accepted); anything else is a problem. */
-export function parseArtifactText(text: string | null): { value: Record<string, unknown> } | { code: "empty-output" | "malformed-output" | "not-an-object"; problem: string; detail?: string } {
+/**
+ * The longest run of stray closing characters dropped after a complete object. Real answers closed one string or one
+ * bracket pair too many (`"}` and `]}` after the object); eight characters cover that with room to spare and are far
+ * too few to hold a second answer.
+ */
+export const MAX_STRAY_TAIL = 8;
+/** What a stray tail may hold: closing punctuation and whitespace only. */
+const STRAY_TAIL = /^["'\]})`\s]+$/;
+
+/** Where the first top-level object of `body` ends (the index after its closing brace), or null when it never closes. */
+function firstObjectEnd(body: string): number | null {
+  if (body[0] !== "{") return null;
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < body.length; i++) {
+    const c = body[i];
+    if (inString) {
+      // A brace or a bracket inside a string is text; an escaped quote does not end the string.
+      if (escaped) escaped = false;
+      else if (c === "\\") escaped = true;
+      else if (c === '"') inString = false;
+      continue;
+    }
+    if (c === '"') inString = true;
+    else if (c === "{" || c === "[") depth++;
+    else if (c === "}" || c === "]") {
+      depth--;
+      if (depth === 0) return i + 1;
+    }
+  }
+  return null;
+}
+
+/**
+ * Parses the final text of a context as one JSON object (a fenced block is accepted); anything else is a problem.
+ * One slip is tolerated, because models make it at the end of a long answer and a repair request repeats it: a complete
+ * object followed only by stray closing punctuation (at most MAX_STRAY_TAIL characters among `"`, `'`, `]`, `}`, `)`,
+ * backticks and whitespace). The tail is dropped and reported in `droppedTail`; the object is validated like any other.
+ * Text before the object, a second object or any other text after it stays malformed.
+ */
+export function parseArtifactText(
+  text: string | null,
+): { value: Record<string, unknown>; droppedTail?: string } | { code: "empty-output" | "malformed-output" | "not-an-object"; problem: string; detail?: string } {
   const raw = (text ?? "").trim();
   if (raw === "") return { code: "empty-output", problem: "the context ended without a final answer" };
   const fenced = /^```(?:json)?\s*\n([\s\S]*?)\n```$/i.exec(raw);
-  const body = fenced ? (fenced[1] ?? "") : raw;
+  const body = fenced ? (fenced[1] ?? "").trim() : raw;
   let parsed: unknown;
+  let droppedTail: string | null = null;
   try {
     parsed = JSON.parse(body);
   } catch (error) {
     // The parser's own words (what it met and where) are what a repair request gives back to the model.
-    return { code: "malformed-output", problem: "the final answer is not valid JSON", detail: error instanceof Error ? error.message.slice(0, 300) : "" };
+    const malformed = { code: "malformed-output" as const, problem: "the final answer is not valid JSON", detail: error instanceof Error ? error.message.slice(0, 300) : "" };
+    const end = firstObjectEnd(body);
+    if (end === null) return malformed;
+    const tail = body.slice(end);
+    if (tail.length > MAX_STRAY_TAIL || !STRAY_TAIL.test(tail)) return malformed;
+    try {
+      parsed = JSON.parse(body.slice(0, end));
+    } catch {
+      return malformed;
+    }
+    droppedTail = tail;
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { code: "not-an-object", problem: "the final answer is not a JSON object" };
-  return { value: parsed as Record<string, unknown> };
+  return { value: parsed as Record<string, unknown>, ...(droppedTail !== null ? { droppedTail } : {}) };
 }
 
 const str = (v: unknown, max: number): string => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max);

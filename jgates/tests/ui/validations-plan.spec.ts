@@ -5,8 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { MAIN, createFixture, openGroups, sha256, startServer, type Fixture, type UiServer } from "./support";
 
-// Validações, Escolher (target, profile cards, "Personalizar esta validação") and Revisar (the three groups, every
-// blocker of the list with how to resolve it and Executar disabled, ties, TOOL_UNAVAILABLE per instance, the equivalent command).
+// Validações, Nova validação (target, profile cards in "Perfil e critérios", "Personalizar esta validação") and Plano da
+// validação (the three groups, every blocker of the list with how to resolve it and Executar disabled in the header and
+// in the ActionBar, ties, TOOL_UNAVAILABLE per instance, the equivalent command).
 
 const REQUEST_KEY = "jgates.validation.request";
 const EDITOR = ".editor-host .cm-content";
@@ -79,7 +80,7 @@ async function review(page: Page, request: Record<string, unknown>) {
   await page.evaluate(([key, value]) => window.sessionStorage.setItem(key as string, value as string), [REQUEST_KEY, JSON.stringify(request)]);
   await page.goto(`${base(page)}#/validations/review`);
   await page.reload();
-  await expect(page.getByRole("heading", { name: "Revisar a validação", level: 1 })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Plano da validação", level: 1 })).toBeVisible();
   await expect(page.getByText("Montando o plano...")).toHaveCount(0, { timeout: 60_000 });
   // The groups of the review start closed (counted); the specs read what is inside them.
   await openGroups(page);
@@ -87,13 +88,33 @@ async function review(page: Page, request: Record<string, unknown>) {
 
 const REQ = { profile: "minimal", target: "full", path: "", head: "", base: "", skip: [] as string[] };
 
-/** The blocker with this code is listed with a "Como resolver" text, and Executar stays disabled. */
+/** The blocker with this code is listed with a "Como resolver" text, and Executar stays disabled (header and ActionBar). */
 async function expectBlocker(page: Page, code: string, text?: RegExp | string) {
   const blocker = page.locator(`[data-blocker="${code}"]`).first();
   await expect(blocker).toBeVisible();
   await expect(blocker).toContainText("Como resolver:");
   if (text) await expect(blocker).toContainText(text);
-  await expect(page.getByRole("button", { name: "Executar" })).toBeDisabled();
+  await expectRun(page, "disabled");
+}
+
+/** Executar is in the header and again at the end of the page (ActionBar): the same action with the same guards. */
+async function expectRun(page: Page, state: "enabled" | "disabled") {
+  const run = page.getByRole("button", { name: "Executar" });
+  await expect(run).toHaveCount(2);
+  await expect(page.getByTestId("run-plan")).toHaveText("Executar");
+  await expect(page.locator(".action-bar").getByTestId("run-plan-bottom")).toHaveText("Executar");
+  for (const button of await run.all()) {
+    if (state === "enabled") await expect(button).toBeEnabled();
+    else await expect(button).toBeDisabled();
+  }
+  await expect(page.locator(".page-head").getByText(state === "enabled" ? /^Pode executar$/ : /^(Bloqueado|Não pode executar)$/)).toBeVisible();
+}
+
+/** The profile cards and the criteria are folded under "Perfil e critérios" in Nova validação. */
+async function openProfiles(page: Page) {
+  const fold = page.getByTestId("profile-fold");
+  await expect(fold.locator("summary")).toContainText("Perfil e critérios:");
+  if ((await fold.getAttribute("open")) === null) await fold.locator("summary").click();
 }
 
 function addProfile(fixture: Fixture, id: string, extra: string): void {
@@ -106,7 +127,8 @@ test("turning off 'Testes unitários' in the panel warns that the validation wil
   await withServer(page, null, async ({ fixture }) => {
     const before = snapshot(fixture.dir);
     await page.goto(`${base(page)}#/validations/choose`);
-    await expect(page.getByRole("heading", { name: "Escolher a validação", level: 1 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Nova validação", level: 1 })).toBeVisible();
+    await openProfiles(page);
     await page.locator('[data-profile="strict"]').click();
     await page.getByTestId("customize").locator("summary").click();
     const unit = page.getByRole("checkbox", { name: /Testes unitários/ });
@@ -124,6 +146,7 @@ test("turning off 'Testes unitários' in the panel warns that the validation wil
 test("'Salvar como perfil' creates the profile in profiles.yml and the new card shows up in Escolher", async ({ page }) => {
   await withServer(page, null, async ({ fixture }) => {
     await page.goto(`${base(page)}#/validations/choose`);
+    await openProfiles(page);
     await page.locator('[data-profile="strict"]').click();
     await page.getByTestId("customize").locator("summary").click();
     await page.getByRole("checkbox", { name: /Testes unitários/ }).uncheck();
@@ -145,7 +168,15 @@ test("the group 'requisitos sem cobertura' is shown even when everything that ru
     await review(page, REQ);
     await expect(page.getByTestId("plan-hash")).toHaveText(/^\S{16,}$/);
     await expect(page.getByTestId("blockers")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Executar" })).toBeEnabled();
+    await expectRun(page, "enabled");
+    // The plan is the second step of the validation; the first opens again, and so does "Voltar" at the end.
+    const flow = page.getByRole("navigation", { name: "Passos da validação" });
+    await expect(flow.locator('[data-step="plan"] [aria-current="step"]')).toBeVisible();
+    await expect(flow.locator('[data-step="choose"] a')).toHaveAttribute("href", "#/validations/choose");
+    await expect(page.locator(".action-bar").getByRole("link", { name: "Voltar" })).toHaveAttribute("href", "#/validations/choose");
+    // The summary is a row of chips; the plan is built again from an icon button with its name as tooltip.
+    await expect(page.locator(".vrev-chip dt")).toContainText(["Perfil", "Alvo", "Tempo estimado", "Rede"]);
+    await expect(page.getByRole("button", { name: "Atualizar plano", exact: true })).toHaveAttribute("data-tip", "Atualizar plano");
     const group = page.getByTestId("group-uncovered");
     await expect(group).toContainText("Requisitos sem cobertura (0)");
     await expect(group).toContainText("Nenhum requisito ficou sem cobertura.");
@@ -241,7 +272,7 @@ test("blocker: documento com alterações não salvas, até salvar ou usar a ver
     await expectBlocker(page, "UNSAVED_DOCUMENT", /pyproject\.toml|documento/);
     await page.getByTestId("pending-drafts").getByRole("button", { name: "Usar a versão salva", exact: true }).click();
     await expect(page.getByTestId("blockers")).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Executar" })).toBeEnabled();
+    await expectRun(page, "enabled");
     expect(read(fixture, "pyproject.toml")).not.toContain("F401");
   });
 });
@@ -377,6 +408,7 @@ test("a capability switched off for this run only can be included again from the
 test("Escolher lists every capability too: not applicable ones with the reason, off ones with the way to turn them on", async ({ page }) => {
   await withServer(page, null, async () => {
     await page.goto(`${base(page)}#/validations/choose`);
+    await openProfiles(page);
     await page.locator('[data-profile="strict"]').click();
     await page.getByTestId("customize").locator("summary").click();
     const customize = page.getByTestId("customize");
@@ -419,7 +451,7 @@ test("a tie between selectors of the same layer appears in the review with the e
     await expect(ties).toContainText("Empate entre decisões");
     await expect(ties).toContainText("component:root");
     await expect(ties).toContainText("resolvido para ligado");
-    await expect(page.getByRole("button", { name: "Executar" })).toBeEnabled();
+    await expectRun(page, "enabled");
   });
 });
 
@@ -443,7 +475,7 @@ test("TOOL_UNAVAILABLE is shown per instance with the way to resolve it (eslint.
     // ESLint no longer shows here: it runs from the tools image, and a missing eslint.config is the adapter's finding at run time.
     await expect(section.locator('[data-unavailable="eslint#lint"]')).toHaveCount(0);
     // They are tool instances, not requirements of the profile: the plan stays reviewable and Executar is not blocked by them.
-    await expect(page.getByRole("button", { name: "Executar" })).toBeEnabled();
+    await expectRun(page, "enabled");
   });
 });
 

@@ -8,6 +8,7 @@ import { api } from "../../api";
 import { ErrorNotice, Pill } from "../../components/common";
 import { Icon } from "../../components/icons";
 import { t } from "../../i18n";
+import { useShell } from "../../app/shell-context";
 
 export interface WaiverRow {
   id: string;
@@ -56,7 +57,7 @@ function place(w: WaiverRow): string {
   return w.line !== undefined && w.kind === "occurrence" ? `${w.path}:${w.line}` : w.path;
 }
 
-function Row({ w, busy, onRemove }: { w: WaiverRow; busy: boolean; onRemove: (w: WaiverRow) => void }) {
+function Row({ w, busy, locked, onRemove }: { w: WaiverRow; busy: boolean; locked: boolean; onRemove: (w: WaiverRow) => void }) {
   const name = [w.tool, w.rule].filter(Boolean).join(" · ") || w.id;
   const applies = w.state === "live";
   return (
@@ -84,7 +85,7 @@ function Row({ w, busy, onRemove }: { w: WaiverRow; busy: boolean; onRemove: (w:
         <span data-testid="waiver-matched">{w.matched === null ? t("wvr_matched_unknown") : w.matched ? t("wvr_matched", { count: w.matchedFindings }) : t("wvr_unmatched")}</span>
       </p>
       <div className="capst-action">
-        <button type="button" className="btn capst-btn" disabled={busy} onClick={() => onRemove(w)} aria-label={`${t("wvr_remove")}: ${name}${place(w) ? ` ${place(w)}` : ""}`}>
+        <button type="button" className="btn capst-btn" disabled={busy || locked} onClick={() => onRemove(w)} aria-label={`${t("wvr_remove")}: ${name}${place(w) ? ` ${place(w)}` : ""}`} aria-describedby={locked ? "wvr-governed" : undefined}>
           <Icon name="x" />
           {t("wvr_remove")}
         </button>
@@ -98,6 +99,9 @@ function Row({ w, busy, onRemove }: { w: WaiverRow; busy: boolean; onRemove: (w:
  * undo, and tells the screen (`onListing`) so the summary counts what will apply.
  */
 export function WaiversSection({ listing, onListing, headingId, level = 2 }: { listing: WaiverListing; onListing?: (next: WaiverListing) => void; headingId: string; level?: 2 | 3 }) {
+  const { info } = useShell();
+  // Governed mode: only the pinned policy's waivers count and the server refuses to change the file; "Remover" says so.
+  const locked = info?.mode === "governed";
   const [current, setCurrent] = useState<WaiverListing>(listing);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -165,9 +169,14 @@ export function WaiversSection({ listing, onListing, headingId, level = 2 }: { l
           <p className="small" data-testid="waivers-applying">
             {t("wvr_applying", { count: applying })}
           </p>
+          {locked ? (
+            <p className="small muted" id="wvr-governed" data-testid="waivers-governed">
+              {t("wvr_governed_locked", { policy: info?.governed?.policy ?? "" })}
+            </p>
+          ) : null}
           <ul className="capst-list" aria-label={t("wvr_list_label")}>
             {current.waivers.map((w) => (
-              <Row key={w.id} w={w} busy={busy} onRemove={(x) => void remove(x)} />
+              <Row key={w.id} w={w} busy={busy} locked={locked} onRemove={(x) => void remove(x)} />
             ))}
           </ul>
         </>

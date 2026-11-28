@@ -11,8 +11,9 @@ import { concurrencyFacts, configuredConcurrency } from "../../core/run/concurre
 import { chooseConcurrency, MAX_AUTOMATIC_CONCURRENCY } from "../../core/runner/concurrency.js";
 import { HttpError, refuseMsg } from "../http.js";
 import type { RouteDefinition, ServerContext } from "../types.js";
-import { assertWritable, patchConfigFile } from "./templates.js";
+import { assertWritable, conflict, patchConfigFile } from "./templates.js";
 import { modeOf } from "./workspaces.js";
+import { assertReviewedRevisions } from "./reviewed-save.js";
 
 type Rec = Record<string, unknown>;
 
@@ -54,8 +55,10 @@ function describe(server: ServerContext): Rec {
   const resolved = projectResolveReadable(server.projectDir);
   const fields = FIELDS.map((spec) => {
     const field = resolved.fields[encodePointer(spec.path)];
+    const inherited = field?.layer === "project" ? field.previous : field;
     return {
       key: spec.key,
+      ...(spec.key === "concurrency" ? { inheritedConcurrency: inherited?.layer !== "defaults" && typeof inherited?.value === "number" ? inherited.value : null } : {}),
       kind: spec.kind,
       options: spec.options ?? null,
       presets: spec.presets ?? null,
@@ -175,8 +178,10 @@ export const routes: RouteDefinition[] = [
     handler({ body, server }) {
       assertWritable();
       const b = body as { expectedRevision: string; changes: Rec };
-      const root = readRevision(path.join(server.projectDir, ROOT_FILE));
-      if (!root.exists) throw refuseMsg(422, "ROOT_MISSING", "route_root_missing");
+      const abs = path.join(server.projectDir, ROOT_FILE);
+      assertReviewedRevisions({ [ROOT_FILE]: b.expectedRevision }, { [ROOT_FILE]: abs });
+      const root = readRevision(abs);
+      if (root.hash !== b.expectedRevision) throw conflict(root.hash, ROOT_FILE);
       const edits = editsOf(root.text, b.changes);
       if (edits.length === 0) return { status: 200, json: describe(server) };
       patchConfigFile(server, ROOT_FILE, "root", edits, b.expectedRevision);

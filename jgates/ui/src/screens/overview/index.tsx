@@ -1,10 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import { formatRunWhen } from "../../components/format";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { formatDateTime, formatRunWhen } from "../../components/format";
 import { fetchEnvironmentState, useRecheckOnFocus, type EnvironmentReason, type EnvironmentState } from "../../api/environment";
 import { NewChecks } from "../../components/NewChecks";
 import { DoctorAvatar } from "../../components/DoctorAvatar";
-import { PrerequisitesBar } from "../../components/PrerequisitesBar";
+import { PrerequisitesBar, type PrerequisitesFacts } from "../../components/PrerequisitesBar";
 import { QualityMascotStrip } from "../../components/QualityMascotStrip";
+import { SemanticMinis } from "../semantic-run/SemanticMascotStrip";
+import type { MascotSnapshot } from "../../../../src/core/mascots/index";
+import { FlowSteps, Fold, IconButton, PageHeader } from "../../components/page";
+import { journeySteps } from "../../components/flows";
 import { api } from "../../api";
 import { ErrorNotice, Loading, Pill, useAsync } from "../../components/common";
 import { Icon, type IconName } from "../../components/icons";
@@ -14,6 +18,10 @@ import { approvedWithWaiversText, isApprovedWithWaivers, type Approval } from ".
 import "./overview.css";
 
 export const screen: ScreenMeta = { id: "overview", path: "/overview", area: "overview", order: 0, icon: "home" };
+
+// The Overview is the start of the guided trail: the header, the one next step (with the screen's only primary
+// action), where the project is in its journey, the doctor's prerequisites card (folded when nothing required is
+// missing), three cards (last validation, AI review, project) and, below, everything else the screen has always shown.
 
 interface Stage {
   id: string;
@@ -33,6 +41,11 @@ interface LastRun {
   partial?: boolean;
   /** Partial and its process still beats: the run is going on now. */
   running?: boolean;
+  startedAt?: string | null;
+  /** The code moved on since this validation (true), is the same (false) or cannot be told (null / absent). */
+  codeChanged?: boolean | null;
+  /** An interrupted run left no result file: the result screen would not find it, the run screen has what there is. */
+  resultMissing?: boolean;
   durationMs?: number | null;
   branch?: string | null;
   commit?: string | null;
@@ -42,6 +55,8 @@ interface LastRun {
   toolsImage?: string | null;
   dataAgeDays?: number | null;
   stages: Stage[];
+  /** The six categories of a settled run (the snapshot the result screen shows); null while it runs or when unknown. */
+  mascots?: MascotSnapshot | null;
 }
 
 interface Category {
@@ -79,6 +94,7 @@ function runWhen(runId: string): string {
 
 const stateLabel = (state: string): string => tOr(`overview_stage_state_${state}`, state);
 const categoryLabel = (id: string): string => tOr(`overview_category_${id}`, id);
+const runHref = (run: LastRun): string => (run.running || run.resultMissing ? `#/runs/${encodeURIComponent(run.runId)}` : `#/validations/result/${encodeURIComponent(run.runId)}`);
 
 const STATE_ICON: Record<string, IconName> = { completed: "check", error: "x", timeout: "x", blocked: "lock", incomplete: "hourglass", cancelled: "stop", pending: "hourglass", running: "refresh", disabled: "stop", not_applicable: "info" };
 
@@ -105,42 +121,57 @@ function Segments({ stages }: { stages: Stage[] }) {
   );
 }
 
+function CardTitle({ icon, children }: { icon: IconName; children: ReactNode }) {
+  return (
+    <h2 className="ov-card-title">
+      <Icon name={icon} />
+      {children}
+    </h2>
+  );
+}
+
+/** The last validation: its decision, when, how long; the checks and the run's details one click away. */
 function LastRunCard({ run, image }: { run: LastRun | null; image: { id?: string; version?: string } | null }) {
   if (!run) {
     return (
-      <div className="card" data-testid="last-run-empty">
+      <section className="card ov-card" data-testid="last-run-empty">
+        <CardTitle icon="check-circle">{t("overview_last")}</CardTitle>
         <p>{t("overview_last_empty")}</p>
         <p className="small">{t("overview_last_empty_hint")}</p>
-      </div>
+      </section>
     );
   }
   const decision = run.running ? "running" : run.decision in DECISION_TONE ? run.decision : "unknown";
   // A run that passed with waivers is "Approved with N waivers" here too, never a plain approval.
   const withWaivers = !run.running && run.decision === "passed" && isApprovedWithWaivers(run.approval);
   return (
-    <div className="card" data-testid="last-run">
-      <div className="between">
+    <section className="card ov-card" data-testid="last-run">
+      <div className="between wrap ov-card-head">
+        <CardTitle icon="check-circle">{t("overview_last")}</CardTitle>
         <Pill tone={run.running || withWaivers ? "blue" : (DECISION_TONE[run.decision] ?? "blue")}>
           <Icon name={run.running ? "refresh" : withWaivers ? "info" : run.decision === "passed" ? "check" : "alert"} />
           <span data-testid="last-run-decision" data-kind={withWaivers ? "passed-waivers" : decision}>{withWaivers ? approvedWithWaiversText(run.approval as Approval) : t(`overview_decision_${decision}`)}</span>
         </Pill>
-        <span className="small muted">{runWhen(run.runId)}</span>
       </div>
+      {run.running || !run.mascots ? null : <QualityMascotStrip snapshot={run.mascots} variant="mini" />}
+      <p className="ov-meta">
+        <span>{runWhen(run.runId)}</span>
+        <span>
+          {t("overview_duration")}: <span data-testid="run-duration">{duration(run.durationMs)}</span>
+        </span>
+        <span>{run.findings === 1 ? t("overview_findings_one") : t("overview_findings", { count: run.findings ?? 0 })}</span>
+      </p>
       {run.branch ? <h3 className="ov-run-title">{run.branch}</h3> : null}
       {run.running ? <p className="small">{t("overview_run_running")}</p> : run.partial ? <p className="small">{t("overview_run_partial")}</p> : null}
       {run.summary ? <p className="small">{run.summary}</p> : null}
-      {run.stages.length > 0 ? <Segments stages={run.stages} /> : null}
-      <div className="between wrap">
+      <Fold summary={run.stages.length > 0 ? t("overview_stages_fold_count", { done: run.stages.filter((s) => s.state === "completed").length, total: run.stages.length }) : t("overview_stages_fold")} icon="list" testId="last-run-details">
+        {run.stages.length > 0 ? <Segments stages={run.stages} /> : null}
         <div className="ov-meta">
-          <span>
-            {t("overview_duration")}: <span data-testid="run-duration">{duration(run.durationMs)}</span>
-          </span>
           {run.commit ? (
             <span>
               {t("overview_commit")} <code>{run.commit.slice(0, 7)}</code>
             </span>
           ) : null}
-          <span>{run.findings === 1 ? t("overview_findings_one") : t("overview_findings", { count: run.findings ?? 0 })}</span>
           {run.toolsImage ? (
             <span data-testid="run-image">
               {t("overview_run_image")}{" "}
@@ -149,11 +180,115 @@ function LastRunCard({ run, image }: { run: LastRun | null; image: { id?: string
           ) : null}
           {typeof run.dataAgeDays === "number" && run.dataAgeDays > 0 ? <span data-testid="run-data-age">{t("overview_run_data_age", { days: run.dataAgeDays })}</span> : null}
         </div>
-        <a className="ov-link" href={run.running ? `#/runs/${encodeURIComponent(run.runId)}` : `#/validations/result/${encodeURIComponent(run.runId)}`}>
-          {run.running ? t("overview_follow_run") : t("overview_view_result")} <Icon name="chevron" />
+      </Fold>
+      <div className="row wrap ov-card-actions">
+        <a className="btn" href={runHref(run)} data-testid="last-run-open">
+          <Icon name="eye" />
+          {run.running ? t("overview_follow_run") : run.resultMissing ? t("overview_card_run") : t("overview_card_result")}
+        </a>
+        <a className="btn" href="#/validations">
+          <Icon name="history" />
+          {t("overview_card_history")}
         </a>
       </div>
-    </div>
+    </section>
+  );
+}
+
+interface ReviewInfo {
+  runId: string;
+  startedAt: string | null;
+  decision: string | null;
+  lifecycle: string;
+  methods: string[];
+  provider: string | null;
+}
+
+/** The last AI review (its outcome, when, the six phases in miniature) and the way to a new one; an invitation when there is none. */
+function ReviewCard({ list }: { list: { data: { runs: ReviewInfo[] } | null } }) {
+  const last = list.data?.runs[0] ?? null;
+  const phases = useAsync(
+    () => (last ? api<{ mascots?: { mascots: Array<{ mascot: string; state: string }> } }>("GET", `/api/semantic/runs/${encodeURIComponent(last.runId)}/mascots`) : Promise.resolve(null)),
+    `ov-review-mascots:${last?.runId ?? "none"}`,
+  );
+  const minis = phases.data?.mascots?.mascots ?? null;
+  const decision = last?.lifecycle === "running" ? "running" : (last?.decision ?? null);
+  return (
+    <section className="card ov-card" data-testid="overview-ai">
+      <div className="between wrap ov-card-head">
+        <CardTitle icon="spark">{last ? t("overview_ai_last_title") : t("overview_ai_title")}</CardTitle>
+        {decision ? (
+          <Pill tone={decision === "passed" ? "green" : decision === "running" ? "blue" : decision === "failed" || decision === "invalid" ? "red" : "gold"}>
+            <Icon name={decision === "passed" ? "check" : decision === "running" ? "refresh" : "alert"} />
+            {tOr(`overview_ai_decision_${decision}`, decision)}
+          </Pill>
+        ) : null}
+      </div>
+      {last ? (
+        <>
+          {minis ? <SemanticMinis phases={minis} /> : null}
+          <p className="ov-meta small">
+            {last.startedAt ? <span>{formatDateTime(last.startedAt)}</span> : null}
+            {last.methods.length > 0 ? <span>{t("overview_ai_methods", { count: last.methods.length })}</span> : null}
+            {last.provider ? <span>{last.provider}</span> : null}
+          </p>
+        </>
+      ) : (
+        <p className="small">{t("overview_ai_text")}</p>
+      )}
+      <div className="row wrap ov-card-actions">
+        {last ? (
+          <a className="btn" href={`#/semantic/results/${encodeURIComponent(last.runId)}`} data-testid="overview-ai-open">
+            <Icon name="doc" />
+            {t("overview_ai_open")}
+          </a>
+        ) : null}
+        <a className="btn" href="#/semantic/setup" data-testid="overview-ai-new">
+          <Icon name="spark" />
+          {t("overview_ai_new")}
+        </a>
+        <IconButton icon="history" label={t("overview_ai_history")} href="#/semantic" testId="overview-ai-history" />
+      </div>
+    </section>
+  );
+}
+
+/** The project in four facts (components, languages, profile, checks) and the way to its rules. */
+function ProjectCard({ data }: { data: Overview }) {
+  const languages = data.discovery.languages;
+  const checks = data.categories.filter((c) => c.state === "included").reduce((sum, c) => sum + c.checks, 0);
+  return (
+    <section className="card ov-card" data-testid="overview-project">
+      <CardTitle icon="folder">{t("overview_project_title")}</CardTitle>
+      <dl className="kv ov-kv" data-testid="strip">
+        <dt>{t("overview_project_components")}</dt>
+        <dd>
+          <strong data-testid="count-components">
+            {data.discovery.components} <span>{data.discovery.components === 1 ? t("overview_components_one") : t("overview_components")}</span>
+          </strong>
+          {data.discovery.ambiguous.length > 0 ? <small> · {t("overview_ambiguous_note", { count: data.discovery.ambiguous.length })}</small> : null}
+        </dd>
+        <dt>{t("overview_project_languages")}</dt>
+        <dd>
+          <strong data-testid="count-languages">
+            {languages.length} <span>{languages.length === 1 ? t("overview_languages_one") : t("overview_languages")}</span>
+          </strong>
+          <small> · {languages.length > 0 ? languages.join(", ") : t("overview_languages_none")}</small>
+        </dd>
+        <dt>{t("overview_profile")}</dt>
+        <dd>
+          <strong data-testid="profile">{data.profile ? data.profile.label ?? data.profile.id : t("overview_profile_none")}</strong>
+        </dd>
+        <dt>{t("overview_project_checks")}</dt>
+        <dd data-testid="count-checks">{t("overview_project_checks_count", { count: checks })}</dd>
+      </dl>
+      <div className="row wrap ov-card-actions">
+        <a className="btn" href="#/config" data-testid="overview-config">
+          <Icon name="sliders" />
+          {t("overview_project_config")}
+        </a>
+      </div>
+    </section>
   );
 }
 
@@ -180,31 +315,38 @@ interface ReadinessItem {
   state: string;
   /** green: ready; gold: needs attention; undefined: nothing to say (not applicable, not known). */
   ok: boolean | null;
+  /** Ready by the server's definition, but worth a look (stale security data): a warning, never the first step. */
+  warning: boolean;
   reason: EnvironmentReason | null;
 }
 
-const OK_STATES: Record<ReadinessId, string[]> = {
-  engine: ["ready"],
-  image: ["ready"],
-  data: ["fresh"],
-  dependencies: ["ready", "none"],
-  services: ["running", "stopped"],
-};
+/** The security data is ready when the server says so; this is only its warning: the data is not as fresh as it should be. */
+const DATA_FRESH = "fresh";
 
-/** One pill per element of the environment; Serviços only when the project configures them. */
+/**
+ * One pill per element of the environment; Serviços only when the project configures them. Ready is the server's one
+ * definition (`notReady`: engine, image, dependencies), the same as the Environment screen and the menu; the advisory
+ * data and the services never decide it, they only carry a warning.
+ */
 function readinessOf(env: EnvironmentState | null): ReadinessItem[] {
   if (!env) return [];
   const s = env.sections as unknown as Record<string, { state: string; reasons: EnvironmentReason[]; configured?: boolean }>;
   const inImage = env.mode === "in-image";
+  // With the engine not running, the tools image and the security data cannot be looked at (both live in it): they are
+  // "not checked", never "needs attention" or "stale", and the one thing to do is the engine.
+  const engineDown = !inImage && (env.notReady ?? []).includes("engine" as never);
   const ids: ReadinessId[] = ["engine", "image", "data", "dependencies"];
   if (s.services?.configured) ids.push("services");
   return ids.map((id) => {
     const section = s[id] as { state: string; reasons: EnvironmentReason[] };
     // Inside the tools image there is no engine to ask and the data is whatever the job mounted.
-    if (inImage && (id === "engine" || id === "image" || id === "data")) return { id, state: id === "data" ? "unknown" : "ready", ok: id === "data" ? null : true, reason: null };
-    // The server's one definition of ready (notReady) decides; a reason on a ready section still asks for attention.
-    const ok = !(env.notReady ?? []).includes(id as never) && OK_STATES[id].includes(section.state) && section.reasons.length === 0;
-    return { id, state: section.state, ok, reason: section.reasons.find((r) => r.action.kind !== "none") ?? section.reasons[0] ?? null };
+    if (inImage && (id === "engine" || id === "image" || id === "data")) return { id, state: id === "data" ? "unknown" : "ready", ok: id === "data" ? null : true, warning: false, reason: null };
+    if (engineDown && (id === "image" || id === "data")) return { id, state: "unknown", ok: null, warning: false, reason: null };
+    const reason = section.reasons.find((r) => r.action.kind !== "none") ?? section.reasons[0] ?? null;
+    if (id === "data") return { id, state: section.state, ok: true, warning: section.state !== DATA_FRESH || section.reasons.length > 0, reason };
+    // The services are stopped between runs: that is their normal state, never a warning.
+    if (id === "services") return { id, state: section.state, ok: true, warning: false, reason };
+    return { id, state: section.state, ok: !(env.notReady ?? []).includes(id as never), warning: false, reason };
   });
 }
 
@@ -236,12 +378,12 @@ function Readiness({ items, doctor }: { items: ReadinessItem[]; doctor: boolean 
   const list = (
     <ul className="ov-readiness" aria-label={t("overview_ready_label")} data-testid="readiness">
       {items.map((i) => (
-        <li key={i.id} data-readiness={i.id} data-ready={i.ok === null ? "unknown" : String(i.ok)}>
-          <a href="#/environment">
-            <Pill tone={i.ok === null ? undefined : i.ok ? "green" : "gold"}>
-              <Icon name={i.ok === false ? "alert" : "check"} />
+        <li key={i.id} data-readiness={i.id} data-ready={i.ok === null ? "unknown" : String(i.ok)} data-warning={String(i.warning)}>
+          <a href={i.id === "data" && i.warning ? "#/environment?section=data" : "#/environment"}>
+            <Pill tone={i.ok === null ? undefined : i.ok && !i.warning ? "green" : "gold"}>
+              <Icon name={i.ok === false || i.warning ? "alert" : "check"} />
               {t(`overview_ready_${i.id}`)}
-              <span className="ov-ready-state">{t(i.ok === null ? "overview_ready_state_unknown" : i.ok ? "overview_ready_state_ok" : "overview_ready_state_attention")}</span>
+              <span className="ov-ready-state">{t(i.ok === null ? "overview_ready_state_unknown" : i.warning ? "overview_ready_state_warning" : i.ok ? "overview_ready_state_ok" : "overview_ready_state_attention")}</span>
             </Pill>
           </a>
         </li>
@@ -263,15 +405,18 @@ function resultStep(data: Overview): Step | null {
   const next = data.nextStep;
   if (!next) return null;
   const decision = tOr(`overview_decision_${next.decision}`, next.decision);
+  // An interrupted run without a result file has no result to read: the step opens its run screen and says so.
+  const noResult = data.lastRun?.resultMissing === true;
+  const text = noResult ? t("overview_next_run_text") : t("overview_next_result_text", { decision });
   return {
     n: "result",
     icon: "alert",
-    title: t("overview_next_result_title"),
-    text: t("overview_next_result_text", { decision }),
-    pending: t("overview_next_result_text", { decision }),
+    title: noResult ? t("overview_next_run_title") : t("overview_next_result_title"),
+    text,
+    pending: text,
     href: `#/${next.route}`,
-    open: t("overview_next_result_action"),
-    actionLabel: t("overview_next_result_action"),
+    open: noResult ? t("overview_next_run_action") : t("overview_next_result_action"),
+    actionLabel: noResult ? t("overview_next_run_action") : t("overview_next_result_action"),
     result: true,
   };
 }
@@ -289,7 +434,7 @@ function steps(data: Overview, readiness: Step | null): Step[] {
   return [
     ...(readiness ? [readiness] : []),
     ...(result ? [result] : []),
-    { n: "01", icon: "folder", title: t("overview_step1_title"), text: t("overview_step1_text"), pending: step1, href: "#/workspace", open: t("overview_step1_open") },
+    { n: "01", icon: "folder", title: t("overview_step1_title"), text: t("overview_step1_text"), pending: step1, href: d.ambiguous.length > 0 ? "#/workspace?tab=components" : "#/workspace", open: t("overview_step1_open") },
     { n: "02", icon: "sliders", title: t("overview_step2_title"), text: t("overview_step2_text"), pending: step2, href: "#/config", open: t("overview_step2_open") },
     { n: "03", icon: "play", title: t("overview_step3_title"), text: t("overview_step3_text"), pending: data.lastRun ? null : t("overview_step3_pending"), href: "#/validations/choose", open: t("overview_step3_open") },
   ];
@@ -297,7 +442,7 @@ function steps(data: Overview, readiness: Step | null): Step[] {
 
 function NextSteps({ data, readiness }: { data: Overview; readiness: Step | null }) {
   return (
-    <ol className="card ov-next" style={{ listStyle: "none", margin: 0 }} data-testid="next-steps">
+    <ol className="card flat ov-next" style={{ listStyle: "none", margin: 0 }} data-testid="next-steps">
       {steps(data, readiness).map((s) => (
         <li key={s.n} className={`ov-next-row${s.pending ? " pending" : ""}${data.nextStep && !s.result && !s.readiness && !s.pending ? " quiet" : ""}`} data-step={s.readiness ? "readiness" : s.n} data-readiness={s.readiness} data-pending={s.pending ? "true" : "false"}>
           <span className="step-number">{s.readiness || s.result ? "!" : s.n}</span>
@@ -319,14 +464,70 @@ function NextSteps({ data, readiness }: { data: Overview; readiness: Step | null
           ) : (
             <Pill tone={s.pending ? "gold" : "green"}>{s.pending ? t("overview_next_pending") : t("overview_next_done")}</Pill>
           )}
-          {s.actionLabel ? null : (
-            <a className="icon-btn" href={s.href} aria-label={s.open}>
-              <Icon name="chevron" />
-            </a>
-          )}
+          {s.actionLabel ? null : <IconButton icon="chevron" label={s.open} href={s.href} />}
         </li>
       ))}
     </ol>
+  );
+}
+
+/** What the next step block says, from the same steps as the list ("Seu próximo passo"): its first pending one. */
+interface Guide {
+  step: Step;
+  /** A validation is going on: following it is the next step. */
+  running?: LastRun;
+}
+
+function guideOf(data: Overview | null, readiness: Step | null): Guide | null {
+  if (readiness) return { step: readiness };
+  if (!data) return null;
+  const run = data.lastRun;
+  if (run?.running) {
+    return { step: { n: "running", icon: "refresh", title: t("overview_guide_running_title"), text: t("overview_run_running"), pending: null, href: runHref(run), open: t("overview_follow_run") }, running: run };
+  }
+  const all = steps(data, null);
+  // Nothing pending: the project is ready for its next validation.
+  return { step: all.find((s) => s.pending) ?? (all[all.length - 1] as Step) };
+}
+
+/**
+ * The next step: the most useful action now, with the screen's one primary button. The doctor leads it when the
+ * environment needs the person; reading a result shows an icon, never a category mascot beside a verdict.
+ */
+function NextStepBlock({ guide, onRecheck }: { guide: Guide; onRecheck: () => void }) {
+  const s = guide.step;
+  const env = s.readiness !== undefined;
+  // The environment's sentence: what is not ready as the title, the doctor's reason under it.
+  const title = env ? t(`overview_ready_fallback_${s.readiness}`) : s.title;
+  const text = env ? (s.pending && s.pending !== title ? `${s.pending} ${t("overview_ready_pending")}` : t("overview_ready_pending")) : (s.pending ?? s.text);
+  const icon: IconName = s.result ? "doc" : s.icon;
+  return (
+    <section className={`ov-guide${env ? " warn" : ""}`} aria-labelledby="ov-guide-title" data-testid="next-step" data-next={env ? "readiness" : s.n} data-readiness={s.readiness}>
+      {env ? (
+        <DoctorAvatar state="needs-you" />
+      ) : (
+        <span className="ov-guide-icon" aria-hidden="true">
+          <Icon name={icon} />
+        </span>
+      )}
+      <div className="ov-guide-text">
+        <span className="eyebrow">{(env ? t("overview_guide_eyebrow_env") : t("overview_guide_eyebrow")).toUpperCase()}</span>
+        <h2 id="ov-guide-title">{title}</h2>
+        <p>{text}</p>
+      </div>
+      <div className="ov-guide-actions">
+        <a className="btn primary" href={s.href} data-testid="next-step-action" {...(s.external ? { target: "_blank", rel: "noopener noreferrer" } : {})}>
+          <Icon name={s.external ? "link" : guide.running ? "eye" : "arrow"} />
+          {s.actionLabel ?? s.open}
+        </a>
+        {env ? (
+          <button type="button" className="btn" onClick={onRecheck} data-testid="next-step-recheck">
+            <Icon name="refresh" />
+            {t("overview_guide_recheck")}
+          </button>
+        ) : null}
+      </div>
+    </section>
   );
 }
 
@@ -336,7 +537,7 @@ const CATEGORY_ICON: Record<Category["state"], IconName> = { included: "check", 
 function Protection({ categories }: { categories: Category[] }) {
   if (categories.length === 0) return <p>{t("overview_protection_empty")}</p>;
   return (
-    <ul className="card ov-cats" style={{ listStyle: "none", margin: 0 }} data-testid="categories">
+    <ul className="card flat ov-cats" style={{ listStyle: "none", margin: 0 }} data-testid="categories">
       {categories.map((c) => (
         <li key={c.id} className="ov-cat" data-category={c.id} data-state={c.state}>
           <div className="grow">
@@ -358,23 +559,66 @@ function Protection({ categories }: { categories: Category[] }) {
   );
 }
 
+/**
+ * Where the project is in its journey, from what the screen already loads. Steps before it read as done. Null when the
+ * facts do not decide (something is still loading or failed, or nothing is left to do): then no step is marked.
+ *  - prepare: the environment needs something (the server's `notReady`);
+ *  - validate: no validation yet, one is running, the last one did not finish, or the code moved on since it;
+ *  - review: the last validation passed and no AI review followed it;
+ *  - fix: the last validation was rejected, or the AI review that followed asks for changes.
+ */
+function journeyStep(env: EnvironmentState | null, data: Overview | null, reviews: ReviewInfo[] | null): "prepare" | "validate" | "review" | "fix" | null {
+  if (!env || !data) return null;
+  if ((env.notReady ?? []).length > 0) return "prepare";
+  const run = data.lastRun;
+  if (!run || run.running || run.partial) return "validate";
+  if (run.codeChanged === true) return "validate";
+  if (run.decision === "failed") return "fix";
+  // Incomplete, invalid or cancelled: it did not give a verdict, so it is validated again.
+  if (run.decision !== "passed") return "validate";
+  if (reviews === null) return null;
+  const review = reviews[0];
+  const ranAt = Date.parse(run.startedAt ?? "");
+  const reviewedAt = Date.parse(review?.startedAt ?? "");
+  if (!review) return "review";
+  // Without both dates the order of the two cannot be told.
+  if (!Number.isFinite(ranAt) || !Number.isFinite(reviewedAt)) return null;
+  if (reviewedAt < ranAt || review.lifecycle === "running") return "review";
+  if (review.decision === "failed") return "fix";
+  return review.decision === "passed" ? null : "review";
+}
+
 export default function OverviewScreen() {
-  const loaded = useAsync(() => api<Overview & Record<string, unknown>>("GET", "/api/overview"), "overview");
+  const loaded = useAsync((signal) => api<Overview & Record<string, unknown>>("GET", "/api/overview", undefined, signal), "overview");
   const data = loaded.data;
-  const languages = data?.discovery.languages ?? [];
+  // The last AI review: its card and the journey line both read it.
+  const reviews = useAsync((signal) => api<{ runs: ReviewInfo[] }>("GET", "/api/semantic/runs?limit=1", undefined, signal), "ov-last-review");
   const uncovered = data?.plan.uncovered ?? [];
   const first = data !== null && data.lastRun === null;
   // The environment, read apart so the overview does not wait for the engine; it is read again when the person comes back.
   const [env, setEnv] = useState<EnvironmentState | null>(null);
-  // The prerequisites bar carries the Doctor while it is on view; once it leaves, the readiness card carries him.
+  // The prerequisites bar carries the Doctor while it is on view; once it leaves, the readiness pills carry him.
   const [prerequisitesShown, setPrerequisitesShown] = useState(true);
+  // "Conferir de novo" in the next step asks the bar again too (a new bar reads the prerequisites anew).
+  const [barKey, setBarKey] = useState(0);
+  // A failed read is shown as failed (with its retry), never as "checking" for ever or as ready.
+  const [envError, setEnvError] = useState<unknown>(null);
   const loadEnv = useCallback(() => {
-    fetchEnvironmentState(getLocale()).then(setEnv, () => undefined);
+    fetchEnvironmentState(getLocale()).then(
+      (next) => {
+        setEnv(next);
+        setEnvError(null);
+      },
+      (error) => setEnvError(error),
+    );
   }, []);
   useEffect(loadEnv, [loadEnv]);
   useRecheckOnFocus(loadEnv);
   const readiness = readinessOf(env);
   const readinessFirst = readinessStep(readiness);
+  const envBody = useRef<HTMLDivElement>(null);
+  // What the prerequisites bar lists: whether something essential is missing, how many optional items.
+  const [bar, setBar] = useState<PrerequisitesFacts>({ essential: false, optional: 0, known: false, failed: false });
 
   // While a run is going on, look again every few seconds, so the card turns into its result when it ends (or into
   // "Interrompida" when its process dies) without a reload.
@@ -387,102 +631,118 @@ export default function OverviewScreen() {
     return () => clearInterval(timer);
   }, [lastRunning]);
 
+  const recheck = () => {
+    loaded.reload();
+    loadEnv();
+    setBarKey((n) => n + 1);
+  };
+
+  const guide = guideOf(data, readinessFirst);
+  // The next step block is the environment's (it shows the Doctor): nothing below repeats him.
+  const envGuide = guide?.step.readiness !== undefined;
+  // Something required is missing: the environment's readiness or an essential item of the doctor's list.
+  const required = readiness.filter((i) => i.ok === false).length;
+  const needsYou = required > 0 || bar.essential;
+  // The doctor's card folds into one line only when both answers are in (the environment and the prerequisites), neither
+  // failed, and nothing required is missing: until then it stays open, with the error and its retry when there is one.
+  const failedRead = envError !== null || bar.failed;
+  const answered = env !== null && bar.known;
+  const folded = answered && !failedRead && !needsYou;
+  const warnings = readiness.filter((i) => i.warning).length;
+  const journey = journeyStep(env, data, reviews.data?.runs ?? null);
+  const done = data ? steps(data, readinessFirst).filter((s) => !s.pending).length : 0;
+  const total = data ? steps(data, readinessFirst).length : 0;
+
   return (
     <div className="stack" data-testid="overview">
-      <div className="ov-head">
-        <div>
-          <h1>{t("overview_title")}</h1>
-          <p>{t("overview_subtitle")}</p>
+      <PageHeader
+        icon="home"
+        title={t("overview_title")}
+        purpose={t("overview_subtitle")}
+        actions={
+          <a className="btn" href="#/validations/choose" data-testid="new-run">
+            <Icon name="play" />
+            {t("overview_new_run")}
+          </a>
+        }
+      >
+        <p className="small">
+          <a className="ov-link" href="#/validations/coverage/asvs" data-testid="asvs-link">
+            <Icon name="shield" />
+            {t("overview_asvs_link")}
+          </a>
+        </p>
+      </PageHeader>
+
+      {guide ? <NextStepBlock guide={guide} onRecheck={recheck} /> : null}
+
+      {/* No step is marked when the facts do not decide; the steps before the current one read as done. */}
+      <FlowSteps steps={journeySteps()} current={journey ?? ""} label={t("flow_journey_label")} testId="journey" />
+
+      <Fold
+        testId="overview-env"
+        open={!folded}
+        icon={!answered || failedRead ? "refresh" : needsYou ? "alert" : "check-circle"}
+        summary={
+          <span className="ov-env-summary">
+            {folded ? (
+              <span className="ov-env-doctor">
+                <DoctorAvatar state="ok" />
+              </span>
+            ) : null}
+            <span>
+              {failedRead
+                ? t("overview_env_failed")
+                : !answered
+                  ? t("overview_env_checking")
+                  : needsYou
+                    ? required > 0
+                      ? `${t("overview_env_attention")} · ${t("overview_env_required", { count: required })}`
+                      : t("overview_env_attention")
+                    : [t("overview_env_ready"), ...(warnings > 0 ? [t("overview_env_data_warning")] : []), ...(bar.optional > 0 ? [t("overview_env_optional", { count: bar.optional })] : [])].join(" · ")}
+            </span>
+          </span>
+        }
+      >
+        <div className="stack ov-env-body" ref={envBody}>
+          {envError !== null ? <ErrorNotice error={envError} onRetry={loadEnv} /> : null}
+          {/* When the next step above is the environment's, it already has the Doctor and the sentence: the list below
+              keeps the items and their actions, without saying the same thing a second time. */}
+          <PrerequisitesBar key={barKey} plain={envGuide} onChanged={() => { loaded.reload(); loadEnv(); }} onVisibleChange={setPrerequisitesShown} onReport={setBar} />
+          <Readiness items={readiness} doctor={!prerequisitesShown && !envGuide} />
+          {/* Stale security data does not block a validation (it runs, with that check incomplete): a warning, not a step. */}
+          {readiness.some((i) => i.id === "data" && i.warning) ? (
+            <div className="notice warn" data-testid="data-warning">
+              <Icon name="alert" />
+              <p>
+                {t("overview_data_warning")}{" "}
+                <a className="ov-link" href="#/environment?section=data">
+                  {t("overview_ready_action_data")}
+                </a>
+              </p>
+            </div>
+          ) : null}
           <p className="small">
-            <a href="#/validations/coverage/asvs" data-testid="asvs-link">
-              {t("overview_asvs_link")}
+            <a className="ov-link" href="#/environment" data-testid="overview-env-open">
+              <Icon name="check-circle" />
+              {t("overview_env_open")}
             </a>
           </p>
         </div>
-        <a className="btn primary" href="#/validations/choose" data-testid="new-run">
-          <Icon name="play" />
-          {t("overview_new_run")}
-        </a>
-      </div>
-
-      <PrerequisitesBar onChanged={() => { loaded.reload(); loadEnv(); }} onVisibleChange={setPrerequisitesShown} />
-      <Readiness items={readiness} doctor={!prerequisitesShown} />
+      </Fold>
 
       {loaded.loading && !data ? <Loading /> : null}
       {loaded.error ? <ErrorNotice error={loaded.error} onRetry={loaded.reload} /> : null}
 
       {data ? (
         <>
-          <section className="ov-hero">
-            <div>
-              <span className="eyebrow">{t("overview_hero_eyebrow").toUpperCase()}</span>
-              <h2>{t("overview_hero_title")}</h2>
-              <p>{first ? t("overview_hero_text_first") : t("overview_hero_text")}</p>
-              {/* One primary action per page ("Nova validação", above); reviewing the plan first is a deliberate detour. */}
-              <a className="ov-link" href="#/validations/review" data-testid="hero-review">
-                {t("overview_hero_review")} <Icon name="chevron" />
-              </a>
-            </div>
-          </section>
-
-          <ul className="ov-strip" aria-label={t("overview_strip")} data-testid="strip">
-            <li>
-              <Icon name="folder" />
-              <div>
-                <strong data-testid="count-components">
-                  {data.discovery.components} <span>{data.discovery.components === 1 ? t("overview_components_one") : t("overview_components")}</span>
-                </strong>
-                {data.discovery.ambiguous.length > 0 ? <small>{t("overview_ambiguous_note", { count: data.discovery.ambiguous.length })}</small> : null}
-              </div>
-            </li>
-            <li>
-              <Icon name="terminal" />
-              <div>
-                <strong data-testid="count-languages">
-                  {languages.length} <span>{languages.length === 1 ? t("overview_languages_one") : t("overview_languages")}</span>
-                </strong>
-                <small>{languages.length > 0 ? languages.join(", ") : t("overview_languages_none")}</small>
-              </div>
-            </li>
-            <li>
-              <Icon name="check-circle" />
-              <div>
-                <strong data-testid="profile">{data.profile ? data.profile.label ?? data.profile.id : t("overview_profile_none")}</strong>
-                <small>{t("overview_profile")}</small>
-              </div>
-            </li>
-          </ul>
-
-          <div className="ov-grid">
-            <section>
-              <div className="ov-section-head">
-                <h2>{t("overview_last")}</h2>
-                <a className="ov-link" href="#/validations">
-                  {t("overview_history")} <Icon name="chevron" />
-                </a>
-              </div>
-              <NewChecks checks={data.newChecks} where="overview" />
-              <LastRunCard run={data.lastRun} image={env && env.sections.image.state === "ready" ? (env.sections.image as { id?: string; version?: string }) : null} />
-            </section>
-            <section>
-              <div className="ov-section-head">
-                <h2>{t("overview_next")}</h2>
-                <span className="eyebrow">{t("overview_next_eyebrow").toUpperCase()}</span>
-              </div>
-              <NextSteps data={data} readiness={readinessFirst} />
-            </section>
+          <div className="ov-cards">
+            <LastRunCard run={data.lastRun} image={env && env.sections.image.state === "ready" ? (env.sections.image as { id?: string; version?: string }) : null} />
+            <ReviewCard list={reviews} />
+            <ProjectCard data={data} />
           </div>
 
-          <section>
-            <div className="ov-section-head">
-              <h2>{t("overview_protection")}</h2>
-              <a className="ov-link" href="#/config">
-                {t("overview_customize")} <Icon name="sliders" />
-              </a>
-            </div>
-            <QualityMascotStrip snapshot={data.mascots} />
-            <Protection categories={data.categories} />
-          </section>
+          <NewChecks checks={data.newChecks} where="overview" />
 
           {uncovered.length > 0 ? (
             <section className="ov-uncovered" data-testid="uncovered">
@@ -500,6 +760,35 @@ export default function OverviewScreen() {
               </ul>
             </section>
           ) : null}
+
+          <section className="stack ov-protection" aria-labelledby="ov-protection-title" data-testid="overview-protection">
+            <div className="ov-section-head">
+              <h2 id="ov-protection-title">{t("overview_protection")}</h2>
+              <a className="ov-link" href="#/config">
+                <Icon name="sliders" />
+                {t("overview_customize")}
+              </a>
+            </div>
+            <QualityMascotStrip snapshot={data.mascots} />
+            <Protection categories={data.categories} />
+          </section>
+
+          <Fold summary={t("overview_road_summary", { done, total })} icon="flag" open={first} testId="overview-road">
+            <div className="ov-hero">
+              <span className="eyebrow">{t("overview_hero_eyebrow").toUpperCase()}</span>
+              <h2>{t("overview_hero_title")}</h2>
+              <p>{first ? t("overview_hero_text_first") : t("overview_hero_text")}</p>
+              {/* One primary action per page (the next step, above); reviewing the plan first is a deliberate detour. */}
+              <a className="ov-link" href="#/validations/review" data-testid="hero-review">
+                {t("overview_hero_review")} <Icon name="chevron" />
+              </a>
+            </div>
+            <div className="ov-section-head">
+              <h2>{t("overview_next")}</h2>
+              <span className="eyebrow">{t("overview_next_eyebrow").toUpperCase()}</span>
+            </div>
+            <NextSteps data={data} readiness={readinessFirst} />
+          </Fold>
         </>
       ) : null}
     </div>

@@ -1,12 +1,12 @@
 // Results of finished (or partial) runs of this workspace for the Resultado screen: the document, the run before it, the
 // logs of the steps (paged), JSON/SARIF export, the safe context for an agent, and opening the run folder.
-// Everything is found by run id under the workspace's runs folder; no path comes from the request.
+// Look up the run id in the same workspace lineage that History uses.
 import { localizeResult } from "../../core/results/localize.js";
 import { runMascots } from "../mascots.js";
 import fs from "node:fs";
 import path from "node:path";
 import { buildAgentContext, scrub } from "../../core/agent-context/index.js";
-import { workspaceDir } from "../../core/home/index.js";
+import { workspaceDir, workspaceLineage } from "../../core/home/index.js";
 import { listRuns } from "../../core/artifacts/index.js";
 import { approvalWording, approvalWordingParams, compareWithPrevious, toSarif } from "../../core/results/index.js";
 import { newChecks, toolsOfStages } from "../../core/results/new-checks.js";
@@ -16,6 +16,7 @@ import { openInBrowser } from "../browser.js";
 import { refuse } from "../http.js";
 import { RUN_ID_PATTERN } from "../runs.js";
 import type { RouteDefinition, ServerContext } from "../types.js";
+import { findingComponent } from "./finding-component.js";
 
 const MAX_LOG_PAGE = 64 * 1024;
 const LOG_NAME = "^[A-Za-z0-9][A-Za-z0-9._#@-]{0,150}\\.log$";
@@ -23,15 +24,15 @@ const LOG_NAME = "^[A-Za-z0-9][A-Za-z0-9._#@-]{0,150}\\.log$";
 const runParams = { type: "object", properties: { runId: { type: "string", pattern: RUN_ID_PATTERN } }, required: ["runId"], additionalProperties: false };
 
 function runDirOf(server: ServerContext, runId: string): string {
-  const runsDir = path.join(workspaceDir(server.home, server.workspace.id), "runs");
-  const dir = path.join(runsDir, runId);
-  try {
-    if (!fs.lstatSync(dir).isDirectory()) throw refuse(404, "RUN_NOT_FOUND");
-  } catch (error) {
-    if (error instanceof Error && "status" in error) throw error;
-    throw refuse(404, "RUN_NOT_FOUND");
+  for (const id of workspaceLineage(server.home, server.workspace.id)) {
+    const dir = path.join(workspaceDir(server.home, id), "runs", runId);
+    try {
+      if (fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return dir;
+    } catch {
+      // An unavailable folder at one workspace path must not hide runs at the other paths.
+    }
   }
-  return dir;
+  throw refuse(404, "RUN_NOT_FOUND");
 }
 
 function readResult(server: ServerContext, runId: string): { dir: string; result: RunResult } {
@@ -81,7 +82,12 @@ export const routes: RouteDefinition[] = [
     params: runParams,
     handler({ params, server }) {
       const { result } = readResult(server, params.runId as string);
-      return { status: 200, json: { schemaVersion: 1, status: "OK", result: { ...localizeResult(result), approval: approvalOf(result) }, mascots: runMascots(server, result.runId, result, { orphan: result.partial === true }), previous: previousOf(server, result) } };
+      const componentOf = findingComponent(server.projectDir);
+      const findings = (result.findings ?? []).map((finding) => {
+        const component = componentOf(finding, result.workspace?.path);
+        return component ? { ...finding, component } : finding;
+      });
+      return { status: 200, json: { schemaVersion: 1, status: "OK", result: { ...localizeResult(result), findings, approval: approvalOf(result) }, mascots: runMascots(server, result.runId, result, { orphan: result.partial === true }), previous: previousOf(server, result) } };
     },
   },
   {

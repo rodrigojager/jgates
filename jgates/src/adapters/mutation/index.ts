@@ -202,7 +202,7 @@ function planMutation(input: ExternalPlanInput): ExternalPlan {
     if (probe.problem === "not_found") availability = { status: "unavailable", reason: t("mutation_stryker_missing", { detail: probe.detail }) };
     else if (probe.problem === "no_version") availability = { status: "unavailable", reason: t("mutation_stryker_no_version", { detail: probe.detail }) };
     else if (probe.version !== null && satisfiesRange(probe.version, mutationManifest.toolVersionRange) !== true) {
-      availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: "stryker", version: probe.version, range: mutationManifest.toolVersionRange, what: ADAPTER_ID }) };
+      availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: "stryker", version: probe.version, range: mutationManifest.toolVersionRange, what: ADAPTER_ID }), code: "VERSION_OUT_OF_RANGE" };
     } else availability = { status: "available", reason: null };
     for (const n of fs.existsSync(componentDir) ? fs.readdirSync(componentDir) : []) {
       if (STRYKER_CONFIG.test(n)) configFiles.set(root ? `${root}/${n}` : n, sha256File(path.join(componentDir, n)));
@@ -238,7 +238,7 @@ function planMutation(input: ExternalPlanInput): ExternalPlan {
     runtime = { name: "native", interpreter: probe.executable, available: probe.executable !== null && probe.version !== null };
     if (probe.problem !== null) availability = { status: "unavailable", reason: t("mutation_stryker_net_missing", { detail: probe.detail }) };
     else if (probe.version !== null && satisfiesRange(probe.version, STRYKER_NET_RANGE) !== true) {
-      availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: "dotnet-stryker", version: probe.version, range: STRYKER_NET_RANGE, what: ADAPTER_ID }) };
+      availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: "dotnet-stryker", version: probe.version, range: STRYKER_NET_RANGE, what: ADAPTER_ID }), code: "VERSION_OUT_OF_RANGE" };
     } else if (!solution && !testProject) availability = { status: "unavailable", reason: t("mutation_stryker_net_no_target", { dir: root ?? "." }) };
     else availability = { status: "available", reason: null };
     for (const n of names) {
@@ -262,7 +262,7 @@ function planMutation(input: ExternalPlanInput): ExternalPlan {
     else if (probe.problem === "not_in_image") availability = { status: "unavailable", reason: t("mutation_mutmut_not_in_image", { detail: probe.detail }) };
     else if (probe.problem === "windows") availability = { status: "unavailable", reason: t("mutation_mutmut_windows", { version: probe.version ?? "?" }) };
     else if (probe.version !== null && satisfiesRange(probe.version, MUTMUT_RANGE) !== true) {
-      availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: "mutmut", version: probe.version, range: MUTMUT_RANGE, what: ADAPTER_ID }) };
+      availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: "mutmut", version: probe.version, range: MUTMUT_RANGE, what: ADAPTER_ID }), code: "VERSION_OUT_OF_RANGE" };
     } else availability = { status: "available", reason: null };
     for (const n of ["setup.cfg", "pyproject.toml"]) {
       if (fs.existsSync(path.join(componentDir, n))) configFiles.set(root ? `${root}/${n}` : n, sha256File(path.join(componentDir, n)));

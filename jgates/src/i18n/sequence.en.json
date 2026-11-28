@@ -50,5 +50,7 @@
   "sequence_api_not_ready_fix": "Fix the blockers shown in the plan, then start again.",
   "sequence_api_not_awaiting": "Sequence {id} is not waiting for an advance (status {status}).",
   "sequence_api_policy_mode": "A CI policy folder is being edited: there is nothing to run.",
-  "sequence_api_cancel_requested": "Cancel requested for sequence {id}."
+  "sequence_api_cancel_requested": "Cancel requested for sequence {id}.",
+  "sequence_api_plan_changed": "The Quality plan you reviewed ({reviewed}) is not the plan this request gives now ({current}): the configuration, the files, Git or the tools changed.",
+  "sequence_api_plan_changed_fix": "Review the plan again and start from the new review."
 }

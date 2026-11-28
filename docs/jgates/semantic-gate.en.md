@@ -1,15 +1,12 @@
 # JGates: the semantic gate
 
-The semantic gate asks an AI model for a review of the code (correctness, tests, security, maintainability, architecture, performance). In JGates it is **optional and separate from the decision**: it never runs by default, never comes from a template, and what it concludes neither approves nor fails the core. The `semantic-gate` command can also be used directly.
+The semantic gate asks an AI model for a review of the code (correctness, tests, security, maintainability, architecture, performance). JGates runs it on request. An independent review returns its own findings and conclusion. An advisory review attached to a validation leaves the deterministic decision as it was. The `semantic-gate` command can also be used directly.
 
 ## When it runs
 
-Only when two things happen together:
+Start an independent AI review from **Review with AI > New review** or with `jgates semantic run`. See [the two gates](gates.en.md) and [the AI review methods](semantic-methods.en.md) for scopes, queues and reports.
 
-1. the project configures a provider in `jgates.yml`, in the `extensions.semantic-gate` block (the Semantic (AI) area of the interface writes it for you, see [choosing the provider](#choosing-the-provider-in-the-interface); you can also edit the file);
-2. the run asks for the review with `--semantic`.
-
-Without the flag, JGates never calls a provider. `jgates init` writes no provider.
+For an advisory review attached to a validation, choose a provider in `extensions.semantic-gate` in `jgates.yml` and request the review with `--semantic`. `jgates init` configures no provider. The example below is the advisory path.
 
 ```yaml
 extensions:
@@ -28,26 +25,26 @@ jgates run --semantic
 
 The block accepts `provider`, `model`, `scope` (`changed`, `full` or `paths`), `paths`, `excludes`, `include`, `masking` (see below), `prompts` (see [the prompts](#the-prompts)), `objective`, `timeoutSeconds`, `maxContextChars`, `maxCalls`, `threshold`, `baseUrl`, `allowInsecureHttp`, `apiKeyEnv`, `command`, `commandArgs`, `commandPromptMode`, `commandOutput`, `costPerCall` and `enabled: false` to turn it off. An unknown key is a problem of the block (state `invalid`). `provider` is a provider of the table below or the name of a [connection](#preferences-and-connections) of your preferences. The project's `baseUrl` follows the same rule as the preferences (`http` only for loopback; `allowInsecureHttp: true` confirms another host).
 
-In **Configuration → Tools → Semantic gate → Edit → Semantic approval**, set the minimum score from 0 to 100 or keep the inherited value of 90. This setting applies to the prompt-only general review. Tool-enabled investigations use findings and coverage.
+In **Project > Tools**, open the AI review settings. Under **AI review approval**, set the minimum score from 0 to 100 or keep the inherited value of 90. This setting applies to the prompt-only general review. Tool-enabled investigations use findings and coverage.
 
 ## Choosing the provider in the interface
 
-In `jgates ui`, the **Semantic (AI)** area guides the choice. In **New review**, the **Provider** step asks "Who will do the AI review?": pick an agent already on your computer or an API with a key. The choice applies to this project and is saved in its `jgates.yml` (`extensions.semantic-gate.provider`); it wins over your user-level defaults (below). In governed mode, where a policy fixes the configuration, the step is read-only.
+In `jgates ui`, the **Review with AI** area guides the choice. In **New review**, the first step, **Who reviews**, asks "Who will do the AI review?": pick an agent already on your computer or an API with a key. The choice applies to this project and is saved in its `jgates.yml` (`extensions.semantic-gate.provider`); it wins over your user-level defaults (below). In governed mode, where a policy fixes the configuration, the step is read-only.
 
 - **Command-line agents.** The screen lists the agent CLIs it supports (`claude-code`, `codex-cli`, `gemini-cli` and `opencode`) and checks each one on this computer: installed (and its version), logged in, and which models it offers. The state reads **Ready**, **Needs login**, **Login not confirmed** (some CLIs cannot report their status; if you already logged in, you can use it), **Not installed** (with the command to install it, to run in a terminal and then **Check again**) or **Checking...**. Nothing needs a key: they use the login you already did in the CLI.
-- **Logging in.** **Log in** opens a terminal running the CLI's own login command and waits; when you finish there and go back to the window, JGates checks again by itself. If it cannot open a terminal, it shows the command to copy and run. JGates has no OAuth of its own: it never reads, copies or stores the CLI's tokens, it only asks the CLI whether it is logged in.
+- **Logging in.** **Log in** opens a terminal running the CLI's own login command and waits; when you finish there and go back to the window, JGates checks again by itself. From your own terminal, use the provider’s command: `claude auth login`, `codex login`, `opencode auth login` or `gemini` and follow its sign-in prompts. JGates has no OAuth of its own: it never reads, copies or stores the CLI's tokens, it only asks the CLI whether it is logged in.
 - **APIs with a key.** Providers that charge per use on your account. The state says **Needs a key** or **Needs setup** (for example, a base URL) and links to **Providers and keys**, where the key is stored.
 - **Model.** The model picker is fed by the models the CLI itself reports (or the provider's list, for an API); you can also type one.
 - **Reasoning effort.** Codex CLI, the Anthropic API and OpenRouter report supported levels per model. Claude Code reports the levels its installed CLI accepts, with availability depending on the model and account. OpenAI and OpenAI-compatible gateways also accept an explicit effort on supported models. If the API does not list exact levels, enter a value you know the model supports or leave the provider default selected.
 - **Model variant.** For OpenCode, pick from the variants its catalog reports for the selected model, including variants from configured providers. A variant can set the reasoning level and other options together. Use the provider default to leave the variant choice to OpenCode.
 
-Explicit choices are stored under `extensions.semantic-gate` as `reasoningEffort` or `variant`. They apply to the project's semantic review. Selecting a different provider or model resets both controls. Discovering the options uses catalog and help commands and does not send a review prompt.
+Explicit choices are stored under `extensions.semantic-gate` as `reasoningEffort` or `variant`. They apply to the project's AI review. Selecting a different provider or model resets both controls. Discovering the options uses catalog and help commands and does not send a review prompt.
 
 The same list is available in the terminal: `jgates providers list` shows the CLI providers with their installation and login state next to the API providers and connections. A tool or CLI you install while the interface is open is found when you check again (the server re-reads the `PATH` first).
 
 ### Your defaults and the project's choice
 
-The **Providers and keys** screen (`#/semantic/providers`, reached from the Semantic (AI) area) holds **defaults for every project on this machine**: API keys, each provider's default model and the connections to a gateway. They live outside the projects. The project's own choice, made in the Provider step, is saved in its `jgates.yml` and wins over these defaults, field by field (see the precedence below). The screen says so at the top and links to the project's Provider step.
+The **Providers and keys** screen (`#/semantic/providers`, reached from the Review with AI area) holds **defaults for every project on this machine**: API keys, each provider's default model and the connections to a gateway. They live outside the projects. The project's own choice, made in the **Who reviews** step of a new review, is saved in its `jgates.yml` and wins over these defaults, field by field (see the precedence below). The screen says so at the top and links to that step.
 
 ## Configure the provider from a terminal
 
@@ -65,9 +62,9 @@ The model catalog comes from the installed CLI or provider API. Codex and OpenCo
 
 The configuration keeps **only the name** of the variable (`apiKeyEnv`, or the provider's default name from the table below), never the value. There are three ways to give the key:
 
-1. **CLI login.** The CLI providers (`codex-cli`, `claude-code`, `gemini-cli`, `opencode`) use the CLI's own login and need no key; the Provider step shows whether each is installed and logged in, and **Log in** runs the CLI's own login command.
-2. **Environment variable.** Set the variable in the environment that starts the Semantic review. In a pipeline, inject it as a secret into the step that runs `jgates semantic run`.
-3. **User key store.** Store the key once through the **Semantic (AI) > Providers and keys** screen of `jgates ui` or with `jgates secrets`, and it works for every project on your machine. The store is outside every project (see [security](security.en.md#the-user-key-store)), and the environment variable, when set, wins over the store.
+1. **CLI login.** The CLI providers (`codex-cli`, `claude-code`, `gemini-cli`, `opencode`) use the CLI's own login and need no key; the **Who reviews** step shows whether each is installed and logged in, and **Log in** runs the CLI's own login command.
+2. **Environment variable.** Set the variable in the environment that starts the AI review. In a pipeline, inject it as a secret into the step that runs `jgates semantic run`.
+3. **User key store.** Store the key once through the **Review with AI > Providers and keys** screen of `jgates ui` or with `jgates secrets`, and it works for every project on your machine. The store is outside every project (see [security](security.en.md#the-user-key-store)), and the environment variable, when set, wins over the store.
 
 ```bash
 jgates secrets set <NAME>
@@ -120,11 +117,11 @@ jgates providers remove <name>
 - `jgates providers list` shows each provider and each connection with the value of each field and where it comes from (your preference or the provider's default), and the state of the key (set in the environment or in the store, or missing), never its value. With `--json`, each field is `{ "value", "origin" }`.
 - `set` changes a known provider or a connection; an empty value (`--model ""`) removes the field and goes back to the default. `remove` deletes a connection, or the preferences of a known provider.
 - `test` lists the models of the provider or connection with the base URL, the headers and the key of the preferences, sending no prompt and spending no token.
-- **Precedence, field by field:** the project's value (`jgates.yml`), then your preference, then the provider's default. A project may pin only the model and inherit the base URL and the key from your preferences. The semantic gate state (the card in the interface and `result.semantic.effective`) shows where each value came from: `project`, `user`, `default` or `unset`.
+- **Precedence, field by field:** the project's value (`jgates.yml`), then your preference, then the provider's default. A project may pin only the model and inherit the base URL and the key from your preferences. The state of the AI review (its card in **Project > Tools** and `result.semantic.effective`) shows where each value came from: `project`, `user`, `default` or `unset`.
 - **Pipeline setup.** Run `jgates semantic run` in a dedicated step. For a pipeline without user-level connections, configure an OpenAI-compatible gateway with `provider: openai-compatible` and `baseUrl` in the project.
 - **A connection name** has lowercase letters, digits and `-` (`^[a-z0-9][a-z0-9-]{0,62}$`) and cannot be the name of a known provider (`openai`, `claude`, `ollama`, `command`...). Its key is the variable of `--key-env`; without it, `<NAME>_API_KEY` (for `litellm-local`, `LITELLM_LOCAL_API_KEY`), and a connection with no key set calls the gateway without `Authorization`.
 - **Security.** The base URL is `http` or `https`, with no user, password, query or fragment; `http` is accepted only for loopback (`localhost`, `127.0.0.0/8`, `::1`) or with the explicit confirmation `--allow-http`, because the key would travel in clear text. Changing the base URL drops the confirmation given for the old one. An extra header with a credential name (`Authorization`, `Cookie`, `*-key`, `*-token`, `*-secret`) or with a `Bearer ...` value is refused: the credential goes in the key store. Each refused field comes in the message with its name (`baseUrl`, `headers.X-Api-Key`, `name`), and nothing is written.
-- **Through the interface.** The **Semantic (AI) > Providers and keys** screen (defaults for all projects) does what `jgates providers` does, and also shows whether each CLI provider is installed and logged in and lets you pick its default model: Configure (base URL, default model, with the provider's model list when the key is set, key name and headers), Test, Add connection and Remove connection. In the project, the semantic gate card in **Tools** edits the essential fields of `extensions.semantic-gate` (on, provider or connection, model, scope, limits and the optional base URL) with the forms engine: the file is the source, each change is a minimal patch of `jgates.yml`, and a file that changed meanwhile is a revision conflict. Masking and prompts stay in the file.
+- **Through the interface.** The **Review with AI > Providers and keys** screen (defaults for all projects) does what `jgates providers` does, and also shows whether each CLI provider is installed and logged in and lets you pick its default model: Configure (base URL, default model, with the provider's model list when the key is set, key name and headers), Test, Add connection and Remove connection. In the project, the semantic gate card in **Tools** edits the essential fields of `extensions.semantic-gate` (on, provider or connection, model, scope, limits and the optional base URL) with the forms engine: the file is the source, each change is a minimal patch of `jgates.yml`, and a file that changed meanwhile is a revision conflict. Masking and prompts stay in the file.
 - `semantic-gate` reads the same preferences: `semantic-gate models list <name>` lists the models of a connection, and `--provider <name>` uses it. In `.semantic-gate.json`, in the environment and in the flags, the values win over the preferences the same way.
 
 ## A gateway (LiteLLM or another)
@@ -241,7 +238,7 @@ The contract:
   `counts`, `files` (the files where it found something) and `message` are optional. Success is exit code 0 with `status: "ok"`; any other exit code or `status: "error"` is an error. The message must not carry a sensitive value: JGates masks the built-in shapes (CPF, CNPJ, card, phone, e-mail) and secrets in it before showing it, but a value of your own format is not recognized, and the message is cut at 300 characters.
 - JGates checks what the tool did: only listed files may change, no file is created or removed, no link; `changed` must match what changed, and `changed: true` requires `detected: true`. In `check` mode, any change is inconsistent.
 - Several tools run in order, each one on the result of the previous one.
-- Without a guarantee, nothing is sent: an error, a timeout, output without the status, an invalid or inconsistent status, or a file outside the list touched give the code `MASKING_COMMAND_FAILED`; `detected: true` with `changed: false` gives `MASKING_UNRESOLVED` (the tool found something it did not treat). In both cases the state is `unavailable`, and the rest of the run goes on as for any failed semantic review.
+- Without a guarantee, nothing is sent: an error, a timeout, output without the status, an invalid or inconsistent status, or a file outside the list touched give the code `MASKING_COMMAND_FAILED`; `detected: true` with `changed: false` gives `MASKING_UNRESOLVED` (the tool found something it did not treat). In both cases the state is `unavailable`, and the rest of the run goes on as for any failed AI review.
 
 An existing CLI that does not speak this status comes in through an adapter: a short script that calls the CLI and translates its result. An example in Node, without dependencies, for a hypothetical CLI `corp-dlp scan --json <file>` that answers `{"findings":[{"start":10,"end":21,"type":"employee-id"}]}`:
 
@@ -334,11 +331,11 @@ When the masking prevents sending, `result.semantic.code` says why: `MASKING_COM
 
 `result.semantic.effective` carries the provider in effect (`kind`: `provider`, `connection`, `other` or `unknown`), whether the preferences were read (`preferences`: `used` or `ignored`) and, for `baseUrl`, `model` and `apiKeyEnv`, the value and its origin (`project`, `user`, `default` or `unset`), plus the names of the extra headers of a connection.
 
-An unavailable provider, a timeout, an exhausted budget or a masking block never approves or fails the gate. The interface shows the semantic gate state in a card in Tools, which edits the essential fields as described in [preferences and connections](#preferences-and-connections).
+An unavailable provider, a timeout, an exhausted budget or a masking block never approves or fails the gate. The interface shows the state of the AI review in a card in **Project > Tools**, which edits the essential fields as described in [preferences and connections](#preferences-and-connections).
 
 ## Trying to reproduce a finding
 
-A finding a Semantic run could not settle stays `needs-validation`. Afterwards you can ask JGates to try to reproduce it: on the Semantic result (the run screen when it ends, or **Semantic history**, then the run) each `needs-validation` finding of a method that reads source code has **Try to reproduce**, and the top of the list has **Try to reproduce all (N)**. Nothing starts at that click: a confirmation first says how many findings will be tried, the most model calls the attempt may spend, and that it runs the project's tests in a container without network. Only **Confirm and start** starts a Semantic run of the method `confirm-by-reproduction` (see [the Semantic methods](semantic-methods.en.md#confirm-by-reproduction)), which you follow like any other Semantic run. From the terminal: `jgates semantic run --method confirm-by-reproduction --from <sem_...> [--finding C1]`.
+A finding a Semantic run could not settle stays `needs-validation`. Afterwards you can ask JGates to try to reproduce it: on the report of the AI review (the screen of the run when it ends, or **Review with AI > History**, then the run) each `needs-validation` finding of a method that reads source code has **Try to reproduce**, and the top of the list has **Try to reproduce all (N)**. Nothing starts at that click: a confirmation first says how many findings will be tried, the most model calls the attempt may spend, and that it runs the project's tests in a container without network. Only **Confirm and start** starts a Semantic run of the method `confirm-by-reproduction` (see [the Semantic methods](semantic-methods.en.md#confirm-by-reproduction)), which you follow like any other Semantic run. From the terminal: `jgates semantic run --method confirm-by-reproduction --from <sem_...> [--finding C1]`.
 
 When it ends, the earlier result shows each finding it tried: **confirmed by execution**, with a link to the reproduction run, the test and its output (secrets masked), or **reproduction attempted** with the reason, still `needs-validation`. A failed reproduction never rejects a finding and never lowers its severity; the earlier run is not rewritten. The action is disabled, with the reason, for a finding whose file no supported test runner (pytest, `node:test`) runs, and for every finding when there is no container engine ready or the project's dependencies are not prepared (the screen then offers **Prepare dependencies**).
 
@@ -361,9 +358,9 @@ During a review the agent runs without your own hooks: Codex with its hooks feat
 ## Limits
 
 - The smoke with a real provider has not been done yet; the tests use a fake provider and spend no tokens. See [limitations](limitations.en.md).
-- The request is the `--semantic` flag, not a field of `plan.json`: a `jgates run --plan` does not carry the request, and the plan hash does not change because of the review.
+- The request is the `--semantic` flag, not a field of `plan.json`: a `jgates run --plan ./plan.json` does not carry the request, and the plan hash does not change because of the review.
 - The cost is yours: `maxCalls` limits the calls and `costPerCall`, when informed, makes the result carry the total cost (calls times the value).
 
 ## Using it with an agent
 
-The agent context and the fix cycle are in [agents](agents.en.md). The semantic review complements them; it does not replace the deterministic gate.
+The agent context and the fix cycle are in [agents](agents.en.md). The AI review complements them; it does not replace the deterministic gate.

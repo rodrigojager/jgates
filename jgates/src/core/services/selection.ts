@@ -7,15 +7,16 @@
 //     when jgates.yml has a `services:` section.
 // A step that names a service while no services are configured (or the compose files lack it) is SERVICES_REQUIRED.
 import { ADAPTER_ID as BRIDGE_ID } from "../../adapters/quality-bridge/requirements.js";
-import { discoverCompose, withDependencies, type ComposeDiscovery, type HostEffect } from "../discovery/compose.js";
+import { discoverCompose, type ComposeDiscovery, type HostEffect } from "../discovery/compose.js";
 import type { PlanBody, PlanItem } from "../plan/types.js";
+import { selectComposeServices } from "./compose-selection.js";
 import { readServicesConfig, SERVICE_CAPABILITIES, type ServicesConfig } from "./config.js";
 
 export interface ServiceNeed {
   /** Services the step names through a `service:` target. */
   named: string[];
   /** Why the step cannot get its services, or null. */
-  required: { reason: "not-configured" | "unknown-service"; service: string | null } | null;
+  required: { reason: "not-configured" | "unknown-service" | "unselected-service"; service: string | null } | null;
 }
 
 export interface ServicesSelection {
@@ -82,19 +83,21 @@ export function selectServices(input: SelectServicesInput): ServicesSelection | 
     for (const need of steps.values()) need.required = { reason: "not-configured", service: need.named[0] ?? null };
     return { config, discovery: null, steps, ...empty };
   }
-  const discovery = discoverCompose(input.projectDir, config.compose);
+  const discovery = discoverCompose(input.projectDir, config.automaticCompose ? undefined : config.compose);
   const known = new Set(discovery.services.map((s) => s.name));
+  const named = [...steps.values()].flatMap((need) => need.named);
+  const { started: start, unknown } = selectComposeServices(discovery.services, {
+    start: config.start,
+    named: [...(config.target ? [config.target.service] : []), ...named],
+    profiles: config.profiles,
+  });
   for (const need of steps.values()) {
     const missing = need.named.find((n) => !known.has(n));
+    const unselected = need.named.find((n) => !start.includes(n));
     if (discovery.services.length === 0) need.required = { reason: "not-configured", service: need.named[0] ?? null };
     else if (missing) need.required = { reason: "unknown-service", service: missing };
+    else if (unselected) need.required = { reason: "unselected-service", service: unselected };
   }
-  const named = [...steps.values()].flatMap((n) => n.named);
-  const asked = config.start ?? [...new Set([...(config.target ? [config.target.service] : []), ...named])];
-  const unknown = asked.filter((n) => !known.has(n));
-  // Nothing named: every service of the active profiles (a service with profiles starts only when one is active).
-  const roots = asked.length > 0 ? asked.filter((n) => known.has(n)) : discovery.services.filter((s) => s.profiles.length === 0 || s.profiles.some((p) => config.profiles.includes(p))).map((s) => s.name);
-  const start = withDependencies(discovery, roots).filter((n) => known.has(n));
   const started = discovery.services.filter((s) => start.includes(s.name));
   const hostEffects = started.flatMap((s) => s.hostEffects);
   const writable = config.writableBinds.filter((n) => start.includes(n));

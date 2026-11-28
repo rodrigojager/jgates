@@ -1,7 +1,7 @@
 {
-  "tools_description": "Shows the catalog of categories, capabilities and adapters.",
+  "tools_description": "Lists, inspects and configures tools. Adds custom adapters, builds and tests the extension, exports and imports offline bundles, and prepares tool data and CodeQL.",
   "tools_unknown_action": "Unknown action for tools: {name}",
-  "tools_unknown_action_fix": "Use: jgates tools list [--json], jgates tools inspect <instance> [--json], jgates tools matrix [--units] [--json], jgates tools distribution [--packs <dir>] [--json], jgates tools prepare --instance <id> [--image <ref>] [--dry-run] or jgates tools config read|validate|write <instance> --file <binding>",
+  "tools_unknown_action_fix": "Available subcommands: {actions}. Run jgates tools --help for usage and options.",
   "tools_categories": "Categories:",
   "tools_capabilities": "Capabilities:",
   "tools_adapters": "Adapters:",

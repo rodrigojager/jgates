@@ -63,7 +63,11 @@ function resolvedOf(server: ServerContext): ResolveResult | null {
   }
 }
 
-const editable = () => modeOf().mode !== "governed";
+/** In governed mode no file is editable from a form, and the form says which policy governs the project (C-034). */
+const lockOf = (): { editable: boolean; governedBy: string | null } => {
+  const { mode, governed } = modeOf();
+  return mode === "governed" ? { editable: false, governedBy: governed?.policy ?? null } : { editable: true, governedBy: null };
+};
 
 const keyEditBody = {
   type: "object",
@@ -87,7 +91,7 @@ const derivedRoutes: RouteDefinition[] = [
     path: "/api/forms/derived/index",
     timeoutMs: 30_000,
     async handler({ server }) {
-      const index = await derivedGuard(() => derived.formsIndex(server.projectDir, { resolved: resolvedOf(server), editable: editable() }));
+      const index = await derivedGuard(() => derived.formsIndex(server.projectDir, { resolved: resolvedOf(server), ...lockOf() }));
       return { status: 200, json: { ...index, status: "OK" } };
     },
   },
@@ -106,7 +110,7 @@ const derivedRoutes: RouteDefinition[] = [
       if (q.schema) return { status: 200, json: { status: "OK", form: await derivedGuard(() => derived.schemaForm(q.schema as string)) } };
       if (q.adapter) return { status: 200, json: { status: "OK", form: await derivedGuard(() => derived.adapterSchemaForm(q.adapter as string)) } };
       const index = derived.configSchemas();
-      return { status: 200, json: { schemaVersion: 1, status: "OK", schemas: index, adapters: (await derived.formsIndex(server.projectDir, { editable: editable() })).adapters } };
+      return { status: 200, json: { schemaVersion: 1, status: "OK", schemas: index, adapters: (await derived.formsIndex(server.projectDir, lockOf())).adapters } };
     },
   },
   {
@@ -115,7 +119,7 @@ const derivedRoutes: RouteDefinition[] = [
     query: { type: "object", properties: { file: { type: "string", pattern: CONFIG_FILE_PATTERN, maxLength: 256 } }, required: ["file"], additionalProperties: false },
     timeoutMs: 30_000,
     async handler({ query, server }) {
-      const form = await derivedGuard(() => derived.openFileForm(server.projectDir, (query as { file: string }).file, { resolved: resolvedOf(server), editable: editable() }));
+      const form = await derivedGuard(() => derived.openFileForm(server.projectDir, (query as { file: string }).file, { resolved: resolvedOf(server), ...lockOf() }));
       return { status: 200, json: { status: "OK", form } };
     },
   },
@@ -125,7 +129,7 @@ const derivedRoutes: RouteDefinition[] = [
     params: { type: "object", properties: { instance: { type: "string", pattern: ID_PATTERN } }, required: ["instance"], additionalProperties: false },
     timeoutMs: 30_000,
     async handler({ params: p, server }) {
-      const form = await derivedGuard(() => derived.openInstanceForm(server.projectDir, p.instance as string, { resolved: resolvedOf(server), editable: editable() }));
+      const form = await derivedGuard(() => derived.openInstanceForm(server.projectDir, p.instance as string, { resolved: resolvedOf(server), ...lockOf() }));
       return { status: 200, json: { status: "OK", form } };
     },
   },

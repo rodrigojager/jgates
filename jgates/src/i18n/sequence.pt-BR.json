@@ -50,5 +50,7 @@
   "sequence_api_not_ready_fix": "Corrija os bloqueios mostrados no plano e comece de novo.",
   "sequence_api_not_awaiting": "A sequência {id} não está esperando um avanço (status {status}).",
   "sequence_api_policy_mode": "Uma pasta de política de CI está sendo editada: não há nada para rodar.",
-  "sequence_api_cancel_requested": "Cancelamento pedido para a sequência {id}."
+  "sequence_api_cancel_requested": "Cancelamento pedido para a sequência {id}.",
+  "sequence_api_plan_changed": "O plano de Quality revisado ({reviewed}) não é o plano que este pedido gera agora ({current}): a configuração, os arquivos, o Git ou as ferramentas mudaram.",
+  "sequence_api_plan_changed_fix": "Revise o plano de novo e inicie a partir da nova revisão."
 }

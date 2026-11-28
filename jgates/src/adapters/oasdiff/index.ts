@@ -103,7 +103,7 @@ function planOasdiff(input: ExternalPlanInput): ExternalPlan {
   } else if (probe.problem === "not_found") availability = { status: "unavailable", reason: t("oasdiff_missing", { detail: probe.detail }) };
   else if (probe.problem === "no_answer") availability = { status: "unavailable", reason: t("oasdiff_probe_failed", { path: probe.detail }) };
   else if (probe.version !== null && satisfiesRange(probe.version, oasdiffManifest.toolVersionRange) !== true) {
-    availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: oasdiffManifest.toolName, version: probe.version, range: oasdiffManifest.toolVersionRange, what: ADAPTER_ID }) };
+    availability = { status: "unavailable", reason: translator("prepare")("prepare_incompatible", { tool: oasdiffManifest.toolName, version: probe.version, range: oasdiffManifest.toolVersionRange, what: ADAPTER_ID }), code: "VERSION_OUT_OF_RANGE" };
   } else if (spec === null) availability = { status: "unavailable", reason: t("oasdiff_no_spec") };
   else availability = { status: "available", reason: null };
 

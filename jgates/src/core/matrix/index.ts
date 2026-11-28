@@ -3,9 +3,9 @@ import path from "node:path";
 import { LINTERS_TEST_FILE, linterTestTitle } from "../../adapters/linter/derived.js";
 import { loadLinters } from "../../adapters/linter/descriptor.js";
 import { fileURLToPath } from "node:url";
-import { ANY_STACK, type AdapterManifest, type DistributionMode, type StackSupportState, type ToolDistribution } from "../catalog/index.js";
+import { ANY_STACK, builtinTemplateText, localizedAdapterName, type AdapterManifest, type DistributionMode, type StackSupportState, type ToolDistribution } from "../catalog/index.js";
 import type { ClassificationStatus, Inventory } from "../discovery/types.js";
-import { translator } from "../../i18n/index.js";
+import { translator, withLocale } from "../../i18n/index.js";
 import { builtinManifests } from "../../adapters/manifests.js";
 import { supportLevelFor } from "../tools/index.js";
 import { ADAPTER_EVIDENCE, OS_STATUS, type Bilingual, type TestRef } from "./evidence.js";
@@ -143,6 +143,40 @@ export function rowKey(adapter: string, capability: string, stack: string): stri
   return `${adapter}#${capability}@${stack}`;
 }
 
+export const MATRIX_LANGS: readonly MatrixLang[] = ["pt-BR", "en"];
+
+/**
+ * The name of an adapter in the language asked for. A manifest holds one name (English), so the matrix document keeps
+ * that one and each page takes its own from the catalogue; an adapter the catalogue does not know keeps its name.
+ */
+export function adapterName(adapter: Pick<MatrixAdapter, "id" | "displayName">, lang: MatrixLang): string {
+  return withLocale(lang, () => localizedAdapterName(adapter.id, adapter.displayName));
+}
+
+/** The label of a stack (a built-in template) in the language asked for; the template file holds one label only. */
+export function stackLabel(stack: Pick<MatrixStack, "id" | "label">, lang: MatrixLang): string {
+  return withLocale(lang, () => builtinTemplateText(`builtin:${stack.id}`, { label: stack.label }).label) ?? stack.label;
+}
+
+/** The catalogue key of the n-th thing (from 1, in the order of the template file) a partial stack does not cover. */
+export function uncoveredKey(stackId: string, index: number): string {
+  return `template_${stackId}_uncovered_${index + 1}`;
+}
+
+/**
+ * What a partial stack does not cover, in the language asked for. The template file holds one text per item (its
+ * schema allows a plain string only), so the two languages live in the catalogue and the text of the file is what
+ * is shown when the catalogue has none (verifyMatrix reports that case).
+ */
+export function stackUncovered(stack: Pick<MatrixStack, "id" | "uncovered">, lang: MatrixLang): string[] {
+  const t = translator("catalog", lang);
+  return stack.uncovered.map((text, index) => {
+    const key = uncoveredKey(stack.id, index);
+    const value = t(key);
+    return value === key ? text : value;
+  });
+}
+
 /** What one unit (component) of a mixed repository can get: the rows of its language plus the "any" rows. */
 export interface UnitApplicability {
   unit: string;
@@ -199,8 +233,8 @@ export function provedBy(title: string): string[] {
 
 /**
  * Problems that break the matrix: a capability without a real test, a cited test that does not say it exercises the
- * capability (its title carries no `[proves: <adapter>#<capability>]` marker), or an adapter without a described
- * limitation.
+ * capability (its title carries no `[proves: <adapter>#<capability>]` marker), an adapter without a described
+ * limitation, or a partial stack whose uncovered item is not written in both languages.
  */
 export function verifyMatrix(matrix: Matrix): string[] {
   const problems: string[] = [];
@@ -257,6 +291,13 @@ export function verifyMatrix(matrix: Matrix): string[] {
     } else if (r.limitations.length === 0) problems.push(`${where}: state ${r.state} without a stated limitation`);
     if (r.state === "customer-setup-required" && r.prerequisites.length === 0) problems.push(`${where}: customer-setup-required without prerequisites`);
   }
+  // Without this, a new item in a template file would show its one text on the page of the other language.
+  for (const s of matrix.stacks) {
+    s.uncovered.forEach((_, index) => {
+      const key = uncoveredKey(s.id, index);
+      for (const lang of MATRIX_LANGS) if (translator("catalog", lang)(key) === key) problems.push(`${s.id}: the uncovered item ${index + 1} has no ${lang} text (add ${key} to the catalog area of the language)`);
+    });
+  }
   return problems;
 }
 
@@ -307,7 +348,10 @@ const LABELS = {
   },
 } as const;
 
-/** The two tables of the published matrix, as Markdown. The documentation holds exactly this text. */
+/**
+ * The two tables of the published matrix, as Markdown, wholly in the language asked for whatever the language of the
+ * process (names and limitations included). The documentation holds exactly this text.
+ */
 export function renderMatrixMarkdown(matrix: Matrix, lang: MatrixLang): string {
   const L = LABELS[lang];
   const pick = (b: Bilingual) => (lang === "en" ? b.en : b.ptBR);
@@ -320,7 +364,7 @@ export function renderMatrixMarkdown(matrix: Matrix, lang: MatrixLang): string {
       : a.capabilities.map((c) => (c.status === "integrated" ? `${c.id} (${c.tests.map((x) => x.file).join(", ")})` : `${c.id} (${L.declared})`)).join("; ");
     const os = [pick(a.os.linux), pick(a.os.win32), pick(a.os.darwin)].join(" / ");
     const cells = [
-      `${a.displayName} (\`${a.id}\`)`,
+      `${adapterName(a, lang)} (\`${a.id}\`)`,
       `${a.tool} ${a.toolVersionRange === "*" ? "" : a.toolVersionRange}`.trim(),
       a.languages.join(", ") || "-",
       caps,
@@ -334,7 +378,7 @@ export function renderMatrixMarkdown(matrix: Matrix, lang: MatrixLang): string {
     rows.push(`| ${cells.map(esc).join(" | ")} |`);
   }
   const stackRows = [`| ${[L.stack, L.level, L.uncovered].join(" | ")} |`, "| --- | --- | --- |"];
-  for (const s of matrix.stacks) stackRows.push(`| ${esc(`${s.label} (\`${s.id}\`)`)} | ${L[s.support]} | ${esc(s.uncovered.join("; ") || "-")} |`);
+  for (const s of matrix.stacks) stackRows.push(`| ${esc(`${stackLabel(s, lang)} (\`${s.id}\`)`)} | ${L[s.support]} | ${esc(stackUncovered(s, lang).join("; ") || "-")} |`);
   return `${rows.join("\n")}\n\n${stackRows.join("\n")}\n`;
 }
 

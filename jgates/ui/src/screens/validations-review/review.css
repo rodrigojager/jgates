@@ -1,0 +1,10 @@
+/* Plano da validação: the plan's summary as chips with an icon, and the refresh beside them. Tokens from theme.css. */
+.vrev-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+/* The chips flow in the summary's own row, so the refresh button sits after the last chip, not on a line of its own. */
+.vrev-chips { display: contents; }
+.vrev-chip { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; padding: 4px 10px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); font-size: 13px; }
+.vrev-chip svg.icon { width: 14px; height: 14px; color: var(--accent); flex: none; }
+.vrev-chip dt { color: var(--muted); white-space: nowrap; display: inline-flex; align-items: center; }
+.vrev-chip dt svg.icon { margin-right: 6px; }
+.vrev-chip dt::after { content: ":"; }
+.vrev-chip dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }

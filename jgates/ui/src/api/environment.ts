@@ -59,8 +59,35 @@ export const fetchEnvironmentState = (locale?: string, signal?: AbortSignal, fre
   if (locale) query.set("locale", locale);
   if (fresh) query.set("fresh", "1");
   const text = query.toString();
-  return api<EnvironmentState>("GET", `/api/environment/state${text ? `?${text}` : ""}`, undefined, signal);
+  const path = `/api/environment/state${text ? `?${text}` : ""}`;
+  if (fresh || signal) return api<EnvironmentState>("GET", path, undefined, signal).then(remember);
+  // Two parts of a screen that ask at the same moment share one request (a cold answer can take seconds, and the
+  // server computes it each time).
+  const pending = inFlight.get(path);
+  if (pending) return pending;
+  const request = api<EnvironmentState>("GET", path).then(remember).finally(() => inFlight.delete(path));
+  inFlight.set(path, request);
+  return request;
 };
+const inFlight = new Map<string, Promise<EnvironmentState>>();
+
+// The last answer in one word, for the parts of the frame that only show it (the doctor's card of the menu). They never
+// ask the server themselves: computing the state is not free, and the screens that need it (Overview, Environment, the
+// plan) already ask. Null until one of them did.
+let lastReady: boolean | null = null;
+const readyListeners = new Set<() => void>();
+function remember(state: EnvironmentState): EnvironmentState {
+  if (lastReady !== state.ready) {
+    lastReady = state.ready;
+    for (const listener of [...readyListeners]) listener();
+  }
+  return state;
+}
+export const subscribeEnvironmentReady = (listener: () => void): (() => void) => {
+  readyListeners.add(listener);
+  return () => readyListeners.delete(listener);
+};
+export const lastEnvironmentReady = (): boolean | null => lastReady;
 
 export const startEnvironmentJob = (kind: JobKind, locale?: string): Promise<{ job: JobPage["job"]; reused: boolean }> =>
   api("POST", "/api/environment/jobs", { kind, ...(locale ? { locale } : {}) });

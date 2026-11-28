@@ -226,6 +226,35 @@ export function agentCliStart(command: string, env: NodeJS.ProcessEnv, platform:
   return npmShimTarget(file) ?? file;
 }
 
+
+/**
+ * Turns the absolute paths of the staged folder inside an answer into scope-relative ones: the folder itself, written
+ * with either separator, with the backslashes doubled as JSON writes them, and in any letter case on Windows, followed
+ * by a separator. A path outside the staged folder is left as it is (and the checks refuse it, as before).
+ */
+export function relativizeStagedPaths(text: string | null, workdir: string): { text: string | null; replaced: number } {
+  if (!text || workdir.trim() === "") return { text, replaced: 0 };
+  const forms = new Set<string>([path.resolve(workdir)]);
+  try {
+    forms.add(fs.realpathSync.native(workdir));
+  } catch {
+    // The folder as given is the only form known.
+  }
+  let out = text;
+  let replaced = 0;
+  for (const form of forms) {
+    const segments = form.split(/[\\/]+/).filter((part) => part !== "");
+    if (segments.length < 2) continue;
+    const body = segments.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[\\\\/]+");
+    const pattern = new RegExp(`(?:[\\\\/]+)?${body}[\\\\/]+`, process.platform === "win32" ? "gi" : "g");
+    out = out.replace(pattern, () => {
+      replaced++;
+      return "";
+    });
+  }
+  return { text: out, replaced };
+}
+
 export function agentCliBackend(options: AgentCliOptions): InvestigationBackend {
   const staged = new Set<string>();
   let invocation = 0;
@@ -322,7 +351,11 @@ export function agentCliBackend(options: AgentCliOptions): InvestigationBackend 
       if (result.exitCode !== 0 || parsed.isError) return { status: "error", text: null, turns: 1, error: `${options.provider} exited with ${String(result.exitCode)}${parsed.isError ? " (error result)" : ""}: ${result.stderr.trim().split(/\r?\n/).slice(-3).join(" | ").slice(0, 300)}`, notes };
       // The CLI could open any staged file: those are what this context may cite.
       for (const p of staged) spec.state.seen.add(p);
-      return { status: "answered", text: parsed.text, turns: 1, notes };
+      // A CLI whose read tool takes absolute paths (Claude Code) may cite a file by its place in the staged folder:
+      // that is the scope-relative path of the same file, and is read as such by every stage's checks.
+      const relative = relativizeStagedPaths(parsed.text, options.workdir);
+      if (relative.replaced > 0) notes.push(`${relative.replaced} path(s) given by their place in the staged folder were read as scope-relative paths`);
+      return { status: "answered", text: relative.text, turns: 1, notes };
     },
     dispose() {
       fs.rmSync(options.workdir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });

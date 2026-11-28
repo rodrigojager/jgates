@@ -1,8 +1,6 @@
 {
-  "semsel_title": "Semantic review: {total} methods in a queue",
-  "semsel_title_loading": "Semantic review: methods in a queue",
   "semsel_not_found": "This queue of reviews does not exist in this workspace.",
-  "semsel_history": "Semantic history",
+  "semsel_history": "History of the AI reviews",
   "semsel_connection_lost": "No contact with the JGates server. Trying again...",
   "semsel_cancel": "Cancel the queue",
   "semsel_cancel_hint": "Cancelling stops the review that is running and ends the queue; the reviews that already ended stay as they are.",
@@ -39,5 +37,9 @@
   "semsel_state_not-run": "did not run",
   "semsel_entry_waiting": "Waiting for its turn in the queue.",
   "semsel_entry_not_run": "The queue ended before this review.",
-  "semsel_entry_not_applicable": "This method does not apply to this review."
+  "semsel_entry_not_applicable": "This method does not apply to this review.",
+  "semsel_title_report": "Final report of the AI review",
+  "semsel_title_running": "AI review running",
+  "semsel_queued": "{total, plural, one {# method} other {# methods}} in a queue",
+  "semsel_back_to_report": "Back to the final report"
 }

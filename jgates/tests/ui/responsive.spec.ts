@@ -1,7 +1,7 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
-import { REPO, createFixture, startServer, type Fixture, type UiServer } from "./support";
+import { REPO, createFixture, startServer, toolsTab, type Fixture, type UiServer } from "./support";
 
 // The layout at four widths (1450, 1100, 900 and 700 px) never scrolls horizontally, on every screen.
 
@@ -69,7 +69,7 @@ test.beforeAll(async ({ browser }) => {
   base = page.url().split("#")[0]!;
   await page.goto(`${base}#/plan`);
   await expect(page.getByTestId("plan-hash")).toHaveText(/^\S{16,}$/, { timeout: 60_000 });
-  await page.getByRole("button", { name: "Executar" }).click();
+  await page.getByRole("button", { name: "Executar" }).first().click();
   await expect(page.getByTestId("run-state")).toHaveAttribute("data-state", "finished", { timeout: 120_000 });
   resultHash = new URL(page.url()).hash;
 });
@@ -109,6 +109,13 @@ for (const width of WIDTHS) {
       const o = await overflow();
       if (o.extra > 0 || o.bodyExtra > 0) problems.push(`${screen.id}: ${Math.max(o.extra, o.bodyExtra)} px past the viewport (${o.widest.join(", ")})`);
     }
+    // Ferramentas: the two lists behind its tabs (the first one is measured with the screens).
+    await open("#/tools");
+    for (const list of ["instances", "catalog"] as const) {
+      await toolsTab(page, list);
+      const listed = await overflow();
+      if (listed.extra > 0 || listed.bodyExtra > 0) problems.push(`tools ${list}: ${Math.max(listed.extra, listed.bodyExtra)} px past the viewport (${listed.widest.join(", ")})`);
+    }
     // The editor and the diff of the tool area are the widest states.
     await open("#/tools/ruff");
     await page.getByRole("tab", { name: "Arquivos" }).click();
@@ -134,7 +141,7 @@ for (const width of WIDTHS) {
     o = await overflow();
     if (o.extra > 0 || o.bodyExtra > 0) problems.push(`providers forms: ${Math.max(o.extra, o.bodyExtra)} px (${o.widest.join(", ")})`);
     await open("#/tools");
-    await page.getByRole("button", { name: "Editar o semantic gate" }).click();
+    await page.getByRole("button", { name: "Editar a revisão por IA" }).click();
     await expect(page.getByTestId("semantic-form")).toBeVisible();
     o = await overflow();
     if (o.extra > 0 || o.bodyExtra > 0) problems.push(`semantic form: ${Math.max(o.extra, o.bodyExtra)} px (${o.widest.join(", ")})`);

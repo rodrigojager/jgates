@@ -15,11 +15,31 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(here, "..", "..");
 const VENDOR = path.join(ROOT, "jgates", "vendor", "cloudflare-security-audit");
 const auditor = await import(pathToFileURL(path.join(ROOT, "tests", "v2", "fixtures", "cloudflare", "auditor.mjs")).href);
-const { FIXTURES, FINGERPRINT, fakeAuditor, load, runAudit, setupWorkspace } = auditor;
+const { FIXTURES, FINGERPRINT, fakeAuditor, listed, load, runAudit, setupWorkspace } = auditor;
 const modules = await load("core/semantic-modules/index.js");
 const cf = modules.securityAudit;
 const distribution = await load("core/distribution/index.js");
-const { buildSemanticPlan } = await load("core/semantic/index.js");
+const { buildSemanticPlan, explanationOf } = await load("core/semantic/index.js");
+const { RESUME_STATE } = await load("core/semantic-executor/index.js");
+const { setLocale, getLocale } = await load("i18n/index.js");
+
+// Files around the fixture's code, as a real project has them: two dependency manifests and a module with code (the
+// audit must read them), and what is outside a security audit's subject (documentation, version-control ignore rules,
+// a spelling dictionary, a package file that holds only a docstring).
+const AROUND = {
+  "requirements.txt": "flask==3.0.3\n",
+  "pyproject.toml": '[project]\nname = "sample"\nversion = "0.1.0"\n',
+  "pkg/version.py": '"""The version of the package."""\n\n__version__ = "0.1.0"\n',
+  "pkg/__init__.py": '"""Package marker: nothing runs here."""\n',
+  "README.md": "# Sample\n\nHow to run it.\n",
+  ".gitignore": "*.log\n",
+  "cspell.json": '{ "version": "0.2", "words": ["jgates"] }\n',
+};
+const CODE = ["jgates.yml", "src/routes.js", "src/db.js", "src/driver.js"];
+const DUE = ["pkg/version.py", "pyproject.toml", "requirements.txt"];
+const OUTSIDE = [".gitignore", "README.md", "cspell.json", "pkg/__init__.py"];
+const gapsOf = (investigation, code) => investigation.coverage.gaps.filter((g) => g.code === code).map((g) => g.path).sort();
+const stageOf = (investigation, id) => investigation.stages.find((s) => s.id === id);
 
 test("vendored material: pinned upstream URL, commit SHA and MIT license; the distribution check accepts the pack", () => {
   const record = JSON.parse(fs.readFileSync(path.join(VENDOR, "jgates-pack.json"), "utf8"));
@@ -249,6 +269,221 @@ test("budget gate: limits that cannot fund reconnaissance and the reserves launc
     assert.ok(investigation.stages.every((s) => s.state === "budget-exhausted"));
     assert.match(investigation.budget.exhausted.message, /cannot fund the security-audit minimum/);
     assert.equal(json("run-metadata.json").incomplete_reason, "budget_cannot_fund_reconnaissance_and_reserves");
+  } finally {
+    ws.cleanup();
+  }
+});
+
+test("focus: ignore rules, spelling dictionaries, documentation and files with no code are outside the audit; manifests and deployment files are not", () => {
+  const focus = (p, text = "content\n") => cf.inAuditFocus({ path: p, readFile: () => text });
+  // What the audit must read.
+  for (const p of ["src/app.py", "pyproject.toml", "requirements.txt", "requirements-dev.txt", "package.json", "package-lock.json", "poetry.lock", "Dockerfile", "docker-compose.yml", ".github/workflows/ci.yml", ".dockerignore", ".npmignore", ".gitmodules", "CODEOWNERS", "robots.txt", "docs/requirements.txt", "docs/page.mdx", "cspell.config.js", "bin/history"]) {
+    assert.equal(focus(p), true, p);
+  }
+  // Outside its subject, by what the file is.
+  for (const p of [".gitignore", "sub/.gitignore", ".gitattributes", ".hgignore", "cspell.json", ".cspell.json", "cspell.config.yaml", ".cspell/words.txt", ".codespellrc", "README.md", "docs/guide.rst", "docs/intro.adoc", "CHANGELOG.md", "LICENSE", "LICENSE.txt", "readme.txt", "SECURITY.md"]) {
+    assert.equal(focus(p), false, p);
+  }
+  // Instructions a coding agent acts on are input a tool obeys: they stay in the audit although they are Markdown.
+  for (const p of ["AGENTS.md", "CLAUDE.md", "skills/review/SKILL.md", ".claude/commands/ship.md", ".github/copilot-instructions.md", ".github/prompts/fix.prompt.md"]) assert.equal(focus(p), true, p);
+  // A file with nothing in it, and a source file with only comments, docstrings and blank lines.
+  assert.equal(focus("pkg/__init__.py", ""), false);
+  assert.equal(focus("pkg/__init__.py", '"""Domain layer: greeting rules."""\n'), false);
+  assert.equal(focus("pkg/__init__.py", "# marker\n\n'''docs'''\n"), false);
+  assert.equal(focus("pkg/__init__.py", '"""Sample."""\n\n__version__ = "0.1.0"\n'), true, "an assignment is code");
+  assert.equal(focus("pkg/__init__.py", 'f"""{run()}"""\n'), true, "a formatted string runs code");
+  assert.equal(focus("pkg/__init__.py", '"""never closed\n'), true);
+  assert.equal(focus("src/index.ts", "// only a note\n/* and\n a block */\n"), false);
+  assert.equal(focus("src/index.ts", "/* note */ export {};\n"), true);
+  assert.equal(focus("src/index.ts", '"use strict";\n'), true, "only Python has docstrings");
+  assert.equal(focus("run.sh", "#!/bin/sh\n# nothing yet\n"), false);
+  assert.equal(focus("settings.yml", "# only a comment\n"), true, "not a source file: it stays, the pass reads it");
+  assert.equal(cf.inAuditFocus({ path: "src/app.py", readFile: () => null }), true, "a file that cannot be read stays in the focus");
+  assert.equal(cf.hasNoCode("# a\n\n", { hash: true, slash: false, docstrings: false }), true);
+  assert.equal(cf.hasNoCode("x = 1  # a\n", { hash: true, slash: false, docstrings: true }), false);
+});
+
+test("coverage pass: files of the audit's focus that the first stages left unread are read while budget remains, and the audit ends complete", async () => {
+  const ws = setupWorkspace("cf-pass", { ...FIXTURES.clean, ...AROUND });
+  try {
+    const requests = [];
+    // Reconnaissance reads the code and the README, the hunter its unit: the manifests and pkg/version.py stay unread.
+    const { result, outcome, investigation, json, audit } = await runAudit(ws, { script: fakeAuditor({ coverageId: cf.coverageId, reconReads: [...CODE, "README.md"], requests }) });
+    assert.equal(outcome.state, "completed", JSON.stringify(outcome.reason));
+    assert.deepEqual(investigation.stages.map((s) => s.id), ["reconnaissance", "coverage-planning", "hunting", "coverage-critic", "coverage-pass", "refutation", "verification"]);
+    const pass = stageOf(investigation, "coverage-pass");
+    assert.equal(pass.state, "completed");
+    assert.deepEqual(pass.contexts.map((c) => [c.label, c.artifact.valid]), [["coverage-pass:1", true]]);
+    // The context is told exactly which files to read: the unread ones of the focus, never the out-of-focus ones.
+    const first = requests.find((r) => r.contextLabel === "coverage-pass:1");
+    assert.equal(first.messages.length, 1, "a fresh context");
+    assert.deepEqual(listed(first.messages[0].text, "Files to read").sort(), DUE);
+    assert.equal(investigation.complete, true, JSON.stringify(investigation.incomplete));
+    assert.equal(result.decision, "passed");
+    assert.equal(outcome.conclusion.status, "APPROVED");
+    assert.equal(investigation.coverage.focus, cf.SECURITY_AUDIT_FOCUS);
+    assert.deepEqual({ ...investigation.coverage.pass, read: [...investigation.coverage.pass.read].sort() }, { stage: "coverage-pass", contexts: 1, read: DUE, stopped: null });
+    assert.deepEqual(gapsOf(investigation, "NOT_EXAMINED"), []);
+    // A file outside the focus that a context read all the same counts as read; the others are shown as outside it.
+    assert.deepEqual(gapsOf(investigation, "OUT_OF_METHOD_FOCUS"), OUTSIDE.filter((p) => p !== "README.md"));
+    assert.ok(investigation.usage.calls < investigation.budget.limits.maxCalls, "the pass ran inside the budget");
+    assert.equal(investigation.budget.exhausted, null);
+    const meta = json("run-metadata.json");
+    assert.equal(meta.run_status, "complete", JSON.stringify(meta.incomplete_reason));
+    assert.deepEqual(meta.coverage_pass, { state: "completed", contexts: 1, files_read: DUE });
+    assert.deepEqual(meta.subjects_not_read, []);
+    assert.deepEqual(meta.phases.find((p) => p.phase === "Hunting").stages.map((s) => s.id), ["hunting", "coverage-critic", "coverage-pass"]);
+    assert.match(fs.readFileSync(audit("REPORT.md"), "utf8"), /Coverage pass \(the files the earlier stages left unread\): 3 file\(s\) read/);
+    // A run that resumes this one finds the pass among the completed stages, with what it read.
+    const state = JSON.parse(fs.readFileSync(path.join(result.runDir, RESUME_STATE), "utf8"));
+    assert.ok(state.completedStages.includes("coverage-pass"));
+    assert.equal(state.coveragePass.stage, "coverage-pass");
+  } finally {
+    ws.cleanup();
+  }
+});
+
+test("coverage pass: a candidate it finds goes through the same independent refutation and fresh verification", async () => {
+  const ws = setupWorkspace("cf-pass-candidate", FIXTURES.vulnerable);
+  try {
+    // Nobody opens the handler before the pass: reconnaissance and the hunter read the helper only.
+    const { outcome, investigation, json } = await runAudit(ws, { script: fakeAuditor({ coverageId: cf.coverageId, reconReads: ["jgates.yml", "src/db.js", "src/driver.js"], hunterReads: ["src/db.js"] }) });
+    assert.equal(outcome.state, "completed", JSON.stringify(outcome.reason));
+    assert.deepEqual(investigation.coverage.pass.read, ["src/routes.js"]);
+    const [c] = investigation.candidates;
+    assert.equal(investigation.candidates.length, 1);
+    assert.deepEqual(c.reportedBy, { stage: "coverage-pass", context: "coverage-pass:1" });
+    assert.equal(c.details.reported_by, "coverage-pass-1");
+    assert.equal(c.validation.context, "refutation:C1");
+    assert.equal(c.status, "confirmed");
+    assert.equal(c.verification.outcome, "verified");
+    assert.equal(investigation.complete, true);
+    assert.equal(outcome.conclusion.status, "REJECTED");
+    const [finding] = json("findings.json");
+    assert.deepEqual([finding.fingerprint, finding.verdict, finding.decided_by], [FINGERPRINT, "confirmed", "refutation-c1"]);
+    assert.deepEqual(finding.coverage_ids, [], "a pass candidate belongs to no coverage unit");
+    assert.equal(json("run-metadata.json").ledger_validation.ok, true);
+  } finally {
+    ws.cleanup();
+  }
+});
+
+test("coverage pass: it stops at the budget, and the result says which file of the focus was not read and why; an unread manifest keeps the audit incomplete", async () => {
+  const ws = setupWorkspace("cf-pass-budget", { ...FIXTURES.clean, ...AROUND });
+  try {
+    const requests = [];
+    // Nine calls: four are reserved for validation, and reconnaissance, planning and hunting spend the other five.
+    const { result, outcome, investigation, json } = await runAudit(ws, { budget: { maxCalls: 9 }, script: fakeAuditor({ coverageId: cf.coverageId, reconReads: CODE, requests }) });
+    assert.deepEqual([investigation.budget.limits.maxCalls, investigation.budget.reserve.calls], [9, 4]);
+    assert.equal(requests.some((r) => r.contextLabel.startsWith("coverage-pass")), false, "no model call beyond the exploration share");
+    assert.equal(stageOf(investigation, "coverage-critic").state, "completed", "the reserve still paid for the critic");
+    const pass = stageOf(investigation, "coverage-pass");
+    assert.equal(pass.state, "budget-exhausted");
+    assert.deepEqual(pass.contexts.map((c) => [c.label, c.status]), [["coverage-pass:1", "budget"]]);
+    assert.equal(outcome.state, "budget-exhausted");
+    assert.equal(result.decision, "incomplete");
+    assert.equal(result.complete, false);
+    assert.equal(outcome.conclusion.status, "INCOMPLETE");
+    assert.deepEqual([investigation.budget.exhausted.stage, investigation.budget.exhausted.dimension], ["coverage-pass", "calls"]);
+    // The result: which files, and why.
+    assert.match(outcome.reason, /the exploration share of 5 call\(s\) is spent \(4 reserved for validation\) during coverage-pass/);
+    assert.match(outcome.reason, /3 subject\(s\) the method examines were not read \(/);
+    for (const p of DUE) assert.ok(outcome.reason.includes(p), `${p} in: ${outcome.reason}`);
+    for (const p of OUTSIDE) assert.equal(outcome.reason.includes(p), false, `${p} is not work left undone`);
+    assert.deepEqual(gapsOf(investigation, "NOT_EXAMINED"), DUE);
+    const manifest = investigation.coverage.gaps.find((g) => g.path === "requirements.txt");
+    assert.match(manifest.reason, /^the coverage pass stopped before reading it: the exploration share of 5 call\(s\) is spent/);
+    assert.deepEqual(gapsOf(investigation, "OUT_OF_METHOD_FOCUS"), OUTSIDE);
+    assert.deepEqual(investigation.coverage.pass, { stage: "coverage-pass", contexts: 0, read: [], stopped: "budget", reason: investigation.budget.exhausted.message });
+    // The same for the screen (worded there in the person's language) and for the audit's own records.
+    const explanation = explanationOf(outcome, investigation);
+    assert.deepEqual([explanation.kind, explanation.stage, [...explanation.unread].sort()], ["budget", "coverage-pass", DUE]);
+    const meta = json("run-metadata.json");
+    assert.equal(meta.run_status, "incomplete");
+    assert.equal(meta.incomplete_reason, "budget_exhausted_during_coverage-pass");
+    assert.deepEqual([...meta.subjects_not_read].sort(), DUE);
+  } finally {
+    ws.cleanup();
+  }
+});
+
+test("focus: a file outside the audit's subject that nobody read does not make it incomplete, and the result shows it as outside the method", async () => {
+  const ws = setupWorkspace("cf-focus", { ...FIXTURES.clean, ...AROUND });
+  try {
+    const requests = [];
+    const { result, outcome, investigation } = await runAudit(ws, { script: fakeAuditor({ coverageId: cf.coverageId, reconReads: [...CODE, ...DUE], requests }) });
+    assert.equal(outcome.state, "completed", JSON.stringify(outcome.reason));
+    assert.equal(investigation.complete, true, JSON.stringify(investigation.incomplete));
+    assert.equal(result.decision, "passed");
+    // Nothing of the focus was unread: the pass starts no context and spends nothing.
+    const pass = stageOf(investigation, "coverage-pass");
+    assert.deepEqual([pass.state, pass.contexts.length, pass.reason], ["completed", 0, "every subject the method examines was already read"]);
+    assert.equal(requests.some((r) => r.contextLabel.startsWith("coverage-pass")), false);
+    assert.deepEqual(gapsOf(investigation, "OUT_OF_METHOD_FOCUS"), OUTSIDE);
+    for (const g of investigation.coverage.gaps.filter((x) => x.code === "OUT_OF_METHOD_FOCUS")) assert.equal(g.reason, `outside what this method examines (${cf.SECURITY_AUDIT_FOCUS})`);
+    assert.deepEqual(gapsOf(investigation, "NOT_EXAMINED"), []);
+    // The result screen's data: these files are apart from the unresolved ones, under the code the screen words.
+    const { workspaceId } = await load("core/ids/index.js");
+    const views = await load("server/routes/semantic-views.js");
+    const server = { home: ws.home, workspace: { id: workspaceId(ws.dir), path: ws.dir }, policyMode: false, log: () => undefined };
+    const report = views.routes.find((r) => r.method === "GET" && r.path === "/api/semantic/runs/:id/report").handler({ params: { id: result.runId }, server }).json.report;
+    assert.equal(report.complete, true);
+    assert.equal(report.focus, cf.SECURITY_AUDIT_FOCUS);
+    assert.deepEqual(report.units.outOfScope.filter((u) => u.code === "OUT_OF_METHOD_FOCUS").map((u) => u.id).sort(), OUTSIDE);
+    assert.deepEqual(report.units.unresolved.map((u) => u.id).filter((id) => OUTSIDE.includes(id)), []);
+  } finally {
+    ws.cleanup();
+  }
+});
+
+test("coverage pass: a context that reads none of its files ends the pass; the files stay gaps with that reason and the audit is incomplete", async () => {
+  const ws = setupWorkspace("cf-pass-idle", { ...FIXTURES.clean, ...AROUND });
+  const before = getLocale();
+  setLocale("en");
+  try {
+    const { result, outcome, investigation } = await runAudit(ws, { script: fakeAuditor({ coverageId: cf.coverageId, reconReads: CODE, passReads: () => [] }) });
+    const pass = stageOf(investigation, "coverage-pass");
+    assert.deepEqual([pass.state, pass.contexts.length], ["completed", 1], "one context, not one per unread file");
+    assert.equal(investigation.coverage.pass.stopped, "no-progress");
+    assert.equal(outcome.state, "completed");
+    assert.equal(investigation.complete, false);
+    assert.equal(result.decision, "incomplete");
+    assert.match(outcome.reason, /The review finished, but 3 files of the scope were never read \(.*requirements\.txt.*\), so it is not complete\./);
+    assert.deepEqual(gapsOf(investigation, "NOT_EXAMINED"), DUE);
+    assert.equal(investigation.coverage.gaps.find((g) => g.path === "pyproject.toml").reason, "the coverage pass asked a context to read it and the context did not");
+    assert.ok(investigation.coverage.gaps.some((g) => g.code === "DECLARED_BY_MODEL" && g.stage === "coverage-pass" && g.path === "pyproject.toml"), "what the context said about it is kept");
+  } finally {
+    setLocale(before);
+    ws.cleanup();
+  }
+});
+
+test("coverage pass and resume: a run that resumes a pass stopped half way is given only what is still unread", async () => {
+  const ws = setupWorkspace("cf-pass-resume", { ...FIXTURES.clean, ...AROUND });
+  try {
+    const request = { schemaVersion: 1, method: "security-audit", quality: null, purpose: "security", scope: null };
+    // Each context of the first run reads one file; the provider fails when the second context starts.
+    const base = fakeAuditor({ coverageId: cf.coverageId, reconReads: CODE, passReads: (asked) => asked.slice(0, 1) });
+    const failing = (r) => {
+      if (r.contextLabel === "coverage-pass:2") throw new Error("the provider is down");
+      return base(r);
+    };
+    const first = await runAudit(ws, { script: failing, request });
+    assert.equal(first.result.complete, false);
+    assert.deepEqual(stageOf(first.investigation, "coverage-pass").contexts.map((c) => [c.label, c.status]), [["coverage-pass:1", "answered"], ["coverage-pass:2", "error"]]);
+    const state = JSON.parse(fs.readFileSync(path.join(first.result.runDir, RESUME_STATE), "utf8"));
+    assert.deepEqual(state.completedStages, ["reconnaissance", "coverage-planning", "hunting", "coverage-critic"]);
+    const readFirst = DUE.filter((p) => !gapsOf(first.investigation, "NOT_EXAMINED").includes(p));
+    assert.equal(readFirst.length, 1);
+
+    const requests = [];
+    const second = await runAudit(ws, { script: fakeAuditor({ coverageId: cf.coverageId, requests }), resume: first.result.runId, request });
+    assert.equal(second.outcome.state, "completed", JSON.stringify(second.outcome.reason));
+    assert.deepEqual(second.investigation.stages.map((s) => s.reused?.runId ?? null), [first.result.runId, first.result.runId, first.result.runId, first.result.runId, null, null, null]);
+    assert.deepEqual([...new Set(requests.map((r) => r.contextLabel))], ["coverage-pass:1"], "only the pass ran, in one context");
+    assert.deepEqual(listed(requests[0].messages[0].text, "Files to read").sort(), DUE.filter((p) => !readFirst.includes(p)), "the file the first run read is not read again");
+    assert.equal(second.investigation.complete, true);
+    assert.deepEqual(gapsOf(second.investigation, "NOT_EXAMINED"), []);
   } finally {
     ws.cleanup();
   }

@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { INVESTIGATION_RECORD } from "../semantic-executor/index.js";
 import { newGateRunId } from "../gates/ids.js";
-import { workspaceDir } from "../home/index.js";
+import { workspaceDir, workspaceLineage } from "../home/index.js";
 import { isSemanticRunId, readSemanticRun } from "./store.js";
 
 export const SEMANTIC_SELECTIONS_DIR = "semantic-selections";
@@ -111,7 +111,6 @@ function parse(text: string): SemanticSelection | null {
 /** The selection a run belongs to, found by the ID of any of its runs; null for a run started on its own. */
 export function findSelection(home: string, workspaceId: string, runId: string): SemanticSelection | null {
   if (!isSemanticRunId(runId)) return null;
-  const dir = selectionsDir(home, workspaceId);
   const read = (file: string): SemanticSelection | null => {
     try {
       return parse(fs.readFileSync(file, "utf8"));
@@ -119,18 +118,24 @@ export function findSelection(home: string, workspaceId: string, runId: string):
       return null;
     }
   };
-  const own = read(fileOf(home, workspaceId, runId));
-  if (own) return own;
-  let names: string[];
-  try {
-    names = fs.readdirSync(dir).filter((n) => n.endsWith(".json"));
-  } catch {
-    return null;
+  const lineage = workspaceLineage(home, workspaceId);
+  for (const id of lineage) {
+    const own = read(fileOf(home, id, runId));
+    if (own?.selectionId === runId) return own;
   }
-  // Newest first: the ID carries the time it was created.
-  for (const name of names.sort().reverse()) {
-    const selection = read(path.join(dir, name));
-    if (selection?.methods.some((m) => m.runId === runId)) return selection;
+  for (const id of lineage) {
+    const dir = selectionsDir(home, id);
+    let names: string[];
+    try {
+      names = fs.readdirSync(dir).filter((n) => n.endsWith(".json"));
+    } catch {
+      continue;
+    }
+    // Newest first within this workspace: the ID carries the time it was created.
+    for (const name of names.sort().reverse()) {
+      const selection = read(path.join(dir, name));
+      if (selection?.methods.some((m) => m.runId === runId)) return selection;
+    }
   }
   return null;
 }

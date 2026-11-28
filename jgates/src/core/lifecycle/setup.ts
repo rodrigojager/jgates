@@ -7,6 +7,7 @@ import {
   IMAGE_USER,
   detectEngine,
   engineLabels,
+  engineRuntime,
   ensureVolume,
   inspectImageSync,
   pullImage,
@@ -16,7 +17,7 @@ import { DATABASE_IDS, DATABASES, updateData, type DatabaseId, type UpdateProgre
 import { TOOLCHAINS_VOLUME } from "../deps/toolchains.js";
 import { DEFAULT_CACHE_VOLUME } from "../deps/prepare.js";
 import { executeRecipe, dockerStartRecipe, detectSystem, type InstallExecutor } from "../install/index.js";
-import { formatBytes, formatMegabytes, resolveReason } from "../reasons/index.js";
+import { engineLabel, formatBytes, formatMegabytes, resolveReason } from "../reasons/index.js";
 import { stepMode } from "../runner/in-image.js";
 import { IMAGE_VERSION_LABEL, readToolsImagePin, toolsImageTarget, type ToolsImagePin } from "../tools-image/index.js";
 import { translator } from "../../i18n/index.js";
@@ -121,7 +122,8 @@ export async function runSetup(options: SetupOptions): Promise<SetupResult> {
   // 1. Engine.
   emit({ type: "setup-step", step: "engine", state: "started" });
   let detection = await detectEngine({ requiredDiskMb: 0 }, context);
-  if (detection.code === "ENGINE_STOPPED" && options.yes) {
+  // The start recipe opens Docker; another engine (Podman, a custom executable) is the person's to start.
+  if (detection.code === "ENGINE_STOPPED" && options.yes && engineLabel(engineRuntime(env)) === "Docker") {
     const recipe = dockerStartRecipe(detectSystem());
     const usesSudo = recipe.commands.some((c) => c === "sudo" || c.startsWith("sudo "));
     if (recipe.available && !usesSudo) {
@@ -135,7 +137,7 @@ export async function runSetup(options: SetupOptions): Promise<SetupResult> {
       }
     }
   }
-  const engineBlock = engineReason(detection, options.locale);
+  const engineBlock = engineReason(detection, options.locale, undefined, engineRuntime(env));
   if (detection.code === "ENGINE_NOT_INSTALLED" || detection.code === "ENGINE_STOPPED" || detection.code === "UNSUPPORTED_PLATFORM") {
     step("engine", "failed", engineBlock?.message ?? detection.code);
     return finish();
@@ -224,7 +226,7 @@ export async function runSetup(options: SetupOptions): Promise<SetupResult> {
   } catch (error) {
     const message = t("lifecycle_step_volumes_failed", { error: error instanceof Error ? error.message : String(error) });
     step("volumes", "failed", message);
-    reasons.push({ code: "ENGINE_STOPPED", ...pickEngineStopped(options.locale), details: message });
+    reasons.push({ code: "ENGINE_STOPPED", ...pickEngineStopped(options.locale, engineRuntime(env)), details: message });
     return finish();
   }
 
@@ -270,8 +272,8 @@ function pullFailed(reason: string, locale?: string): LifecycleReason {
   return { code: "IMAGE_PULL_FAILED", message: r.message, action: r.action };
 }
 
-function pickEngineStopped(locale?: string): Pick<LifecycleReason, "message" | "action"> {
-  const r = resolveReason("ENGINE_STOPPED", {}, locale);
+function pickEngineStopped(locale: string | undefined, runtime: string): Pick<LifecycleReason, "message" | "action"> {
+  const r = resolveReason("ENGINE_STOPPED", { engine: engineLabel(runtime) }, locale);
   return { message: r.message, action: r.action };
 }
 

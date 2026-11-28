@@ -1,8 +1,8 @@
-import type { IconName } from "../../components/icons";
+import { Icon, type IconName } from "../../components/icons";
 import { MascotStatus, type MascotTone } from "../../components/MascotStatus";
 import { t, tOr } from "../../i18n";
 import { stageLabel } from "../semantic-results/handover";
-import { resolveSemanticMascot } from "../../mascots/semantic/catalog.js";
+import { SEMANTIC_MASCOT_FALLBACKS, resolveSemanticMascot } from "../../mascots/semantic/catalog.js";
 import { SemanticMascot } from "../../mascots/semantic/SemanticMascot";
 import "../../components/mascot-strip.css";
 
@@ -33,8 +33,20 @@ const STAGE_TONES: Record<string, MascotTone> = { completed: "passed", done: "pa
  * The six AI mascots of a Semantic run, one per phase, laid out like the Quality strip: each says what it does (not a
  * name), shows its status with the same icon and colour, and lists the stages it owns in small lines.
  */
-export function SemanticMascotStrip({ snapshot }: { snapshot: SemanticMascotSnapshot | null | undefined }) {
+export function SemanticMascotStrip({ snapshot, variant = "full" }: { snapshot: SemanticMascotSnapshot | null | undefined; variant?: "full" | "cards" }) {
   if (!snapshot) return null;
+  // A settled review reads as its phases in cards (still pictures, the outcome marked); a running one as the animated strip.
+  if (variant === "cards" && !snapshot.running) {
+    return (
+      <PhaseCards
+        testId="semantic-mascots"
+        phases={snapshot.mascots.map((m) => {
+          const id = resolveSemanticMascot(m.mascot) ?? m.mascot;
+          return { mascot: id, state: m.state, line: m.progress ? t("semrun_mascot_progress", { done: m.progress.completed, total: m.progress.total }) : null };
+        })}
+      />
+    );
+  }
   return (
     <section className="semantic-mascots stack" aria-label={t("semrun_mascots_label")} data-testid="semantic-mascots" data-running={snapshot.running} data-cancelled={snapshot.cancelled}>
       <ul className="mascot-strip-grid">
@@ -64,5 +76,52 @@ export function SemanticMascotStrip({ snapshot }: { snapshot: SemanticMascotSnap
         })}
       </ul>
     </section>
+  );
+}
+
+/** The outcome of a phase as a card reads it: done (green, a check), or not done (amber, a warning), or waiting. */
+const phaseTone = (state: string): "ok" | "warn" | "bad" | "neutral" => (state === "done" || state === "completed" ? "ok" : state === "failed" ? "bad" : state === "waiting" || state === "working" ? "neutral" : "warn");
+
+/**
+ * The six phases of an AI review as cards, in the pattern of the Quality categories of a result: the still picture of
+ * each mascot (worth a static image: nothing moves in a settled result), its name, the outcome marked with an icon and
+ * a colour, and one line under it (how many phases or reviews). Used by one review and by the final report of a queue.
+ */
+export function PhaseCards({ phases, testId }: { phases: Array<{ mascot: string; state: string; line?: string | null }>; testId?: string }) {
+  return (
+    <ul className="phase-cards" aria-label={t("semrun_mascots_label")} {...(testId ? { "data-testid": testId } : {})} data-variant="cards">
+      {phases.map((p) => {
+        const id = resolveSemanticMascot(p.mascot);
+        const role = tOr(`semrun_mascot_${id ?? p.mascot}_role`, p.mascot);
+        const tone = phaseTone(p.state);
+        const status = STATUS[p.state] ?? STATUS.incomplete!;
+        return (
+          <li key={p.mascot} className="phase-card" data-mascot={id ?? p.mascot} data-state={p.state} data-tone={tone}>
+            {id ? <img className="phase-card-picture" src={SEMANTIC_MASCOT_FALLBACKS[id]} alt="" draggable={false} /> : null}
+            <strong>{role}</strong>
+            <MascotStatus status={p.state} tone={tone === "ok" ? "passed" : tone === "bad" ? "failed" : tone === "warn" ? "alert" : status.tone} icon={tone === "ok" ? "check" : tone === "bad" || tone === "warn" ? "alert" : status.icon} label={tOr(`semrun_mascot_state_${p.state}`, p.state)} testId="semantic-mascot-state" />
+            {p.line ? <small>{p.line}</small> : null}
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** The six AI mascots in miniature, each with the mark of its outcome (a summary on a card that links elsewhere). */
+export function SemanticMinis({ phases }: { phases: Array<{ mascot: string; state: string }> }) {
+  return (
+    <span className="mascot-minis" role="img" aria-label={phases.map((p) => `${tOr(`semrun_mascot_${p.mascot}_role`, p.mascot)}: ${tOr(`semrun_mascot_state_${p.state}`, p.state)}`).join(". ")}>
+      {phases.map((p) => {
+        const id = resolveSemanticMascot(p.mascot);
+        const tone = phaseTone(p.state);
+        return (
+          <span key={p.mascot} className="mascot-mini" data-tone={tone}>
+            {id ? <img src={SEMANTIC_MASCOT_FALLBACKS[id]} alt="" draggable={false} /> : null}
+            {tone !== "neutral" ? <Icon name={tone === "ok" ? "check" : "alert"} /> : null}
+          </span>
+        );
+      })}
+    </span>
   );
 }

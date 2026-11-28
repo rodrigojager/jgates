@@ -53,7 +53,7 @@ test("every reason code of a Semantic run has its text in both languages", () =>
     ...[...applicability].map((code) => `semres_na_${code}`),
     ...[...kinds].map((kind) => `semres_invalid_${kind}`),
     ...["calls", "tokens", "time"].map((dimension) => `semres_budget_${dimension}`),
-    ...["not_applicable", "invalid", "details", "budget", "unfinished", "pending", "no_tool_backend", "masking_tools", "cancelled"].map((name) => `semres_why_${name}`),
+    ...["not_applicable", "invalid", "details", "budget", "unfinished", "pending", "unread", "no_tool_backend", "masking_tools", "cancelled"].map((name) => `semres_why_${name}`),
   ];
   for (const language of ["en", "pt-BR"]) {
     const catalog = messages(language);

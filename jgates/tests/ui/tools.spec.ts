@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "vite";
 import { parse as parseYaml } from "yaml";
-import { createFixture, openGroups, startServer, type Fixture, type UiServer } from "./support";
+import { createFixture, openGroups, startServer, toolsTab, type Fixture, type UiServer } from "./support";
 
 // Tools: catalog and instances, the tool area (tab order, missing file, package file, effective configuration,
 // rendered command), the choice kept for a draft, and the Editor component against a parent that renders an older text.
@@ -64,9 +64,12 @@ tools:
 test("a second ESLint instance for another component is written to tools.yml and both appear with their files", async ({ page }) => {
   const fixture = createToolsFixture(ESLINT_WEB, { "web/eslint.config.js": ESLINT_CONFIG, "ui/eslint.config.js": ESLINT_CONFIG });
   await withServer(page, fixture, async ({ base }) => {
+    // The instances are on the tab of the person's own tools; the catalogue on its own tab.
+    await toolsTab(page, "instances");
     await expect(page.locator('[data-instance="eslint-web"]')).toContainText("web/eslint.config.js");
 
     // The catalog filters: by language/tool text and by category.
+    await toolsTab(page, "catalog");
     await page.getByLabel("Buscar ferramenta ou linguagem").fill("eslint");
     await expect(page.getByTestId("catalog-card")).toHaveCount(1);
     await page.getByLabel("Buscar ferramenta ou linguagem").fill("");
@@ -83,6 +86,7 @@ test("a second ESLint instance for another component is written to tools.yml and
     await page.waitForURL(/#\/tools\/eslint-ui/);
     await expect(page.getByTestId("tool-header")).toBeVisible();
     await page.goto(`${base}#/tools`);
+    await toolsTab(page, "instances");
     await expect(page.locator('[data-instance="eslint-ui"]')).toBeVisible();
 
     // Written to tools.yml, the first instance untouched.
@@ -112,6 +116,7 @@ test("a second ESLint instance for another component is written to tools.yml and
 test("a creation that does not create the file: the instance is listed with the file missing, nothing is written", async ({ page }) => {
   const fixture = createToolsFixture(ESLINT_WEB, { "web/eslint.config.js": ESLINT_CONFIG });
   await withServer(page, fixture, async ({ base }) => {
+    await toolsTab(page, "catalog");
     await openGroups(page);
     await page.getByRole("button", { name: "Criar instância de ESLint" }).click();
     const dialog = page.getByRole("dialog");
@@ -121,6 +126,7 @@ test("a creation that does not create the file: the instance is listed with the 
     await page.waitForURL(/#\/tools\/eslint-ui/);
     await expect(page.getByTestId("tool-header")).toBeVisible();
     await page.goto(`${base}#/tools`);
+    await toolsTab(page, "instances");
     await expect(page.locator('[data-instance="eslint-ui"]')).toContainText("ui/eslint.config.js");
     expect(fs.existsSync(path.join(fixture.dir, "ui", "eslint.config.js"))).toBe(false);
   });
@@ -311,16 +317,16 @@ test("Usar a versão salva is kept per draft version and survives a reload of th
     await page.goto(`${base}#/plan`);
     await expect(page.getByTestId("plan-hash")).toHaveText(/^\S{16,}$/, { timeout: 60_000 });
     const pending = page.getByTestId("pending-drafts");
-    await expect(page.getByRole("button", { name: "Executar" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Executar" }).first()).toBeDisabled();
     await pending.getByRole("button", { name: "Usar a versão salva", exact: true }).click();
     await expect(pending).toContainText("Usará a versão salva.");
-    await expect(page.getByRole("button", { name: "Executar" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Executar" }).first()).toBeEnabled();
 
     // Reload the page: the choice for this version of the draft is still there.
     await page.reload();
     await expect(page.getByTestId("plan-hash")).toHaveText(/^\S{16,}$/, { timeout: 60_000 });
     await expect(page.getByTestId("pending-drafts")).toContainText("Usará a versão salva.");
-    await expect(page.getByRole("button", { name: "Executar" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Executar" }).first()).toBeEnabled();
 
     // Another edit is another version of the draft: the question comes back.
     await page.goto(`${base}#/tools/ruff`);
@@ -331,7 +337,7 @@ test("Usar a versão salva is kept per draft version and survives a reload of th
     await page.goto(`${base}#/plan`);
     await expect(page.getByTestId("plan-hash")).toHaveText(/^\S{16,}$/, { timeout: 60_000 });
     await expect(page.getByTestId("pending-drafts")).not.toContainText("Usará a versão salva.");
-    await expect(page.getByRole("button", { name: "Executar" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Executar" }).first()).toBeDisabled();
   });
 });
 

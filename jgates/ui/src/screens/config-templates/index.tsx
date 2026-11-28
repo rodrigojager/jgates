@@ -2,6 +2,7 @@ import { useState } from "react";
 import { api } from "../../api";
 import { Dialog, ErrorNotice, Loading, Pill, Updating, useAsync } from "../../components/common";
 import { Icon } from "../../components/icons";
+import { IconButton, PageHeader } from "../../components/page";
 import { ProjectMascotStrip } from "../../components/ProjectMascotStrip";
 import { useToast } from "../../components/Toast";
 import { t, tOr } from "../../i18n";
@@ -150,22 +151,12 @@ export default function ConfigTemplatesScreen() {
             {row.unreferenced ? <p className="small muted tpl-reason">{t("cft_unreferenced_help", { source: row.source })}</p> : null}
           </div>
           <div className="row tpl-actions">
-            <button type="button" className="btn" aria-label={t("cft_details_aria", { name: row.label })} onClick={() => setOpen(row.id)}>
-              {t("cft_details")}
-            </button>
-            {row.origin === "project" ? (
-              <button type="button" className="btn" disabled={governedReason !== null || busy === row.id} aria-label={t("cft_edit_aria", { name: row.label })} onClick={() => setEditing(row.id)}>
-                {t("cft_edit")}
-              </button>
-            ) : null}
-            {row.origin === "project" ? (
-              <button type="button" className="btn" disabled={governedReason !== null || busy === row.id || (row.required && row.declared)} aria-label={t("cft_delete_aria", { name: row.label })} onClick={() => setDeleting(row.id)}>
-                {t("cft_delete")}
-              </button>
-            ) : null}
+            <IconButton icon="eye" label={t("cft_details_aria", { name: row.label })} onClick={() => setOpen(row.id)} />
+            {row.origin === "project" ? <IconButton icon="edit" label={t("cft_edit_aria", { name: row.label })} disabled={governedReason !== null || busy === row.id} onClick={() => setEditing(row.id)} /> : null}
+            {row.origin === "project" ? <IconButton icon="trash" tone="danger" label={t("cft_delete_aria", { name: row.label })} disabled={governedReason !== null || busy === row.id || (row.required && row.declared)} onClick={() => setDeleting(row.id)} /> : null}
             {row.unreferenced ? (
               <button type="button" className="btn primary" disabled={governedReason !== null || busy === row.id} aria-label={t("cft_adopt_aria", { name: row.label })} onClick={() => void adopt(row)}>
-                {t("cft_adopt")}
+                <Icon name="check" /> {t("cft_adopt")}
               </button>
             ) : (
               <Switch checked={row.enabled} label={t("cft_toggle_aria", { name: row.label })} disabled={locked !== null || busy === row.id} reason={locked} pending={busy === row.id} onChange={(next) => toggle(row, next)} />
@@ -238,16 +229,21 @@ export default function ConfigTemplatesScreen() {
 
   return (
     <div className="stack" aria-busy={view.reloading}>
-      <div className="between wrap">
-        <div>
-          <h1>{t("cft_title")}</h1>
-          <p>{t("cft_lead")}</p>
-          <Updating active={view.reloading} />
-        </div>
-        <button type="button" className="btn primary" disabled={governedReason !== null} onClick={() => setCreating(true)}>
-          {t("cft_create")}
-        </button>
-      </div>
+      <PageHeader
+        icon="plan"
+        title={t("cft_title")}
+        purpose={t("cft_lead")}
+        actions={
+          <>
+            <IconButton icon="back" label={t("nav_rules")} href="#/config" />
+            <button type="button" className="btn primary" disabled={governedReason !== null} onClick={() => setCreating(true)}>
+              <Icon name="plus" /> {t("cft_create")}
+            </button>
+          </>
+        }
+      >
+        <Updating active={view.reloading} />
+      </PageHeader>
       {governedReason ? (
         <div className="notice warn" role="status" data-testid="governed-note">
           <Icon name="lock" />
@@ -294,7 +290,6 @@ export default function ConfigTemplatesScreen() {
         <TemplateWizard
           folder={v.folder}
           editing={editing}
-          revision={v.revision}
           onClose={() => {
             setCreating(false);
             setEditing(null);
@@ -314,10 +309,10 @@ export default function ConfigTemplatesScreen() {
             <p>{t("cft_delete_lead", { id: deleting })}</p>
             <div className="row">
               <button type="button" className="btn primary" disabled={busy === deleting} onClick={() => void remove(deleting)}>
-                {t("cft_delete_confirm")}
+                <Icon name="trash" /> {t("cft_delete_confirm")}
               </button>
               <button type="button" className="btn" onClick={() => setDeleting(null)}>
-                {t("cancel")}
+                <Icon name="x" /> {t("cancel")}
               </button>
             </div>
           </div>

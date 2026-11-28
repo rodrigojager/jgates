@@ -9,7 +9,7 @@ import { Icon } from "../../components/icons";
 import { useToast } from "../../components/Toast";
 import { adapterName, t, tOr } from "../../i18n";
 import { JobButton, PullProgress, useSectionJob } from "../environment/sections";
-import { PrepareAction, activateTemplate, enableInProfile, type StateContext } from "./capability-states";
+import { CapabilityLockNote, PrepareAction, activateTemplate, enableInProfile, lockedButton, useCapabilityLock, type StateContext } from "./capability-states";
 import "./capability-states.css";
 
 export interface ReviewAction {
@@ -88,6 +88,8 @@ function ActivateTemplate({ action, item, ctx }: { action: ReviewAction; item: N
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  // Governed mode: the server refuses this write, so the button says so up front.
+  const lock = useCapabilityLock();
   const text = t("gtn_activate_template");
   return (
     <>
@@ -96,6 +98,7 @@ function ActivateTemplate({ action, item, ctx }: { action: ReviewAction; item: N
         className="btn capst-btn"
         aria-label={`${text}: ${item.check}`}
         disabled={busy}
+        {...lockedButton(lock)}
         onClick={() => {
           setBusy(true);
           setError(null);
@@ -111,6 +114,7 @@ function ActivateTemplate({ action, item, ctx }: { action: ReviewAction; item: N
         {busy ? <Spinner /> : null}
         {text}
       </button>
+      <CapabilityLockNote lock={lock} />
       {error ? <ErrorNotice error={error} /> : null}
     </>
   );
@@ -120,6 +124,8 @@ function EnableAction({ action, item, ctx }: { action: ReviewAction; item: NotRu
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  // Governed mode: the server refuses this write, so the button says so up front.
+  const lock = useCapabilityLock();
   if (!ctx.profile) {
     return (
       <a className="small" href="#/config">
@@ -134,6 +140,7 @@ function EnableAction({ action, item, ctx }: { action: ReviewAction; item: NotRu
         className="btn capst-btn"
         aria-label={`${action.label}: ${item.check}`}
         disabled={busy}
+        {...lockedButton(lock)}
         onClick={() => {
           setBusy(true);
           setError(null);
@@ -149,6 +156,7 @@ function EnableAction({ action, item, ctx }: { action: ReviewAction; item: NotRu
         {busy ? <Spinner /> : null}
         {action.label}
       </button>
+      <CapabilityLockNote lock={lock} />
       {error ? <ErrorNotice error={error} /> : null}
     </>
   );

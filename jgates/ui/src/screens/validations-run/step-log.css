@@ -1,4 +1,6 @@
-.step-log-toggle { padding: 6px 10px; }
+.step-log-toggle { display: inline-flex; }
+/* The log button sits in the last column: its tooltip opens towards the left, inside the table. */
+.step-log-toggle .icon-action[data-tip]::after { left: auto; right: 0; transform: none; }
 .step-log-row > td { padding-top: 0; background: var(--bg); }
 .step-log { display: grid; gap: 10px; padding: 12px 0 4px; min-width: 0; }
 .step-log-note, .step-log-failed { display: flex; gap: 8px; align-items: flex-start; margin: 0; }
@@ -33,7 +35,5 @@
 @media (max-width: 520px) {
   /* On a phone the steps table takes the whole card, so its five columns fit without scrolling sideways. */
   .vrun-steps-card { padding: 4px 0; }
-  .step-log-toggle { white-space: normal; }
-  .step-log-toggle svg.icon { display: none; }
   .log-facts > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
 }

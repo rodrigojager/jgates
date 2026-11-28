@@ -69,6 +69,8 @@ export interface DerivedFormOptions {
   resolved?: ResolveResult | null;
   /** False when the configuration cannot be written (governed mode). */
   editable?: boolean;
+  /** The name of the policy folder that governs the project, said with `editable: false`. */
+  governedBy?: string | null;
   /** Hand-written forms to use as overlays instead of the built-in ones (tests, extensions). */
   forms?: FormDefinition[];
 }
@@ -541,17 +543,24 @@ function rootSchemaOf(kind: ConfigKind): { entry: SchemaEntry; root: JsonSchema 
   return { entry, root: loadConfigSchema(entry.schema) };
 }
 
-function readFile(dir: string, fileName: string, editable: boolean): Read {
+/** Whether a form may write the file, and why not: the governed mode first, then the file's own state. */
+function fileLock(options: DerivedFormOptions, located: { kind: ConfigKind; generated: boolean }, exists: boolean): Pick<FormFile, "editable" | "readOnlyReason" | "governedBy"> {
+  if (options.editable === false) return { editable: false, readOnlyReason: "governed", governedBy: options.governedBy ?? null };
+  if (located.generated) return { editable: false, readOnlyReason: "generated", governedBy: null };
+  if (!exists && seedOf(located.kind) === null) return { editable: false, readOnlyReason: "no-seed", governedBy: null };
+  return { editable: true, readOnlyReason: null, governedBy: null };
+}
+
+function readFile(dir: string, fileName: string, options: DerivedFormOptions): Read {
   const located = locateConfigFile(dir, fileName);
   const { root } = rootSchemaOf(located.kind);
   const rev = readRevision(located.abs);
-  const canWrite = editable && !located.generated && (rev.exists || seedOf(located.kind) !== null);
-  const file: FormFile = { file: located.file, kind: located.kind, exists: rev.exists, revision: rev.hash, editable: canWrite };
+  const file: FormFile = { file: located.file, kind: located.kind, exists: rev.exists, revision: rev.hash, ...fileLock(options, located, rev.exists) };
   if (!rev.exists) return { file, value: {}, available: true, doc: undefined, lineCounter: undefined, diagnostics: [], root };
   const text = rev.text.startsWith(BOM) ? rev.text.slice(1) : rev.text;
   const parsed = parseYamlText(text, located.file);
   if (parsed.value === undefined || parsed.diagnostics.length > 0) {
-    return { file: { ...file, editable: false }, value: undefined, available: false, doc: parsed.doc, lineCounter: parsed.lineCounter, diagnostics: parsed.diagnostics, root };
+    return { file: { ...file, editable: false, readOnlyReason: file.readOnlyReason ?? "unparsable" }, value: undefined, available: false, doc: parsed.doc, lineCounter: parsed.lineCounter, diagnostics: parsed.diagnostics, root };
   }
   const diagnostics = isObject(parsed.value) ? validateDocument(located.kind as Parameters<typeof validateDocument>[0], parsed.value, located.file, { doc: parsed.doc, lineCounter: parsed.lineCounter }) : [];
   return { file, value: parsed.value, available: true, doc: parsed.doc, lineCounter: parsed.lineCounter, diagnostics, root };
@@ -565,7 +574,7 @@ const flatDiagnostics = (list: ConfigDiagnostic[]) =>
  * known keys it leaves out, from its schema.
  */
 export function openFileForm(dir: string, fileName: string, options: DerivedFormOptions = {}): DerivedForm {
-  const read = readFile(dir, fileName, options.editable !== false);
+  const read = readFile(dir, fileName, options);
   const builder = new Builder(dir, read.file.file, read.file.kind, read.root, read.value, read.doc, read.lineCounter, read.diagnostics, options.resolved ?? null);
   if (read.available) builder.visit(isObject(read.value) ? read.value : {}, read.file.exists, read.root, [], [], "", false, "");
   return { schemaVersion: 1, file: read.file, available: read.available, fields: builder.fields, groups: builder.groups, diagnostics: flatDiagnostics(read.diagnostics) };
@@ -677,7 +686,7 @@ export async function openInstanceForm(dir: string, instanceId: string, options:
   const forms = options.forms ?? (await builtinForms());
   const resolved = options.resolved ?? null;
   const tools = toolsDocument(dir);
-  const read = readFile(dir, tools.relPath ?? ".jgates/tools.yml", options.editable !== false);
+  const read = readFile(dir, tools.relPath ?? ".jgates/tools.yml", options);
   const fileTools = isObject(read.value) && isObject(read.value.tools) ? read.value.tools : {};
   const entry = fileTools[instanceId];
   const known = instancesOf(dir, resolved).find((i) => i.id === instanceId);
@@ -798,7 +807,7 @@ export async function formsIndex(dir: string, options: DerivedFormOptions = {}):
     try {
       const located = locateConfigFile(dir, name);
       const rev = readRevision(located.abs);
-      files.push({ file: located.file, kind: located.kind, exists: rev.exists, revision: rev.hash, editable: options.editable !== false && !located.generated && (rev.exists || seedOf(located.kind) !== null) });
+      files.push({ file: located.file, kind: located.kind, exists: rev.exists, revision: rev.hash, ...fileLock(options, located, rev.exists) });
     } catch {
       // a file that is not reachable (a link out of the project) is not offered
     }

@@ -58,7 +58,7 @@ test("V2-74: the doctor and the quality strip are where the plan puts them", () 
   has(["screens", "wizard", "step-review.tsx"], "<QualityMascotStrip");
   has(["screens", "config-profiles", "index.tsx"], "<QualityMascotStrip");
   has(["screens", "tools", "custom-dialog.tsx"], "<ProjectMascotStrip");
-  has(["screens", "tools", "index.tsx"], "<ProjectMascotStrip");
+  has(["screens", "tools", "index.tsx"], "<QualityMascotStrip");
   has(["screens", "config-templates", "index.tsx"], "<ProjectMascotStrip");
   // The strip holds its room while it loads and its states are not pills.
   const strip = read("components", "QualityMascotStrip.tsx");

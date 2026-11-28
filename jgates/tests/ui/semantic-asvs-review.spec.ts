@@ -21,8 +21,8 @@ const TEXT = {
     label: "Revisão ASVS",
     all: "Selecionar todos os métodos",
     clear: "Limpar a seleção",
-    next: "Avançar",
-    preview: "Mostrar a prévia",
+    next: "Continuar: escolher os métodos",
+    preview: "Continuar: ver a prévia",
     start: "Iniciar a revisão",
     confirm: /Confirmo este custo/,
     count: /12 requisitos do ASVS 5\.0\.0, nível 1.*3 capítulos.*até 40 chamadas ao modelo/,
@@ -36,8 +36,8 @@ const TEXT = {
     label: "ASVS review",
     all: "Select all methods",
     clear: "Clear the selection",
-    next: "Next",
-    preview: "Show the preview",
+    next: "Continue: choose the methods",
+    preview: "Continue: see the preview",
     start: "Start the review",
     confirm: /I confirm this cost/,
     count: /12 requirements of ASVS 5\.0\.0, level 1.*3 chapters.*up to 40 model calls/,
@@ -109,7 +109,7 @@ async function serious(page: Page, label: string): Promise<string[]> {
   return result.violations.filter((v) => v.impact === "critical" || v.impact === "serious").map((v) => `${label}: ${v.id} (${v.impact}) ${v.nodes.map((n) => n.target.join(" ")).join(" | ")}`);
 }
 
-/** The Choices step of the setup screen, by keyboard: the scope step first, then "Next". */
+/** The Choices step of the setup screen, by keyboard: the scope step first, then its main action. */
 async function openChoices(page: Page, base: string, words: (typeof TEXT)[keyof typeof TEXT]): Promise<void> {
   await page.goto(`${base}#/semantic/setup`);
   // The first visit in a language other than the cached one reloads the app once: settle that reload first.

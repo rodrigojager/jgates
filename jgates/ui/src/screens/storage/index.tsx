@@ -1,9 +1,9 @@
 import { useState } from "react";
 import { formatSize } from "../../components/format";
-import { formatLocale } from "../../i18n/locale";
 import { api } from "../../api";
 import { Dialog, ErrorNotice, Loading, Pill, useAsync } from "../../components/common";
-import { Icon } from "../../components/icons";
+import { Icon, type IconName } from "../../components/icons";
+import { PageHeader } from "../../components/page";
 import { useToast } from "../../components/Toast";
 import { t } from "../../i18n";
 import type { ScreenMeta } from "../../registry";
@@ -20,6 +20,8 @@ interface WorkspaceRow {
   current: boolean;
   runs: number;
   marked: number;
+  reviews: number;
+  markedReviews: number;
   bytes: number;
   engine?: { bytes: number; volumes: Array<{ name: string; sizeBytes: number }> };
 }
@@ -68,7 +70,7 @@ function RelinkDialog({ workspace, onClose, onDone }: { workspace: WorkspaceRow;
         <p>{t("storage_relink_lead", { path: workspace.path })}</p>
         <label className="storage-field">
           <span>{t("storage_relink_path")}</span>
-          <input type="text" value={path} onChange={(e) => setPath(e.target.value)} placeholder="/caminho/novo/do/projeto" spellCheck={false} />
+          <input type="text" value={path} onChange={(e) => setPath(e.target.value)} placeholder={t("storage_relink_placeholder")} spellCheck={false} />
         </label>
         {error ? <ErrorNotice error={error} /> : null}
         <div className="row">
@@ -77,6 +79,7 @@ function RelinkDialog({ workspace, onClose, onDone }: { workspace: WorkspaceRow;
             {t("storage_relink_confirm")}
           </button>
           <button type="button" className="btn" onClick={onClose}>
+            <Icon name="x" />
             {t("close")}
           </button>
         </div>
@@ -86,23 +89,42 @@ function RelinkDialog({ workspace, onClose, onDone }: { workspace: WorkspaceRow;
 }
 
 interface DeletePreview {
-  preview: { id: string; path: string; runs: number; marked: number; bytes: number; folders: string[] };
+  preview: Pick<WorkspaceRow, "id" | "path" | "runs" | "marked" | "reviews" | "markedReviews" | "bytes"> & {
+    folders: string[];
+    qualityRuns: NamedArtifact[];
+    aiReviews: NamedArtifact[];
+    revision: string;
+    inUse: boolean;
+  };
+}
+
+interface NamedArtifact {
+  id: string;
+  workspaceId: string;
+  marked: boolean;
+}
+
+interface DeletedArtifacts {
+  removedFolders: string[];
+  skipped: Array<{ path: string; reason: string }>;
 }
 
 /** Shows what would go (dry run) and deletes only after the explicit "Apagar" of this dialog. */
 function DeleteDialog({ workspace, onClose, onDone }: { workspace: WorkspaceRow; onClose: () => void; onDone: () => void }) {
-  const toast = useToast();
   const preview = useAsync(() => api<DeletePreview>("POST", "/api/storage/delete-artifacts", { id: workspace.id, dryRun: true }), `delete:${workspace.id}`);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<DeletedArtifacts | null>(null);
   const p = preview.data?.preview;
   const run = async () => {
+    if (!p || p.inUse) return;
     setBusy(true);
     setError(null);
     try {
-      await api("POST", "/api/storage/delete-artifacts", { id: workspace.id, dryRun: false, confirm: workspace.id });
-      toast(t("storage_deleted", { name: workspace.name }), "ok");
-      onDone();
+      const result = await api<DeletedArtifacts>("POST", "/api/storage/delete-artifacts", {
+        id: workspace.id, dryRun: false, confirm: workspace.id, revision: p.revision,
+      });
+      setResult(result);
     } catch (e) {
       setError(e);
     } finally {
@@ -110,19 +132,36 @@ function DeleteDialog({ workspace, onClose, onDone }: { workspace: WorkspaceRow;
     }
   };
   return (
-    <Dialog title={t("storage_delete_title", { name: workspace.name })} onClose={onClose}>
+    <Dialog title={t("storage_delete_title", { name: workspace.name })} keepOpen={busy} onClose={() => { if (!busy) (result ? onDone : onClose)(); }}>
       <div className="stack">
         {preview.loading ? <Loading /> : null}
         {preview.error ? <ErrorNotice error={preview.error} /> : null}
-        {p ? (
+        {p && !result ? (
           <>
-            <p data-testid="delete-preview">{t("storage_delete_preview", { runs: p.runs, size: bytes(p.bytes) })}</p>
-            {p.marked > 0 ? (
+            <p data-testid="delete-preview">{t("storage_delete_preview", { runs: p.runs, reviews: p.reviews, size: bytes(p.bytes) })}</p>
+            {p.marked + p.markedReviews > 0 ? (
               <div className="notice warn">
                 <Icon name="alert" />
-                <span>{t("storage_delete_marked", { count: p.marked })}</span>
+                <span>{t("storage_delete_marked", { count: p.marked + p.markedReviews })}</span>
               </div>
             ) : null}
+            {p.inUse ? <p role="status">{t("storage_delete_active")}</p> : null}
+            {([
+              ["storage_delete_quality_list", p.qualityRuns],
+              ["storage_delete_review_list", p.aiReviews],
+            ] as const).map(([label, artifacts]) => artifacts.length > 0 ? (
+              <section key={label}>
+                <h3>{t(label)}</h3>
+                <ul className="storage-list" aria-label={t(label)} tabIndex={0}>
+                  {artifacts.map((artifact) => (
+                    <li key={`${artifact.workspaceId}:${artifact.id}`}>
+                      <code>{artifact.id}</code>
+                      {artifact.marked ? <Pill tone="gold">{t("storage_delete_item_marked")}</Pill> : null}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ) : null)}
             <p className="small">{t("storage_delete_scope")}</p>
             <ul className="small">
               {p.folders.map((f) => (
@@ -134,14 +173,28 @@ function DeleteDialog({ workspace, onClose, onDone }: { workspace: WorkspaceRow;
             <p className="small">{t("storage_delete_project_safe", { path: p.path })}</p>
           </>
         ) : null}
+        {result ? (
+          <div role="status" data-testid="delete-result">
+            <p>{t(result.skipped.length > 0 ? "storage_delete_partial" : "storage_deleted", { name: workspace.name })}</p>
+            <ul className="storage-list">
+              {result.removedFolders.map((folder) => (
+                <li key={folder}><Pill tone="green">{t("storage_cleanup_outcome_removed")}</Pill> <code>{folder}</code></li>
+              ))}
+              {result.skipped.map(({ path }) => (
+                <li key={path}><Pill tone="gold">{t("storage_cleanup_outcome_failed")}</Pill> <code>{path}</code></li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
         {error ? <ErrorNotice error={error} /> : null}
         <div className="row">
-          <button type="button" className="btn danger" disabled={!p || busy} onClick={run}>
+          {!result ? <button type="button" className="btn danger" disabled={!p || p.inUse || busy} onClick={run}>
             <Icon name="x" />
             {t("storage_delete_confirm")}
-          </button>
-          <button type="button" className="btn" onClick={onClose}>
-            {t("storage_delete_cancel")}
+          </button> : null}
+          <button type="button" className="btn" disabled={busy} onClick={result ? onDone : onClose}>
+            <Icon name={result ? "check" : "x"} />
+            {result ? t("close") : t("storage_delete_cancel")}
           </button>
         </div>
       </div>
@@ -165,7 +218,7 @@ export default function StorageScreen() {
   };
   const cat = d.categories;
   const engineUp = cat?.engine.state === "ready";
-  const row = (key: string, label: string, detail: string | null, size: number, action?: { text: string; request: CleanupRequest } | { text: string; href: string }) => (
+  const row = (key: string, label: string, detail: string | null, size: number, action?: { text: string; icon: IconName; request: CleanupRequest } | { text: string; icon: IconName; href: string }) => (
     <tr key={key} data-category={key}>
       <th scope="row">
         {label}
@@ -175,11 +228,13 @@ export default function StorageScreen() {
       <td>
         {action && "request" in action ? (
           <button type="button" className="btn" onClick={() => setCleanup(action.request)} disabled={!engineUp}>
+            <Icon name={action.icon} />
             {action.text}
             <span className="sr-only"> {label}</span>
           </button>
         ) : action ? (
           <a className="btn" href={action.href}>
+            <Icon name={action.icon} />
             {action.text}
             <span className="sr-only"> {label}</span>
           </a>
@@ -192,15 +247,17 @@ export default function StorageScreen() {
 
   return (
     <div className="stack">
-      <div className="between">
-        <div>
-          <h1>{t("storage_title")}</h1>
-          <p>{t("storage_lead")}</p>
-        </div>
-        <a className="btn" href="#/preferences">
-          {t("storage_back")}
-        </a>
-      </div>
+      <PageHeader
+        icon="archive"
+        title={t("storage_title")}
+        purpose={t("storage_lead")}
+        actions={
+          <a className="btn" href="#/preferences">
+            <Icon name="back" />
+            {t("storage_back")}
+          </a>
+        }
+      />
 
       <section className="card flat stack" aria-labelledby="storage-home">
         <h2 id="storage-home">{t("storage_home")}</h2>
@@ -236,12 +293,12 @@ export default function StorageScreen() {
                     t("storage_cat_tools", { version: tool.version }),
                     inUse ? t("storage_cat_tools_current") : t("storage_cat_tools_previous"),
                     tool.bytes,
-                    inUse ? undefined : { text: t("storage_remove"), request: { mode: "clean", scope: { images: true }, title: t("storage_cleanup_title_images") } },
+                    inUse ? undefined : { text: t("storage_remove"), icon: "trash", request: { mode: "clean", scope: { toolsVersion: tool.version }, title: t("storage_cleanup_title_images", { version: tool.version }) } },
                   );
                 })}
-                {row("data", t("storage_cat_data"), null, cat.data.bytes, { text: t("storage_update"), href: "#/environment" })}
-                {row("toolchains", t("storage_cat_toolchains"), null, cat.toolchains.bytes, { text: t("storage_clean"), request: { mode: "clean", scope: { toolchains: true }, title: t("storage_cleanup_title_toolchains") } })}
-                {row("caches", t("storage_cat_caches"), null, cat.caches.bytes, { text: t("storage_clean"), request: { mode: "clean", scope: { caches: true }, title: t("storage_cleanup_title_caches") } })}
+                {row("data", t("storage_cat_data"), null, cat.data.bytes, { text: t("storage_update"), icon: "refresh", href: "#/environment" })}
+                {row("toolchains", t("storage_cat_toolchains"), null, cat.toolchains.bytes, { text: t("storage_clean"), icon: "trash", request: { mode: "clean", scope: { toolchains: true }, title: t("storage_cleanup_title_toolchains") } })}
+                {row("caches", t("storage_cat_caches"), null, cat.caches.bytes, { text: t("storage_clean"), icon: "trash", request: { mode: "clean", scope: { caches: true }, title: t("storage_cleanup_title_caches") } })}
                 {cat.extensions.bytes > 0 ? row("extensions", t("storage_cat_extensions"), null, cat.extensions.bytes) : null}
               </tbody>
             </table>
@@ -250,9 +307,11 @@ export default function StorageScreen() {
         <p className="small muted">{t("storage_shared_note")}</p>
         <div className="row wrap">
           <button type="button" className="btn primary" disabled={!engineUp} title={!engineUp ? t("storage_engine_off") : undefined} onClick={() => setCleanup({ mode: "clean", title: t("storage_cleanup_title_all") })} data-testid="clean-unused">
+            <Icon name="trash" />
             {t("storage_clean_unused")}
           </button>
           <button type="button" className="btn danger" onClick={() => setCleanup({ mode: "uninstall", title: t("storage_uninstall_title") })} data-testid="uninstall-open">
+            <Icon name="power" />
             {t("storage_uninstall")}
           </button>
         </div>
@@ -284,14 +343,18 @@ export default function StorageScreen() {
                   <td data-label={t("storage_col_state")}>
                     {w.exists ? <Pill tone="green">{w.current ? t("storage_state_current") : t("storage_state_ok")}</Pill> : <Pill tone="red">{t("storage_state_missing")}</Pill>}
                   </td>
-                  <td data-label={t("storage_col_runs")}>{w.marked > 0 ? t("storage_runs_marked", { runs: w.runs, marked: w.marked }) : w.runs}</td>
+                  <td data-label={t("storage_col_runs")}>
+                    <div>{t("storage_validation_count", { count: w.runs })}{w.marked > 0 ? ` ${t("storage_runs_marked", { marked: w.marked })}` : null}</div>
+                    <div>{t("storage_review_count", { count: w.reviews })}{w.markedReviews > 0 ? ` ${t("storage_runs_marked", { marked: w.markedReviews })}` : null}</div>
+                  </td>
                   <td data-label={t("storage_col_size")}>{bytes(w.bytes)}</td>
                   <td data-label={t("storage_col_engine")}>{w.engine && w.engine.bytes > 0 ? sizeText(w.engine.bytes) : <span className="muted">-</span>}</td>
                   <td data-label={t("storage_col_actions")}>
-                    {(w.engine?.bytes ?? 0) > 0 || (!w.exists && !w.current) ? (
+                    {engineUp || (!w.exists && !w.current) ? (
                       <div className="storage-actions">
-                        {(w.engine?.bytes ?? 0) > 0 ? (
+                        {engineUp ? (
                           <button type="button" className="btn" onClick={() => setCleanup({ mode: "clean", scope: { workspace: w.id }, title: t("storage_cleanup_title_workspace", { name: w.name }) })}>
+                            <Icon name="trash" />
                             {t("storage_clean")}
                             <span className="sr-only"> {w.name}</span>
                           </button>
@@ -304,14 +367,14 @@ export default function StorageScreen() {
                               <span className="sr-only"> {w.name}</span>
                             </button>
                             <button type="button" className="btn danger" onClick={() => setRemoving(w)}>
+                              <Icon name="trash" />
                               {t("storage_delete")}
                               <span className="sr-only"> {w.name}</span>
                             </button>
                           </>
                         ) : null}
                       </div>
-                    ) : null}
-                    {(w.engine?.bytes ?? 0) > 0 || (!w.exists && !w.current) ? null : <span className="muted">-</span>}
+                    ) : <span className="muted">-</span>}
                   </td>
                 </tr>
               ))}
@@ -333,9 +396,18 @@ export default function StorageScreen() {
           <dd>{t("storage_retention_next_value", { runs: d.retention.wouldRemoveRuns, size: bytes(d.retention.wouldFreeBytes) })}</dd>
         </dl>
         <p className="small">{t("storage_retention_protected")}</p>
-        <p className="small">
-          <code>jgates gc --dry-run</code> {t("storage_retention_cli")}
-        </p>
+        <p className="small">{t("storage_retention_cli")}</p>
+        {d.retention.fromEnvironment.length > 0 ? (
+          <p className="small">{t("storage_retention_environment", { variables: d.retention.fromEnvironment.join(", ") })}</p>
+        ) : null}
+        {!engineUp ? (
+          <div>
+            <button type="button" className="btn" data-testid="retention-clean" onClick={() => setCleanup({ mode: "clean", scope: { runs: true }, title: t("storage_cleanup_title_retention") })}>
+              <Icon name="trash" />
+              {t("storage_cleanup_title_retention")}
+            </button>
+          </div>
+        ) : null}
       </section>
 
       <section className="card flat stack" aria-labelledby="storage-images">

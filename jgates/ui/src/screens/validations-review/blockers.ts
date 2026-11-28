@@ -20,7 +20,20 @@ export const TOOLS_DOWNLOAD: ReadonlySet<string> = new Set(["TOOL_MISSING", "IMA
 
 const TARGET_CODES = new Set(["PATHS_REQUIRED", "REF_UNKNOWN", "NOT_A_GIT_REPOSITORY", "GIT_UNAVAILABLE", "REFS_NOT_ALLOWED", "PATHS_NOT_ALLOWED", "SNAPSHOT_FAILED"]);
 const OWN_LAYERS = new Set(["profile", "project", "call", "policy"]);
-const VERSION = /Versão incompatível|versão incompatível/;
+/** The code a plan item's availability carries for a tool whose version is outside the adapter's range. */
+const VERSION_CODE = "VERSION_OUT_OF_RANGE";
+/**
+ * Until every plan item carries that code (core/plan and the adapters set only a localized reason today), the reason
+ * is recognised in each language the server writes it in (prepare_incompatible in src/i18n/prepare.<locale>.json), so
+ * that an English plan is not read as "tool unavailable" with the install advice.
+ */
+const VERSION_REASON = /^(Incompatible version|Versão incompatível)\b/i;
+
+/** The tool is installed but its version is outside the adapter's range. */
+function isVersionProblem(availability: { code?: unknown; reason?: unknown } | null | undefined): boolean {
+  if (typeof availability?.code === "string") return availability.code === VERSION_CODE;
+  return typeof availability?.reason === "string" && VERSION_REASON.test(availability.reason);
+}
 
 export interface UnavailableItem {
   id: string;
@@ -36,8 +49,8 @@ export interface UnavailableItem {
 }
 
 /** Where to go to fix an unavailable tool, by what is known about it. */
-function howToFix(item: { adapter: string | null; reason: string }): string {
-  if (VERSION.test(item.reason)) return t("vrev_how_version");
+function howToFix(item: { adapter: string | null; version: boolean }): string {
+  if (item.version) return t("vrev_how_version");
   if (item.adapter === "eslint") return t("vrev_how_eslint");
   if (item.adapter === "dependency-cruiser" || item.adapter === "import-linter") return t("vrev_how_architecture_tool");
   return t("vrev_how_tool");
@@ -49,15 +62,16 @@ export function unavailableItems(plan: any): UnavailableItem[] {
   for (const item of (plan?.groups?.willRun ?? []) as any[]) {
     if (item.availability?.status === "available") continue;
     const reason = String(item.availability?.reason ?? item.tool);
+    const version = isVersionProblem(item.availability);
     out.push({
       id: item.id,
       tool: item.tool,
       adapter: item.adapter ?? null,
       capability: (item.capabilities ?? [])[0] ?? "",
       reason,
-      how: howToFix({ adapter: item.adapter ?? null, reason }),
+      how: howToFix({ adapter: item.adapter ?? null, version }),
       blocking: item.requirement === "required" && OWN_LAYERS.has(String(item.state?.decision?.layer ?? "")) && ((item.includedBy ?? []) as any[]).some((i) => i.kind === "project"),
-      version: VERSION.test(reason),
+      version,
       architecture: (item.capabilities ?? []).includes("architecture") || item.category === "architecture",
     });
   }

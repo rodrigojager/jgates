@@ -53,13 +53,13 @@ test("the language chosen in Preferências changes the texts of the UI, and a sc
 
     // Another screen is in English too, with the same structure (the Help screen of the shell navigation).
     await page.getByRole("link", { name: "Help and CLI" }).click();
-    await expect(page.getByRole("heading", { name: "In the browser or in the terminal.", level: 1 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Help and CLI", level: 1 })).toBeVisible();
     await expect(page.getByRole("button", { name: "Copy jgates init --cwd ./my-project" })).toBeVisible();
     await expect(page.getByText("Pular para o conteúdo")).toHaveCount(0);
 
     // The choice survives a reload and the server speaks the same language (a 404 of the API).
     await page.reload();
-    await expect(page.getByRole("heading", { name: "In the browser or in the terminal.", level: 1 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Help and CLI", level: 1 })).toBeVisible();
     const apiMessage = await page.evaluate(async () => (await (await fetch("/api/no-such-route")).json()).message as string);
     expect(apiMessage).toBe("Route not found.");
 
@@ -71,7 +71,7 @@ test("the language chosen in Preferências changes the texts of the UI, and a sc
     await expect(page.locator("html")).toHaveAttribute("lang", "pt-BR");
     await expect.poll(() => storedLanguage(fixture)).toBe("pt-BR");
     await page.getByRole("link", { name: "Ajuda e CLI" }).click();
-    await expect(page.getByRole("heading", { name: "No navegador ou no terminal.", level: 1 })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Ajuda e CLI", level: 1 })).toBeVisible();
     const apiMessagePt = await page.evaluate(async () => (await (await fetch("/api/no-such-route")).json()).message as string);
     expect(apiMessagePt).toBe("Rota não encontrada.");
   });

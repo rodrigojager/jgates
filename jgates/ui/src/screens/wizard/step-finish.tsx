@@ -86,7 +86,9 @@ export function DependenciesStep({ view, act, apply, busy, back }: StepProps) {
 
   if (!info) return error ? <ErrorNotice error={error} onRetry={load} /> : <Loading label={t("wizard_loading_dependencies")} />;
   const outcomes = new Map((deps?.events ?? []).filter((e) => e.type === "dependencies-unit").map((e) => [(e as unknown as UnitEvent).unit.unit, (e as unknown as UnitEvent).unit]));
-  const queued = view.setup.dependencies === "queued";
+  const retry = view.setup.dependencies === "retry" || (view.setup.dependencies === "queued" &&
+    (pullState === "failed" || (info.dependencies === "retry" && info.jobs.pull?.id === pullRef?.id)));
+  const queued = view.setup.dependencies === "queued" && !retry;
   const running = deps?.state === "running";
   // The state of each unit comes from the job that prepared it, once it ended; before that, from the engine.
   const stateOf = (u: DependencyUnit): string => {
@@ -94,7 +96,7 @@ export function DependenciesStep({ view, act, apply, busy, back }: StepProps) {
     return outcome ? (OUTCOME_STATE[outcome.status] ?? u.state) : u.state;
   };
   const pending = info.units.filter((u) => stateOf(u) !== "ready");
-  const failed = info.units.some((u) => stateOf(u) === "failed") || deps?.state === "failed";
+  const failed = retry || info.units.some((u) => stateOf(u) === "failed") || deps?.state === "failed";
 
   return (
     <div className="stack" data-testid="wizard-step-dependencies">
@@ -123,15 +125,14 @@ export function DependenciesStep({ view, act, apply, busy, back }: StepProps) {
           );
         })}
       </ul>
-      <div role="status" aria-live="polite" data-testid="wizard-deps-status" data-state={queued ? "queued" : running ? "running" : (deps?.state ?? view.setup.dependencies)}>
+      <div role="status" aria-live="polite" data-testid="wizard-deps-status" data-state={queued ? "queued" : running ? "running" : retry ? "retry" : (deps?.state ?? view.setup.dependencies)}>
         {queued ? <p className="notice">{t("wizard_deps_queued")}</p> : null}
         {running ? <p className="spinner-text">{t("wizard_deps_running")}</p> : null}
         {deps?.state === "done" ? <p>{t("wizard_deps_done")}</p> : null}
-        {!queued && !running && info.units.length > 0 && pending.length === 0 ? <p data-testid="wizard-deps-ready">{t("wizard_deps_all_ready")}</p> : null}
+        {!queued && !running && !retry && info.units.length > 0 && pending.length === 0 ? <p data-testid="wizard-deps-ready">{t("wizard_deps_all_ready")}</p> : null}
       </div>
-      {failed && !running ? <p className="notice error" role="alert">{t("wizard_deps_failed")}</p> : null}
-      {/* Only while something is left to prepare: once the job made every unit ready there is nothing to press (D27). */}
-      {pending.length > 0 && !queued && !running ? (
+      {failed && !queued && !running ? <p className="notice error" role="alert">{t(retry && depsState !== "failed" ? "wizard_deps_interrupted" : "wizard_deps_failed")}</p> : null}
+      {(pending.length > 0 || retry) && !queued && !running ? (
         <div className="row wrap">
           <button type="button" className="btn primary" disabled={busy} onClick={() => void act(prepareDependencies)}>
             <Icon name="play" />

@@ -216,7 +216,7 @@ templates:
     assert.match(preview.json.diff, /\.jgates\/tools\.yml/);
     assert.match(preview.json.diff, /service:app:8080\/api/);
 
-    const saved = await call("PUT", "/api/services", { ...input, revision: view.json.revision });
+    const saved = await call("PUT", "/api/services", { ...input, revision: view.json.revision, revisions: preview.json.revisions });
     assert.equal(saved.status, 200, saved.text);
     const after = read(dir, "jgates.yml");
     for (const keep of ["# Root comment", "# the default", "# before services", "# keep this comment", "profiles: [dev] # hand-written", "# after services", "activation: always"]) assert.ok(after.includes(keep), `${keep}\n${after}`);

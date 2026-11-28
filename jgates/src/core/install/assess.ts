@@ -13,6 +13,8 @@ import type { AdapterManifest } from "../catalog/index.js";
 import { readToolsImagePin, toolsImageTarget } from "../tools-image/index.js";
 import { diagnoseEnvironment, type EnvironmentDiagnosis, type RuntimeStatus, type ToolStatus } from "../prepare/index.js";
 import { dockerInstallRecipe, dockerStartRecipe, imagePullRecipe, prepareRecipe, previewOf, type Recipe, type RecipePreview } from "./recipes.js";
+import { engineRuntime } from "../engine/index.js";
+import { engineLabel } from "../reasons/index.js";
 import { detectSystem, type HostSystem } from "./system.js";
 
 export type Classification = "essential" | "optional" | "unused";
@@ -139,7 +141,10 @@ export function assessEnvironment(projectDir: string, options: AssessOptions = {
     const classification: Classification = r.optional ? "unused" : "essential";
     const missing = classification !== "unused" && r.state !== "ready" && r.state !== "not_checked";
     let recipe: Recipe | null = null;
-    if (missing && r.id === "docker" && r.state === "absent") recipe = r.stopped ? dockerStartRecipe(system) : dockerInstallRecipe(system);
+    // The recipes install or start Docker itself: with another container engine chosen (JGATES_CONTAINER_RUNTIME) they
+    // would fix the wrong program, so nothing is offered and the item keeps its text, which names that engine.
+    const dockerEngine = engineLabel(engineRuntime(env)) === "Docker";
+    if (missing && r.id === "docker" && r.state === "absent" && dockerEngine) recipe = r.stopped ? dockerStartRecipe(system) : dockerInstallRecipe(system);
     if (missing && r.id === "image") recipe = imageRecipe(env);
     if (recipe) recipes.set(key, recipe);
     const item: ItemAssessment = { key, name: r.id, classification, missing, alternative: null, disable: null, recipe: recipe ? previewOf(recipe) : null };

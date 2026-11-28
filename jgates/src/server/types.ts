@@ -65,6 +65,11 @@ export interface RouteRequest {
   session: Session | null;
   server: ServerContext;
   raw: IncomingMessage;
+  /**
+   * Aborted when the client leaves before the answer (the browser dropped the request). A handler may pass it on to
+   * stop its own work; one that ignores it behaves as before. Absent when a handler is called directly (tests).
+   */
+  signal?: AbortSignal;
 }
 
 export interface JsonResult {

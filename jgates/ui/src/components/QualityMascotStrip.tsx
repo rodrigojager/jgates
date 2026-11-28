@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { MascotDomain, MascotSnapshot } from "../../../src/core/mascots/index";
 import type { MascotGallery } from "../mascots/actors/renderer";
-import type { IconName } from "./icons";
+import { Icon, type IconName } from "./icons";
 import { MascotStatus, type MascotTone } from "./MascotStatus";
 import { t } from "../i18n";
 import "./mascot-strip.css";
@@ -25,6 +25,29 @@ let shared: SharedGallery | null = null;
 const RELEASE_MS = 10_000;
 const healthy = (g: MascotGallery) => !g.disposed && !g.contextLost;
 
+// Echoes: a list that shows the category of each of its rows asks for a small copy of that category's mascot per row
+// (<MascotEcho>). The strip with `echoes` paints them from its own gallery: the same animated model, in miniature, with
+// no second graphics context and no still picture. `echoPainter` redraws them when rows appear (a tab, a filter).
+let echoPainter: (() => void) | null = null;
+let echoQueued = false;
+function requestEchoPaint(): void {
+  if (echoQueued) return;
+  echoQueued = true;
+  requestAnimationFrame(() => {
+    echoQueued = false;
+    echoPainter?.();
+  });
+}
+const ECHO_DOMAINS = new Set(["quality", "security", "dependencies", "tests", "architecture", "infrastructure"]);
+
+/** The mascot of a category in miniature, beside a row of that category; drawn by the strip of the screen (`echoes`). */
+export function MascotEcho({ domain }: { domain: string | null | undefined }) {
+  useEffect(() => {
+    requestEchoPaint();
+  }, [domain]);
+  return domain && ECHO_DOMAINS.has(domain) ? <canvas className="mascot-echo" data-mascot-echo={domain} aria-hidden="true" /> : null;
+}
+
 function newCanvas(): HTMLCanvasElement {
   const canvas = document.createElement("canvas");
   canvas.className = "quality-mascots-canvas";
@@ -37,10 +60,24 @@ const statusTones: Record<string, MascotTone> = { passed: "passed", failed: "fai
 const toneOf = (context: string, status: string): MascotTone => (context === "run" && status === "waiting" ? "alert" : statusTones[status] ?? "neutral");
 
 /**
+ * How the six mascots are laid out (one gallery, one WebGL context, the same animated models in every layout):
+ *   full     the strip as it tells a run or a plan: big mascots, status, coverage lines and a link to their checks;
+ *   compact  a row of small cards (configuration screens): the mascot, its name and status; the card opens its checks;
+ *   cards    the categories of a result: a bigger mascot in a card tinted by the outcome (red with a warning when it
+ *            found something or failed, green with a check when it passed) and the count of findings; it filters;
+ *   mini     six small mascots, each with the mark of its outcome, as a summary on a card that links elsewhere.
+ */
+export type MascotStripVariant = "full" | "compact" | "cards" | "mini";
+
+/** The tint of a category card of a result. */
+const cardTone = (status: string): "bad" | "ok" | "neutral" => (status === "failed" || status === "error" || status === "timeout" || status === "invalid" ? "bad" : status === "passed" || status === "finished" ? "ok" : "neutral");
+
+/**
  * The strip of the six categories. While its data is on the way (`loading`) it holds the room it will take, so what is
  * below it does not jump when it arrives; with no data and nothing loading it is simply not there.
+ * `counts`: findings by category (the `cards` layout shows them); `selected`: the category a screen filters by.
  */
-export function QualityMascotStrip({ snapshot, onSelect, loading = false }: { snapshot: MascotSnapshot | null | undefined; onSelect?: (domain: MascotDomain, ids: string[]) => void; loading?: boolean }) {
+export function QualityMascotStrip({ snapshot, onSelect, loading = false, variant = "full", counts, selected, echoes = false }: { snapshot: MascotSnapshot | null | undefined; onSelect?: (domain: MascotDomain, ids: string[]) => void; loading?: boolean; variant?: MascotStripVariant; counts?: Partial<Record<MascotDomain, number>>; selected?: MascotDomain | null; echoes?: boolean }) {
   const root = useRef<HTMLElement>(null);
   const slot = useRef<HTMLDivElement>(null);
   const gallery = useRef<MascotGallery | null>(null);
@@ -64,6 +101,7 @@ export function QualityMascotStrip({ snapshot, onSelect, loading = false }: { sn
     let isShared = false;
     let resize: ResizeObserver | null = null;
     let intersection: IntersectionObserver | null = null;
+    let painter: (() => void) | null = null;
     const motion = matchMedia("(prefers-reduced-motion: reduce)");
     const invalidate = () => scene?.invalidate();
     const changeMotion = () => { scene?.setReducedMotion(motion.matches); invalidate(); };
@@ -102,6 +140,18 @@ export function QualityMascotStrip({ snapshot, onSelect, loading = false }: { sn
           else scene.add(d.domain, viewport, { status: d.status });
         }
         scene.setReducedMotion(motion.matches);
+        if (echoes) {
+          const painted = scene;
+          painted.echoRoot = document;
+          painter = () => {
+            try {
+              if (healthy(painted)) painted.render(0);
+            } catch {
+              // An echo that cannot be drawn stays empty; the strip itself reports a failed gallery.
+            }
+          };
+          echoPainter = painter;
+        }
         scene.visible = true;
         gallery.current = scene; firstApply.current = true;
         resize = new ResizeObserver(invalidate); resize.observe(root.current);
@@ -121,7 +171,9 @@ export function QualityMascotStrip({ snapshot, onSelect, loading = false }: { sn
     return () => {
       disposed = true; resize?.disconnect(); intersection?.disconnect();
       motion.removeEventListener("change", changeMotion); window.removeEventListener("scroll", invalidate, true);
+      if (painter && echoPainter === painter) echoPainter = null;
       if (scene) {
+        scene.echoRoot = null;
         scene.canvas.remove();
         const current = shared;
         if (isShared && current && current.gallery === scene && current.owner === me) {
@@ -164,13 +216,38 @@ export function QualityMascotStrip({ snapshot, onSelect, loading = false }: { sn
     gallery.current.invalidate();
   }, [snapshot, ready, identity]);
 
-  if (!snapshot) return loading ? <section className="quality-mascots reserved" aria-busy="true" aria-label={t("mascot_configuration")} data-testid="quality-mascots-reserved" /> : null;
+  if (!snapshot) return loading ? <section className={`quality-mascots reserved quality-mascots--${variant}`} aria-busy="true" aria-label={t("mascot_configuration")} data-testid="quality-mascots-reserved" /> : null;
   const announcement = snapshot.domains.map((d) => `${t(`mascot_domain_${d.domain}`)}: ${t(snapshot.context === "configuration" && d.status === "waiting" ? "mascot_enabled" : `mascot_status_${d.status}`)}${d.hasFindings ? `. ${t("mascot_partial_findings")}` : d.hasWarnings ? `. ${t("mascot_warnings")}` : ""}`).join(". ");
   return (
-    <section ref={root} className="quality-mascots" aria-label={t(snapshot.context === "run" ? "mascot_run" : "mascot_configuration")} data-testid="quality-mascots" data-context={snapshot.context}>
+    <section ref={root} className={`quality-mascots quality-mascots--${variant}`} aria-label={t(snapshot.context === "run" ? "mascot_run" : "mascot_configuration")} data-testid="quality-mascots" data-context={snapshot.context} data-variant={variant}>
       <div ref={slot} className="quality-mascots-canvas-slot" />
       <div className="quality-mascots-grid mascot-strip-grid">
-        {snapshot.domains.map((d) => (
+        {variant === "mini" ? snapshot.domains.map((d) => {
+          const tone = cardTone(d.status);
+          return (
+            <span key={d.domain} className="quality-mascot mascot-mini" data-domain={d.domain} data-status={d.status} data-tone={tone} title={`${t(`mascot_domain_${d.domain}`)}: ${t(`mascot_status_${d.status}`)}`}>
+              <span className="quality-mascot-viewport mascot-mini-viewport" data-viewport={d.domain} aria-hidden="true" />
+              {tone !== "neutral" ? <Icon name={tone === "ok" ? "check" : "alert"} /> : null}
+            </span>
+          );
+        }) : variant !== "full" ? snapshot.domains.map((d) => {
+          const label = t(snapshot.context === "configuration" && d.status === "waiting" ? "mascot_enabled" : `mascot_status_${d.status}`);
+          const count = counts?.[d.domain];
+          const toggle = () => {
+            setOpen(open === d.domain ? null : d.domain);
+            onSelect?.(d.domain, d.checks.map((c) => c.id));
+          };
+          return (
+            <button key={d.domain} type="button" className="quality-mascot mascot-card" data-domain={d.domain} data-status={d.status} data-selection={d.selection} data-tone={variant === "cards" ? cardTone(d.status) : "neutral"} aria-expanded={open === d.domain} aria-controls={`${id}-${d.domain}`} aria-pressed={selected !== undefined ? selected === d.domain : undefined} onClick={toggle} title={t("mascot_details", { domain: t(`mascot_domain_${d.domain}`) })}>
+              <span className="quality-mascot-viewport mascot-card-viewport" data-viewport={d.domain} aria-hidden="true" />
+              <span className="mascot-card-text">
+                <strong>{t(`mascot_domain_${d.domain}`)}</strong>
+                <MascotStatus className="quality-mascot-status" status={d.status} tone={toneOf(snapshot.context, d.status)} icon={snapshot.context === "run" && d.status === "waiting" ? "hourglass" : (statusIcons[d.status] ?? "info")} label={label} />
+                {variant === "cards" && count !== undefined ? <small className="mascot-card-count" data-testid={`mascot-count-${d.domain}`}>{count > 0 ? t("mascot_findings_count", { count }) : t("mascot_no_findings")}</small> : null}
+              </span>
+            </button>
+          );
+        }) : snapshot.domains.map((d) => (
           <div key={d.domain} className="quality-mascot mascot-strip-item" data-domain={d.domain} data-status={d.status} data-selection={d.selection}>
             <div className="quality-mascot-viewport mascot-strip-viewport" data-viewport={d.domain} aria-hidden="true" />
             <strong>{t(`mascot_domain_${d.domain}`)}</strong>

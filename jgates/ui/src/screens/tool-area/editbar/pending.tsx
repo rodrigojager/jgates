@@ -18,6 +18,8 @@ interface PendingDraft {
   orphan: boolean;
   updatedAt: string;
   diff: string;
+  /** Names the version of the draft and of the file `diff` was built from; the save sends it back. */
+  reviewHash?: string;
   validation: { status: string; errors?: Array<{ message: string; line: number | null; column: number | null }> } | null;
   usedByPlan: boolean;
   planSha256: string | null;
@@ -66,6 +68,8 @@ export function PendingDrafts({ planHash, onUnresolved, onSaved }: PendingDrafts
   const [usingSaved, setUsingSaved] = useState<Set<string>>(loadChoices);
   const [busy, setBusy] = useState<string | null>(null);
   const [failure, setFailure] = useState<{ key: string; error: unknown } | null>(null);
+  // A save was refused because the draft or its file is no longer the one of the diff on screen; the list was read again.
+  const [reviewChanged, setReviewChanged] = useState(false);
 
   const used = (found.data?.drafts ?? []).filter((d) => d.usedByPlan && !d.orphan);
   const others = (found.data?.drafts ?? []).filter((d) => !d.usedByPlan && !d.orphan);
@@ -78,15 +82,23 @@ export function PendingDrafts({ planHash, onUnresolved, onSaved }: PendingDrafts
     const key = keyOf(d);
     setBusy(key);
     setFailure(null);
+    setReviewChanged(false);
     try {
       await api("POST", `/api/drafts/${encodeURIComponent(d.ref.instance)}/${encodeURIComponent(d.ref.binding)}/save`, {
         ...(d.ref.entry ? { entry: d.ref.entry } : {}),
         ...(allowInvalid ? { allowInvalid: true } : {}),
+        // What is saved is the draft of the diff in this list: one typed again since (another tab), or a file that
+        // moved, is refused by the server instead of being written unseen.
+        ...(d.reviewHash ? { reviewHash: d.reviewHash } : {}),
       });
       setTick((n) => n + 1);
       onSaved();
     } catch (e) {
-      setFailure({ key, error: e });
+      if (e instanceof ApiError && e.code === "REVISION_CONFLICT" && e.body.reviewChanged === true) {
+        // The row of this draft may come back under another key (its date is part of it), so the notice is of the list.
+        setReviewChanged(true);
+        setTick((n) => n + 1);
+      } else setFailure({ key, error: e });
     } finally {
       setBusy(null);
     }
@@ -101,6 +113,12 @@ export function PendingDrafts({ planHash, onUnresolved, onSaved }: PendingDrafts
         <>
           <h2 id="pending-drafts-title">{eb("pending_title")}</h2>
           <p>{eb("pending_lead")}</p>
+          {reviewChanged ? (
+            <div className="notice warn" role="alert" data-testid="pending-review-changed">
+              <Icon name="alert" />
+              <p>{eb("pending_review_changed")}</p>
+            </div>
+          ) : null}
           <ul className="stack">
             {used.map((d) => {
               const key = keyOf(d);
@@ -122,7 +140,7 @@ export function PendingDrafts({ planHash, onUnresolved, onSaved }: PendingDrafts
                   {invalid ? (
                     <div className="notice error" role="status">
                       <Icon name="alert" />
-                      <p>{eb("pending_invalid", { message: `${first?.message ?? ""}${first?.line ? ` (linha ${first.line})` : ""}` })}</p>
+                      <p>{eb(first?.line ? "pending_invalid_at" : "pending_invalid", { message: first?.message ?? "", line: first?.line ?? 0 })}</p>
                     </div>
                   ) : null}
                   <details>

@@ -6,9 +6,10 @@ import { ApiError, api } from "../../../api";
 import { Dialog, ErrorNotice, Pill, Spinner } from "../../../components/common";
 import { DiffView } from "../../../components/DiffView";
 import { Icon } from "../../../components/icons";
+import { useReviewedSave } from "../../../components/reviewed-save";
 import { FormRenderer } from "../../../forms/FormRenderer";
 import { ft } from "../../../forms/i18n";
-import { intentsOf, withPending, type FieldView, type FormView, type Pending } from "../../../forms/model";
+import { intentsOf, withPending, type FieldView, type FormIntent, type FormView, type Pending } from "../../../forms/model";
 import type { ToolTabMeta, ToolTabProps } from "../../../forms/tab";
 import { DerivedForm } from "../../../forms/derived/DerivedForm";
 import type { DerivedField } from "../../../forms/derived/types";
@@ -63,6 +64,12 @@ interface Conflict {
   rebased: ({ ok: true; revision: string | null } & Proposal) | { ok: false; code: string; message: string };
 }
 
+/** What the preview and the save of the form both send: the changes, and the revision of the file they apply to. */
+interface FormRequest {
+  expectedRevision: string | null;
+  intents: FormIntent[];
+}
+
 const formPath = (instance: string, suffix = "") => `/api/forms/${encodeURIComponent(instance)}${suffix}`;
 const short = (revision: string | null | undefined) => (revision ? revision.slice(0, 12) : "-");
 
@@ -102,8 +109,8 @@ function NativeOptions({ instance, active, openFile, onKind }: ToolTabProps & { 
   const [loading, setLoading] = useState(true);
   const [pending, setPending] = useState<Map<string, Pending>>(new Map());
   const [query, setQuery] = useState("");
-  const [review, setReview] = useState<Proposal | null>(null);
-  const [conflict, setConflict] = useState<Conflict | null>(null);
+  // The reconciliation keeps the changes that met the conflict: "reapply" sends those over the revision of its diff.
+  const [conflict, setConflict] = useState<(Conflict & { intents: FormIntent[] }) | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<unknown>(null);
@@ -147,36 +154,47 @@ function NativeOptions({ instance, active, openFile, onKind }: ToolTabProps & { 
 
   const intents = intentsOf(pending);
   const dirty = intents.length > 0;
+  // The diff and the save share one snapshot of the request: Save sends the changes that produced the diff on screen
+  // with the revision that diff was built over, and a change of the form (or of the file read) expires the diff.
+  const { reviewed, review, clear } = useReviewedSave<FormRequest, Proposal>({ expectedRevision: view?.revision ?? null, intents });
 
   async function startReview() {
-    if (!view || !dirty) return;
+    // With the diff already on screen (Ctrl+S inside its dialog) there is nothing new to ask for.
+    if (!view || !dirty || reviewed?.preview.changed) return;
     setBusy(true);
     setSaveError(null);
     setNotice(null);
     try {
-      const r = await api<{ preview: Proposal & { status: string } }>("POST", formPath(id, "/preview"), { expectedRevision: view.revision, intents });
-      if (!r.preview.changed) setNotice(ft("unchanged"));
-      else setReview(r.preview);
+      const got: { preview: Proposal | null } = { preview: null };
+      await review(async (snapshot) => {
+        const r = await api<{ preview: Proposal & { status: string } }>("POST", formPath(id, "/preview"), snapshot);
+        got.preview = r.preview;
+        return r.preview;
+      });
+      if (got.preview && !got.preview.changed) {
+        clear();
+        setNotice(ft("unchanged"));
+      }
     } catch (e) {
-      if (e instanceof ApiError && e.code === "REVISION_CONFLICT") setConflict(e.body.conflict as Conflict);
+      if (e instanceof ApiError && e.code === "REVISION_CONFLICT") setConflict({ ...(e.body.conflict as Conflict), intents });
       else setSaveError(e);
     } finally {
       setBusy(false);
     }
   }
 
-  async function save(expectedRevision: string | null) {
+  async function save(request: FormRequest) {
     setBusy(true);
     setSaveError(null);
     try {
-      const r = await api<{ save: { status: string; revision: string | null } }>("PUT", formPath(id), { expectedRevision, intents });
-      setReview(null);
+      const r = await api<{ save: { status: string; revision: string | null } }>("PUT", formPath(id), request);
+      clear();
       setConflict(null);
       await load();
       setNotice(r.save.status === "saved" ? ft("saved", { revision: short(r.save.revision) }) : ft("unchanged"));
     } catch (e) {
-      setReview(null);
-      if (e instanceof ApiError && e.code === "REVISION_CONFLICT") setConflict(e.body.conflict as Conflict);
+      clear();
+      if (e instanceof ApiError && e.code === "REVISION_CONFLICT") setConflict({ ...(e.body.conflict as Conflict), intents: request.intents });
       else setSaveError(e);
     } finally {
       setBusy(false);
@@ -349,16 +367,16 @@ function NativeOptions({ instance, active, openFile, onKind }: ToolTabProps & { 
         ) : null}
       </aside>
 
-      {review ? (
-        <Dialog title={ft("diff_title")} onClose={() => setReview(null)} wide>
+      {reviewed?.preview.changed ? (
+        <Dialog title={ft("diff_title")} onClose={clear} wide>
           <p className="small">{fileLabel}</p>
-          <DiffView diff={review.diff} />
+          <DiffView diff={reviewed.preview.diff} />
           <div className="row wrap">
-            <button type="button" className="btn primary" disabled={busy} onClick={() => save(view.revision)}>
+            <button type="button" className="btn primary" disabled={busy} onClick={() => save(reviewed.payload)}>
               {busy ? <Spinner /> : null}
               {busy ? ft("saving") : ft("save")}
             </button>
-            <button type="button" className="btn" onClick={() => setReview(null)}>
+            <button type="button" className="btn" onClick={clear}>
               {ft("back")}
             </button>
           </div>
@@ -384,7 +402,7 @@ function NativeOptions({ instance, active, openFile, onKind }: ToolTabProps & { 
           )}
           <div className="row wrap">
             {conflict.rebased.ok ? (
-              <button type="button" className="btn primary" disabled={busy} onClick={() => save(conflict.current.revision)}>
+              <button type="button" className="btn primary" disabled={busy} onClick={() => save({ expectedRevision: conflict.current.revision, intents: conflict.intents })}>
                 {ft("conflict_reapply")}
               </button>
             ) : null}

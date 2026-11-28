@@ -4,6 +4,7 @@ import { DerivedForm } from "../../forms/derived/DerivedForm";
 import { api } from "../../api";
 import { ErrorNotice, Loading, Pill, Updating, useAsync } from "../../components/common";
 import { Icon } from "../../components/icons";
+import { IconButton, PageHeader } from "../../components/page";
 import { OriginLine, type OriginRef, type SaveTarget } from "../../components/origin";
 import { useToast } from "../../components/Toast";
 import { t, tOr } from "../../i18n";
@@ -82,28 +83,50 @@ function ruleText(rule: Rule): string {
 
 function Arrow({ blocked }: { blocked: boolean }) {
   return (
-    <svg className={`arch-arrow${blocked ? " blocked" : ""}`} viewBox="0 0 48 16" width="48" height="16" role="img" aria-label={blocked ? t("cfa_arrow_blocked") : t("cfa_arrow_allowed")}>
+    <svg className={`arch-arrow${blocked ? " blocked" : ""}`} viewBox="0 0 48 16" width="48" height="16" aria-hidden="true">
       <line x1="2" y1="8" x2="38" y2="8" stroke="currentColor" strokeWidth="1.7" strokeDasharray={blocked ? "4 3" : undefined} />
-      {blocked ? <path d="M18 3l8 10M26 3l-8 10" stroke="currentColor" strokeWidth="1.7" fill="none" /> : <path d="M36 3l8 5-8 5" stroke="currentColor" strokeWidth="1.7" fill="none" />}
+      <path d="M36 3l8 5-8 5" stroke="currentColor" strokeWidth="1.7" fill="none" />
+      {blocked ? <path d="M18 3l8 10M26 3l-8 10" stroke="currentColor" strokeWidth="1.7" fill="none" /> : null}
     </svg>
   );
 }
 
 function LayerMap({ layers, rules }: { layers: Layer[]; rules: Rule[] }) {
-  const forbidden = rules.filter((r) => r.kind === "forbidden-dependency" && r.enabled);
-  const isBlocked = (a: string, b: string): boolean => forbidden.some((r) => (r.from === a && (r.to ?? []).includes(b)) || (r.from === b && (r.to ?? []).includes(a)));
+  const forbidden = rules.flatMap((r) => {
+    const from = r.from;
+    return r.kind === "forbidden-dependency" && r.enabled && from
+      ? (r.to ?? []).map((to) => ({ rule: r.id, from, to }))
+      : [];
+  });
+  const labels = new Map(layers.map((layer) => [layer.id, layer.label]));
   if (layers.length === 0) return <p className="small muted">{t("cfa_map_empty")}</p>;
   return (
-    <div className="arch-map" data-testid="arch-map">
-      {layers.map((layer, i) => (
-        <div className="arch-step" key={layer.id}>
-          <div className="arch-layer" data-layer={layer.id}>
-            <strong>{layer.label}</strong>
-            <code className="small">{[...layer.paths, ...layer.modules].join(", ")}</code>
-          </div>
-          {i < layers.length - 1 ? <Arrow blocked={isBlocked(layer.id, (layers[i + 1] as Layer).id)} /> : null}
-        </div>
-      ))}
+    <div className="stack" data-testid="arch-map">
+      <div className="arch-map">
+        {layers.map((layer, i) => {
+          const next = layers[i + 1]?.id;
+          const restricted = forbidden.some(({ from, to }) => (from === layer.id && to === next) || (to === layer.id && from === next));
+          return (
+            <div className="arch-step" key={layer.id}>
+              <div className="arch-layer" data-layer={layer.id}>
+                <strong>{layer.label}</strong>
+                <code className="small">{[...layer.paths, ...layer.modules].join(", ")}</code>
+              </div>
+              {next && !restricted ? <span role="img" aria-label={t("cfa_arrow_allowed")}><Arrow blocked={false} /></span> : null}
+            </div>
+          );
+        })}
+      </div>
+      {forbidden.length > 0 ? (
+        <ul className="arch-rules">
+          {forbidden.map(({ rule, from, to }) => (
+            <li className="row wrap" key={JSON.stringify([rule, from, to])} data-from={from} data-to={to}>
+              <Arrow blocked />
+              <span>{t("cfa_rule_forbidden", { from: labels.get(from) ?? from, to: labels.get(to) ?? to })}</span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </div>
   );
 }
@@ -139,23 +162,26 @@ export default function ConfigArchitectureScreen() {
 
   return (
     <div className="stack" aria-busy={view.reloading}>
-      <div className="between wrap">
-        <div>
-          <h1>{t("cfa_title")}</h1>
-          <p>{t("cfa_lead")}</p>
-          <Updating active={view.reloading} />
-        </div>
-        <div className="row wrap">
-          {v.exists ? (
-            <button type="button" className="btn primary" data-testid="edit-guided" disabled={governedReason !== null || v.problems.length > 0} onClick={() => setEditing(true)}>
-              {t("cfa_edit_guided")}
-            </button>
-          ) : null}
-          <a className="btn" href={yamlHref(v.file, "")} data-testid="edit-yaml">
-            {t("cfa_edit_yaml")}
-          </a>
-        </div>
-      </div>
+      <PageHeader
+        icon="layers"
+        title={t("cfa_title")}
+        purpose={t("cfa_lead")}
+        actions={
+          <>
+            <IconButton icon="back" label={t("nav_rules")} href="#/config" />
+            <a className="btn" href={yamlHref(v.file, "")} data-testid="edit-yaml">
+              <Icon name="doc" /> {t("cfa_edit_yaml")}
+            </a>
+            {v.exists ? (
+              <button type="button" className="btn primary" data-testid="edit-guided" disabled={governedReason !== null || v.problems.length > 0} onClick={() => setEditing(true)}>
+                <Icon name="edit" /> {t("cfa_edit_guided")}
+              </button>
+            ) : null}
+          </>
+        }
+      >
+        <Updating active={view.reloading} />
+      </PageHeader>
       {governedReason ? (
         <div className="notice warn" role="status" data-testid="governed-note">
           <Icon name="lock" />

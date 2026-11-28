@@ -13,8 +13,8 @@ const t = translator("lifecycle");
  */
 export const command: CommandModule = {
   name: "status",
-  description: t("lifecycle_status_description"),
-  options: [{ name: "cwd", type: "string", description: t("lifecycle_option_cwd") }],
+  get description() { return t("lifecycle_status_description"); },
+  options: [{ name: "cwd", type: "string", get description() { return t("lifecycle_option_cwd"); } }],
   async run(ctx) {
     const extra = ctx.args[0];
     if (extra !== undefined) return reportError(ctx, ctx.json, "UNEXPECTED_ARGUMENT", t("lifecycle_unexpected_argument", { name: extra }), t("lifecycle_status_usage"), EXIT_USAGE);

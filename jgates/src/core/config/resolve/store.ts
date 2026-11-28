@@ -1,6 +1,6 @@
 import { canonicalJson } from "../../ids/index.js";
 import { translator } from "../../../i18n/index.js";
-import { decodePointer, isDescendant, isPlainObject, type LayerOp, type ListOp } from "./pointer.js";
+import { ancestorsOf, decodePointer, isDescendant, isPlainObject, type LayerOp, type ListOp } from "./pointer.js";
 import type { FieldWrite, Origin, ResolvedField, ResolveIssue } from "./types.js";
 
 interface FieldState {
@@ -19,7 +19,27 @@ const same = (a: unknown, b: unknown): boolean => canonicalJson(a) === canonical
  */
 export class FieldStore {
   private readonly fields = new Map<string, FieldState>();
+  /**
+   * How many leaves sit under each pointer. A configuration has thousands of leaves and every write asks "is anything
+   * under this pointer?" and "is a leaf above it?": answering from this count and from the pointer's own ancestors keeps
+   * a write independent of how many leaves there are (looking at every leaf made a resolve quadratic).
+   */
+  private readonly under = new Map<string, number>();
   private readonly t = translator("config");
+
+  private put(key: string, state: FieldState): void {
+    if (!this.fields.has(key)) for (const a of ancestorsOf(key)) this.under.set(a, (this.under.get(a) ?? 0) + 1);
+    this.fields.set(key, state);
+  }
+
+  private remove(key: string): void {
+    if (!this.fields.delete(key)) return;
+    for (const a of ancestorsOf(key)) {
+      const n = (this.under.get(a) ?? 0) - 1;
+      if (n > 0) this.under.set(a, n);
+      else this.under.delete(a);
+    }
+  }
 
   constructor(private readonly missingRemove: "warning" | "error" | "ignore" = "warning") {}
 
@@ -28,7 +48,7 @@ export class FieldStore {
     const write = (value: unknown, kind: FieldWrite["op"], previous: FieldState | undefined, operation?: unknown): void => {
       const entry: FieldWrite = { ...origin, path: op.path, value, op: kind, ...(operation !== undefined ? { operation } : {}) };
       const history = previous ? [...previous.history, entry] : [entry];
-      this.fields.set(op.pointer, { segments: op.segments, value, history });
+      this.put(op.pointer, { segments: op.segments, value, history });
     };
 
     if (op.kind === "set" && op.segments[op.segments.length - 1] === "enabled" && op.value === null) {
@@ -91,16 +111,16 @@ export class FieldStore {
   }
 
   private hasDescendants(pointer: string): boolean {
-    for (const key of this.fields.keys()) if (isDescendant(key, pointer)) return true;
-    return false;
+    return (this.under.get(pointer) ?? 0) > 0;
   }
 
   private dropLeafAncestors(pointer: string): void {
-    for (const key of [...this.fields.keys()]) if (isDescendant(pointer, key)) this.fields.delete(key);
+    for (const key of ancestorsOf(pointer)) this.remove(key);
   }
 
   /** Removes the leaves under a pointer that is about to get a plain value; returns them as one previous state. */
   private takeSubtree(pointer: string): FieldState | undefined {
+    if (!this.hasDescendants(pointer)) return undefined;
     const under = [...this.fields.entries()].filter(([key]) => isDescendant(key, pointer));
     if (under.length === 0) return undefined;
     const value: Record<string, unknown> = {};
@@ -110,7 +130,7 @@ export class FieldStore {
       setIn(value, state.segments.slice(base), state.value);
       const last = state.history[state.history.length - 1];
       if (last) latest = last;
-      this.fields.delete(key);
+      this.remove(key);
     }
     return latest ? { segments: decodePointer(pointer) ?? [], value, history: [{ ...latest, value }] } : undefined;
   }

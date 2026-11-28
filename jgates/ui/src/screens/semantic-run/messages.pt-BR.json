@@ -1,7 +1,7 @@
 {
-  "semrun_back": "Histórico semântico",
-  "semrun_title": "Revisão semântica em andamento",
-  "semrun_not_found": "Esta revisão semântica não existe neste workspace.",
+  "semrun_back": "Histórico das revisões por IA",
+  "semrun_title": "Revisão por IA em andamento",
+  "semrun_not_found": "Esta revisão por IA não existe neste workspace.",
   "semrun_summary": "Estado da revisão",
   "semrun_state_running": "Em andamento",
   "semrun_state_finished": "Terminada",
@@ -20,7 +20,7 @@
   "semrun_events": "Eventos",
   "semrun_events_empty": "Nenhum evento ainda.",
   "semrun_open_results": "Abrir a página completa de resultados",
-  "semrun_mascots_label": "Execução da revisão semântica",
+  "semrun_mascots_label": "Execução da revisão por IA",
   "semrun_mascot_atlas_role": "Reconhecimento",
   "semrun_mascot_trace_role": "Caça guiada pela cobertura",
   "semrun_mascot_verdict_role": "Validação dos candidatos",
@@ -31,6 +31,7 @@
   "semrun_mascot_state_working": "Trabalhando",
   "semrun_mascot_state_done": "Concluído",
   "semrun_mascot_state_incomplete": "Incompleto",
+  "semrun_mascot_state_unknown": "Desconhecido",
   "semrun_mascot_state_failed": "Falhou",
   "semrun_mascot_state_cancelled": "Cancelado",
   "semrun_mascot_state_pending": "pendente",
@@ -53,5 +54,6 @@
   "semrun_process_ok": "terminou",
   "semrun_process_timed_out": "interrompido: o tempo limite foi atingido",
   "semrun_process_cancelled": "cancelado",
-  "semrun_process_failed": "falhou com código de saída {code}"
+  "semrun_process_failed": "falhou com código de saída {code}",
+  "semrun_title_done": "Resultado da revisão por IA"
 }
