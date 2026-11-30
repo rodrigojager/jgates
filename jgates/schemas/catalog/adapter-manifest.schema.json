@@ -125,7 +125,8 @@
             }
           }
         },
-        "unavoidableWorkspaceWrites": { "type": "array", "items": { "type": "string" } }
+        "unavoidableWorkspaceWrites": { "type": "array", "items": { "type": "string" } },
+        "workspaceWriteNotes": { "type": "object", "additionalProperties": { "type": "string" } }
       }
     },
     "toggles": {

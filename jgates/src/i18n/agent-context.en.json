@@ -18,6 +18,8 @@
   "agent_context_disabled_item": "- {id} (origin: {origin}){reason}",
   "agent_context_stages_title": "Stages",
   "agent_context_stage_item": "- {id}: {state}{reason}",
+  "agent_context_omitted_stages": "Stages omitted ({blocking} requiring attention, {other} other).",
+  "agent_context_omitted_findings": "Findings omitted ({blocking} blocking, {other} other).",
   "agent_context_approved_waivers": "Approval: approved with {waivers, plural, one {# waiver} other {# waivers}}{more, plural, =0 {} other { ({findings, plural, one {# finding} other {# findings}})}}. The findings listed as waived below were dismissed by a person; they are not fixed.",
   "agent_context_waivers_rule": "The agent must not create, edit or remove waivers (.jgates/waivers.json or --waiver): dismissing a finding is the decision of a person, never of an agent.",
   "agent_context_waived_title": "Findings dismissed by waivers ({shown} of {total})",
@@ -37,6 +39,9 @@
   "agent_context_architecture_title": "Architecture coverage",
   "agent_context_architecture_item": "- {tool}: graph {status}, {unresolved, plural, one {# unresolved dependency} other {# unresolved dependencies}}{reason}",
   "agent_context_reproduce_title": "How to reproduce",
+  "agent_context_note_current_files": "This command validates the current files.",
+  "agent_context_note_fields_missing": "The saved result has no request record for these fields ({fields}).",
+  "agent_context_note_refs_pinned": "The command uses the resolved Git revisions recorded by the run.",
   "agent_context_truncated": "The list was cut at {max} items; see the full result with: {command}",
   "agent_context_report_command": "jgates report {runId} --format json"
 }

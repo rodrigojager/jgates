@@ -80,6 +80,10 @@
           "required": {
             "type": "boolean"
           },
+          "graphOnly": {
+            "description": "import-linter, dependency-cruiser: allow a complete dependency graph to satisfy the architecture check when zero policies are evaluated. Existing contracts and rules still run.",
+            "type": "boolean"
+          },
           "persona": {
             "description": "zizmor: how strict the audit is (regular: few false positives; pedantic: code smells too; auditor: false positives accepted).",
             "enum": [

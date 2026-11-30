@@ -65,6 +65,28 @@
         "type": "string"
       }
     },
+    "blockerLedger": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "chunk", "files", "source", "text", "disposition"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^B[1-9][0-9]*$" },
+          "chunk": { "type": "string" },
+          "files": { "type": "array", "items": { "type": "string" } },
+          "source": { "enum": ["hard-blocker", "blocking-finding"] },
+          "text": { "type": "string" },
+          "disposition": { "enum": ["retained", "adjudicated"] },
+          "reason": { "type": "string", "pattern": "\\S" }
+        },
+        "if": { "properties": { "disposition": { "const": "adjudicated" } } },
+        "then": { "required": ["reason"] },
+        "additionalProperties": false
+      }
+    },
+    "consolidation": {
+      "enum": ["deterministic", "synthesis", "staged-synthesis"]
+    },
     "scoreBreakdown": {
       "type": "array",
       "items": {
@@ -151,6 +173,50 @@
         "type": "string"
       }
     },
+    "scopeReport": {
+      "type": "object",
+      "required": ["view", "requested", "listedCount", "excludedCount", "omitted"],
+      "properties": {
+        "view": { "enum": ["worktree", "revision"] },
+        "revision": {
+          "type": "object",
+          "required": ["baseRef", "headRef", "baseSha", "headSha", "mergeBase"],
+          "properties": {
+            "baseRef": { "type": "string" },
+            "headRef": { "type": "string" },
+            "baseSha": { "type": "string" },
+            "headSha": { "type": "string" },
+            "mergeBase": { "type": "string" }
+          }
+        },
+        "requested": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "state", "listed", "selected"],
+            "properties": {
+              "path": { "type": "string" },
+              "state": { "enum": ["selected", "missing", "empty", "fully-excluded"] },
+              "listed": { "type": "integer", "minimum": 0 },
+              "selected": { "type": "integer", "minimum": 0 },
+              "excludedBy": { "$ref": "#/$defs/excludingRule" }
+            }
+          }
+        },
+        "listedCount": { "type": "integer", "minimum": 0 },
+        "excludedCount": { "type": "integer", "minimum": 0 },
+        "omitted": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/excludingRule",
+            "required": ["path"],
+            "properties": { "path": { "type": "string" } }
+          }
+        },
+        "emptyReason": { "enum": ["unchanged", "fully-excluded"] }
+      }
+    },
     "provider": {
       "type": "string"
     },
@@ -159,6 +225,16 @@
     },
     "reports": {
       "type": "object"
+    }
+  },
+  "$defs": {
+    "excludingRule": {
+      "type": "object",
+      "required": ["source", "pattern"],
+      "properties": {
+        "source": { "type": "string" },
+        "pattern": { "type": "string" }
+      }
     }
   },
   "if": { "properties": { "status": { "const": "INVALID" } }, "required": ["status"] },

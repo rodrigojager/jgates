@@ -106,6 +106,12 @@ Toda página de ferramenta mostra o formulário de configurações dela, também
 - **Dependências** (`#/config/dependencies`): os gerenciadores de pacotes que o JGates encontrou e o formulário do `.jgates/dependencies.yml` (registries privados dão o nome do segredo, nunca o token).
 - **Imagem de extensão** (`#/config/image`): o Dockerfile da sua imagem de extensão, se ela está pronta ou desatualizada (com a causa) e **Reconstruir**.
 
+#### Limites de execução
+
+`execution.budgets.totalSeconds` define um prazo a partir da primeira fase de execução. Ao atingir o prazo, as verificações em andamento param, as pendentes são bloqueadas e a validação fica incompleta. O limite separado de `execution.timeoutSeconds` por verificação tem padrão de 1.800 segundos. `execution.failFast` atua como `--fail-fast`. Os resultados mostram onde a validação parou e quais verificações foram puladas. Você pode definir `execution.dataMaxAgeDays` e `coverage.minimum`, inclusive um mínimo por componente. Sem mínimo de cobertura explícito, o pytest usa o `fail_under` do componente quando configurado.
+
+`execution.budgets.memoryMegabytes` e `execution.budgets.processes` limitam cada contêiner que o JGates inicia. O plano e o resultado identificam verificações sem contêiner separado e serviços cujos limites vêm do arquivo Compose do projeto. `execution.budgets.logMegabytes` limita em MiB os logs capturados ao longo da validação. Logs truncados exibem um aviso e os adaptadores continuam recebendo a saída necessária para determinar os resultados.
+
 ### Templates, Arquitetura e Serviços
 
 - **Templates**: **Criar template** é um passo a passo: o que ele verifica (a capacidade, escolhida pelo nome), onde se aplica (linguagens e frameworks, um de cada vez), o comando (um executável mais uma lista de argumentos) e uma revisão com a diferença de cada arquivo. Templates do projeto podem ser editados e apagados; um arquivo de template que o `jgates.yml` não usa aparece como **Fora do jgates.yml**, com **Usar neste projeto**.
@@ -131,6 +137,8 @@ Abra **Validar > Nova validação**. Em **O que validar**, escolha os gates, o a
 
 Quando uma validação pede os dois gates, a tela da sequência mostra as duas execuções, a decisão da transição e os links de cada uma. A revisão por IA só começa após uma validação aprovada, completa, atual e sem redução. Se o avanço manual foi selecionado, avance pela tela da sequência ou use `jgates run --advance <seq_id>`. A tela também permite cancelar uma sequência ativa. Cada execução mantém o próprio resultado.
 
+O Histórico compara execuções encerradas. Uma execução incompleta na revisão final oferece evidência insuficiente para classificar um achado ausente como resolvido. A comparação informa se a proveniência registrada coincide, diverge ou é desconhecida e distingue uma lista de verificações indisponível de uma lista registrada como vazia. Por padrão, os filtros de achados combinam com a mesma ocorrência. Escolha **Qualquer achado** para permitir que ocorrências diferentes da execução atendam a filtros diferentes.
+
 ## Executar e ler o resultado
 
 A tela da execução mostra as cinco fases (sincronização, dependências, serviços, verificações, desligar os serviços), cada uma com o log fechado até você abrir, e as verificações uma vez, conforme terminam. Quando a execução termina, o estado dela diz a decisão (uma execução reprovada nunca aparece só como "concluída") e **Abrir o resultado** leva a ele. O resultado também se abre pelo Histórico (`#/validations`) e pela visão geral, cujo próximo passo depois de uma execução é o resultado.
@@ -149,6 +157,8 @@ A tela do resultado:
 O relatório de uma revisão por IA (`#/semantic/results/<execução>`) tem ações próprias: cada achado `needs-validation` de um método que lê o código tem **Tentar reproduzir**, e a lista tem **Tentar reproduzir todos (N)**. Antes, uma confirmação mostra quantos achados serão tentados, o máximo de chamadas ao modelo que pode gastar e que roda os testes do projeto em um contêiner sem rede; nada começa antes de **Confirmar e iniciar**. Depois, o achado mostra **Confirmado por execução**, com um link para a execução da reprodução e o teste com a saída mascarada, ou **Reprodução tentada** com o motivo, ainda precisando de validação. A ação fica desabilitada, com o motivo, quando nenhum executor de testes aceito roda o arquivo do achado, quando não há motor de contêineres pronto ou quando as dependências não estão preparadas (com **Preparar dependências**). Veja [o gate semântico](semantic-gate.pt-BR.md#tentar-reproduzir-um-achado).
 
 Uma verificação que não pode rodar diz por quê e o que fazer (veja os [códigos de motivo](troubleshooting.pt-BR.md#códigos-de-motivo)). O teste de mutação, por exemplo, não se aplica enquanto os testes do próprio projeto falham, e roda quando eles passam.
+
+Os logs abrem em páginas UTF-8 com valores sensíveis mascarados. O Resultado e o Histórico usam a atribuição de componentes salva com a execução ou com seu plano congelado. Atribuições reconstruídas para execuções antigas são identificadas. O SARIF usa os estados nativos da linha de base quando a comparação classifica todos os achados exportados. A data final de uma dispensa é uma data de calendário em UTC. Datas inválidas em registros antigos aparecem como vencidas, com um diagnóstico.
 
 ## Revisões por IA e ASVS
 

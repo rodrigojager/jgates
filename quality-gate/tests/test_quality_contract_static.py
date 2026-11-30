@@ -144,16 +144,14 @@ class StaticQualityGateContractTests(unittest.TestCase):
         for tool in forbidden_tool_impls:
             self.assertNotIn(tool, wrapper.lower())
 
-    def test_powershell_wrapper_is_thin_and_docker_first(self) -> None:
+    def test_powershell_wrapper_delegates_to_the_node_entry_point(self) -> None:
         wrapper = read("quality-gate.ps1")
 
-        self.assertIn("& docker @RunArgs", wrapper)
-        self.assertIn('"check"', wrapper)
-        self.assertIn('"/workspace"', wrapper)
-        self.assertIn(".quality/reports", wrapper)
-        self.assertIn('$RunArgs.Add("--user")', wrapper)
-        self.assertIn('$RunArgs.Add("0")', wrapper)
-        self.assertIn('$RunArgs.Add("QUALITY_GATE_SCOPE=full")', wrapper)
+        self.assertIn('Join-Path $PSScriptRoot "bin/quality-gate.js"', wrapper)
+        self.assertIn("$startInfo.FileName = $node.Path", wrapper)
+        self.assertIn("exit $child.ExitCode", wrapper)
+        self.assertNotIn("& docker", wrapper)
+        self.assertNotIn("QUALITY_GATE_SCOPE=full", wrapper)
 
     def test_npm_package_includes_bundled_sidecar_build_context(self) -> None:
         package = json.loads(read("package.json"))

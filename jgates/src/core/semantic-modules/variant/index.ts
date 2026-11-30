@@ -18,7 +18,7 @@
 //                 earlier run (any method), searches the whole readable scope along host-checked axes and triages every
 //                 variant in its own fresh context. It adds no generic audit prompt.
 import { normalizeScopePath } from "../../semantic-scope/index.js";
-import type { ArtifactCheck, ArtifactCheckContext, Candidate, InvestigationModule, ModuleApplicability, ModuleApplicabilityInput, ModuleBriefInput, ModuleFinalizeInput, ModuleFinalizeOutput } from "../../semantic-executor/index.js";
+import { SEVERITY_SHAPE, type ArtifactCheck, type ArtifactCheckContext, type Candidate, type InvestigationModule, type ModuleApplicability, type ModuleApplicabilityInput, type ModuleBriefInput, type ModuleFinalizeInput, type ModuleFinalizeOutput } from "../../semantic-executor/index.js";
 import { checkCandidates, checkVerdict, isObj, list, priorSemanticRuns, seenPaths, seenRef, str, strings, briefJson } from "../complementary/shared.js";
 import { loadTobMethod, tobProvenance, type TobMethodMaterial } from "../complementary/vendor.js";
 
@@ -123,8 +123,8 @@ export function collectSeeds(input: Pick<ModuleApplicabilityInput, "runDir" | "r
 const seedsOf = (inputs: Readonly<Record<string, unknown>> | undefined): VariantSeed[] => (inputs?.seeds as VariantSeed[] | undefined) ?? [];
 
 const ROOT_SHAPE = `{"summary": "...", "seeds": [{"seed_id": "S1", "reproduced": true, "root_cause": "this exists because [data] reaches [operation] without [protection]", "exact_match": {"path": "the seed file you read", "line": 12}, "axes": [{"id": "short-id", "description": "...", "constructs": ["identifiers or code shapes to search"], "leads": ["files you saw where the constructs occur"]}], "reason": "when not reproduced: why"}]}`;
-const SWEEP_SHAPE = `{"summary": "...", "axes": [{"id": "<axis id>", "state": "searched|pending", "patterns": [{"level": 0, "pattern": "what you searched", "matches": 3, "noise": 1}], "reason": "required when pending"}], "candidates": [{"title": "...", "path": "...", "line": 12, "severity": "blocking|important|suggestion|nit", "rationale": "...", "seed_id": "S1", "axis": "<axis id>", "level": 1, "missing_protection": "..."}]}`;
-const TRIAGE_SHAPE = `{"candidateId": "C1", "confirmation": "confirmed|rejected|needs-validation", "reason": "...", "evidence": [{"path": "...", "line": 12, "note": "..."}], "severity": "blocking|important|suggestion|nit (surviving variants)", "reachable": true, "controllable": true, "unprotected": true, "safe_reason": "required when rejected: the protection that makes it safe", "confidence": "low|medium|high"}`;
+const SWEEP_SHAPE = `{"summary": "...", "axes": [{"id": "<axis id>", "state": "searched|pending", "patterns": [{"level": 0, "pattern": "what you searched", "matches": 3, "noise": 1}], "reason": "required when pending"}], "candidates": [{"title": "...", "path": "...", "line": 12, "severity": "${SEVERITY_SHAPE}", "rationale": "...", "seed_id": "S1", "axis": "<axis id>", "level": 1, "missing_protection": "..."}]}`;
+const TRIAGE_SHAPE = `{"candidateId": "C1", "confirmation": "confirmed|rejected|needs-validation", "reason": "...", "evidence": [{"path": "...", "line": 12, "note": "..."}], "severity": "${SEVERITY_SHAPE} (surviving variants)", "reachable": true, "controllable": true, "unprotected": true, "safe_reason": "required when rejected: the protection that makes it safe", "confidence": "low|medium|high"}`;
 
 function checkRootCause(value: Record<string, unknown>, ctx: ArtifactCheckContext): ArtifactCheck {
   const problems: string[] = [];

@@ -31,7 +31,10 @@ export const PROVIDER_FIELDS: readonly ProviderField[] = ["baseUrl", "model", "a
 export type Origin = "project" | "user" | "default" | "unset";
 
 /** A provider of the semantic-gate package: id, aliases, defaults and the fields a preference may set. */
+export type InvestigationBackendKind = "provider-tools" | "agent-cli";
+
 export interface ProviderInfo {
+  investigation: InvestigationBackendKind | null;
   id: string;
   aliases: readonly string[];
   kind: "http" | "cli";
@@ -42,18 +45,23 @@ export interface ProviderInfo {
 
 /** Same table as PROVIDER_DEFAULTS of semantic-gate/src/config.ts (the cross-read test compares them). */
 export const PROVIDERS: readonly ProviderInfo[] = [
-  { id: "anthropic", aliases: ["claude", "claude-api"], kind: "http", baseUrl: "https://api.anthropic.com", apiKeyEnv: "ANTHROPIC_API_KEY", fields: ["baseUrl", "model", "apiKeyEnv"] },
-  { id: "gemini", aliases: ["gemini-api"], kind: "http", baseUrl: "https://generativelanguage.googleapis.com/v1beta", apiKeyEnv: "GEMINI_API_KEY", fields: ["baseUrl", "model", "apiKeyEnv"] },
-  { id: "ollama", aliases: [], kind: "http", baseUrl: "http://127.0.0.1:11434", apiKeyEnv: null, fields: ["baseUrl", "model"] },
-  { id: "openai", aliases: [], kind: "http", baseUrl: "https://api.openai.com/v1", apiKeyEnv: "OPENAI_API_KEY", fields: ["baseUrl", "model", "apiKeyEnv"] },
-  { id: "openai-compatible", aliases: [], kind: "http", baseUrl: null, apiKeyEnv: "SEMANTIC_GATE_API_KEY", fields: ["baseUrl", "model", "apiKeyEnv"] },
-  { id: "opencode-api", aliases: [], kind: "http", baseUrl: "https://opencode.ai/inference/openai/v1", apiKeyEnv: "OPENCODE_API_KEY", fields: ["baseUrl", "model", "apiKeyEnv"] },
-  { id: "openrouter", aliases: [], kind: "http", baseUrl: "https://openrouter.ai/api/v1", apiKeyEnv: "OPENROUTER_API_KEY", fields: ["baseUrl", "model", "apiKeyEnv"] },
-  { id: "claude-code", aliases: [], kind: "cli", baseUrl: null, apiKeyEnv: null, fields: ["model"] },
-  { id: "codex-cli", aliases: [], kind: "cli", baseUrl: null, apiKeyEnv: null, fields: ["model"] },
-  { id: "gemini-cli", aliases: [], kind: "cli", baseUrl: null, apiKeyEnv: null, fields: ["model"] },
-  { id: "opencode", aliases: [], kind: "cli", baseUrl: null, apiKeyEnv: null, fields: ["model"] },
+  { id: "anthropic", investigation: "provider-tools", aliases: ["claude", "claude-api"], kind: "http", baseUrl: "https://api.anthropic.com", apiKeyEnv: "ANTHROPIC_API_KEY", fields: ["baseUrl", "model", "apiKeyEnv"] },
+  { id: "gemini", investigation: null, aliases: ["gemini-api"], kind: "http", baseUrl: "https://generativelanguage.googleapis.com/v1beta", apiKeyEnv: "GEMINI_API_KEY", fields: ["baseUrl", "model", "apiKeyEnv"] },
+  { id: "ollama", investigation: null, aliases: [], kind: "http", baseUrl: "http://127.0.0.1:11434", apiKeyEnv: null, fields: ["baseUrl", "model"] },
+  { id: "openai", investigation: "provider-tools", aliases: [], kind: "http", baseUrl: "https://api.openai.com/v1", apiKeyEnv: "OPENAI_API_KEY", fields: ["baseUrl", "model", "apiKeyEnv"] },
+  { id: "openai-compatible", investigation: "provider-tools", aliases: [], kind: "http", baseUrl: null, apiKeyEnv: "SEMANTIC_GATE_API_KEY", fields: ["baseUrl", "model", "apiKeyEnv"] },
+  { id: "opencode-api", investigation: "provider-tools", aliases: [], kind: "http", baseUrl: "https://opencode.ai/inference/openai/v1", apiKeyEnv: "OPENCODE_API_KEY", fields: ["baseUrl", "model", "apiKeyEnv"] },
+  { id: "openrouter", investigation: "provider-tools", aliases: [], kind: "http", baseUrl: "https://openrouter.ai/api/v1", apiKeyEnv: "OPENROUTER_API_KEY", fields: ["baseUrl", "model", "apiKeyEnv"] },
+  { id: "claude-code", investigation: "agent-cli", aliases: [], kind: "cli", baseUrl: null, apiKeyEnv: null, fields: ["model"] },
+  { id: "codex-cli", investigation: "agent-cli", aliases: [], kind: "cli", baseUrl: null, apiKeyEnv: null, fields: ["model"] },
+  { id: "gemini-cli", investigation: null, aliases: [], kind: "cli", baseUrl: null, apiKeyEnv: null, fields: ["model"] },
+  { id: "opencode", investigation: null, aliases: [], kind: "cli", baseUrl: null, apiKeyEnv: null, fields: ["model"] },
 ];
+
+export function investigationBackendOf(provider: string | null, connection: boolean): InvestigationBackendKind | null {
+  if (connection || provider === "mock") return "provider-tools";
+  return provider ? knownProvider(provider)?.investigation ?? null : null;
+}
 
 /** Names that are not configurable but taken: the generic command provider and the mock. */
 const OTHER_PROVIDERS = ["command", "mock"] as const;

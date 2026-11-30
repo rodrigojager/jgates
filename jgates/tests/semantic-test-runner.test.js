@@ -110,7 +110,7 @@ test("pytest: a file placed in the workspace copy runs in a container without ne
     const broken = await s.run("tests/test_broken.py", placed("test_broken.py.txt"));
     assert.equal(broken.outcome, "error", broken.output);
     assert.equal(broken.executed, true);
-    assert.match(broken.reason, /1 error\(s\) before a verdict \(tests\/test_broken\.py\)/);
+    assert.match(broken.reason, /1 error before a verdict \(tests\/test_broken\.py\)/);
     const empty = await s.run("tests/test_empty.py", "def helper():\n    return 1\n");
     assert.deepEqual([empty.outcome, empty.reason], ["error", "the file declares no test"]);
 
@@ -236,7 +236,7 @@ test("a file of a runner without a recipe (Jest, Vitest, go test, cargo test, do
 test("the summaries of pytest and node:test are read the way the recipes need", () => {
   const summary = regressions.pytestSummary;
   assert.deepEqual(summary("....\n4 passed in 0.05s\n"), { total: 4, pass: 4, fail: 0, cancelled: 0 });
-  assert.deepEqual(summary("F.s\n=========================== 1 failed, 1 passed, 1 skipped in 0.04s ===========================\n"), { total: 3, pass: 1, fail: 1, cancelled: 0 });
+  assert.deepEqual(summary("F.s\n=========================== 1 failed, 1 passed, 1 skipped in 0.04s ===========================\n"), { total: 3, pass: 1, fail: 1, cancelled: 0, skipped: 1 });
   assert.deepEqual(summary("1 error in 0.05s\n"), { total: 1, pass: 0, fail: 0, cancelled: 1 });
   assert.deepEqual(summary("no tests ran in 0.01s\n"), { total: 0, pass: 0, fail: 0, cancelled: 0 });
   assert.equal(summary("Traceback (most recent call last):\n"), null);

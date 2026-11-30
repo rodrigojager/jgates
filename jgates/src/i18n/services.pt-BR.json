@@ -3,6 +3,8 @@
   "services_see_log": "O log dos serviços está em {log}.",
   "services_not_configured": "Configure os serviços na seção services do jgates.yml (arquivos do compose, serviços a iniciar, alvo).",
   "services_unknown": "Os arquivos do compose não têm um serviço chamado {service}.",
+  "services_network_unsupported": "O serviço {service} usa network_mode {networkMode} e não pode entrar na rede usada pelas verificações do JGates.",
+  "services_teardown_failed": "Não foi possível parar os serviços do Compose. {detail}",
   "services_unselected": "A lista de inicialização exclui o serviço {service} exigido por esta verificação.",
   "services_refused": "O modo governado recusa estes efeitos dos serviços na máquina: {effects}. A política precisa permiti-los (services.allowHostEffects).",
   "services_compose_unreadable": "Não foi possível ler um arquivo do compose: {detail}",

@@ -126,8 +126,8 @@ function execute(dir, builtPlan, env) {
   });
 }
 
-/** The unformatted fixture fails with a located blocking finding on its file; the formatted twin passes with none; neither is rewritten. */
-async function proveStack({ stack, tool, file, extraEnv = {} }) {
+/** The unformatted fixture fails with a located blocking finding; the formatted twin has no findings. Neither is rewritten. */
+async function proveStack({ stack, tool, file, extraEnv = {}, whitespaceOnly = false }) {
   const env = { ...baseEnv, ...formatterEnv(), ...extraEnv };
   const stage = `${tool}#format-check`;
 
@@ -143,7 +143,7 @@ async function proveStack({ stack, tool, file, extraEnv = {} }) {
   assert.equal(failed.decision, "failed", JSON.stringify(failed.stages));
   const failedStage = failed.stages.find((s) => s.id === stage);
   assert.equal(failedStage.state, "completed", failedStage.reason);
-  assert.notEqual(failedStage.interpreted, false);
+  assert.equal(failedStage.interpreted === false, whitespaceOnly);
   const found = failed.findings.filter((f) => f.origin === "format-check");
   assert.ok(found.length >= 1, `the unformatted file is a finding (${JSON.stringify(failed.findings)})`);
   const hit = found.find((f) => f.location?.path === file);
@@ -157,11 +157,11 @@ async function proveStack({ stack, tool, file, extraEnv = {} }) {
   const clean = workspace(stack, "clean");
   const cleanBefore = treeHash(clean);
   const passed = await execute(clean, plan(clean, tool, env), env);
-  assert.equal(passed.decision, "passed", JSON.stringify(passed.stages));
+  assert.equal(passed.decision, whitespaceOnly ? "incomplete" : "passed", JSON.stringify(passed.stages));
   assert.equal(passed.findings.filter((f) => f.origin === "format-check").length, 0);
   const cleanStage = passed.stages.find((s) => s.id === stage);
   assert.equal(cleanStage.state, "completed", cleanStage.reason);
-  assert.equal(cleanStage.interpreted !== false, true);
+  assert.equal(cleanStage.interpreted === false, whitespaceOnly);
   assert.equal(treeHash(clean), cleanBefore);
 }
 
@@ -217,8 +217,8 @@ test("format-check rust: cargo fmt --check flags the unformatted crate and passe
   await proveStack({ stack: "rust", tool: "cargo-fmt", file: "src/main.rs" });
 });
 
-test("format-check csharp: dotnet format whitespace flags the unformatted file and passes the formatted twin [proves: format-check#format-check, format-check#format-check@csharp]", async () => {
-  await proveStack({ stack: "csharp", tool: "dotnet-format", file: "Program.cs" });
+test("format-check csharp: dotnet format whitespace flags the unformatted file and leaves the formatted twin incomplete [proves: format-check#format-check, format-check#format-check@csharp]", async () => {
+  await proveStack({ stack: "csharp", tool: "dotnet-format", file: "Program.cs", whitespaceOnly: true });
 });
 
 test("format-check: a formatter that is not in the image is a blocked stage with the cause, never a pass", async () => {
@@ -287,12 +287,19 @@ test("format-check dotnet: the full check runs on a restored solution or project
   assert.equal(adapter.dotnetTarget(dir), "App.vbproj", "a restored Visual Basic project");
   fs.writeFileSync(path.join(dir, "App.csproj"), "<Project />");
   assert.equal(adapter.dotnetTarget(dir), "App.csproj");
-  fs.writeFileSync(path.join(dir, "All.sln"), "");
+  fs.writeFileSync(path.join(dir, "All.sln"), [
+    "Microsoft Visual Studio Solution File, Format Version 12.00",
+    'Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "App", "App.csproj", "{00000000-0000-0000-0000-000000000001}"',
+    "EndProject",
+    "Global",
+    "EndGlobal",
+  ].join("\n"));
   assert.equal(adapter.dotnetTarget(dir), "All.sln", "a solution wins over a project");
   const sol = tmp("jg-dotnet-sln-");
-  fs.writeFileSync(path.join(sol, "All.slnx"), "");
-  assert.equal(adapter.dotnetTarget(sol), null, "a solution with no restored project below it");
+  fs.writeFileSync(path.join(sol, "All.slnx"), '<Solution><Project Path="src/A/App.csproj" /></Solution>');
   fs.mkdirSync(path.join(sol, "src", "A", "obj"), { recursive: true });
+  fs.writeFileSync(path.join(sol, "src", "A", "App.csproj"), "<Project />");
+  assert.equal(adapter.dotnetTarget(sol), null, "a solution with an unrestored member");
   fs.writeFileSync(path.join(sol, "src", "A", "obj", "project.assets.json"), "{}");
   assert.equal(adapter.dotnetTarget(sol), "All.slnx");
 

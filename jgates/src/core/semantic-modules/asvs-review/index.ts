@@ -25,7 +25,7 @@
 //   overlap       the security audit hunts attack classes and insecure-defaults sweeps categories; this method answers the
 //                 requirements themselves, one by one, and says plainly which ones the source cannot answer
 import { normalizeScopePath, toRepositoryPath } from "../../semantic-scope/index.js";
-import { CONFIRMATIONS, type ArtifactCandidate, type ArtifactCheck, type ArtifactCheckContext, type InvestigationModule, type ModuleApplicability, type ModuleBriefInput, type ModuleFinalizeInput, type ModuleFinalizeOutput, type ReviewUnit } from "../../semantic-executor/index.js";
+import { CONFIRMATIONS, SEVERITY_SHAPE, type ArtifactCandidate, type ArtifactCheck, type ArtifactCheckContext, type InvestigationModule, type ModuleApplicability, type ModuleBriefInput, type ModuleFinalizeInput, type ModuleFinalizeOutput, type ReviewUnit } from "../../semantic-executor/index.js";
 import { ASVS_REVIEW_LEDGER_FILE, ASVS_REVIEW_NOT_EXAMINABLE_REASONS, asvsReviewLedgerProblems, type AsvsReviewAnswer, type AsvsReviewLedger, type AsvsReviewReference } from "../../coverage/asvs/review-ledger.js";
 import { semanticFindingFingerprints } from "../../semantic/findings.js";
 import { checkCandidates, checkVerdict, isObj, list, str } from "../complementary/shared.js";
@@ -66,7 +66,7 @@ interface AcceptedReview {
 
 const inputsOf = (inputs: Readonly<Record<string, unknown>> | undefined): AsvsReviewSelection | null => (inputs && Array.isArray(inputs.units) && Array.isArray(inputs.requirements) ? (inputs as unknown as AsvsReviewSelection) : null);
 
-const REVIEW_SHAPE = `{"summary": "what the unit's requirements concern in this code and what you read", "requirements": [{"id": "V6.2.1", "answer": "examined|not-examinable", "references": [{"path": "workspace-relative file you read", "startLine": 1, "endLine": 40}], "outcome": "no-violation-found|finding", "reason": "running-system|person|outside-scope (not-examinable only)", "detail": "not-examinable: what is missing"}], "candidates": [{"requirement": "V6.2.1", "title": "...", "path": "...", "line": 12, "severity": "blocking|important|suggestion|nit", "rationale": "how the code you read violates the requirement"}]}`;
+const REVIEW_SHAPE = `{"summary": "what the unit's requirements concern in this code and what you read", "requirements": [{"id": "V6.2.1", "answer": "examined|not-examinable", "references": [{"path": "workspace-relative file you read", "startLine": 1, "endLine": 40}], "outcome": "no-violation-found|finding", "reason": "running-system|person|outside-scope (not-examinable only)", "detail": "not-examinable: what is missing"}], "candidates": [{"requirement": "V6.2.1", "title": "...", "path": "...", "line": 12, "severity": "${SEVERITY_SHAPE}", "rationale": "how the code you read violates the requirement"}]}`;
 const VALIDATION_SHAPE = `{"candidateId": "C1", "confirmation": "needs-validation|rejected", "reason": "...", "evidence": [{"path": "...", "line": 12, "note": "..."}]}`;
 
 const NOT_EXAMINABLE = new Set<string>(ASVS_REVIEW_NOT_EXAMINABLE_REASONS);

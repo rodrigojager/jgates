@@ -33,6 +33,7 @@ export interface RunRow {
   profile: string | null;
   scope: string | null;
   commit: string | null;
+  attribution?: { approved: boolean; code: string | null; localChanges: number };
   findings: { total: number; active: number; blocking: number; informational?: number; review?: number };
   severities: string[];
   categories: string[];
@@ -46,6 +47,7 @@ interface HistoryData {
 }
 
 type ResultFilter = "all" | "pending" | "passed";
+type FindingMatch = "same-finding" | "any-finding";
 const RESULT_FILTERS: ResultFilter[] = ["all", "pending", "passed"];
 const TONE: Record<string, "green" | "gold" | "red" | "blue"> = { passed: "green", failed: "red", incomplete: "gold", invalid: "red", cancelled: "gold" };
 
@@ -65,6 +67,7 @@ export default function HistoryScreen() {
   const [severity, setSeverity] = useState("");
   const [category, setCategory] = useState("");
   const [component, setComponent] = useState("");
+  const [match, setMatch] = useState<FindingMatch>("same-finding");
   const [offset, setOffset] = useState(0);
   const [picked, setPicked] = useState<Array<Pick<RunRow, "runId" | "startedAt">>>([]);
   const [comparing, setComparing] = useState<{ base: string; head: string } | null>(null);
@@ -72,7 +75,7 @@ export default function HistoryScreen() {
   // Which rows are runs of a sequence of gates (the overview of a sequence is reachable from its runs only).
   const sequences = useRunSequences();
 
-  const filters = new URLSearchParams({ limit: "50", offset: String(offset), result });
+  const filters = new URLSearchParams({ limit: "50", offset: String(offset), result, match });
   if (severity) filters.set("severity", severity);
   if (category) filters.set("category", category);
   if (component) filters.set("component", component);
@@ -89,6 +92,7 @@ export default function HistoryScreen() {
     setSeverity("");
     setCategory("");
     setComponent("");
+    setMatch("same-finding");
     setOffset(0);
   };
 
@@ -160,12 +164,20 @@ export default function HistoryScreen() {
         {select(t("history_filter_severity"), severity, setSeverity, data.filters.severities, (v) => tOr(`history_severity_${v}`, v))}
         {select(t("history_filter_category"), category, setCategory, data.filters.categories, (v) => v)}
         {select(t("history_filter_component"), component, setComponent, data.filters.components, (v) => v)}
+        <label className="history-filter">
+          <span>{t("history_filter_match")}</span>
+          <select value={match} aria-describedby="history-match-help" onChange={(e) => { setMatch(e.target.value as FindingMatch); setOffset(0); }}>
+            <option value="same-finding">{t("history_match_same")}</option>
+            <option value="any-finding">{t("history_match_any")}</option>
+          </select>
+        </label>
         <span className="small muted grow" role="status">{changingPage ? "" : t("history_count", { count: page.total })}</span>
         <button type="button" className="btn" disabled={picked.length !== 2} title={picked.length !== 2 ? t("history_pick_two") : undefined} onClick={compare}>
           <Icon name="compare" />
           {t("history_compare")}
         </button>
       </div>
+      <p id="history-match-help" className="small muted">{t(match === "same-finding" ? "history_match_same_help" : "history_match_any_help")}</p>
       {picked.length === 1 ? <p className="small muted">{t("history_pick_second")}</p> : null}
 
       {comparing ? <Comparison key={`${comparing.base}:${comparing.head}`} base={comparing.base} head={comparing.head} onClose={() => setComparing(null)} /> : null}
@@ -222,6 +234,10 @@ export default function HistoryScreen() {
                         <Pill tone={r.running ? "blue" : (TONE[r.decision ?? ""] ?? "blue")}><Icon name={r.running ? "refresh" : r.unfinished ? "hourglass" : r.decision === "passed" ? "check" : "alert"} /><span data-testid="history-decision" data-kind={r.decision ?? ""}>{r.running ? t("history_running") : r.unfinished ? t("history_unfinished") : tOr(`history_decision_${r.decision}`, r.decision ?? "-")}</span></Pill>
                       )}
                       {r.partial && !r.unfinished ? <Pill tone="gold">{t("history_partial")}</Pill> : null}
+                      {r.commit && r.attribution?.code && r.attribution.code !== "COMMIT_APPROVED" ? (
+                        <Pill tone="gold">{t(r.attribution.localChanges > 0 || r.attribution.code === "DIRTY_WORKING_TREE"
+                          ? "history_local_changes" : "history_commit_approval_withheld")}</Pill>
+                      ) : null}
                       {r.baseline ? <Pill tone="blue"><Icon name="star" />{t("history_baseline")}</Pill> : null}
                       {r.preserved ? <Pill tone="green"><Icon name="archive" />{t("history_preserved")}</Pill> : null}
                       {sequences.has(r.runId) ? <SequenceMark runId={r.runId} sequence={sequences.get(r.runId)!} /> : null}

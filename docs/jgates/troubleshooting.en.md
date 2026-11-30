@@ -21,6 +21,10 @@ Incomplete is not failed: it means evidence is missing. Look at the reason of ea
 
 - **`ENGINE_NOT_INSTALLED`.** No Docker-compatible engine was found. Install one (Docker Desktop, Rancher Desktop, Podman Desktop, or Docker Engine on Linux), or point `JGATES_CONTAINER_RUNTIME` at its executable, then run `jgates setup`.
 - **`ENGINE_STOPPED`.** The engine is installed but not running. Start it (on a terminal, `jgates setup --yes` starts it when that needs no administrator password) and run again.
+- **`ENGINE_UNREACHABLE`.** JGates could not reach the configured endpoint. Check `DOCKER_HOST` or
+  `DOCKER_CONTEXT`, open Environment for the connection details, and retry with `jgates status`.
+- **`IMAGE_UNANSWERED`.** The engine did not answer the tools-image probe. The image may already be present.
+  Retry with `jgates status`. Rebuilding is only appropriate once you confirm the image needs replacing.
 - **`docker` asks for `sudo` on Linux.** Your user has to join the `docker` group (`sudo usermod -aG docker $USER` and a new session). JGates does not do it for you.
 - **`ENGINE_LOST`.** The engine stopped during the run, so the checks that were running are incomplete. Start it and run again.
 - **`UNSUPPORTED_PLATFORM`.** The engine runs a platform other than Linux amd64 (an arm64 engine, for example). JGates uses only `linux/amd64` images in this release.
@@ -42,9 +46,11 @@ JGates explains why something did not run with a fixed code, a text in your lang
 
 - **`ENGINE_NOT_INSTALLED`**: no engine; install one or set `JGATES_CONTAINER_RUNTIME`.
 - **`ENGINE_STOPPED`**: the engine is stopped; start it.
+- **`ENGINE_UNREACHABLE`** — [Check the configured endpoint](#the-container-engine), then run `jgates status`.
 - **`ENGINE_LOW_MEMORY`**: the engine has less memory than a check of the plan needs; raise it in the engine's resources.
 - **`DISK_LOW`**: not enough free space to download the tools; open Storage or free space.
 - **`IMAGE_MISSING`**: the tools image was not downloaded; `jgates setup`.
+- **`IMAGE_UNANSWERED`** — The image probe received no answer. [Retry the probe](#the-container-engine) with `jgates status`.
 - **`IMAGE_PULLING`**: the download is in progress; keep configuring.
 - **`IMAGE_PULL_FAILED`**: the download stopped; `jgates setup` again.
 - **`IMAGE_VERSION_MISMATCH`**: the image is of another JGates version; `jgates setup`.
@@ -63,6 +69,13 @@ JGates explains why something did not run with a fixed code, a text in your lang
 - **`NOT_APPLICABLE_TO_PROJECT`**: the check does not apply to this project; it never blocks.
 - **`MUTATION_TESTS_FAILING`**: mutation testing did not run because the project's own tests fail; it needs them green to start. Fix the failing tests and run again.
 - **`HOST_EXECUTION_REFUSED`**: a step would have run outside the container, so JGates refused it. There is no action for you: report it as a defect.
+- **`INPUTS_UNREADABLE`**: an analyzed file could not be read, so the run cannot be tied to the commit. Fix the permission or remove the file, then run again.
+- **`INPUTS_NOT_MATERIALIZED`**: a Git LFS file in scope is only a pointer, without its content. Fetch it (`git lfs pull`) and run again.
+- **`BASE_PARENT_NOT_FETCHED`**: a shallow clone does not have the parent commit of the base. Fetch it (`git fetch --deepen=1`) and try again.
+- **`BASE_COMPARISON_UNAVAILABLE`**: a tool needs the whole project and the base could not be checked, so its blocking result is incomplete instead of judged. Make the base available and run again.
+- **`RUN_BUDGET_EXCEEDED`**: the run reached its time budget (`execution.budgets.totalSeconds`) and the remaining stages did not run. Raise the budget or narrow the scope.
+- **`BUDGET_NOT_ENFORCED`**: a plan warning. Memory or process limits are configured, but a subject runs outside the container, so they do not apply to it. The warning names the subject.
+- **`PLAN_SCHEMA_INVALID`**: the plan failed validation against its own schema and is not approvable. There is no action for you: report it as a defect.
 
 ## The plan is refused (exit 3)
 
@@ -101,3 +114,9 @@ jgates plan
 ## macOS
 
 macOS was not tested on a real machine (see [limitations](limitations.en.md)). If something fails, note the command, the `runId` and the output of `jgates status`.
+
+## When evidence or a plan needs attention
+
+A required check with no positive execution evidence is incomplete. Look for unread inputs, an unavailable comparison base, a missing service target, a truncated discovery or a report that disagrees with the tool's exit. An empty coverage denominator is shown as not measured. Known blocking findings still count when other evidence is missing.
+
+A structural blocker in Plan also prevents starts from the CLI and API. If a combined plan's source or reviewed settings changed, refresh it before starting. If the scheduler reports a dependency cycle, repair the cycle it names. Downstream checks report that they were blocked by the cycle. An unknown dependency is reported separately.

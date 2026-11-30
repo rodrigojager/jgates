@@ -9,7 +9,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { translator } from "../../i18n/index.js";
-import { EngineError, IMAGE_USER, engineLabels, ensureVolume, listManaged, runInEngine, sourceVolumeName, type EngineContext, type EngineMount } from "../engine/index.js";
+import { EngineError, IMAGE_USER, engineLabels, ensureVolume, listManaged, runInEngine, sourceMount, type EngineContext, type EngineMount } from "../engine/index.js";
 import { renameWithRetry } from "../fs-retry/index.js";
 import type { DependencyEcosystem } from "../discovery/dependencies.js";
 import type { InstallRecipe } from "./recipes.js";
@@ -35,8 +35,10 @@ export interface ToolchainPin {
   /** Host record key: python-3.11, node-20, playwright. */
   id: string;
   ecosystem: DependencyEcosystem;
-  /** The request as written in the project (a version, a range or a channel). */
+  /** The version, range or channel passed to the fetcher. */
   request: string;
+  /** The Node LTS alias as written in the project, when it selected this line. */
+  alias?: string;
   source: string | null;
   phase: "before-install" | "after-install";
   /** Folders put first on PATH (in the deps container and in the steps). */
@@ -192,7 +194,57 @@ interface Request {
   sourceKind: string | null;
 }
 
-type Decision = { kind: "default" } | { kind: "pin"; request: string } | { kind: "unknown" } | { kind: "invalid" };
+type Decision =
+  | { kind: "default" }
+  | { kind: "pin"; request: string; alias?: string }
+  | { kind: "unknown" }
+  | { kind: "unknown-alias"; alias: string }
+  | { kind: "invalid" };
+
+// uv 0.13.7 download metadata for stable, standard CPython on Linux x86_64 GNU. Python 3.16 is prerelease-only.
+// https://github.com/astral-sh/uv/blob/0.13.7/crates/uv-python-managed/download-metadata.json
+const PYTHON_RELEASES: Readonly<Record<number, number>> = { 8: 20, 9: 25, 10: 22, 11: 18, 12: 16, 13: 18, 14: 10, 15: 2 };
+const PYTHON_MISSING_PATCHES: Readonly<Partial<Record<number, readonly number[]>>> = {
+  8: [0, 1, 4],
+  9: [8, 9],
+  10: [1, 10],
+  11: [0, 2],
+};
+
+function pythonCandidates(): Parts[] {
+  const candidates: Parts[] = [];
+  for (const [line, latestPatch] of Object.entries(PYTHON_RELEASES)) {
+    const minor = Number(line);
+    const missing = PYTHON_MISSING_PATCHES[minor] ?? [];
+    for (let patch = 0; patch <= latestPatch; patch++) {
+      if (!missing.includes(patch)) candidates.push([3, minor, patch]);
+    }
+  }
+  return candidates;
+}
+
+// Named LTS lines through Node 26, from https://github.com/nodejs/Release/blob/main/schedule.json.
+const NODE_LTS_LINES: Readonly<Record<string, number>> = {
+  argon: 4,
+  boron: 6,
+  carbon: 8,
+  dubnium: 10,
+  erbium: 12,
+  fermium: 14,
+  gallium: 16,
+  hydrogen: 18,
+  iron: 20,
+  jod: 22,
+  krypton: 24,
+  lithium: 26,
+};
+const NODE_LTS_DESCENDING = Object.values(NODE_LTS_LINES).sort((a, b) => b - a);
+
+function nodeLtsLine(suffix: string): number | undefined {
+  if (suffix === "*") return NODE_LTS_DESCENDING[0];
+  if (/^-\d+$/.test(suffix)) return NODE_LTS_DESCENDING[Number(suffix.slice(1))];
+  return Object.hasOwn(NODE_LTS_LINES, suffix) ? NODE_LTS_LINES[suffix] : undefined;
+}
 
 function decidePython(r: Request): Decision {
   const request = r.version.trim().replace(/^cpython[-@]?/i, "");
@@ -205,15 +257,20 @@ function decidePython(r: Request): Decision {
   }
   const ok = satisfiesSpecifier(def, request);
   if (ok === null) return { kind: "invalid" };
-  // A requirement that excludes every Python 3 (e.g. "<3") names a version nobody can fetch.
-  if (!ok && satisfiesSpecifier([3, 15, 0], request) === false && [8, 9, 10, 11, 12, 13, 14, 15, 16].every((m) => satisfiesSpecifier([3, m, 0], request) === false)) return { kind: "unknown" };
+  if (!ok && pythonCandidates().every((version) => satisfiesSpecifier(version, request) === false)) return { kind: "unknown" };
   return ok ? { kind: "default" } : { kind: "pin", request };
 }
 
 function decideNode(r: Request): Decision {
   const request = r.version.trim();
-  if (/^(node|stable|latest|current|lts\/.+)$/i.test(request)) return { kind: "default" };
+  if (/^(node|stable|latest|current)$/i.test(request)) return { kind: "default" };
   const def = parseParts(IMAGE_DEFAULT_VERSIONS.node) as Parts;
+  const alias = request.toLowerCase();
+  if (alias.startsWith("lts/")) {
+    const line = nodeLtsLine(alias.slice(4));
+    if (line === undefined) return { kind: "unknown-alias", alias: request };
+    return hasPrefix(def, [line]) ? { kind: "default" } : { kind: "pin", request: String(line), alias: request };
+  }
   const ok = satisfiesRange(def, request.replace(/^v(?=\d)/, ""));
   if (ok === null) return r.sourceKind === "engines-node" ? { kind: "default" } : { kind: "invalid" };
   return ok ? { kind: "default" } : { kind: "pin", request: request.replace(/^v(?=\d)/, "") };
@@ -504,9 +561,15 @@ export function resolveToolchain(unit: InstallUnit, input: ResolveInput): Toolch
   if (usesDefaultVersion(input.env, ecosystem)) return { kind: "default" };
   const params = { language: LANGUAGE_NAME[ecosystem], version: language.version, source: language.source ?? "-", default: defaultVersion };
   if (decision.kind === "unknown") return { kind: "invalid", reasonKey: "toolchain_unknown_version", params, actions };
+  if (decision.kind === "unknown-alias") {
+    const known = Object.keys(NODE_LTS_LINES).map((name) => `lts/${name}`).join(", ");
+    return { kind: "invalid", reasonKey: "toolchain_unknown_alias", params: { ...params, alias: decision.alias, known }, actions };
+  }
   if (decision.kind === "invalid") return { kind: "invalid", reasonKey: "toolchain_invalid_request", params, actions };
   const make = { python: pythonPin, node: nodePin, go: goPin, rust: rustPin, dotnet: dotnetPin }[ecosystem];
-  return { kind: "pinned", pin: make(decision.request, language.source) };
+  const pin = make(decision.request, language.source);
+  if (decision.alias !== undefined) pin.alias = decision.alias;
+  return { kind: "pinned", pin };
 }
 
 /** The Python dependency files that can name pytest-playwright or playwright. */
@@ -563,6 +626,7 @@ export interface ToolchainRecord {
   id: string;
   ecosystem: string;
   request: string;
+  alias?: string;
   volume: string;
   fetchedAt: string;
 }
@@ -614,6 +678,7 @@ export interface ToolchainContext {
 
 export interface ToolchainFetch {
   id: string;
+  alias?: string;
   /** "fetched": a container downloaded it; "reused": the host record and the volume say it is there. */
   status: "fetched" | "reused";
   volume: string;
@@ -648,11 +713,12 @@ export async function ensureToolchain(pin: ToolchainPin, ctx: ToolchainContext, 
     engineLabels({ kind, version: ctx.version, ...(ctx.run && withRun ? { run: ctx.run } : {}), extra });
   const key = options.recordKey ?? pin.id;
   const now = ctx.now ?? (() => new Date());
+  const identity = { id: pin.id, ...(pin.alias !== undefined ? { alias: pin.alias } : {}) };
   try {
     const volumes = await listManaged("volume", { kind: "toolchain", extraLabels: extra }, ctx.engine);
     const present = volumes.some((v) => v.name === volume);
     const record = readToolchainState(ctx.home).entries[key];
-    if (present && record && record.volume === volume) return { id: pin.id, status: "reused", volume, output: "" };
+    if (present && record && record.volume === volume) return { ...identity, status: "reused", volume, output: "" };
     await ensureVolume(volume, { labels: labels("toolchain", false), helperLabels: engineLabels({ kind: "helper", version: ctx.version, extra }), image: ctx.imageId }, ctx.engine);
     const result = await runInEngine(
       {
@@ -675,8 +741,8 @@ export async function ensureToolchain(pin: ToolchainPin, ctx: ToolchainContext, 
     if (result.exitCode !== 0 || result.cancelled || result.timedOut) {
       throw new ToolchainError(t("toolchain_fetch_exit", { exit: String(result.exitCode ?? (result.timedOut ? "timeout" : "-")) }), lastLines(output), pin);
     }
-    recordToolchain(ctx.home, key, { id: pin.id, ecosystem: pin.ecosystem, request: pin.request, volume, fetchedAt: now().toISOString() });
-    return { id: pin.id, status: result.stdout.includes(UP_TO_DATE) && !result.stdout.includes(FETCHED) ? "reused" : "fetched", volume, output: lastLines(output) };
+    recordToolchain(ctx.home, key, { ...identity, ecosystem: pin.ecosystem, request: pin.request, volume, fetchedAt: now().toISOString() });
+    return { ...identity, status: result.stdout.includes(UP_TO_DATE) && !result.stdout.includes(FETCHED) ? "reused" : "fetched", volume, output: lastLines(output) };
   } catch (error) {
     if (error instanceof ToolchainError) throw error;
     const details = error instanceof EngineError ? error.details : "";
@@ -687,7 +753,7 @@ export async function ensureToolchain(pin: ToolchainPin, ctx: ToolchainContext, 
 /** The mounts a container needs to run the Playwright fetch: the source, the unit's modules and nothing else. */
 export function playwrightMounts(workspace: string, modulesVolume: string, modulesTarget: string): EngineMount[] {
   return [
-    { type: "volume", source: sourceVolumeName(workspace), target: "/workspace" },
+    sourceMount(workspace),
     { type: "volume", source: modulesVolume, target: modulesTarget, readonly: true },
   ];
 }

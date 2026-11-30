@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { cliMessages } from "./cli-messages.js";
 import { SemanticGateError } from "./errors.js";
 import { runCommand } from "./shell.js";
 import { readStoredSecret, resolveApiKey, secretNameForProvider } from "./credentials.js";
@@ -219,7 +220,7 @@ export function geminiReviewSettingsFile(env: NodeJS.ProcessEnv = process.env, p
  * output carries no usage (reported as null, never estimated here). Progress lines a CLI prints are not parsed: only
  * the final artifact counts.
  */
-export function parseAgentCliOutput(output: "claude-json" | "text", stdout: string): { text: string; usage: TurnUsage | null; isError: boolean; costUsd: number | null } {
+export function parseAgentCliOutput(output: "claude-json" | "text", stdout: string): { text: string; usage: TurnUsage | null; isError: boolean; costUsd: number | null; turns: number | null } {
   if (output === "claude-json") {
     try {
       const doc = JSON.parse(stdout.trim()) as Record<string, unknown>;
@@ -227,16 +228,54 @@ export function parseAgentCliOutput(output: "claude-json" | "text", stdout: stri
         const u = doc.usage && typeof doc.usage === "object" ? (doc.usage as Record<string, unknown>) : null;
         const n = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v >= 0 ? v : 0);
         const usage = u && typeof u.input_tokens === "number" && typeof u.output_tokens === "number" ? { inputTokens: n(u.input_tokens) + n(u.cache_creation_input_tokens) + n(u.cache_read_input_tokens), outputTokens: n(u.output_tokens) } : null;
-        return { text: doc.result, usage, isError: doc.is_error === true, costUsd: typeof doc.total_cost_usd === "number" ? doc.total_cost_usd : null };
+        const turns = typeof doc.num_turns === "number" && Number.isSafeInteger(doc.num_turns) && doc.num_turns >= 0 ? doc.num_turns : null;
+        return { text: doc.result, usage, turns, isError: doc.is_error === true, costUsd: typeof doc.total_cost_usd === "number" ? doc.total_cost_usd : null };
       }
     } catch {
       // Not the JSON result: the text is judged as it is (and fails validation if it is not an artifact).
     }
   }
-  return { text: stdout.trim(), usage: null, isError: false, costUsd: null };
+  return { text: stdout.trim(), usage: null, isError: false, costUsd: null, turns: null };
 }
 
 export async function callProvider(request: ProviderRequest): Promise<ProviderResponse> {
+  const configured = Math.trunc(Number(request.config.timeoutMs));
+  // A timeout of 0 (or none) means the call has no deadline, as it always did for command providers.
+  const timeoutMs = Number.isFinite(configured) && configured > 0 ? configured : undefined;
+  const expires = timeoutMs === undefined ? Number.POSITIVE_INFINITY : performance.now() + timeoutMs;
+  const controller = new AbortController();
+  const timeoutReason = new DOMException("Provider deadline", "TimeoutError");
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const schedule = (): void => {
+    const remaining = expires - performance.now();
+    if (remaining <= 0) controller.abort(timeoutReason);
+    else timer = setTimeout(schedule, Math.min(2_147_483_647, Math.ceil(remaining))).unref();
+  };
+  // Node timers overflow above 2^31 - 1 ms. Keep larger configured deadlines in bounded intervals.
+  const deadline = timeoutMs === undefined ? undefined
+    : timeoutMs <= 2_147_483_647 ? AbortSignal.timeout(timeoutMs) : controller.signal;
+  if (deadline === controller.signal) schedule();
+  const signal = AbortSignal.any([request.signal, deadline, controller.signal].filter(
+    (candidate): candidate is AbortSignal => candidate !== undefined));
+  try {
+    signal.throwIfAborted();
+    const response = await dispatchProvider({ ...request, signal });
+    if (performance.now() >= expires) controller.abort(timeoutReason);
+    signal.throwIfAborted();
+    return response;
+  } catch (error) {
+    if (signal.aborted) {
+      const messages = cliMessages();
+      const timedOut = (deadline?.aborted === true && signal.reason === deadline.reason) || signal.reason === timeoutReason;
+      throw new SemanticGateError(timedOut ? messages.providerTimedOut : messages.providerCancelled, "provider");
+    }
+    throw error;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function dispatchProvider(request: ProviderRequest): Promise<ProviderResponse> {
   const provider = request.config.provider;
   if (!provider) {
     throw new SemanticGateError(
@@ -401,6 +440,7 @@ async function openAiCompatibleProvider(request: ProviderRequest, defaults: Open
     : readApiKey(defaults.provider, defaults.apiKeyEnv, request.config);
   const response = await fetch(`${baseUrl.replace(/\/$/, "")}/chat/completions`, {
     method: "POST",
+    ...(request.signal ? { signal: request.signal } : {}),
     headers: {
       ...(defaults.headers ?? {}),
       "content-type": "application/json",
@@ -430,6 +470,7 @@ async function anthropicProvider(request: ProviderRequest): Promise<ProviderResp
   // API version 2026-10-21 removed temperature/top_p/top_k, so the request never carries them.
   const response = await fetch(`${anthropicBaseUrl(request.config)}/v1/messages`, {
     method: "POST",
+    ...(request.signal ? { signal: request.signal } : {}),
     headers: {
       "content-type": "application/json",
       "x-api-key": apiKey,
@@ -465,6 +506,7 @@ async function ollamaProvider(request: ProviderRequest): Promise<ProviderRespons
   const host = (request.config.baseUrl ?? process.env.OLLAMA_HOST ?? "http://127.0.0.1:11434").replace(/\/$/, "");
   const response = await fetch(`${host}/api/chat`, {
     method: "POST",
+    ...(request.signal ? { signal: request.signal } : {}),
     headers: { "content-type": "application/json" },
     body: JSON.stringify({
       model: requireModel(request.config),
@@ -491,6 +533,7 @@ async function geminiProvider(request: ProviderRequest): Promise<ProviderRespons
   // The key goes in the x-goog-api-key header, as the Gemini API docs show, so it never lands in a URL or a log.
   const response = await fetch(`${geminiBaseUrl(request.config)}/models/${encodeURIComponent(model)}:generateContent`, {
     method: "POST",
+    ...(request.signal ? { signal: request.signal } : {}),
     headers: { "content-type": "application/json", "x-goog-api-key": apiKey },
     body: JSON.stringify({
       generationConfig: {
@@ -527,7 +570,7 @@ async function commandProvider(request: ProviderRequest): Promise<ProviderRespon
   }
   const cwd = request.cwd ?? process.cwd();
   const requirement = cliRequirementFor(request.config.provider);
-  const cliVersion = requirement ? await ensureCliVersion(requirement, command, cwd, request.config.timeoutMs) : undefined;
+  const cliVersion = requirement ? await ensureCliVersion(requirement, command, cwd, request.config.timeoutMs, request.signal) : undefined;
   const defaults = defaultCommandConfigForProvider(
     request.config.provider,
     request.config.model,
@@ -545,9 +588,9 @@ async function commandProvider(request: ProviderRequest): Promise<ProviderRespon
       ? args.map((arg) => arg.replace("{prompt}", request.prompt))
       : args;
   const input = promptMode === "stdin" ? request.prompt : undefined;
-  const runOptions: { cwd: string; input?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv } = {
+  const runOptions: Parameters<typeof runCommand>[2] = {
     cwd,
-    timeoutMs: request.config.timeoutMs,
+    ...(request.signal ? { signal: request.signal } : {}),
   };
   if (input !== undefined) {
     runOptions.input = input;
@@ -643,23 +686,23 @@ function cliRequirementFor(provider: string | undefined): CliRequirement | undef
   return provider ? CLI_REQUIREMENTS[provider] : undefined;
 }
 
-const checkedCliVersions = new Map<string, Promise<string>>();
+const checkedCliVersions = new Map<string, string>();
 
-/** Reads `<command> --version` once per process and fails before the model runs when it is missing, unreadable or too old. */
-export function ensureCliVersion(requirement: CliRequirement, command: string, cwd: string, timeoutMs?: number): Promise<string> {
+/** Reuses successful version checks. Concurrent requests own their in-flight checks and their cancellation. */
+export async function ensureCliVersion(requirement: CliRequirement, command: string, cwd: string, timeoutMs?: number, signal?: AbortSignal): Promise<string> {
+  signal?.throwIfAborted();
   const key = [requirement.provider, command, process.env.PATH ?? process.env.Path ?? ""].join("\u0000");
-  let pending = checkedCliVersions.get(key);
-  if (!pending) {
-    pending = readCliVersion(requirement, command, cwd, timeoutMs);
-    checkedCliVersions.set(key, pending);
-    pending.catch(() => checkedCliVersions.delete(key));
-  }
-  return pending;
+  const cached = checkedCliVersions.get(key);
+  if (cached !== undefined) return cached;
+  const found = await readCliVersion(requirement, command, cwd, timeoutMs, signal);
+  checkedCliVersions.set(key, found);
+  return found;
 }
 
-async function readCliVersion(requirement: CliRequirement, command: string, cwd: string, timeoutMs?: number): Promise<string> {
-  const versionTimeout = Math.min(timeoutMs ?? 30_000, 30_000);
-  const result = await runCommandOrExplain(command, ["--version"], { cwd, timeoutMs: versionTimeout }, requirement.provider, requirement);
+async function readCliVersion(requirement: CliRequirement, command: string, cwd: string, timeoutMs?: number, signal?: AbortSignal): Promise<string> {
+  // A timeout of 0 means "no deadline" for the call itself; the version probe keeps its own 30-second cap.
+  const versionTimeout = timeoutMs !== undefined && timeoutMs > 0 ? Math.min(timeoutMs, 30_000) : 30_000;
+  const result = await runCommandOrExplain(command, ["--version"], { cwd, timeoutMs: versionTimeout, ...(signal ? { signal } : {}) }, requirement.provider, requirement);
   const output = stripAnsi(`${result.stdout}\n${result.stderr}`);
   const found = parseVersion(output);
   const details = {
@@ -690,7 +733,7 @@ async function readCliVersion(requirement: CliRequirement, command: string, cwd:
 async function runCommandOrExplain(
   command: string,
   args: string[],
-  options: { cwd: string; input?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv },
+  options: Parameters<typeof runCommand>[2],
   provider: string | undefined,
   requirement: CliRequirement | undefined,
 ): Promise<Awaited<ReturnType<typeof runCommand>>> {

@@ -7,9 +7,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { buildAgentContext, scrub } from "../../core/agent-context/index.js";
 import { workspaceDir, workspaceLineage } from "../../core/home/index.js";
-import { listRuns } from "../../core/artifacts/index.js";
-import { approvalWording, approvalWordingParams, compareWithPrevious, toSarif } from "../../core/results/index.js";
-import { newChecks, toolsOfStages } from "../../core/results/new-checks.js";
+import { listRunHeads } from "../../core/artifacts/index.js";
+import { approvalWording, approvalWordingParams, compareWithPrevious, componentsOfPlan, toSarif } from "../../core/results/index.js";
+import { classCountsOf } from "../../core/results/baseline.js";
+import { readLogPage } from "../../core/results/log-page.js";
+import { attemptedChecks, newChecks, toolsOfStages } from "../../core/results/new-checks.js";
 import { RESULT_FILE } from "../../core/run/index.js";
 import type { RunResult } from "../../core/run/types.js";
 import { openInBrowser } from "../browser.js";
@@ -54,7 +56,7 @@ function approvalOf(result: RunResult): { kind: string; waivers: number; finding
 
 /** The run before this one in the history of the workspace, and whether the policy (or anything else) differs. */
 function previousOf(server: ServerContext, result: RunResult): Record<string, unknown> | null {
-  const runs = listRuns(server.home, server.workspace.id);
+  const runs = listRunHeads(server.home, server.workspace.id);
   const index = runs.findIndex((r) => r.runId === result.runId);
   const before = index >= 0 ? runs.slice(index + 1).find((r) => !r.partial) : undefined;
   if (!before) return null;
@@ -68,11 +70,12 @@ function previousOf(server: ServerContext, result: RunResult): Record<string, un
   // The hashes of the analysis and the waivers in force (core/results/previous.ts).
   const { comparable, changed, policyChanged, waiversChanged } = compareWithPrevious(result, other);
   // The checks this validation ran that the one before did not (named; the screen says "N checks are new").
-  const fresh = newChecks(
-    (result.stages ?? []).filter((s) => s.kind !== "composite").map((s) => ({ tool: String(s.id).split("#")[0] ?? "", label: typeof s.label === "string" ? s.label : undefined })),
-    toolsOfStages(other.stages),
-  );
-  return { runId: before.runId, startedAt: before.startedAt, decision: before.decision, comparable, changed, policyChanged, waiversChanged, newChecks: fresh };
+  const previousTools = toolsOfStages(other.stages);
+  return {
+    runId: before.runId, startedAt: before.startedAt, decision: before.decision, comparable, changed, policyChanged, waiversChanged,
+    newChecks: newChecks(attemptedChecks(result.stages), previousTools),
+    newChecksBasis: previousTools === null ? "unavailable" : "known",
+  };
 }
 
 export const routes: RouteDefinition[] = [
@@ -81,13 +84,18 @@ export const routes: RouteDefinition[] = [
     path: "/api/results/:runId",
     params: runParams,
     handler({ params, server }) {
-      const { result } = readResult(server, params.runId as string);
-      const componentOf = findingComponent(server.projectDir);
+      const { dir, result } = readResult(server, params.runId as string);
+      const frozen = componentsOfPlan(dir);
+      const componentOf = findingComponent(server.projectDir, frozen);
+      let usedCurrentLayout = false;
       const findings = (result.findings ?? []).map((finding) => {
         const component = componentOf(finding, result.workspace?.path);
-        return component ? { ...finding, component } : finding;
+        if (!component || component === finding.component) return finding;
+        if (frozen === null) usedCurrentLayout = true;
+        return { ...finding, component };
       });
-      return { status: 200, json: { schemaVersion: 1, status: "OK", result: { ...localizeResult(result), findings, approval: approvalOf(result) }, mascots: runMascots(server, result.runId, result, { orphan: result.partial === true }), previous: previousOf(server, result) } };
+      const baseline = result.baseline ? { ...result.baseline, classes: classCountsOf(result.baseline) } : undefined;
+      return { status: 200, json: { schemaVersion: 1, status: "OK", result: { ...localizeResult(result), findings, approval: approvalOf(result), ...(baseline ? { baseline } : {}) }, mascots: runMascots(server, result.runId, result, { orphan: result.partial === true, runDir: dir }), previous: previousOf(server, result), ...(usedCurrentLayout ? { componentBasis: "current-layout" } : {}) } };
     },
   },
   {
@@ -147,18 +155,11 @@ export const routes: RouteDefinition[] = [
         throw refuse(404, "RUN_NOT_FOUND");
       }
       if (!st.isFile()) throw refuse(404, "RUN_NOT_FOUND");
-      const offset = Math.min(Number(query.offset ?? "0"), st.size);
+      const offset = Number(query.offset ?? "0");
       const limit = Math.min(Number(query.limit ?? String(MAX_LOG_PAGE)) || MAX_LOG_PAGE, MAX_LOG_PAGE);
-      const fd = fs.openSync(file, "r");
-      try {
-        const buf = Buffer.alloc(Math.min(limit, st.size - offset));
-        const read = fs.readSync(fd, buf, 0, buf.length, offset);
-        const next = offset + read;
-        // The page is masked as the agent context is: a log is tool output and may carry secrets or personal data.
-        return { status: 200, json: { schemaVersion: 1, status: "OK", name: params.name, offset, next, bytes: st.size, text: scrub(buf.subarray(0, read).toString("utf8")), done: next >= st.size } };
-      } finally {
-        fs.closeSync(fd);
-      }
+      const page = readLogPage(file, offset, limit);
+      // Tool output can carry secrets or personal data, so scrub every page.
+      return { status: 200, json: { schemaVersion: 1, status: "OK", name: params.name, ...page, text: scrub(page.text) } };
     },
   },
   {

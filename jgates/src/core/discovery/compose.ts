@@ -47,6 +47,7 @@ export interface ComposeService {
   ports: Array<{ published: string | null; target: string }>;
   expose: string[];
   healthcheck: boolean;
+  networkMode: string | null;
   dependsOn: string[];
   profiles: string[];
   binds: ComposeBind[];
@@ -244,6 +245,7 @@ export function discoverCompose(projectDir: string, files?: string[]): ComposeDi
       ports,
       expose: asStrings(body.expose),
       healthcheck: healthOf(body.healthcheck),
+      networkMode: typeof body.network_mode === "string" ? body.network_mode : null,
       dependsOn: dependsOf(body.depends_on),
       profiles: asStrings(body.profiles),
       binds,

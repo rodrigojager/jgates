@@ -58,7 +58,7 @@ const FC_PYTHON = t("adapter-format-check.test.js", "format-check python: ruff f
 const FC_TS = t("adapter-format-check.test.js", "format-check typescript: prettier --check flags the unformatted module and passes the formatted twin [proves: format-check#format-check, format-check#format-check@typescript]");
 const FC_GO = t("adapter-format-check.test.js", "format-check go: gofmt -l flags the unformatted file and passes the formatted twin [proves: format-check#format-check, format-check#format-check@go]");
 const FC_RUST = t("adapter-format-check.test.js", "format-check rust: cargo fmt --check flags the unformatted crate and passes the formatted twin [proves: format-check#format-check, format-check#format-check@rust]");
-const FC_CSHARP = t("adapter-format-check.test.js", "format-check csharp: dotnet format whitespace flags the unformatted file and passes the formatted twin [proves: format-check#format-check, format-check#format-check@csharp]");
+const FC_CSHARP = t("adapter-format-check.test.js", "format-check csharp: dotnet format whitespace flags the unformatted file and leaves the formatted twin incomplete [proves: format-check#format-check, format-check#format-check@csharp]");
 
 const LINT_FILE = "adapter-lint-stacks.test.js";
 const LINT_GO = t(LINT_FILE, "golangci-lint go: errcheck flags the unchecked error and the clean twin passes [proves: golangci-lint#lint, golangci-lint#lint@go]");
@@ -427,7 +427,7 @@ const HAND_EVIDENCE: Record<string, AdapterEvidence> = {
       integration: proven(["rust"], TS_RUST_CLEAN),
       properties: proven(["rust"], t("adapter-cargo-test.test.js", "cargo-test: a failing proptest property is cargo-test.property-failed with the minimal failing input and the clean twin none [proves: cargo-test#properties, cargo-test#properties@rust]")),
     },
-    otherTests: [t("adapter-cargo-test.test.js", "cargo-test: with cargo absent from the tools image the stage is blocked with the image's cause, never passed"), t("adapter-cargo-test.test.js", "cargo-test recorded libtest output")],
+    otherTests: [t("adapter-cargo-test.test.js", "cargo-test: missing cargo in the tools image stops the explicitly required instances before execution"), t("adapter-cargo-test.test.js", "cargo-test recorded libtest output")],
     limitation: {
       en: "Toolchain from the JGates tools image (cargo, MIT OR Apache-2.0): runs cargo test --offline and parses the stable libtest text output; proptest properties are found statically (proptest! blocks and #[proptest] functions); the tests, build scripts and procedural macros of the project execute, so the result is self-reported and never cached; dependencies must already be fetched into the dependency volume (jgates deps prepare). Proven on Rust crate fixtures with the real cargo 1.99.1 and proptest 1.x.",
       ptBR: "Toolchain da imagem de ferramentas do JGates (cargo, MIT OR Apache-2.0): roda cargo test --offline e lê a saída de texto estável do libtest; as propriedades do proptest são achadas de forma estática (blocos proptest! e funções #[proptest]); os testes, build scripts e macros procedurais do projeto executam, então o resultado é autodeclarado e nunca vem do cache; as dependências já precisam estar baixadas no volume de dependências (jgates deps prepare). Provado em crates Rust de teste com o cargo 1.99.1 real e o proptest 1.x.",
@@ -442,8 +442,8 @@ const HAND_EVIDENCE: Record<string, AdapterEvidence> = {
       },
     },
     limitation: {
-      en: "Check mode only, with the project's own style configuration: the files the formatter would reformat are blocking findings and nothing is rewritten; dotnet format checks whitespace only; a formatter output the adapter cannot explain is an error, never a pass. Proven on a bad and a clean fixture per stack with the real formatters, and through the real engine in the tools image.",
-      ptBR: "Somente modo de verificação, com a configuração de estilo do próprio projeto: os arquivos que o formatador reformataria são achados que bloqueiam e nada é reescrito; o dotnet format verifica só espaços; uma saída do formatador que o adaptador não consegue explicar é erro, nunca aprovação. Provado em um fixture ruim e um limpo por stack com os formatadores reais, e pelo motor real na imagem de ferramentas.",
+      en: "Uses the project's style configuration in check mode. Files that would be reformatted produce blocking findings. On a restored solution or project, dotnet format checks whitespace, style, and analyzers. Its whitespace-only fallback leaves a required formatting check incomplete. Unrecognized formatter output produces an error stage. Clean and unformatted fixtures for each stack exercise the real formatters, including through the engine in the tools image.",
+      ptBR: "Usa a configuração de estilo do projeto em modo de verificação. Arquivos que seriam reformatados geram achados que bloqueiam. O dotnet format verifica espaços em branco, estilo e analisadores em uma solução ou projeto restaurado. Sem restauração, a verificação se limita aos espaços em branco e fica incompleta quando obrigatória. Uma saída do formatador não reconhecida gera erro na etapa. Exemplos formatados e não formatados de cada stack exercitam os formatadores reais, inclusive pelo motor na imagem de ferramentas.",
     },
     external: { en: "ruff, prettier, gofmt (Go), cargo fmt (rustfmt) and the .NET SDK (dotnet format), all in the JGates tools image", ptBR: "ruff, prettier, gofmt (Go), cargo fmt (rustfmt) e o SDK .NET (dotnet format), todos na imagem de ferramentas do JGates" },
     otherTests: [
@@ -501,8 +501,8 @@ const HAND_EVIDENCE: Record<string, AdapterEvidence> = {
       "file-size": proven(["any"], t("adapter-file-size.test.js", "file-size: a file over the line limit is a located blocking finding and the clean tree none [proves: file-size#file-size, file-size#file-size@any]")),
     },
     limitation: {
-      en: "Counts the lines of text files in-process; binary files are skipped and listed, generated and third-party folders are not entered, and a tree too big to walk leaves the stage not interpreted instead of passed. One limit for every file; bytes per file and change-size budgets stay with the quality bridge until it is retired.",
-      ptBR: "Conta as linhas de arquivos de texto no próprio processo; arquivos binários são pulados e listados, pastas geradas e de terceiros não são percorridas, e uma árvore grande demais para percorrer deixa a etapa não interpretada em vez de aprovada. Um limite para todos os arquivos; bytes por arquivo e orçamentos de tamanho da mudança continuam com a ponte de qualidade até ela ser aposentada.",
+      en: "Counts UTF-8 and BOM-marked UTF-16 lines in-process. Lists skipped binary files and excludes generated and third-party folders from the walk. Unsupported encodings, unreadable files or directories, and a truncated walk leave the stage incomplete. One line limit applies to every file. Bytes per file and change-size budgets stay with the quality bridge until it is retired.",
+      ptBR: "Conta linhas de texto em UTF-8 e UTF-16 com BOM no próprio processo. Lista os arquivos binários ignorados e exclui pastas geradas e de terceiros da varredura. Codificações incompatíveis, arquivos ou pastas ilegíveis e uma varredura truncada deixam a etapa incompleta. O mesmo limite de linhas vale para todos os arquivos. Os limites de bytes por arquivo e de tamanho da mudança continuam com a ponte de qualidade até sua desativação.",
     },
     external: { en: "None: shipped with JGates (reads the files in-process, no network)", ptBR: "Nenhuma: vem com o JGates (lê os arquivos no processo, sem rede)" },
     otherTests: [t("adapter-file-size.test.js", "file-size: an unreadable setting blocks the plan and a tree over the walk limit is never counted as clean")],

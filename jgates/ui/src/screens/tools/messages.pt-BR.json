@@ -219,6 +219,7 @@
   "ctl_test_running": "Testando...",
   "ctl_test_progress": "Construindo a imagem e rodando a ferramenta. Isso pode levar alguns minutos.",
   "ctl_result_ok": "A ferramenta rodou e o relatório foi lido: nenhum achado.",
+  "ctl_result_failed": "A ferramenta falhou na verificação.",
   "ctl_result_findings": "{count, plural, one {A ferramenta rodou e o relatório foi lido: # achado.} other {A ferramenta rodou e o relatório foi lido: # achados.}}",
   "ctl_result_unreadable": "A ferramenta rodou, mas o relatório não pôde ser lido.",
   "ctl_result_blocked": "O teste não pôde começar.",

@@ -46,7 +46,11 @@ export const qualityBridgeManifest: AdapterManifest = {
     usesAi: false,
     needsLicense: false,
   },
-  redirection: { flags: ["--output"], unavoidableWorkspaceWrites: [".quality/scopes (until the projection root is configurable)"] },
+  redirection: {
+    flags: ["--output"],
+    unavoidableWorkspaceWrites: [".quality/scopes"],
+    workspaceWriteNotes: { ".quality/scopes": "vrev_write_note_projection_root" },
+  },
   toggles: { togglable: ["secrets", "iac", "project-tests", "coverage"], perRunByFlag: true },
   relativeCost: "high",
   origin: "builtin",

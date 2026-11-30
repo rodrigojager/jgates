@@ -14,5 +14,7 @@
   "dependency_cruiser_reason_incomplete": "Architecture not proven: {detail} (coverage {coverage}, {unresolved, plural, one {# unresolved dependency} other {# unresolved dependencies}}; see coverage.json).",
   "dependency_cruiser_condition_generated": "The dependency-cruiser configuration is generated in the run folder from .jgates/architecture.yml; the rules are evaluated by JGates over the normalized graph.",
   "dependency_cruiser_condition_binding": "Uses the native configuration of the binding ({file}); dependency-cruiser loads that JavaScript file.",
+  "dependency_cruiser_condition_extract": "Generates a dependency-cruiser configuration in the run folder to extract the dependency graph.",
+  "dependency_cruiser_condition_graph_only": "A complete dependency graph can satisfy this check when no policies are evaluated.",
   "dependency_cruiser_condition_binary": "Executable: {tool} ({source}); nothing is downloaded during the run."
 }

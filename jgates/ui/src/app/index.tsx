@@ -8,9 +8,9 @@ import { App } from "./App";
 import { ShellProvider } from "./shell-context";
 
 /** Mounts the application: theme and toasts around the shell, and the shell around the screens found by folder. */
-export function mount(element: HTMLElement): void {
+export async function mount(element: HTMLElement): Promise<void> {
   applyCachedTheme();
-  void syncLocaleWithPreferences();
+  await syncLocaleWithPreferences();
   createRoot(element).render(
     <StrictMode>
       <ToastProvider>

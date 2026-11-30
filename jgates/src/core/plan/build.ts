@@ -16,13 +16,13 @@ import { bridgeToolConfigs, effectiveCommand, isConfigurable } from "../../adapt
 import { ADAPTER_ID, planSubchecks, type BridgeSelection, type SubcheckPlan } from "../../adapters/quality-bridge/requirements.js";
 import { duplicateLinters, duplicateScanners, supersededPairs } from "../../adapters/quality-bridge/superseded.js";
 import { sidecarAvailability } from "../bridge/index.js";
-import { loadProjectConfig, parseYamlFile } from "../config/load/index.js";
+import { loadProjectConfig, parseYamlFile, ROOT_FILE } from "../config/load/index.js";
 import { discoverFor, encodePointer, resolveConfig, type CallOverride, type ResolvedField, type ResolveResult } from "../config/resolve/index.js";
 import { ARCHITECTURE_FILE, readArchitecture } from "../architecture/index.js";
 import type { Classification, Inventory } from "../discovery/types.js";
-import { contentHash, workspaceId } from "../ids/index.js";
+import { canonicalDigest, canonicalWorkspacePath, contentHash, sha256Digest, workspaceId } from "../ids/index.js";
 import { resolveHome } from "../home/index.js";
-import { gitContext, materializeCommit, removeSnapshot, resolveCommit, snapshotsDir, SnapshotError } from "../snapshot/index.js";
+import { gitContext, materializeCommit, removeSnapshot, resolveCommit, resolveComparisonBase, snapshotsDir, SnapshotError } from "../snapshot/index.js";
 import {
   resolveSelection,
   skipOverrides,
@@ -39,11 +39,17 @@ import { entityStates } from "../../adapters/builtin-pii/settings.js";
 import { profileLabelText } from "../profiles/index.js";
 import { invalidToolConfigs } from "./config-validity.js";
 import { governExternalPlan, governedNetworkExclusion } from "../governed/plan.js";
+import { readPolicyRules } from "../policy/rules.js";
 import { diffPlans } from "./diff.js";
+import { validatePlanDocument } from "./schema-check.js";
 import { readLastPlan } from "./store.js";
+import { structuralStops } from "./stops.js";
+import { resolvePlanTarget } from "./target-default.js";
 import { newSinceLastRun } from "./arrivals.js";
 import { planDependencies } from "../deps/plan.js";
 import { planServices } from "../services/plan.js";
+import { readExecutionBudgets } from "../runner/budgets.js";
+import { stepMode } from "../runner/in-image.js";
 import { databaseOfItem, readDataTimestampsSync, type DatabaseId } from "../data/index.js";
 import {
   PLAN_KIND,
@@ -57,6 +63,7 @@ import {
   type Plan,
   type PlanBlocker,
   type PlanBody,
+  type PlanBudgets,
   type PlanArchitecture,
   type PlanCommand,
   type PlanComponentRef,
@@ -68,6 +75,7 @@ import {
   type PlanScopeKind,
   type SelectionOverride,
   type StateOrigin,
+  type TargetOrigin,
   type TemplateIncompatibility,
   type UncoveredRequirement,
 } from "./types.js";
@@ -75,11 +83,9 @@ import {
 /** Placeholder of the run folder in commands: the runner creates it outside the workspace. */
 export const RUN_DIR_TOKEN = "{runDir}";
 const BRIDGE_ARGS = ["-m", "quality_sidecar", "bridge"];
-const DEFAULT_TIMEOUT_SECONDS = 30 * 60;
+export const DEFAULT_TIMEOUT_SECONDS = 30 * 60;
 /** Bridge subchecks that need mode full (external tools). */
 const FULL_ONLY = ["megalinter", "semgrep", "trivy", "osv-scanner", "jscpd", "checkov", "gitleaks"];
-
-const sha256 = (bytes: Buffer): string => "sha256:" + crypto.createHash("sha256").update(bytes).digest("hex");
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
@@ -137,7 +143,7 @@ export function normalizeRequest(options: BuildPlanOptions): PlanRequest {
   };
 }
 
-function checkRequest(request: PlanRequest, t: Translator): PlanError | null {
+export function checkPlanRequest(request: PlanRequest, t: Translator): PlanError | null {
   if (!PLAN_SCOPES.includes(request.scope)) {
     return { code: "BAD_SCOPE", message: t("plan_bad_scope", { value: String(request.scope), allowed: PLAN_SCOPES.join(", ") }), fix: t("plan_bad_scope_fix", { allowed: PLAN_SCOPES.join(", ") }) };
   }
@@ -177,7 +183,7 @@ function fileHashes(dir: string, effective: ResolveResult): Map<string, string |
     if (file.startsWith("builtin:")) out.set(file, builtins.has(file) ? contentHash(builtins.get(file)) : null);
     else {
       try {
-        out.set(file, sha256(fs.readFileSync(path.join(dir, file))));
+        out.set(file, sha256Digest(fs.readFileSync(path.join(dir, file))));
       } catch {
         out.set(file, null);
       }
@@ -237,7 +243,7 @@ function originOf(decision: SelectionDecision | null, reason: string): PlanOrigi
 
 function stateOrigin(decision: SelectionDecision | null, reason: string): StateOrigin | null {
   if (!decision) return null;
-  if (reason === "LOCKED_REQUIRED") return "policy";
+  if (reason === "LOCKED_REQUIRED" || decision.pointer.startsWith("/policy/rules/")) return "policy";
   return decision.layer === "call" ? "run" : decision.layer;
 }
 
@@ -313,49 +319,97 @@ function architectureOf(dir: string): PlanArchitecture | null {
   };
 }
 
+type PlanRefs = Pick<PlanBody["scope"], "base" | "head"> & { baseKind: "commit" | "empty-tree" | null };
+
+/** Resolves the requested revisions to immutable commits or an empty comparison tree. */
+export function resolvePlanRefs(workspace: string, request: PlanRequest, env: NodeJS.ProcessEnv): PlanRefs | PlanError {
+  if (request.scope !== "changed" && request.base === null && request.head === null) return { base: null, baseKind: null, head: null };
+  const t = translator("plan");
+  const git = gitContext(workspace, env);
+  if (!git.repository) {
+    const code = git.available ? "NOT_A_GIT_REPOSITORY" : "GIT_UNAVAILABLE";
+    return { code, message: t(`plan_${code.toLowerCase()}`), fix: t(`plan_${code.toLowerCase()}_fix`) };
+  }
+  const unknown = (ref: string): PlanError => ({ code: "REF_UNKNOWN", message: t("plan_ref_unknown", { ref }), fix: t("plan_ref_unknown_fix") });
+  const head = request.head === null ? null : resolveCommit(git, workspace, request.head, env);
+  if (request.head !== null && !head) return unknown(request.head);
+  const baseRef = request.base ?? (request.scope === "changed" ? (head ? `${head}~1` : "HEAD") : null);
+  const comparison = baseRef === null ? null : resolveComparisonBase(git, workspace, baseRef, env);
+  if (comparison && !comparison.ok) {
+    if (comparison.code === "REF_UNKNOWN") return unknown(comparison.ref);
+    return {
+      code: comparison.code,
+      message: t("plan_base_parent_not_fetched", { ref: comparison.ref, commit: comparison.commit ?? "" }),
+      fix: t("plan_base_parent_not_fetched_fix"),
+    };
+  }
+  const revision = comparison?.revision;
+  const base = revision?.kind === "empty-tree" ? revision.tree : revision?.commit ?? null;
+  return { base, baseKind: revision?.kind ?? null, head };
+}
+
+function snapshotConfigError(result: Extract<BuildPlanResult, { ok: false }>, snapshot: string, workspace: string, commit: string, t: Translator): BuildPlanResult {
+  const config = loadProjectConfig(snapshot);
+  const files = new Set([ROOT_FILE, ...config.documents.map(({ file }) => file), ...config.diagnostics.map(({ file }) => file)]);
+  const root = config.byKind.root?.value;
+  const fragments = isPlainObject(root) && Array.isArray(root.extends) ? root.extends : [];
+  for (const diagnostic of config.diagnostics) {
+    const [field, index] = diagnostic.pathSegments;
+    if (diagnostic.code !== "REF_MISSING_FILE" || field !== "extends" || typeof index !== "string") continue;
+    const fragment: unknown = fragments[Number(index)];
+    if (typeof fragment === "string") files.add(fragment);
+  }
+  const descriptions = [...files].map((file) => {
+    const inSnapshot = fs.existsSync(path.join(snapshot, file));
+    const key = inSnapshot ? "plan_snapshot_config_present"
+      : fs.existsSync(path.join(workspace, file)) ? "plan_snapshot_config_working_tree_only"
+        : "plan_snapshot_config_missing";
+    return t(key, { file });
+  });
+  const error = {
+    ...result.error,
+    message: t("plan_snapshot_config_invalid", { commit, files: descriptions.join(", ") }),
+    fix: t("plan_snapshot_config_fix", { commit }),
+  };
+  return { ...result, error, errors: [error, ...result.errors.slice(1)] };
+}
+
 /**
  * Builds the plan of a workspace. Reads the configuration, the discovery and the selection; installs nothing,
  * runs nothing and writes nothing (the CLI saves the plan in the data folder afterwards). Never throws for
  * configuration problems: they come back as an error result.
  */
-export function buildPlan(projectDir: string, options: BuildPlanOptions = {}): BuildPlanResult {
+export function buildPlan(projectDir: string, options: BuildPlanOptions = {}, preserveWorkspaceSpelling = false): BuildPlanResult {
   const t = translator("plan");
-  const workspace = path.resolve(projectDir);
+  // Replay can retain the spelling of an older plan after workspace identity has been checked.
+  const workspace = preserveWorkspaceSpelling ? path.resolve(projectDir) : canonicalWorkspacePath(projectDir);
   const env = options.env ?? process.env;
-  const request = normalizeRequest(options);
+  const target = resolvePlanTarget(workspace, options);
+  const request = normalizeRequest(target.options);
   const fail = (error: PlanError): BuildPlanResult => ({ ok: false, error, errors: [error], diagnostics: [] });
-  const problem = checkRequest(request, t);
+  const problem = checkPlanRequest(request, t);
   if (problem) return fail(problem);
-  if (request.base === null && request.head === null) return buildPlanFrom(workspace, workspace, options, request, { base: null, head: null });
-
-  // Git references are resolved to full commit ids now: the plan records what they named when it was made.
-  const git = gitContext(workspace, env);
-  if (!git.repository) {
-    const code = git.available ? "NOT_A_GIT_REPOSITORY" : "GIT_UNAVAILABLE";
-    return fail({ code, message: t(`plan_${code.toLowerCase()}`), fix: t(`plan_${code.toLowerCase()}_fix`) });
-  }
-  const resolve = (ref: string | null): string | null | PlanError => {
-    if (ref === null) return null;
-    return resolveCommit(git, workspace, ref, env) ?? { code: "REF_UNKNOWN", message: t("plan_ref_unknown", { ref }), fix: t("plan_ref_unknown_fix") };
-  };
-  const base = resolve(request.base);
-  if (base !== null && typeof base === "object") return fail(base);
-  const head = resolve(request.head);
-  if (head !== null && typeof head === "object") return fail(head);
-  if (head === null) return buildPlanFrom(workspace, workspace, options, request, { base, head: null });
+  const refs = resolvePlanRefs(workspace, request, env);
+  if ("code" in refs) return fail(refs);
+  const { head } = refs;
+  if (head === null) return buildPlanFrom(workspace, workspace, options, request, refs, target.origin);
 
   // Another commit: its configuration is read from a snapshot in the data folder, never by a checkout in the user's
   // work tree. The planning snapshot is removed right after; the run writes its own one.
   const home = options.home ?? resolveHome({ env });
   const dest = path.join(snapshotsDir(home, workspaceId(workspace)), `plan-${process.pid}-${crypto.randomBytes(4).toString("hex")}`);
   try {
-    materializeCommit(git, head, dest, env);
+    materializeCommit(gitContext(workspace, env), head, dest, env);
   } catch (error) {
     if (!(error instanceof SnapshotError)) throw error;
     return fail({ code: error.code, message: t("plan_snapshot_failed", { commit: head, detail: error.message }), fix: t("plan_snapshot_failed_fix") });
   }
   try {
-    return buildPlanFrom(dest, workspace, options, request, { base, head });
+    const result = buildPlanFrom(dest, workspace, options, request, refs, target.origin);
+    if (!result.ok && result.error.code === "CONFIG_INVALID" && options.configDir === undefined) {
+      return snapshotConfigError(result, dest, workspace, head, t);
+    }
+    return result;
   } finally {
     removeSnapshot(dest);
   }
@@ -365,7 +419,7 @@ export function buildPlan(projectDir: string, options: BuildPlanOptions = {}): B
  * Builds the plan from the files of `source` (the workspace, or the snapshot of the commit asked with --head) for the
  * workspace `workspaceDir`, which gives the plan its identity, its bridge target and its previous plan.
  */
-function buildPlanFrom(source: string, workspaceDir: string, options: BuildPlanOptions, request: PlanRequest, refs: { base: string | null; head: string | null }): BuildPlanResult {
+function buildPlanFrom(source: string, workspaceDir: string, options: BuildPlanOptions, request: PlanRequest, refs: PlanRefs, origin: TargetOrigin): BuildPlanResult {
   const t = translator("plan");
   const dir = source;
   const env = options.env ?? process.env;
@@ -513,7 +567,7 @@ function buildPlanFrom(source: string, workspaceDir: string, options: BuildPlanO
 
   // 4. Inputs.
   const hashes = fileHashes(configDir, effective);
-  for (const f of bridgeConfigs.files) hashes.set(f.file, f.sha256);
+  for (const f of bridgeConfigs.files) hashes.set(f.file, canonicalDigest(f.sha256));
   const fileRef = (file: string): { file: string; sha256: string | null } => ({ file, sha256: hashes.get(file) ?? null });
   const config = effective.config;
   const execution = isPlainObject(config.execution) ? config.execution : {};
@@ -554,7 +608,7 @@ function buildPlanFrom(source: string, workspaceDir: string, options: BuildPlanO
     // Under a CI policy the trust table of the governed path decides what an adapter may do (core/governed).
     const planned = policy ? governExternalPlan(adapter.manifest.id, tool.id, adapter.plan(planInput)) : adapter.plan(planInput);
     externals.set(tool.id, { adapter, plan: planned });
-    for (const f of planned.configFiles) hashes.set(f.file, f.sha256);
+    for (const f of planned.configFiles) hashes.set(f.file, canonicalDigest(f.sha256));
   }
   /**
    * A pair switched on only "when available" whose tool is not available here (an adapter that runs its own process
@@ -645,7 +699,7 @@ function buildPlanFrom(source: string, workspaceDir: string, options: BuildPlanO
     if (bridgeConfig) files.add(bridgeConfig.file);
     const effectiveCmd = bridge && on && subId && isConfigurable(subId) && invoked.has(subId) ? effectiveCommand(subId, { config: bridgeConfig?.file ?? null, secrets: selection.secrets }) : null;
     const unproven = ext?.plan.uncredited?.[p.capability];
-    if (unproven !== undefined) uncredited.set(`${p.tool.id}#${p.capability}`, unproven);
+    if (unproven !== undefined) uncredited.set(id, unproven);
     const limitations = [...(sub?.limitations ?? []), ...(ext?.plan.limitations ?? []), ...(unproven !== undefined ? [unproven] : [])];
     const network = ext ? ext.plan.network : bridge && limitations.some((l) => /network/i.test(l));
     const itemCommand: PlanCommand | null = ext
@@ -683,6 +737,7 @@ function buildPlanFrom(source: string, workspaceDir: string, options: BuildPlanO
       requirement: !on ? "optional" : subPlan?.skipMeans === "not_applicable" ? "conditional" : "required",
       conditions: [...(sub?.conditions ?? []), ...(ext?.plan.conditions ?? [])],
       limitations,
+      ...(unproven !== undefined ? { uncredited: unproven } : {}),
       reason: { code: reasonCode, message: reasonMessage },
       origin: originOf(decision, reason),
       includedBy,
@@ -717,6 +772,9 @@ function buildPlanFrom(source: string, workspaceDir: string, options: BuildPlanO
         mayChangeCode: false,
         executesProjectCode: limitations.some((l) => /executes project code/i.test(l)),
         workspaceWrites: bridge ? [...(qualityBridgeManifest.redirection?.unavoidableWorkspaceWrites ?? [])] : [],
+        ...(bridge && qualityBridgeManifest.redirection?.workspaceWriteNotes
+          ? { workspaceWriteNotes: { ...qualityBridgeManifest.redirection.workspaceWriteNotes } }
+          : {}),
         ...(ext?.plan.effects ?? {}),
       },
       limits: { timeoutSeconds: ext ? timeoutOf(p.tool.id) : timeoutSeconds },
@@ -867,7 +925,17 @@ function buildPlanFrom(source: string, workspaceDir: string, options: BuildPlanO
           reasonCode: reason,
           message: t(naKey, { label, by: disabledBy ? (disabledBy.file ? where(disabledBy) : disabledBy.source) : "-", detail: unproven.map((i) => uncredited.get(i.id)).join("; ") }),
           adapters: [],
-          action: { ...emptyAction(reason === "EVIDENCE_MISSING" ? "configure-tool" : "enable-check"), tools },
+          action: reason === "EVIDENCE_MISSING"
+            ? { ...emptyAction("configure-tool"), tools }
+            : {
+                ...emptyAction("enable-check"),
+                tools,
+                // A tool selector reaches its other capability rows and its composite children.
+                affects: uniqueSorted(unique.filter((item) => {
+                  const parent = parentOf(item.tool);
+                  return tools.includes(item.tool) || (parent !== null && tools.includes(parent));
+                }).flatMap((item) => item.capabilities)),
+              },
         });
       }
       continue;
@@ -944,7 +1012,17 @@ function buildPlanFrom(source: string, workspaceDir: string, options: BuildPlanO
 
   // 9. Network, approvability and blocking (fail-closed).
   const networkItems = unique.filter((i) => i.network && (i.state.enabled || i.bridge?.invoked)).map((i) => i.id);
-  const warnings: PlanBody["warnings"] = [];
+  const policyRules = readPolicyRules(effective, policy);
+  const warnings: PlanBody["warnings"] = policyRules.effects.map((effect) => {
+    const reason = effect.reason === "raises" && !effect.applied ? "severity_selector" : effect.reason;
+    return {
+      code: effect.applied ? "POLICY_RULE_APPLIED" : "POLICY_RULE_NOT_APPLIED",
+      message: t("plan_policy_rule_effect", {
+        key: effect.key, field: effect.field, file: effect.file ?? effect.path ?? "-",
+        reason: t(`plan_policy_rule_reason_${reason}`),
+      }),
+    };
+  });
   const blockers: PlanBlocker[] = [];
   const runsAnyway = [...invoked].filter((s) => !bridgePairs.some((p) => p.tool.id === `${ADAPTER_ID}.${s}` && isOn(p))).sort();
   warnings.push(...duplicateScanners(superseded, bridgePairs.filter(isOn).map((p) => ({ subcheck: subOf(p), capability: p.capability }))));
@@ -956,22 +1034,30 @@ function buildPlanFrom(source: string, workspaceDir: string, options: BuildPlanO
   );
   if (runsAnyway.length > 0) warnings.push({ code: "BRIDGE_RUNS_DISABLED", message: t("plan_runs_anyway", { subchecks: runsAnyway.join(", "), mode: selection.mode }) });
   const effectiveScope: PlanScopeKind = willRun.length > 0 && willRun.every((i) => i.scope.effective === "full") ? "full" : request.scope;
-  const scopeNote = effectiveScope !== request.scope ? t("plan_scope_widened", { scope: request.scope }) : null;
+  const baseItems = request.scope === "changed" ? willRun.filter((i) => i.scope.effective === "full") : [];
+  const againstBase = refs.base && refs.baseKind && baseItems.length
+    ? { base: refs.base, baseKind: refs.baseKind, items: baseItems.map((i) => i.id) }
+    : null;
+  if (againstBase) for (const item of baseItems) item.scope.against = "base";
+  const scopeNote = againstBase ? t("plan_scope_against_base") : effectiveScope !== request.scope ? t("plan_scope_widened", { scope: request.scope }) : null;
   if (scopeNote) warnings.push({ code: "SCOPE_WIDENED", message: scopeNote });
   // Settings an older configuration had that the current schema dropped (the migration reader's notices).
   for (const w of effective.warnings.filter((x) => x.code === "CONFIG_MIGRATED")) warnings.push({ code: w.code, message: w.message });
   const hard = uncovered.filter((u) => u.reason !== "DISABLED_FOR_RUN");
   if (hard.length > 0) blockers.push({ code: "REQUIREMENT_UNCOVERED", message: t("plan_blocker_uncovered", { count: hard.length, selectors: hard.map((u) => u.selector).join(", ") }), items: hard.map((u) => u.selector) });
-  // A tool the adapter reports at run time (stage blocked, decision incomplete) is a warning here, not a blocker.
-  // The bridge is one of them: without its Python or its sidecar the run is still recorded, with the bridge stage
-  // blocked by the runner's preflight (fail-closed, never passed), instead of being refused before it starts.
+  // A missing late tool may record an incomplete run. An explicit, required project check must be ready at start.
   const lateOnly = (i: PlanItem): boolean => i.adapter === ADAPTER_ID || externals.get(i.tool)?.plan.blocksPlan === false;
+  const unavailableLateItems = willRun.filter((i) => i.availability.status !== "available" && lateOnly(i));
+  const structural = structuralStops({ incompatibilities, requirements, willRun, unavailableLateItems, t });
+  blockers.push(...structural);
+  const blockedLateItems = new Set(structural.filter((b) => b.code === "TOOL_UNAVAILABLE" || b.code === "VERSION_OUT_OF_RANGE").flatMap((b) => b.items ?? []));
+  const warnLateItems = unavailableLateItems.filter((i) => !blockedLateItems.has(i.id));
   const lateWarned = new Set<string>();
   // Tools of these items the image does not have: one shared TOOL_MISSING warning (the image's cause and action).
-  const lateMissing = toolsMissingFromImage(willRun.filter((i) => i.availability.status !== "available" && lateOnly(i)).map(imageToolOf), env);
+  const lateMissing = toolsMissingFromImage(warnLateItems.map(imageToolOf), env);
   if (lateMissing.length > 0) warnings.push({ code: "TOOL_MISSING", message: toolMissingReason(lateMissing, env).message });
-  for (const i of willRun) {
-    if (i.availability.status !== "available" && lateOnly(i) && !lateMissing.includes(imageToolOf(i))) {
+  for (const i of warnLateItems) {
+    if (!lateMissing.includes(imageToolOf(i))) {
       const message = i.availability.reason ?? i.tool;
       // One warning per reason: the bridge's subchecks share the same missing runtime.
       if (lateWarned.has(message)) continue;
@@ -1073,6 +1159,23 @@ function buildPlanFrom(source: string, workspaceDir: string, options: BuildPlanO
         : { code: "PLAN_EMPTY", message: t("plan_blocked_nothing") }
       : null;
 
+  const limits = readExecutionBudgets(effective.config);
+  const budgets: PlanBudgets = { ...limits, unbounded: [] };
+  const containerLimits = (["memoryMegabytes", "processes"] as const).filter((key) => limits[key] !== null);
+  if (containerLimits.length > 0) {
+    const reportUnbounded = (subject: string, reason: string) => {
+      budgets.unbounded.push({ subject, budgets: containerLimits, reason });
+      const fields = containerLimits.map((key) => t(key === "memoryMegabytes" ? "plan_budget_memory" : "plan_budget_processes"));
+      warnings.push({ code: "BUDGET_NOT_ENFORCED", message: t("plan_budget_unbounded", { subject, fields: fields.join(", "), reason }) });
+    };
+    const withoutStepContainer = stepMode(env) === "in-image" || !toolsImageGateEnabled(env);
+    for (const item of willRun) {
+      if (item.runtime?.name === "native") reportUnbounded(item.id, t("plan_budget_native"));
+      else if (withoutStepContainer) reportUnbounded(item.id, t("plan_budget_no_step_container"));
+    }
+    for (const service of container?.services ?? []) reportUnbounded(`service:${service}`, t("plan_budget_compose"));
+  }
+
   const wsId = fs.existsSync(workspaceDir) ? workspaceId(workspaceDir) : "ws_unknown";
   const body: PlanBody = {
     schemaVersion: PLAN_SCHEMA_VERSION,
@@ -1085,8 +1188,8 @@ function buildPlanFrom(source: string, workspaceDir: string, options: BuildPlanO
       tools: { ...(bridgePairs.length > 0 ? { [qualityBridgeManifest.toolName]: runtime.toolVersion } : {}), ...Object.fromEntries([...externals.values()].map((e) => [e.adapter.manifest.toolName, e.plan.toolVersion])) },
     },
     profile: effective.profile ? { id: effective.profile.id, label: profileLabelText(effective.profile.id, effective.profile.label), chain: effective.profile.chain.map((c) => ({ ...c })), tier: selEff.tier } : null,
-    // The references as full commit ids (the request keeps them as typed): a plan of HEAD~1 stays the plan of that commit.
-    scope: { requested: request.scope, effective: effectiveScope, paths: request.paths, base: refs.base, head: refs.head, note: scopeNote },
+    // The plan pins the resolved objects and keeps the original references in the request.
+    scope: { requested: request.scope, effective: effectiveScope, paths: request.paths, base: refs.base, baseKind: refs.baseKind, head: refs.head, note: scopeNote, origin, ...(request.scope === "changed" ? { againstBase } : {}) },
     selection: { request, overrides: overridesOut, reduced },
     components,
     templates: {
@@ -1122,10 +1225,21 @@ function buildPlanFrom(source: string, workspaceDir: string, options: BuildPlanO
     blocked,
     blockers,
     warnings,
+    ...(policyRules.effects.length > 0 ? { policyRules } : {}),
+    ...(Object.values(limits).some((value) => value !== null) ? { budgets } : {}),
   };
   // JSON round trip: the hash is computed over exactly what is written and read back.
   const clean = JSON.parse(JSON.stringify(body)) as PlanBody;
-  const plan: Plan = { ...clean, planHash: computePlanHash(clean), createdAt: (options.now ?? new Date()).toISOString(), changes: null };
+  const plan: Plan = { ...clean, planHash: `sha256:${"0".repeat(64)}`, createdAt: (options.now ?? new Date()).toISOString(), changes: null };
+  const schemaProblems = validatePlanDocument(plan);
+  if (schemaProblems.length > 0) {
+    plan.approvable = false;
+    plan.blockers.push({
+      code: "PLAN_SCHEMA_INVALID",
+      message: t("plan_blocker_schema_invalid", { detail: schemaProblems.join("; ") }),
+    });
+  }
+  plan.planHash = computePlanHash(plan);
   if (options.compare !== false) {
     const home = options.home ?? resolveHome({ env });
     const previous = readLastPlan(home, wsId);

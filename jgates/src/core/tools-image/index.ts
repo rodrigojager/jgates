@@ -4,8 +4,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { detectEngineSync, inspectImageSync, type EngineContext, type EngineDetection } from "../engine/index.js";
-import { formatBytes, formatMegabytes, resolveReason, type ReasonAction } from "../reasons/index.js";
+import { detectEngineSync, engineRuntime, inspectImageSync, type EngineContext, type EngineDetection } from "../engine/index.js";
+import { engineLabel, formatBytes, formatMegabytes, resolveReason, type ReasonAction } from "../reasons/index.js";
 import { stepMode } from "../runner/in-image.js";
 import { imageToolCatalogue, NOT_IMAGE_TOOLS, probeImageTool } from "./catalogue.js";
 
@@ -122,6 +122,10 @@ export function toolsImagePreflight(options: ToolsImagePreflightOptions): ToolsI
   const image = (): ReturnType<typeof inspectImageSync> => inspectImageSync(target.reference, context);
   // The engine first, without the disk (it only matters when a download is needed).
   const engine: EngineDetection = detectEngineSync({ ...(options.requiredMemoryMb !== undefined ? { requiredMemoryMb: options.requiredMemoryMb } : {}), requiredDiskMb: 0 }, context);
+  if (engine.code === "ENGINE_STOPPED" && engine.facts.endpoint) {
+    const params = { engine: engineLabel(engineRuntime(env)), endpoint: engine.facts.endpoint };
+    return [blocker("ENGINE_UNREACHABLE", params, engine.details, locale)];
+  }
   if (engine.code === "ENGINE_NOT_INSTALLED" || engine.code === "ENGINE_STOPPED") return [blocker(engine.code, {}, engine.details, locale)];
   if (engine.code === "UNSUPPORTED_PLATFORM") return [blocker(engine.code, { platform: `${engine.facts.os ?? "?"}/${engine.facts.arch ?? "?"}` }, engine.details, locale)];
   if (engine.code === "ENGINE_LOW_MEMORY") {

@@ -10,6 +10,7 @@ One row per folder (and relevant subfolder) of this repository. Keep it portable
 | `docs/jgates/` | user documentation (English and Portuguese) |
 | `tests/` | cross-package automated tests and fixtures |
 | `scripts/` | scripts the product needs (install, packaging) |
+| `CHANGELOG.md` | Delivery history and reasons for changes |
 | `examples/` | CI examples shipped with the package |
 | `use-jgates-quality/`, `use-jgates-semantic/` | agent skills shipped with the package |
 
@@ -17,6 +18,7 @@ One row per folder (and relevant subfolder) of this repository. Keep it portable
 - `README.md`
 - `AGENTS.md` (root, and folders with their own rules, up to the second level)
 - `WORKSPACE.md` (root only)
+- `CHANGELOG.md`
 - `THIRD_PARTY_NOTICES.md`
 - `docs/jgates/adapters.en.md`
 - `docs/jgates/adapters.pt-BR.md`

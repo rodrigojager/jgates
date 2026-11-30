@@ -8,8 +8,10 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { translator } from "../../i18n/index.js";
 import { buildEnv, DEFAULT_ENV_ALLOWLIST, runSpec, type ExecutionResult, type RunnerOptions } from "../runner/process.js";
-import { currentScope, runInScope } from "../runner/scope.js";
+import { combineSignals, currentScope, runInScope } from "../runner/scope.js";
+import { clampResources } from "../runner/budgets.js";
 import { resolveRuntime } from "./runtime-preference.js";
 
 /** Development image, used when JGATES_TOOLS_IMAGE asks for it (and until the pin file exists). */
@@ -86,6 +88,10 @@ const VOLUME_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$/;
 /** `jgates-<ws>-src`: the synchronized copy of a workspace. */
 export function sourceVolumeName(workspace: string): string {
   return checkedVolumeName(`jgates-${workspace}-src`);
+}
+
+export function sourceMount(workspace: string): EngineMount {
+  return { type: "volume", source: sourceVolumeName(workspace), target: "/workspace" };
 }
 
 /** `jgates-<ws>-deps-<component>`: the Linux dependencies of one component. */
@@ -223,7 +229,18 @@ export function buildRunArgs(spec: EngineRunSpec): { args: string[]; name: strin
     "--user",
     user,
   ];
-  for (const mount of spec.mounts ?? []) args.push("--mount", mountArg(mount));
+  const sourcesByTarget = new Map<string, string>();
+  for (const mount of spec.mounts ?? []) {
+    const arg = mountArg(mount);
+    const target = path.posix.resolve("/", mount.target);
+    const first = sourcesByTarget.get(target);
+    if (first !== undefined) {
+      const t = translator("deps");
+      throw new EngineSpecError("BAD_MOUNT", t("engine_duplicate_mount_target", { target, first, second: mount.source }));
+    }
+    sourcesByTarget.set(target, mount.source);
+    args.push("--mount", arg);
+  }
   if (spec.workdir) args.push("--workdir", spec.workdir);
   for (const [k, v] of Object.entries(spec.labels)) {
     if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(k) || /[\n\r\0]/.test(v)) throw new EngineSpecError("BAD_LABEL", `invalid label: ${k}`);
@@ -279,8 +296,8 @@ export function isEngineRead(args: readonly string[]): boolean {
 
 const commandKey = (runtime: string, args: readonly string[]): string => JSON.stringify(["command", runtime, ...args]);
 
-function rawEngineCommand(args: string[], context: EngineContext, timeoutMs: number): Promise<ExecutionResult> {
-  return runInScope({}, () => runSpec({ executable: context.runtime ?? engineRuntime(), args, cwd: os.tmpdir(), timeoutMs, signal: NEVER }, clientOptions(context)));
+function rawEngineCommand(args: string[], context: EngineContext, timeoutMs: number, signal = NEVER): Promise<ExecutionResult> {
+  return runInScope({}, () => runSpec({ executable: context.runtime ?? engineRuntime(), args, cwd: os.tmpdir(), timeoutMs, signal }, clientOptions(context)));
 }
 
 /**
@@ -288,13 +305,13 @@ function rawEngineCommand(args: string[], context: EngineContext, timeoutMs: num
  * scope of the step that may be calling it, so it is never taken for one of the step's processes (its exit code is not
  * the step's) and is never handed to the step launcher.
  */
-export function engineCommand(args: string[], context: EngineContext = {}, timeoutMs = 60_000): Promise<ExecutionResult> {
+export function engineCommand(args: string[], context: EngineContext = {}, timeoutMs = 60_000, options?: { signal?: AbortSignal }): Promise<ExecutionResult> {
   if (readCache && isEngineRead(args)) {
     const runtime = context.runtime ?? engineRuntime();
     const served = readCache.read(commandKey(runtime, args), () => rawEngineCommand(args, { ...context, runtime }, timeoutMs));
     if (served) return served;
   }
-  return rawEngineCommand(args, context, timeoutMs);
+  return rawEngineCommand(args, context, timeoutMs, options?.signal);
 }
 
 export interface EngineBuildSpec {
@@ -356,9 +373,12 @@ export interface EngineSyncResult {
  * questions: `info` and `image inspect`. Never used to run containers.
  */
 export function engineCommandSync(args: string[], context: EngineContext = {}, timeoutMs = 20_000): EngineSyncResult {
+  const remaining = currentScope()?.deadline?.remainingMs() ?? Infinity;
+  if (remaining === 0) return { stdout: "", stderr: "", exitCode: null, timedOut: true, spawnError: null };
+  const timeout = Math.min(timeoutMs, remaining);
   const executable = context.runtime ?? engineRuntime(context.runnerOptions?.parentEnv ?? process.env);
   if (readCache && isEngineRead(args)) {
-    const served = readCache.readSync(commandKey(executable, args), () => rawEngineCommand(args, { ...context, runtime: executable }, timeoutMs));
+    const served = readCache.readSync(commandKey(executable, args), () => rawEngineCommand(args, { ...context, runtime: executable }, timeout));
     if (served) return syncAnswer(served);
   }
   const script = /\.(?:mjs|cjs|js)$/i.test(executable);
@@ -366,7 +386,7 @@ export function engineCommandSync(args: string[], context: EngineContext = {}, t
     cwd: os.tmpdir(),
     env: buildEnv({ env: {} }, clientOptions(context)),
     encoding: "utf8",
-    timeout: timeoutMs,
+    timeout,
     windowsHide: true,
     shell: false,
     maxBuffer: 16 * 1024 * 1024,
@@ -401,16 +421,20 @@ export interface EngineRunSyncResult {
  */
 export function runInEngineSync(spec: EngineRunSpec, context: EngineContext = {}, maxBufferBytes = 64 * 1024 * 1024): EngineRunSyncResult {
   const runtime = context.runtime ?? engineRuntime(context.runnerOptions?.parentEnv ?? process.env);
-  const { args, name } = buildRunArgs(spec);
+  const scope = currentScope();
+  const resources = clampResources(spec.resources, scope?.ceiling);
+  const { args, name } = buildRunArgs({ ...spec, resources });
+  const remaining = scope?.deadline?.remainingMs() ?? Infinity;
+  if (remaining === 0) return { stdout: "", stderr: "", exitCode: null, timedOut: true, spawnError: null, name, args };
   // A container that only prints what it reads (no standard input: the status files of the data and CodeQL volumes),
   // or a pure one that computes from its input alone (the TOML helper), is a read the local server may answer from its
   // cache. Its identity is what it runs, mounts and reads on stdin, never its name.
   const pure = spec.pure === true && (spec.mounts ?? []).length === 0;
   if (readCache && (spec.stdin === undefined || spec.stdin === null || pure)) {
     const input = typeof spec.stdin === "string" ? createHash("sha256").update(spec.stdin).digest("hex") : "";
-    const key = JSON.stringify(["run", runtime, spec.image, spec.command, spec.mounts ?? [], spec.user ?? IMAGE_USER, spec.env ?? {}, spec.network ?? "none", spec.workdir ?? "", input]);
+    const key = JSON.stringify(["run", runtime, spec.image, spec.command, spec.mounts ?? [], spec.user ?? IMAGE_USER, spec.env ?? {}, spec.network ?? "none", spec.workdir ?? "", input, resources]);
     const { name: _name, ...unnamed } = spec;
-    const served = readCache.readSync(key, () => runInEngine(unnamed, { ...context, runtime }));
+    const served = readCache.readSync(key, () => runInEngine({ ...unnamed, resources }, { ...context, runtime }));
     if (served) return { ...syncAnswer(served), name, args };
   }
   const script = /\.(?:mjs|cjs|js)$/i.test(runtime);
@@ -419,14 +443,14 @@ export function runInEngineSync(spec: EngineRunSpec, context: EngineContext = {}
     env: buildEnv({ env: {} }, clientOptions(context)),
     encoding: "utf8",
     input: spec.stdin ?? undefined,
-    timeout: spec.timeoutMs ?? 120_000,
+    timeout: Math.min(spec.timeoutMs ?? 120_000, remaining),
     windowsHide: true,
     shell: false,
     maxBuffer: maxBufferBytes,
   });
   const error = result.error as NodeJS.ErrnoException | undefined;
   const timedOut = error?.code === "ETIMEDOUT";
-  if (timedOut) engineCommandSync(["rm", "--force", name], { ...context, runtime }, 30_000);
+  if (timedOut) runInScope({}, () => engineCommandSync(["rm", "--force", name], { ...context, runtime }, 30_000));
   return {
     stdout: result.stdout ?? "",
     stderr: result.stderr ?? "",
@@ -452,9 +476,10 @@ export type EngineRunResult =ExecutionResult & { name: string; args: string[]; r
 /** Runs one container under the contract; a cancelled or timed-out run also removes the container by name. */
 export async function runInEngine(spec: EngineRunSpec, context: EngineContext = {}): Promise<EngineRunResult> {
   const runtime = context.runtime ?? engineRuntime();
-  const { args, name } = buildRunArgs(spec);
+  const scope = currentScope();
+  const { args, name } = buildRunArgs({ ...spec, resources: clampResources(spec.resources, scope?.ceiling) });
   const options = clientOptions(context);
-  const abort = spec.signal ?? currentScope()?.signal;
+  const abort = combineSignals(spec.signal, scope?.signal);
   let removal: Promise<unknown> | null = null;
   // A timeout stops the container first (`docker stop -t`: SIGTERM, then SIGKILL after the grace), then removes it by name.
   const requestRemoval = (timedOut = false): Promise<unknown> =>
@@ -605,6 +630,8 @@ export interface EngineFacts {
   installed: boolean;
   /** The daemon answered. */
   running: boolean;
+  /** The endpoint explicitly configured for the client, if any. */
+  endpoint: string | null;
   serverVersion: string | null;
   os: string | null;
   arch: string | null;
@@ -623,7 +650,14 @@ export interface EngineDetection {
   details: string;
 }
 
-const NO_FACTS: EngineFacts = { installed: false, running: false, serverVersion: null, os: null, arch: null, memoryMb: null, cpus: null, diskFreeMb: null, diskSource: null };
+const NO_FACTS: EngineFacts = { installed: false, running: false, endpoint: null, serverVersion: null, os: null, arch: null, memoryMb: null, cpus: null, diskFreeMb: null, diskSource: null };
+
+function configuredEndpoint(context: EngineContext): string | null {
+  const env = context.runnerOptions?.parentEnv ?? process.env;
+  const host = env.DOCKER_HOST?.trim();
+  const selectedContext = env.DOCKER_CONTEXT?.trim();
+  return host || (selectedContext ? `context ${selectedContext}` : null);
+}
 
 /** Parses the Available column of `df -Pk /` (1 KiB blocks) into MB. */
 function parseDfFreeMb(text: string): number | null {
@@ -661,7 +695,7 @@ async function measureDisk(options: EngineDetectionOptions, context: EngineConte
  */
 export async function detectEngine(options: EngineDetectionOptions = {}, context: EngineContext = {}): Promise<EngineDetection> {
   const info = await engineCommand(["info", "--format", "{{json .}}"], context, 20_000);
-  const classified = classifyInfo(info);
+  const classified = classifyInfo(info, configuredEndpoint(context));
   if ("done" in classified) return classified.done;
   const { facts, details } = classified;
   const requiredMemory = options.requiredMemoryMb ?? DEFAULT_REQUIRED_MEMORY_MB;
@@ -680,7 +714,7 @@ export async function detectEngine(options: EngineDetectionOptions = {}, context
  */
 export function detectEngineSync(options: EngineDetectionOptions = {}, context: EngineContext = {}): EngineDetection {
   const info = engineCommandSync(["info", "--format", "{{json .}}"], context, 20_000);
-  const classified = classifyInfo(info);
+  const classified = classifyInfo(info, configuredEndpoint(context));
   if ("done" in classified) return classified.done;
   const { facts, details } = classified;
   const requiredMemory = options.requiredMemoryMb ?? DEFAULT_REQUIRED_MEMORY_MB;
@@ -700,30 +734,32 @@ export function detectEngineSync(options: EngineDetectionOptions = {}, context: 
 
 type InfoAnswer = Pick<ExecutionResult, "stdout" | "stderr" | "exitCode" | "timedOut" | "spawnError">;
 
-function classifyInfo(info: InfoAnswer): { done: EngineDetection } | { facts: EngineFacts; details: string } {
-  if (info.spawnError) return { done: { code: "ENGINE_NOT_INSTALLED", facts: NO_FACTS, details: info.spawnError.message } };
+function classifyInfo(info: InfoAnswer, endpoint: string | null): { done: EngineDetection } | { facts: EngineFacts; details: string } {
+  const unavailable = { ...NO_FACTS, endpoint };
+  if (info.spawnError) return { done: { code: "ENGINE_NOT_INSTALLED", facts: unavailable, details: info.spawnError.message } };
+  const stopped = (details: string) => ({ done: { code: "ENGINE_STOPPED" as const, facts: { ...unavailable, installed: true }, details } });
   if (info.exitCode !== 0 || info.timedOut) {
-    return {
-      done: {
-        code: "ENGINE_STOPPED",
-        facts: { ...NO_FACTS, installed: true },
-        details: (info.stderr || info.stdout).trim() || (info.timedOut ? "the engine did not answer in time" : `exit code ${info.exitCode}`),
-      },
-    };
+    return stopped((info.stderr || info.stdout).trim() || (info.timedOut ? "the engine did not answer in time" : `exit code ${info.exitCode}`));
   }
-  let parsed: { ServerVersion?: string; OSType?: string; Architecture?: string; MemTotal?: number; NCPU?: number };
+  let parsed: { ServerErrors?: string[]; ServerVersion?: string; OSType?: string; Architecture?: string; MemTotal?: number; NCPU?: number } | null;
   try {
     parsed = JSON.parse(info.stdout) as typeof parsed;
   } catch {
-    return { done: { code: "ENGINE_STOPPED", facts: { ...NO_FACTS, installed: true }, details: `unreadable engine info: ${info.stdout.slice(0, 200)}` } };
+    return stopped(`unreadable engine info: ${info.stdout.slice(0, 200)}`);
+  }
+  const errors = parsed?.ServerErrors;
+  if (Array.isArray(errors) && errors.length > 0) return stopped(errors.join("\n"));
+  if (typeof parsed?.ServerVersion !== "string" || !parsed.ServerVersion.trim()) {
+    return stopped(info.stderr.trim() || "engine info did not include a server version");
   }
   const memoryMb = parsed.MemTotal ? Math.round(parsed.MemTotal / (1024 * 1024)) : null;
-  const arch = parsed.Architecture ?? null;
+  const arch = typeof parsed.Architecture === "string" ? parsed.Architecture.trim() || null : null;
   const facts: EngineFacts = {
     installed: true,
     running: true,
-    serverVersion: parsed.ServerVersion ?? null,
-    os: parsed.OSType ?? null,
+    endpoint,
+    serverVersion: parsed.ServerVersion,
+    os: typeof parsed.OSType === "string" ? parsed.OSType.trim() || null : null,
     arch,
     memoryMb,
     cpus: parsed.NCPU ?? null,
@@ -734,7 +770,7 @@ function classifyInfo(info: InfoAnswer): { done: EngineDetection } | { facts: En
 }
 
 function verdict(facts: EngineFacts, details: string, requiredMemory: number, requiredDisk: number): EngineDetection {
-  if (facts.os !== "linux" || !(facts.arch === "x86_64" || facts.arch === "amd64")) return { code: "UNSUPPORTED_PLATFORM", facts, details };
+  if (facts.os && facts.arch && (facts.os !== "linux" || !(facts.arch === "x86_64" || facts.arch === "amd64"))) return { code: "UNSUPPORTED_PLATFORM", facts, details };
   if (facts.memoryMb !== null && facts.memoryMb < requiredMemory * MEMORY_MARGIN) return { code: "ENGINE_LOW_MEMORY", facts, details };
   if (requiredDisk > 0 && facts.diskFreeMb !== null && facts.diskFreeMb < requiredDisk) return { code: "DISK_LOW", facts, details };
   return { code: null, facts, details };

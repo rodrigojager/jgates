@@ -446,7 +446,7 @@ test("both packages share the preferences: semantic-gate uses what jgates wrote,
   // The same table of providers and the same verdicts on the same inputs.
   const jg = await mod("core/providers/index.js");
   const sg = await import(pathToFileURL(path.join(SG_DIST, "config.js")).href);
-  assert.deepEqual(JSON.parse(JSON.stringify(jg.PROVIDERS)), JSON.parse(JSON.stringify(sg.PROVIDER_DEFAULTS)));
+  assert.deepEqual(JSON.parse(JSON.stringify(jg.PROVIDERS.map(({ investigation, ...shared }) => shared))), JSON.parse(JSON.stringify(sg.PROVIDER_DEFAULTS)));
   assert.deepEqual(jg.RESERVED_NAMES, sg.RESERVED_PROVIDER_NAMES);
   const urls = ["http://localhost:4000/v1", "http://127.0.0.9/v1", "http://[::1]:8080", "http://gw.localhost/v1", "http://10.0.0.1/v1", "https://gw.example.com/v1", "ftp://x", "not a url", "https://u:p@x.example.com", "https://x.example.com/v1?key=1", ""];
   for (const url of urls) for (const allow of [false, true]) assert.equal(jg.baseUrlProblem(url, allow) ?? null, sg.baseUrlProblem(url, allow) ?? null, `${url} ${allow}`);

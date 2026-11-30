@@ -3,8 +3,12 @@
 // inside those limits. A Semantic module is a list of stages, each a responsibility with its own fresh context(s).
 import type { ScopeRunPreparation, SemanticRigor } from "../semantic-scope/index.js";
 
+export type ExaminationEvidence = "available" | "declared" | "observed";
+export const credits = (evidence: ExaminationEvidence | null): boolean => evidence === "declared" || evidence === "observed";
+
 export type FindingSeverity = "blocking" | "important" | "suggestion" | "nit";
 export const FINDING_SEVERITIES: readonly FindingSeverity[] = ["blocking", "important", "suggestion", "nit"];
+export const SEVERITY_SHAPE = FINDING_SEVERITIES.join("|");
 
 export type Confirmation = "confirmed" | "needs-validation" | "rejected";
 export const CONFIRMATIONS: readonly Confirmation[] = ["confirmed", "needs-validation", "rejected"];
@@ -36,6 +40,8 @@ export type ArtifactContract =
 export interface ArtifactCheckContext {
   /** Workspace-relative files this context actually saw (read, matched by a search, or given in its brief). */
   seen: ReadonlySet<string>;
+  /** Removed subjects whose complete base text was delivered in this context's brief. */
+  baseRead: ReadonlySet<string>;
   /** The candidate a per-candidate context examines. */
   candidate: Candidate | null;
   /** The review unit a per-unit context examines (absent or null otherwise). */
@@ -77,6 +83,8 @@ export interface ModuleApplicabilityInput {
   readable(path: string): boolean;
   /** Reads a readable workspace file for the host (masked like any read; null when it cannot be read). */
   readFile(path: string): string | null;
+  /** Applies settings to base text before use in briefs and artifacts, or withholds it. */
+  protectBase?(path: string, text: string): string | null;
 }
 
 /**
@@ -191,6 +199,8 @@ export interface ModuleBriefInput {
   readable(path: string): boolean;
   /** Reads a readable workspace file for the host (null when it cannot be read); never sent to a model. */
   readFile(path: string): string | null;
+  /** Marks a removed subject whose complete base text is included in the brief. */
+  deliverBase(path: string): void;
   /** The inputs the module's applicability check established for this run. */
   inputs?: Readonly<Record<string, unknown>>;
 }
@@ -233,6 +243,8 @@ export interface InvestigationModule {
   title: string;
   /** What the investigation looks for (the module part of the system prompt). */
   objective: string;
+  /** Whether removed subjects must be examined from base-revision evidence. */
+  examinesRemoved?: true;
   /**
    * What a targeted method examines, in a few words for people ("the lockfiles and the manifests they come from").
    * With it, the method is complete when its own stages and plan are done: the files of the scope it did not open are

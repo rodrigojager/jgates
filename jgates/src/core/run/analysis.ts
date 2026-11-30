@@ -2,6 +2,7 @@
 // untracked changes, dirty) and the input manifest of the folder the steps read: the workspace itself, or, for
 // another commit, a snapshot written in JGATES_HOME/workspaces/<id>/snapshots/<runId>. After the steps, the manifest
 // is taken again: when an analyzed file changed, the result is stale and is attributed to no state.
+import fs from "node:fs";
 import path from "node:path";
 import { translator } from "../../i18n/index.js";
 import type { Decision } from "../contract/index.js";
@@ -11,7 +12,9 @@ import {
   diffInputs,
   gitContext,
   gitFiles,
-  materializeCommit,
+  inputsTraceable,
+  materializeRevision,
+  normalizeOutputPath,
   removeSnapshot,
   snapshotsDir,
   takeInputManifest,
@@ -20,11 +23,13 @@ import {
   type GitContext,
   type InputChanges,
   type InputManifest,
+  type InputReadError,
+  type RevisionRef,
   type WorkingTreeStatus,
 } from "../snapshot/index.js";
 
 export type AnalysisTarget = "directory" | "working-tree" | "commit";
-export type ApprovalCode = "COMMIT_APPROVED" | "DECISION_NOT_PASSED" | "DIRTY_WORKING_TREE" | "INPUTS_CHANGED" | "INPUTS_UNTRACEABLE" | "NO_COMMIT";
+export type ApprovalCode = "COMMIT_APPROVED" | "DECISION_NOT_PASSED" | "DIRTY_WORKING_TREE" | "INPUTS_CHANGED" | "INPUTS_UNTRACEABLE" | "INPUTS_UNREADABLE" | "INPUTS_NOT_MATERIALIZED" | "NO_COMMIT";
 
 /** The `analyzed` block of result.json ($defs.analyzed). */
 export interface AnalyzedState {
@@ -60,6 +65,8 @@ export interface AnalyzedState {
     truncated: boolean;
     excluded: string[];
     lfsPointers: string[];
+    unreadable?: InputReadError[];
+    unenumerated?: InputReadError[];
     /** The manifest was taken again after the steps. */
     verified: boolean;
     after: string | null;
@@ -80,6 +87,8 @@ export interface AnalysisRequest {
   env: NodeJS.ProcessEnv;
   /** Commit to analyze in a snapshot (the plan's scope.head, already resolved); absent: the folder as it is. */
   head?: string | null;
+  revision?: RevisionRef;
+  overlay?: ReadonlyMap<string, Buffer>;
   base?: string | null;
   /** Workspace-relative paths the plan declares as written by the tools (outputs, never inputs). */
   outputs?: string[];
@@ -96,20 +105,45 @@ export interface PreparedAnalysis {
   removed: boolean;
 }
 
+const LEGACY_ANNOTATED_WRITES = new Map([
+  [".quality/scopes (until the projection root is configurable)", ".quality/scopes"],
+]);
+
 /** Outputs a plan declares in the workspace (items' unavoidable workspace writes). */
 export function planOutputs(plan: Plan | undefined): string[] {
   if (!plan) return [];
   const out = new Set<string>();
   for (const item of [...plan.groups.willRun, ...plan.groups.notApplicableOrDisabled]) for (const w of item.effects.workspaceWrites) {
-    // A declared write may carry a note after the path (".quality/scopes (until ...)"): the path is the first word.
-    const first = w.trim().split(/\s+/)[0];
-    if (first) out.add(first);
+    const output = normalizeOutputPath(LEGACY_ANNOTATED_WRITES.get(w) ?? w);
+    if (output && output !== ".") out.add(output);
   }
   return [...out].sort();
 }
 
 function manifestOf(dir: string, git: GitContext | null, env: NodeJS.ProcessEnv, outputs: string[]): InputManifest {
   return takeInputManifest(dir, { files: git ? gitFiles(git, dir, env) : null, exclude: outputs });
+}
+
+/** Walk one overlay path without following links out of the snapshot. */
+function writeOverlay(root: string, overlay: ReadonlyMap<string, Buffer>): void {
+  for (const [file, contents] of overlay) {
+    const parts = file.replace(/\\/g, "/").split("/");
+    if (parts.some((part) => !part || part === "." || part === ".." || /[:~]/.test(part) || /[. ]$/.test(part) || part.toLowerCase() === ".git")) {
+      throw new Error(file);
+    }
+    const name = parts.pop()!;
+    let dir = root;
+    for (const part of parts) {
+      dir = path.join(dir, part);
+      const entry = fs.lstatSync(dir, { throwIfNoEntry: false });
+      if (entry && !entry.isDirectory()) throw new Error(file);
+      if (!entry) fs.mkdirSync(dir, { mode: 0o700 });
+    }
+    const target = path.join(dir, name);
+    const entry = fs.lstatSync(target, { throwIfNoEntry: false });
+    if (entry && !entry.isFile()) throw new Error(file);
+    fs.writeFileSync(target, contents, { mode: 0o600 });
+  }
 }
 
 /**
@@ -120,24 +154,30 @@ export function prepareAnalysis(request: AnalysisRequest): PreparedAnalysis {
   const { workspacePath, env } = request;
   const outputs = request.outputs ?? [];
   const git = gitContext(workspacePath, env);
-  if (request.head) {
+  const revision = request.revision ?? (request.head ? { kind: "commit", commit: request.head } as const : null);
+  if (revision) {
     const dest = path.join(snapshotsDir(request.home, request.workspaceId), request.runId);
-    const snapshot = materializeCommit(git, request.head, dest, env);
-    // The snapshot has no .git: its files are walked, with the same exclusions.
-    const before = manifestOf(snapshot.path, null, env, outputs);
-    return { request, target: "commit", path: snapshot.path, git, status: null, snapshot, before, removed: false };
+    const snapshot = materializeRevision(git, revision, dest, env);
+    try {
+      if (request.overlay) writeOverlay(snapshot.path, request.overlay);
+      const before = manifestOf(snapshot.path, null, env, outputs);
+      return { request, target: "commit", path: snapshot.path, git, status: null, snapshot, before, removed: false };
+    } catch (error) {
+      removeSnapshot(snapshot.path);
+      throw error;
+    }
   }
   const status = workingTreeStatus(git, workspacePath, env);
   const before = manifestOf(workspacePath, git.repository ? git : null, env, outputs);
   return { request, target: git.repository ? "working-tree" : "directory", path: workspacePath, git, status, snapshot: null, before, removed: false };
 }
 
-/** Takes the manifest again after the steps; the snapshot folder is removed unless JGATES_KEEP_SNAPSHOTS=1. */
-export function verifyInputs(prep: PreparedAnalysis): { after: InputManifest; changes: InputChanges } {
+/** Takes the manifest again after the steps, keeping the snapshot when Compose cleanup still needs it. */
+export function verifyInputs(prep: PreparedAnalysis, keepSnapshot = false): { after: InputManifest; changes: InputChanges } {
   const outputs = prep.request.outputs ?? [];
   const after = manifestOf(prep.path, prep.snapshot ? null : prep.git.repository ? prep.git : null, prep.request.env, outputs);
   const changes = diffInputs(prep.before, after);
-  if (prep.snapshot && prep.request.env.JGATES_KEEP_SNAPSHOTS !== "1") {
+  if (prep.snapshot && !keepSnapshot && prep.request.env.JGATES_KEEP_SNAPSHOTS !== "1") {
     removeSnapshot(prep.snapshot.path);
     prep.removed = true;
   }
@@ -155,6 +195,10 @@ export interface DescribeInput {
   waivers?: WaiversProvenance | null;
 }
 
+function mergeReadErrors(before: InputReadError[], after: InputReadError[] = []): InputReadError[] {
+  return [...new Map([...before, ...after].map((error) => [JSON.stringify([error.path, error.code]), error])).values()];
+}
+
 /** The analyzed block and the provenance of the result, for the decision taken. */
 export function describeAnalysis(prep: PreparedAnalysis, input: DescribeInput): { analyzed: AnalyzedState; provenance: Provenance } {
   const t = translator("analysis");
@@ -162,7 +206,12 @@ export function describeAnalysis(prep: PreparedAnalysis, input: DescribeInput): 
   const repo = git.repository ? git : null;
   const commit = snapshot ? snapshot.commit : (repo?.head ?? null);
   const dirty = snapshot ? false : status ? status.dirty : null;
-  const traceable = !before.truncated;
+  const after = input.verified?.after;
+  const unreadable = mergeReadErrors(before.unreadable, after?.unreadable);
+  const unenumerated = mergeReadErrors(before.unenumerated, after?.unenumerated);
+  const unreadablePaths = [...new Set([...unreadable, ...unenumerated].map((error) => error.path))].sort();
+  const lfsPaths = [...new Set([...before.lfsPointers, ...(after?.lfsPointers ?? [])])].sort();
+  const traceable = inputsTraceable(before) && (!after || inputsTraceable(after));
   const snapshotId = snapshotIdentity({
     kind: snapshot ? "git-commit" : "in-place",
     commit,
@@ -183,9 +232,15 @@ export function describeAnalysis(prep: PreparedAnalysis, input: DescribeInput): 
   if (stale) {
     code = "INPUTS_CHANGED";
     message = t("analysis_approval_stale", { count: changedCount });
-  } else if (!traceable) {
+  } else if (before.truncated || after?.truncated) {
     code = "INPUTS_UNTRACEABLE";
     message = t("analysis_approval_untraceable", { count: before.files });
+  } else if (unreadablePaths.length > 0) {
+    code = "INPUTS_UNREADABLE";
+    message = t("analysis_approval_unreadable", { paths: unreadablePaths.slice(0, 10).join(", ") });
+  } else if (lfsPaths.length > 0) {
+    code = "INPUTS_NOT_MATERIALIZED";
+    message = t("analysis_approval_not_materialized", { paths: lfsPaths.slice(0, 10).join(", ") });
   } else if (dirty === true) {
     code = "DIRTY_WORKING_TREE";
     message = commit ? t("analysis_approval_dirty", { count: localChanges, commit }) : t("analysis_approval_dirty_unborn", { count: localChanges });
@@ -220,7 +275,10 @@ export function describeAnalysis(prep: PreparedAnalysis, input: DescribeInput): 
       tree: snapshot?.tree ?? null,
       path: prep.path,
       removed: prep.removed,
-      notMaterialized: snapshot ? snapshot.notMaterialized.map((n) => ({ ...n })) : [],
+      notMaterialized: [
+        ...(snapshot?.notMaterialized ?? []).map((n) => ({ ...n })),
+        ...lfsPaths.map((file) => ({ path: file, kind: "lfs-pointer" })),
+      ],
     },
     git: {
       available: git.available,
@@ -237,6 +295,8 @@ export function describeAnalysis(prep: PreparedAnalysis, input: DescribeInput): 
       truncated: before.truncated,
       excluded: before.excluded,
       lfsPointers: before.lfsPointers,
+      unreadable,
+      unenumerated,
       verified: input.verified !== null,
       after: input.verified?.after.hash ?? null,
       changes: changes ? { added: changes.added, modified: changes.modified, removed: changes.removed } : null,

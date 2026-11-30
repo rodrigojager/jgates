@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { CommandContext, CommandModule } from "../command.js";
 import { EXIT_USAGE, reportError, writeJson } from "../output.js";
+import { finalOutcome } from "./semantic-outcome.js";
 import { getLocale, loadCatalog, translator } from "../../i18n/index.js";
 import { resolveHome } from "../../core/home/index.js";
 import { workspaceId } from "../../core/ids/index.js";
@@ -202,7 +203,10 @@ function planText(ctx: CommandContext, plan: SemanticPlan): void {
   for (const m of plan.methods) {
     const a = m.applicability;
     const label = t(`semantic_text_applicability_${a.state}`);
-    ctx.stdout(`    ${t("semantic_text_method_line", { id: m.id, title: m.title, applicability: a.reason ? `${label} (${a.code ? `${a.code}: ` : ""}${a.reason})` : label })}\n`);
+    const reasons = a.unmet?.map(({ code, reason }) => `${code}: ${reason}`).join(" ")
+      || (a.reason ? `${a.code ? `${a.code}: ` : ""}${a.reason}` : "");
+    ctx.stdout(`    ${t("semantic_text_method_line", { id: m.id, title: m.title, applicability: reasons ? `${label} (${reasons})` : label })}\n`);
+    for (const item of a.withheld ?? []) ctx.stdout(`      ${t("semantic_text_applicability_withheld", { reason: item.reason })}\n`);
   }
   ctx.stdout(`  ${t("semantic_text_provider", { provider: plan.settings.provider ?? "-", model: plan.settings.model ?? "-", scope: plan.settings.scope ?? "-" })}\n`);
   for (const p of plan.prerequisites) ctx.stdout(`  ${p.ok ? "ok " : "-- "} ${p.id}: ${p.message}\n`);
@@ -511,13 +515,13 @@ export const command: CommandModule = {
       return result.exitCode;
     }
     // Several methods: every run's result, and the worst exit code (a run that did not pass is never hidden).
-    const exitCode = results.reduce((worst, r) => Math.max(worst, r.exitCode), 0);
     const notStarted = plans.slice(results.length).map((p) => p.methods[0]?.id ?? "-");
+    const { exitCode } = finalOutcome(results, notStarted, stopped);
     if (ctx.json) writeJson(ctx, { ...base, methods: plans.map((p) => p.methods[0]?.id), runs: results, notStarted, ...(stopped ? { stopped } : {}), ...(reproductionPlan ? { reproduction: reproductionPlan } : {}), ...(asvsReviewPlan ? { asvsReview: asvsReviewPlan } : {}), exitCode });
     else {
       for (const r of results) printed(r);
       if (notStarted.length > 0) ctx.stdout(`${t("semantic_text_sequence_stopped", { reason: `${stopped ?? "-"} (${notStarted.join(", ")})` })}\n`);
     }
-    return notStarted.length > 0 && exitCode === 0 ? EXIT_USAGE : exitCode;
+    return exitCode;
   },
 };

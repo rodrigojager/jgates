@@ -1,4 +1,7 @@
 {
+  "error_session_lost": "A sessão de edição desta aba terminou, provavelmente porque o projeto foi aberto em outra aba. Nada foi perdido: seu rascunho continua aqui.",
+  "error_session_renew": "Atualizar sessão de edição",
+  "error_session_reload": "Recarregar a página",
   "doc_path": "Arquivo",
   "doc_revision": "Revisão",
   "doc_format": "Formato",
@@ -98,6 +101,10 @@
   "mascot_configuration": "Configuração atual do Quality Gate",
   "mascot_enabled": "Habilitado",
   "mascot_partial_findings": "Problema encontrado · verificações continuam",
+  "mascot_checks_stopped": "Verificações interrompidas.",
+  "mascot_findings_stopped": "Problema encontrado · verificações interrompidas",
+  "mascot_findings_done": "Problema encontrado · verificações concluídas",
+  "mascot_check_evidence": "{tool} · Evidência: {evidence}",
   "mascot_warnings": "Avisos encontrados",
   "mascot_checks": "{completed} de {total, plural, one {# verificação encerrada} other {# verificações encerradas}}",
   "mascot_excluded": "{count, plural, one {# verificação desativada} other {# verificações desativadas}}",

@@ -11,7 +11,7 @@ import { useEffect, useState } from "react";
 import { api } from "../../api";
 import { ErrorNotice } from "../../components/common";
 import { Icon, type IconName } from "../../components/icons";
-import { Fold } from "../../components/page";
+import { Fold, IconButton } from "../../components/page";
 import { ValuePicker, usePicker } from "../../components/pickers";
 import { t } from "../../i18n";
 import { useShell } from "../../app/shell-context";
@@ -21,7 +21,7 @@ import "./gate-target.css";
 /** What GET /api/validations/choose says about the gates and the saved default (the rest of it is Escolher's). */
 export interface ChooseSelection {
   gates: { semantic: { configured: boolean; reason: { code: string; message: string } | null; action: { type: string; route: string; label: string } | null } };
-  saved: { gates: string[] | null; scope: "changed" | "full" | "paths" | null; paths: string[] };
+  saved: { gates: string[] | null; scope: "changed" | "full" | "paths" | null; paths: string[]; base: string | null; revision: string | null };
 }
 
 const GATES: GateChoice[] = ["quality", "semantic", "both"];
@@ -34,16 +34,25 @@ const NEEDS_GIT: ReadonlySet<TargetKind> = new Set(["last-commit", "changed", "c
 /** The branches a base is looked for in, first match wins. */
 const BASES = ["main", "master", "trunk", "develop"];
 
+function useDetectedBase(repository: boolean): { base: string | null; loading: boolean } {
+  const refs = usePicker(repository ? { name: "git-ref" } : null);
+  const branches = (refs.list?.items ?? []).filter((i) => i.group === "branch").map((i) => i.value);
+  return { base: BASES.find((b) => branches.includes(b)) ?? null, loading: refs.loading };
+}
+
 /** The request a project's saved default stands for (jgates.yml > selection), to preselect it. */
 export function savedRequest(saved: ChooseSelection["saved"] | undefined): Partial<ValidationRequest> {
   if (!saved) return {};
   const out: Partial<ValidationRequest> = {};
   if (saved.gates) out.gates = saved.gates.includes("semantic") ? (saved.gates.includes("quality") ? "both" : "semantic") : "quality";
   if (saved.scope === "full") out.target = "full";
-  else if (saved.scope === "changed") out.target = "changed";
+  else if (saved.scope === "changed") {
+    out.target = "changed";
+    out.base = saved.base ?? "";
+  }
   else if (saved.scope === "paths") {
     out.target = "paths";
-    out.path = saved.paths[0] ?? "";
+    out.paths = saved.paths;
   }
   return out;
 }
@@ -53,7 +62,7 @@ export function savedRequest(saved: ChooseSelection["saved"] | undefined): Parti
  * AI review alone needs the folder too: the target becomes the starting scope of its setup (Nova validação hands it over).
  */
 export function targetProblem(request: ValidationRequest): "path" | "refs" | null {
-  if (request.target === "paths" && request.path.trim() === "") return "path";
+  if (request.target === "paths" && !request.paths.some((path) => path !== "")) return "path";
   if (request.target === "pr" && (request.base.trim() === "" || request.head.trim() === "")) return "refs";
   return null;
 }
@@ -78,22 +87,36 @@ export interface DefaultSaver {
   dirty: () => void;
 }
 
-export function useDefaultSaver(request: ValidationRequest, onSaved?: () => void): DefaultSaver {
+export function useDefaultSaver(request: ValidationRequest, revision: string | null | undefined, repository: boolean, onSaved?: () => void): DefaultSaver {
   const { info } = useShell();
+  const { base: detectedBase, loading: detectingBase } = useDetectedBase(repository);
   // The server refuses the write in governed mode (GOVERNED_LOCKED); the button says so before the click.
   const locked = info?.mode === "governed";
   const lockedReason = locked ? t("gtc_governed_locked", { policy: info?.governed?.policy ?? "" }) : null;
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [failure, setFailure] = useState<unknown>(null);
-  const saveable = request.target === "full" || request.target === "changed" || (request.target === "paths" && request.path.trim() !== "");
+  const [reviewedRevision, setReviewedRevision] = useState<string | null>(null);
+  useEffect(() => {
+    if (revision) setReviewedRevision((reviewed) => reviewed ?? revision);
+  }, [revision]);
+  const saveable = request.target === "full" || (request.target === "changed" && !detectingBase) || (request.target === "paths" && targetProblem(request) === null);
 
   async function save() {
+    if (!reviewedRevision) return;
     setSaving(true);
     setFailure(null);
     try {
       const scope = request.target === "paths" ? "paths" : request.target === "changed" ? "changed" : "full";
-      await api("PUT", "/api/validations/selection", { gates: gatesList(request.gates), scope, ...(scope === "paths" ? { paths: [request.path.trim()] } : {}) });
+      const base = request.base.trim();
+      const result = await api<{ saved: ChooseSelection["saved"] }>("PUT", "/api/validations/selection", {
+        gates: gatesList(request.gates),
+        scope,
+        ...(scope === "paths" ? { paths: request.paths } : {}),
+        ...(scope === "changed" && base && base !== detectedBase ? { base } : {}),
+        expectedRevision: reviewedRevision,
+      });
+      setReviewedRevision(result.saved.revision);
       setSaved(true);
       onSaved?.();
     } catch (e) {
@@ -103,7 +126,7 @@ export function useDefaultSaver(request: ValidationRequest, onSaved?: () => void
     }
   }
 
-  return { saveable: saveable && !locked, locked, lockedReason, saving, saved, failure, save, dirty: () => setSaved(false) };
+  return { saveable: saveable && !locked && reviewedRevision !== null, locked, lockedReason, saving, saved, failure, save, dirty: () => setSaved(false) };
 }
 
 /**
@@ -147,13 +170,14 @@ export function GateTargetChoice({ request, set, data, git, idPrefix, onSaved, l
   const semantic = data?.gates.semantic ?? null;
   const semanticOff = semantic !== null && !semantic.configured;
   const repository = git !== null;
-  const refs = usePicker(repository ? { name: "git-ref" } : null);
-  const branches = (refs.list?.items ?? []).filter((i) => i.group === "branch").map((i) => i.value);
-  const base = BASES.find((b) => branches.includes(b)) ?? null;
+  const { base } = useDetectedBase(repository);
   const current = git?.detached ? null : (git?.branch ?? null);
   const problem = targetProblem(request);
-  const own = useDefaultSaver(request, onSaved);
+  const own = useDefaultSaver(request, data?.saved?.revision, repository, onSaved);
   const saver = external ?? own;
+  const [folderDraft, setFolderDraft] = useState<string | null>(null);
+  const [automaticBase, setAutomaticBase] = useState(false);
+  const useAutomaticBase = automaticBase || (data?.saved?.scope === "changed" && data.saved.base === null);
   const cards = layout === "cards";
   // The rare targets open by themselves once one of them is the choice (and stay open: closing is the person's call).
   const [rareOpen, setRareOpen] = useState(() => RARE_TARGETS.has(request.target));
@@ -163,9 +187,9 @@ export function GateTargetChoice({ request, set, data, git, idPrefix, onSaved, l
 
   // The base a branch is compared with, and the branch of a pull request, start at what the repository says.
   useEffect(() => {
-    if ((request.target === "changed" || request.target === "compare" || request.target === "pr") && request.base === "" && base) set({ base });
+    if (((request.target === "changed" && !useAutomaticBase) || request.target === "compare" || request.target === "pr") && request.base === "" && base) set({ base });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [request.target, request.base, base]);
+  }, [request.target, request.base, base, useAutomaticBase]);
   useEffect(() => {
     if (request.target === "pr" && request.head === "" && current) set({ head: current });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -187,11 +211,23 @@ export function GateTargetChoice({ request, set, data, git, idPrefix, onSaved, l
   }, [repository, request.target]);
 
   const targetLabel = (target: TargetKind): string => {
-    if (target === "changed") return base || request.base ? t("gtc_target_changed_named", { base: request.base || (base as string) }) : t("vch_target_changed");
+    if (target === "changed") {
+      const displayedBase = request.base || (useAutomaticBase ? null : base);
+      return displayedBase ? t("gtc_target_changed_named", { base: displayedBase }) : t("vch_target_changed");
+    }
     return t(`gtc_target_${key(target)}`);
   };
   const noGit = !repository;
   const id = (name: string) => `${idPrefix}-${name}`;
+
+  function addFolder(path: string) {
+    const folder = path.trim();
+    if (folder && !request.paths.includes(folder)) {
+      set({ paths: [...request.paths, folder] });
+      saver.dirty();
+    }
+    setFolderDraft(null);
+  }
 
   const gateRow = (gates: GateChoice) => {
     const off = semanticOff && gates !== "quality";
@@ -265,7 +301,7 @@ export function GateTargetChoice({ request, set, data, git, idPrefix, onSaved, l
             disabled={off}
             aria-describedby={off ? id("no-git") : undefined}
             onChange={() => {
-              set({ target });
+              set(target === "paths" ? { target, head: "" } : { target });
               saver.dirty();
             }}
           />
@@ -278,8 +314,15 @@ export function GateTargetChoice({ request, set, data, git, idPrefix, onSaved, l
         {request.target === target && target === "changed" ? (
           <div className="gtc-sub stack tight">
             <label htmlFor={id("changed-base")}>{t("vch_field_base")}</label>
-            <ValuePicker id={id("changed-base")} source={{ name: "git-ref" }} value={request.base || null} fieldLabel={t("vch_field_base")} placeholder={t("gtc_choose_ref")} onChange={(base) => set({ base })} />
-            {!base && !request.base ? <p className="small muted">{t("gtc_changed_no_base")}</p> : null}
+            <ValuePicker id={id("changed-base")} source={{ name: "git-ref" }} value={request.base || null} fieldLabel={t("vch_field_base")} placeholder={t("gtc_automatic_base")} onChange={(next) => { set({ base: next }); saver.dirty(); }} />
+            {request.base ? (
+              <div>
+                <button type="button" className="btn" onClick={() => { setAutomaticBase(true); set({ base: "" }); saver.dirty(); }}>
+                  <Icon name="arrow" /> {t("gtc_use_automatic_base")}
+                </button>
+              </div>
+            ) : <p className="small muted">{t("gtc_changed_no_base")}</p>}
+            {base && request.base.trim() === base ? <p className="small muted">{t("gtc_detected_base_hint", { base })}</p> : null}
           </div>
         ) : null}
         {request.target === target && (target === "compare" || target === "pr") ? (
@@ -299,7 +342,27 @@ export function GateTargetChoice({ request, set, data, git, idPrefix, onSaved, l
         {request.target === target && target === "paths" ? (
           <div className="gtc-sub stack tight">
             <label htmlFor={id("path")}>{t("vch_field_path")}</label>
-            <ValuePicker id={id("path")} source={{ name: "project-folder" }} value={request.path || null} fieldLabel={t("vch_field_path")} placeholder={t("gtc_choose_folder")} describedBy={problem === "path" ? "vch-path-problem" : undefined} onChange={(path) => set({ path })} />
+            <ValuePicker id={id("path")} source={{ name: "project-folder" }} value={folderDraft ?? request.paths[0] ?? null} fieldLabel={t("vch_field_path")} placeholder={t("gtc_choose_folder")} describedBy={problem === "path" ? "vch-path-problem" : undefined} onChange={addFolder} onTypedChange={setFolderDraft} />
+            {folderDraft !== null ? (
+              <div>
+                <button type="button" className="btn" disabled={!folderDraft.trim()} onClick={() => addFolder(folderDraft)}>
+                  <Icon name="plus" /> {t("gtc_add_folder")}
+                </button>
+              </div>
+            ) : null}
+            {request.paths.length > 0 ? (
+              <ul className="stack tight">
+                {request.paths.map((path, index) => (
+                  <li className="row wrap" key={`${index}:${path}`}>
+                    <span>{path}</span>
+                    <IconButton icon="trash" label={t("gtc_remove_folder", { path })} onClick={() => {
+                      set({ paths: request.paths.filter((_, position) => position !== index) });
+                      saver.dirty();
+                    }} />
+                  </li>
+                ))}
+              </ul>
+            ) : null}
             {problem === "path" ? (
               <span className="small field-problem" id="vch-path-problem" role="status" data-testid="path-problem">
                 {t("vch_path_required")}

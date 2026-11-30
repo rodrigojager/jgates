@@ -6,19 +6,10 @@ import { translator } from "../../i18n/index.js";
 import { resolveHome } from "../../core/home/index.js";
 import { workspaceId } from "../../core/ids/index.js";
 import { listRuns, markRun } from "../../core/artifacts/index.js";
-import { assignFingerprints, compareWithBaseline } from "../../core/results/index.js";
-import type { RunResult } from "../../core/run/types.js";
+import { classCountsOf, compareRuns, coverageOf, readComparableResult } from "../../core/results/baseline.js";
 
 const t = translator("baseline");
 const SUBCOMMANDS = ["set", "clear", "show", "compare"];
-
-function readResult(dir: string): RunResult | null {
-  try {
-    return JSON.parse(fs.readFileSync(path.join(dir, "result.json"), "utf8")) as RunResult;
-  } catch {
-    return null;
-  }
-}
 
 export const command: CommandModule = {
   name: "baseline",
@@ -65,20 +56,20 @@ export const command: CommandModule = {
 
     // compare <runId>: the run against the baseline (a run is never its own baseline).
     if (!current || current.runId === runId) return reportError(ctx, ctx.json, "NO_BASELINE", t("baseline_no_baseline"), t("baseline_no_baseline_fix"), EXIT_USAGE);
-    const base = readResult(current.dir);
-    const now = readResult(run.dir);
+    const base = readComparableResult(current.dir);
+    const now = readComparableResult(run.dir);
     if (!base || !now) return reportError(ctx, ctx.json, "RESULT_UNREADABLE", t("baseline_run_unfinished", { runId: base ? runId : current.runId }), t("baseline_run_unfinished_fix"), EXIT_USAGE);
-    // Results written before fingerprints v1 get them now, so the two sides speak the same language.
-    base.findings = assignFingerprints(base.findings ?? []);
-    now.findings = assignFingerprints(now.findings ?? []);
-    const cmp = compareWithBaseline(base, now);
+    for (const [info, result] of [[current, base], [run, now]] as const) {
+      if (coverageOf(result) === "unfinished") return reportError(ctx, ctx.json, "RUN_UNFINISHED", t("baseline_run_unfinished", { runId: info.runId }), t("baseline_run_unfinished_fix"), EXIT_USAGE);
+    }
+    const { summary: cmp } = compareRuns(base, now);
     const codes = cmp.warnings.map((w) => w.code).join(", ");
-    const informational = { new: cmp.newInformational ?? 0, resolved: cmp.resolvedInformational ?? 0, kept: cmp.keptInformational ?? 0 };
-    const review = { new: cmp.newReview ?? 0, resolved: cmp.resolvedReview ?? 0, kept: cmp.keptReview ?? 0 };
-    let line = t("baseline_compare_line", { new: cmp.new, resolved: cmp.resolved.length - informational.resolved - review.resolved, kept: cmp.kept });
+    const { blocking, informational, review } = classCountsOf(cmp);
+    let line = t("baseline_compare_line", blocking);
     if (informational.new + informational.resolved + informational.kept > 0) line += "\n" + t("baseline_compare_informational", informational);
     if (review.new + review.resolved + review.kept > 0) line += "\n" + t("baseline_compare_review", review);
     if (!cmp.comparable) line += "\n" + t("baseline_not_comparable", { codes });
+    if (cmp.unverifiedCount) line += "\n" + t("baseline_unverified", { count: cmp.unverifiedCount });
     return say({ runId, comparison: cmp }, line);
   },
 };

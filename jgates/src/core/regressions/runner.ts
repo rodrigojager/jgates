@@ -13,6 +13,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { emptyCounts, maskText, strictMaskRules } from "../../adapters/semantic-gate/mask.js";
 import { readVersion } from "../../cli/version.js";
+import { translator } from "../../i18n/index.js";
 import { readDepsState } from "../deps/state.js";
 import { IMAGE_USER, detectEngine, engineLabels, engineRuntime, inspectImage, runInEngine, sourceVolumeName, type EngineContext, type EngineMount } from "../engine/index.js";
 import { CONTAINER_WORKSPACE, stepUser } from "../runner/container.js";
@@ -30,6 +31,9 @@ export const LABEL_TEST_RUNNER = "org.jgates.test-runner";
 /** The reason code of a test that needed a package while the workspace's dependencies were not prepared. */
 export const DEPENDENCIES_NOT_PREPARED = "DEPENDENCIES_NOT_PREPARED";
 const MAX_OUTPUT = 4_000;
+const t = translator("regressions");
+// A verdict reason is stored with the test run and read back by the review, like the runner's own diagnostics, so it stays English.
+const verdictText = translator("regressions", "en");
 
 /** passed: every test passed. failed: at least one test failed. error: the file did not run to a verdict (load error, no test, a missing package). not-run: nothing was observed (not started, cancelled, or stopped by the time limit). */
 export type TestOutcome = "passed" | "failed" | "error" | "not-run";
@@ -39,6 +43,13 @@ export interface TestCounts {
   pass: number;
   fail: number;
   cancelled: number;
+  skipped?: number;
+  todo?: number;
+}
+
+export interface TestCase {
+  name: string;
+  status: "passed" | "failed" | "skipped" | "todo";
 }
 
 export interface TestDependencyMount {
@@ -73,6 +84,7 @@ export interface TestRun {
   timedOut: boolean;
   durationMs: number;
   tests: TestCounts | null;
+  cases: TestCase[] | null;
   /** The test file, relative to the tree. */
   file: string;
   /** stdout then stderr, masked, with the tree's path replaced by <fixture>, truncated. */
@@ -111,6 +123,7 @@ export interface TestRecipe {
   env: Readonly<Record<string, string>>;
   /** The counts a (possibly partial) standard output reports, or null when it never reached a summary. */
   counts(stdout: string): TestCounts | null;
+  cases(stdout: string): TestCase[] | null;
   /** The package managers whose dependency volume the recipe mounts, and the folder of an install root it mounts on. */
   dependencies: { managers: readonly string[]; folder: string };
   /** The verdict of a run that ended (not timed out) from its standard output and exit code. */
@@ -127,7 +140,39 @@ export function tapSummary(stdout: string): TestCounts | null {
   };
   const total = num("tests");
   if (total === null) return null;
-  return { total, pass: num("pass") ?? 0, fail: num("fail") ?? 0, cancelled: num("cancelled") ?? 0 };
+  const skipped = num("skipped");
+  const todo = num("todo");
+  return { total, pass: num("pass") ?? 0, fail: num("fail") ?? 0, cancelled: num("cancelled") ?? 0,
+    ...(skipped ? { skipped } : {}), ...(todo ? { todo } : {}) };
+}
+
+/** TAP puts the verdict of an enclosing test after the verdicts of its subtests. */
+export function tapCases(stdout: string): TestCase[] | null {
+  const lines = [...stdout.matchAll(/^([ \t]*)(not ok|ok) \d+ - ([^\r\n]+)$/gm)];
+  if (lines.length === 0) return null;
+  const parents: Array<{ depth: number; name: string; directive?: "skipped" | "todo" }> = [];
+  const cases: TestCase[] = [];
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]!;
+    const depth = line[1]!.length;
+    while (parents.length > 0 && parents[parents.length - 1]!.depth >= depth) parents.pop();
+    const text = line[3]!.trim();
+    const tag = /(?:^|[ \t]+)#\s*(SKIP|TODO)\b/i.exec(text);
+    const directive = tag ? (tag[1]!.toUpperCase() === "SKIP" ? "skipped" : "todo") : undefined;
+    const name = (tag ? text.slice(0, tag.index) : text).trimEnd();
+    const hasChildren = i > 0 && lines[i - 1]![1]!.length > depth;
+    if (hasChildren) {
+      parents.push({ depth, name, ...(directive ? { directive } : {}) });
+    } else {
+      const inherited = parents.find((parent) => parent.directive)?.directive;
+      cases.push({ name: [...parents.map((parent) => parent.name), name].join(" > "), status: inherited ?? directive ?? (line[2] === "ok" ? "passed" : "failed") });
+    }
+  }
+  return cases.reverse();
+}
+
+function noTestPassed(tests: TestCounts): TestVerdict {
+  return { outcome: "error", tests, reason: t("regressions_no_test_assertion", { skipped: tests.skipped ?? 0, todo: tests.todo ?? 0 }) };
 }
 
 const NODE_TEST: TestRecipe = {
@@ -137,14 +182,17 @@ const NODE_TEST: TestRecipe = {
   command: (file) => ["node", "--test-reporter=tap", file],
   env: { NODE_ENV: "test", NO_COLOR: "1" },
   counts: tapSummary,
+  cases: tapCases,
   dependencies: { managers: ["npm", "pnpm", "yarn"], folder: "node_modules" },
   verdict(stdout, exitCode) {
     const tests = tapSummary(stdout);
-    if (!tests) return { outcome: "error", tests, reason: "the file did not run to a test verdict (it failed to load, or it is not a node:test file)" };
-    if (tests.total === 0) return { outcome: "error", tests, reason: "the file declares no test" };
+    if (!tests) return { outcome: "error", tests, reason: verdictText("regressions_verdict_missing", { runner: "node:test" }) };
+    if (tests.total === 0) return { outcome: "error", tests, reason: verdictText("regressions_verdict_no_test") };
     if (tests.fail > 0) return { outcome: "failed", tests, reason: null };
+    if (tests.pass === 0 || !tapCases(stdout)?.some((test) => test.status === "passed")) return noTestPassed(tests);
     if (exitCode === 0 && tests.cancelled === 0) return { outcome: "passed", tests, reason: null };
-    return { outcome: "error", tests, reason: `no test failed but the run ended with exit ${String(exitCode)}${tests.cancelled > 0 ? ` and ${tests.cancelled} cancelled test(s)` : ""}` };
+    const exit = String(exitCode);
+    return { outcome: "error", tests, reason: tests.cancelled > 0 ? verdictText("regressions_verdict_exit_cancelled", { exitCode: exit, count: tests.cancelled }) : verdictText("regressions_verdict_exit", { exitCode: exit }) };
   },
   missingPackage(output) {
     const m = /Cannot find (?:package|module) '([^'\s]+)'/.exec(output);
@@ -168,7 +216,10 @@ export function pytestSummary(stdout: string): TestCounts | null {
     const pass = n(/passed/);
     const fail = n(/failed/);
     const cancelled = n(/errors?/);
-    return { total: pass + fail + cancelled + n(/skipped|xfailed|xpassed/), pass, fail, cancelled };
+    const skipped = n(/skipped/);
+    const todo = n(/xfailed|xpassed/);
+    return { total: pass + fail + cancelled + skipped + todo, pass, fail, cancelled,
+      ...(skipped ? { skipped } : {}), ...(todo ? { todo } : {}) };
   }
   return null;
 }
@@ -178,10 +229,27 @@ export function pytestFailures(stdout: string): string[] {
   return [...new Set([...stdout.matchAll(/^FAILED (\S+?)(?: - .*)?\s*$/gm)].map((m) => m[1] as string))];
 }
 
+/** Pytest reports a source location for skips and a node ID for individual pass/fail results. */
+export function pytestCases(stdout: string): TestCase[] | null {
+  const cases: TestCase[] = [];
+  for (const line of stdout.split(/\r?\n/)) {
+    const result = /^(PASSED|FAILED|SKIPPED|XFAIL|XPASS)\s+(?:\[\d+\]\s+)?(.+)$/.exec(line.trimEnd());
+    if (!result) continue;
+    const [, label, detail = ""] = result;
+    if (label === "SKIPPED") {
+      cases.push({ name: detail.replace(/(:\d+):.*$/, "$1"), status: "skipped" });
+    } else {
+      const name = label === "PASSED" ? detail : /^(.+?::[^\s[]+(?:\[.*?\])?)(?: - .*)?$/.exec(detail)?.[1];
+      if (name?.includes("::")) cases.push({ name, status: label === "PASSED" ? "passed" : label === "FAILED" ? "failed" : "todo" });
+    }
+  }
+  return cases.length > 0 ? cases : null;
+}
+
 const PYTEST_LAUNCH = [
   'for d in .venv/lib/python*/site-packages */.venv/lib/python*/site-packages; do if [ -d "$d" ]; then PYTHONPATH="$PYTHONPATH:$d"; fi; done',
   "export PYTHONPATH",
-  'exec pytest -p no:cacheprovider -q --no-header -rfE --color=no --tb=short "$1"',
+  'exec pytest -p no:cacheprovider -q --no-header -rA --color=no --tb=short "$1"',
 ].join("; ");
 
 const PYTEST: TestRecipe = {
@@ -195,21 +263,25 @@ const PYTEST: TestRecipe = {
   command: (file) => ["sh", "-c", PYTEST_LAUNCH, "pytest", file],
   env: { PYTHONDONTWRITEBYTECODE: "1", PYTHONUNBUFFERED: "1", NO_COLOR: "1", PYTHONPATH: "src:." },
   counts: pytestSummary,
+  cases: pytestCases,
   dependencies: { managers: ["uv", "pip"], folder: ".venv" },
   verdict(stdout, exitCode) {
     const tests = pytestSummary(stdout);
-    if (!tests) return { outcome: "error", tests, reason: "the file did not run to a test verdict (it failed to load, or it is not a pytest file)" };
+    if (!tests) return { outcome: "error", tests, reason: verdictText("regressions_verdict_missing", { runner: "pytest" }) };
     if (tests.fail > 0) {
       const names = pytestFailures(stdout);
       return { outcome: "failed", tests, reason: names.length > 0 ? `failing: ${names.join(", ")}` : null };
     }
     if (tests.cancelled > 0) {
       const first = /^ERROR (\S+)/m.exec(stdout)?.[1];
-      return { outcome: "error", tests, reason: `${tests.cancelled} error(s) before a verdict${first ? ` (${first})` : ""}: the file failed to load or a fixture failed` };
+      return { outcome: "error", tests, reason: first ? verdictText("regressions_verdict_load_errors_at", { count: tests.cancelled, test: first }) : verdictText("regressions_verdict_load_errors", { count: tests.cancelled }) };
     }
-    if (tests.total === 0) return { outcome: "error", tests, reason: "the file declares no test" };
-    if (exitCode === 0 && tests.pass > 0) return { outcome: "passed", tests, reason: null };
-    return { outcome: "error", tests, reason: tests.pass === 0 ? "no test passed (every test was skipped)" : `no test failed but the run ended with exit ${String(exitCode)}` };
+    if (tests.total === 0) return { outcome: "error", tests, reason: verdictText("regressions_verdict_no_test") };
+    const cases = pytestCases(stdout);
+    // Older output can report positive execution without naming cases. It cannot confirm a patch.
+    if (tests.pass === 0 || (cases && !cases.some((test) => test.status === "passed"))) return noTestPassed(tests);
+    if (exitCode === 0) return { outcome: "passed", tests, reason: null };
+    return { outcome: "error", tests, reason: verdictText("regressions_verdict_exit", { exitCode: String(exitCode) }) };
   },
   missingPackage(output) {
     const name = /ModuleNotFoundError: No module named '([^'\s]+)'/.exec(output)?.[1];
@@ -317,7 +389,7 @@ function maskOutput(text: string, roots: readonly string[]): string {
 
 /** A run that executed nothing (with the reason code, when the reason has one). */
 export function notRunTest(file: string, reason: string, code: string | null = null): TestRun {
-  return { executed: false, outcome: "not-run", code, exitCode: null, timedOut: false, durationMs: 0, tests: null, file, output: "", reason, dependenciesMissing: false, container: null };
+  return { executed: false, outcome: "not-run", code, exitCode: null, timedOut: false, durationMs: 0, tests: null, cases: null, file, output: "", reason, dependenciesMissing: false, container: null };
 }
 
 /** The answer for a file no recipe runs: not supported, with its reason code, and nothing is started. */
@@ -374,7 +446,7 @@ async function executeTest(environment: TestEnvironment, recipe: TestRecipe, rel
     result = await runSpec({ executable: command[0] as string, args: command.slice(1), cwd: tree.nativeCwd as string, env, timeoutMs, ...(options.signal ? { signal: options.signal } : {}) });
   }
   const output = maskOutput(`${result.stdout}${result.stderr ? `\n--- stderr ---\n${result.stderr}` : ""}`, [...tree.maskRoots, CONTAINER_WORKSPACE]);
-  const base = { code: null, exitCode: result.exitCode, timedOut: result.timedOut, durationMs: result.durationMs, file: rel, output, dependenciesMissing: false, container: placement };
+  const base = { code: null, exitCode: result.exitCode, timedOut: result.timedOut, durationMs: result.durationMs, file: rel, output, cases: null, dependenciesMissing: false, container: placement };
   if (result.cancelled) return { ...base, executed: false, outcome: "not-run", tests: null, reason: "the run was cancelled before the test finished" };
   if (result.spawnError) return { ...base, executed: false, outcome: "not-run", tests: null, reason: `the test could not start (${result.spawnError.code}: ${result.spawnError.message.slice(0, 200)})` };
   if (result.runtimeFailure) {
@@ -383,13 +455,18 @@ async function executeTest(environment: TestEnvironment, recipe: TestRecipe, rel
   // A time limit is not a verdict: the file did not finish, so nothing was observed (not run, never passed or failed).
   if (result.timedOut) return { ...base, code: TEST_TIMEOUT, executed: false, outcome: "not-run", tests: recipe.counts(result.stdout), reason: `the test did not finish within ${Math.round(timeoutMs / 1000)} s (the time limit)` };
   const verdict = recipe.verdict(result.stdout, result.exitCode);
+  const cases = verdict.tests ? recipe.cases(result.stdout)?.map((test) => {
+    const name = maskOutput(test.name, [...tree.maskRoots, CONTAINER_WORKSPACE]);
+    // A masked identity could collide with a different test at the other revision.
+    return { ...test, name: name === test.name ? name : "" };
+  }) ?? null : null;
   if (verdict.outcome !== "passed" && tree.mounted.length === 0) {
     const missing = recipe.missingPackage(`${result.stdout}\n${result.stderr}`);
     if (missing) {
-      return { ...base, executed: true, outcome: "error", tests: verdict.tests, dependenciesMissing: true, reason: `${DEPENDENCIES_NOT_PREPARED}: the test needs the package ${missing} and the workspace's dependencies are not prepared (jgates deps prepare)` };
+      return { ...base, cases, executed: true, outcome: "error", tests: verdict.tests, dependenciesMissing: true, reason: `${DEPENDENCIES_NOT_PREPARED}: the test needs the package ${missing} and the workspace's dependencies are not prepared (jgates deps prepare)` };
     }
   }
-  return { ...base, executed: true, outcome: verdict.outcome, tests: verdict.tests, reason: verdict.reason };
+  return { ...base, cases, executed: true, outcome: verdict.outcome, tests: verdict.tests, reason: verdict.reason };
 }
 
 /**

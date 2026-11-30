@@ -1,4 +1,5 @@
 import { useState } from "react";
+import type { CoverageReason, CoverageStatus, UnresolvedDependency } from "../../../../src/core/architecture/types";
 import { yamlHref } from "../../forms/derived/api";
 import { DerivedForm } from "../../forms/derived/DerivedForm";
 import { api } from "../../api";
@@ -44,14 +45,29 @@ interface Rule {
   maxFanOut?: number | null;
   saveTo: SaveTarget;
   origin: OriginRef;
-  coverage: { covered: boolean; by: string[]; available: string[] };
+  coverage: {
+    covered: boolean;
+    by: string[];
+    unable: Array<{ tool: string; code: string; detail: string | null }>;
+    available: string[];
+  };
 }
+
+type CoverageRow = {
+  tool: string;
+  instance: string;
+  sample: UnresolvedDependency[];
+  reasons: CoverageReason[];
+} & (
+  | { problem: null; shape: "current" | "envelope" | "legacy-flat"; status: CoverageStatus; nodes: number; edges: number; unresolved: number }
+  | { problem: "missing" | "unreadable" | "malformed"; problemDetail: string; shape: null; status: null; nodes: null; edges: null; unresolved: null }
+);
 
 interface Evidence {
   runId: string | null;
   startedAt?: string | null;
-  coverage: Array<{ tool: string; status: string | null; extractor: string | null; nodes: number; edges: number; unresolved: number; sample: Array<{ from?: string; specifier?: string; reason?: string }>; reasons: string[] }>;
-  generated: Array<{ tool: string; file: string; format: string; text: string; truncated: boolean }>;
+  coverage: CoverageRow[];
+  generated: Array<{ tool: string; instance: string; file: string; format: string; text: string; truncated: boolean }>;
 }
 
 interface View {
@@ -251,10 +267,16 @@ export default function ConfigArchitectureScreen() {
                       ? t("cfa_cov_disabled")
                       : rule.coverage.covered
                         ? t("cfa_cov_by", { tools: rule.coverage.by.join(", ") })
-                        : rule.coverage.available.length > 0
-                          ? t("cfa_cov_off", { tools: rule.coverage.available.join(", ") })
-                          : t("cfa_cov_none")}
+                        : t("cfa_cov_nobody")}
                   </p>
+                  {rule.enabled && !rule.coverage.covered && rule.coverage.unable.length === 0 && rule.coverage.available.length > 0
+                    ? <p className="small muted">{t("cfa_cov_off", { tools: rule.coverage.available.join(", ") })}</p>
+                    : null}
+                  {rule.coverage.unable.map(({ tool, code, detail }) => (
+                    <p className="small muted" key={tool}>
+                      {t(`cfa_unable_${code}`, { tool, detail: detail ?? "" })}
+                    </p>
+                  ))}
                   <OriginLine origin={rule.origin} saveTo={rule.saveTo} />
                 </div>
                 <div className="stack tight arch-switch">
@@ -285,10 +307,19 @@ export default function ConfigArchitectureScreen() {
           <>
             <p className="small muted">{t("cfa_unresolved_run", { run: v.evidence.runId })}</p>
             {v.evidence.coverage.map((c) => (
-              <div key={c.tool} className="stack tight" data-coverage={c.tool}>
+              <div key={`${c.tool}/${c.instance}`} className="stack tight" data-coverage={c.tool}>
                 <p>
-                  <strong>{c.tool}</strong> {t("cfa_cov_graph", { status: tOr(`cfa_graph_${c.status}`, c.status ?? "?"), nodes: c.nodes, edges: c.edges, unresolved: c.unresolved })}
+                  <strong>{c.tool}</strong> <code>{c.instance}</code>{" "}
+                  {c.problem === null
+                    ? t("cfa_cov_graph", { status: tOr(`cfa_graph_${c.status}`, c.status), nodes: c.nodes, edges: c.edges, unresolved: c.unresolved })
+                    : t(`cfa_cov_problem_${c.problem}`, { detail: c.problemDetail })}
                 </p>
+                {c.shape === "legacy-flat" ? <p className="small muted">{t("cfa_cov_legacy")}</p> : null}
+                {c.reasons.length > 0 ? (
+                  <ul className="small">
+                    {c.reasons.map((reason, i) => <li key={i}>{reason.message}</li>)}
+                  </ul>
+                ) : null}
                 {c.sample.length > 0 ? (
                   <ul className="small">
                     {c.sample.map((s, i) => (
@@ -310,11 +341,11 @@ export default function ConfigArchitectureScreen() {
         <p className="small muted">{t("cfa_generated_lead")}</p>
         {v.evidence.generated.length === 0 ? <p className="small muted">{t("cfa_generated_none")}</p> : null}
         {v.evidence.generated.map((g) => (
-          <details key={g.tool}>
+          <details key={`${g.tool}/${g.instance}`}>
             <summary>
-              {g.tool} <code className="small">{g.file}</code> <Pill>{t("cfa_read_only")}</Pill>
+              {t("cfa_generated_label", { tool: g.tool, instance: g.instance })} <code className="small">{g.file}</code> <Pill>{t("cfa_read_only")}</Pill>
             </summary>
-            <pre className="arch-native" tabIndex={0} aria-label={t("cfa_generated_label", { tool: g.tool })}>
+            <pre className="arch-native" tabIndex={0} aria-label={t("cfa_generated_label", { tool: g.tool, instance: g.instance })}>
               {g.text}
             </pre>
           </details>

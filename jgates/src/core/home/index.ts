@@ -112,9 +112,16 @@ export interface RegisterOptions {
  */
 export function registerWorkspace(workspacePath: string, opts: RegisterOptions = {}): WorkspaceEntry {
   const home = ensureHome(opts.home ?? resolveHome());
+  const registry = readRegistry(home);
+  const entry = registerInRegistry(registry, workspacePath, opts);
+  ensureWorkspaceDirs(home, entry.id);
+  writeRegistry(home, registry);
+  return entry;
+}
+
+function registerInRegistry(registry: WorkspaceRegistry, workspacePath: string, opts: RegisterOptions): WorkspaceEntry {
   const real = canonicalPath(workspacePath);
   const id = workspaceId(workspacePath);
-  const registry = readRegistry(home);
   const now = (opts.now ?? new Date()).toISOString();
   let entry = registry.workspaces.find((w) => w.id === id);
   if (entry) {
@@ -124,8 +131,6 @@ export function registerWorkspace(workspacePath: string, opts: RegisterOptions =
     entry = { id, path: real, name: opts.name ?? path.basename(real) ?? real, lastAccess: now };
     registry.workspaces.push(entry);
   }
-  ensureWorkspaceDirs(home, id);
-  writeRegistry(home, registry);
   return entry;
 }
 
@@ -161,26 +166,35 @@ export class RelinkError extends Error {
  */
 export function relinkWorkspace(oldId: string, newPath: string, opts: RegisterOptions = {}): WorkspaceEntry {
   const home = opts.home ?? resolveHome();
-  if (!readRegistry(home).workspaces.some((w) => w.id === oldId)) throw new RelinkError("WORKSPACE_NOT_FOUND", oldId);
-  const target = registerWorkspace(newPath, opts);
-  if (target.id === oldId) throw new RelinkError("RELINK_SAME_WORKSPACE", oldId);
   const registry = readRegistry(home);
-  const fresh = registry.workspaces.find((w) => w.id === target.id) as WorkspaceEntry;
-  const old = registry.workspaces.find((w) => w.id === oldId) as WorkspaceEntry;
+  const old = registry.workspaces.find((w) => w.id === oldId);
+  if (!old) throw new RelinkError("WORKSPACE_NOT_FOUND", oldId);
+  const target = registerInRegistry(registry, newPath, opts);
+  if (target.id === oldId) throw new RelinkError("RELINK_SAME_WORKSPACE", oldId);
   // The old id must not already descend from the new one.
   if (lineageOf(registry, oldId).includes(target.id)) throw new RelinkError("RELINK_CYCLE", oldId);
-  if (!fresh.linkedFrom?.includes(oldId)) fresh.linkedFrom = [...(fresh.linkedFrom ?? []), oldId];
-  old.relinkedTo = fresh.id;
+  for (const entry of registry.workspaces) {
+    if (entry !== target && entry.linkedFrom?.includes(oldId)) {
+      entry.linkedFrom = entry.linkedFrom.filter((from) => from !== oldId);
+    }
+  }
+  if (!target.linkedFrom?.includes(oldId)) target.linkedFrom = [...(target.linkedFrom ?? []), oldId];
+  old.relinkedTo = target.id;
+  ensureWorkspaceDirs(ensureHome(home), target.id);
   writeRegistry(home, registry);
-  return fresh;
+  return target;
 }
 
 function lineageOf(registry: WorkspaceRegistry, id: string): string[] {
+  const byId = new Map(registry.workspaces.map((entry) => [entry.id, entry]));
   const seen = new Set<string>();
   const walk = (current: string): void => {
     if (seen.has(current)) return;
     seen.add(current);
-    for (const from of registry.workspaces.find((w) => w.id === current)?.linkedFrom ?? []) walk(from);
+    for (const from of byId.get(current)?.linkedFrom ?? []) {
+      const owner = byId.get(from)?.relinkedTo;
+      if (!owner || owner === current) walk(from);
+    }
   };
   walk(id);
   return [...seen];

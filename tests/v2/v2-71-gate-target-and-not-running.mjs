@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -228,10 +229,12 @@ test("V2-71: the plan lists every check that will not run with its reason and ac
     assert.ok(choose.json.gates.semantic.reason.message.length > 10);
     assert.equal(choose.json.gates.semantic.action.type, "configure");
     assert.equal(choose.json.gates.semantic.action.route, "semantic/setup?step=provider");
-    assert.deepEqual(choose.json.saved, { gates: null, scope: null, paths: [] }, "nothing saved yet");
+    const configFile = path.join(project, "jgates.yml");
+    const revision = () => createHash("sha256").update(fs.readFileSync(configFile)).digest("hex");
+    assert.deepEqual(choose.json.saved, { gates: null, scope: null, paths: [], base: null, revision: revision() }, "nothing saved yet");
 
     // ---- save the choice as the project's default ----------------------------------------------------------------------
-    const text = () => fs.readFileSync(path.join(project, "jgates.yml"), "utf8");
+    const text = () => fs.readFileSync(configFile, "utf8");
     const before = text();
     const refused = await call("PUT", "/api/validations/selection", { gates: ["quality"], scope: "paths" });
     assert.equal(refused.status, 422, "a folder target needs a folder");
@@ -240,22 +243,30 @@ test("V2-71: the plan lists every check that will not run with its reason and ac
     const bad = await call("PUT", "/api/validations/selection", { gates: ["nothing"], scope: "full" });
     assert.equal(bad.status, 400, bad.text);
 
-    const saved = await call("PUT", "/api/validations/selection", { gates: ["semantic", "quality"], scope: "paths", paths: ["app"] });
+    const saved = await call("PUT", "/api/validations/selection", { gates: ["semantic", "quality"], scope: "paths", paths: ["app"], expectedRevision: choose.json.saved.revision });
     assert.equal(saved.status, 200, saved.text);
-    assert.deepEqual(saved.json.saved, { gates: ["quality", "semantic"], scope: "paths", paths: ["app"] }, "Quality always first");
+    assert.deepEqual(saved.json.saved, { gates: ["quality", "semantic"], scope: "paths", paths: ["app"], base: null, revision: revision() }, "Quality always first");
     assert.match(text(), /selection:/);
     assert.match(text(), /scope: paths/);
     assert.match(text(), /- app/);
     const again = await call("GET", "/api/validations/choose");
-    assert.deepEqual(again.json.saved, { gates: ["quality", "semantic"], scope: "paths", paths: ["app"] });
+    assert.deepEqual(again.json.saved, saved.json.saved);
 
     // Another default replaces it, and a scope that is not "paths" leaves no folder behind.
-    const replaced = await call("PUT", "/api/validations/selection", { gates: ["quality"], scope: "changed" });
+    const replaced = await call("PUT", "/api/validations/selection", { gates: ["quality"], scope: "changed", expectedRevision: again.json.saved.revision });
     assert.equal(replaced.status, 200, replaced.text);
     assert.doesNotMatch(text(), /paths:/);
     const last = await call("GET", "/api/validations/choose");
-    assert.deepEqual(last.json.saved, { gates: ["quality"], scope: "changed", paths: [] });
-    // The file is still a valid configuration: the plan builds.
+    assert.deepEqual(last.json.saved, { gates: ["quality"], scope: "changed", paths: [], base: null, revision: revision() });
+    const noRepository = await call("POST", "/api/plans", {});
+    assert.equal(noRepository.status, 422, noRepository.text);
+    assert.equal(noRepository.json.code, "NOT_A_GIT_REPOSITORY");
+
+    // The saved changed target can build a plan when the fixture supplies Git history for comparison.
+    for (const args of [["init", "-q"], ["add", "-A"], ["-c", "user.name=V2 Fixture", "-c", "user.email=v2-fixture@example.invalid", "-c", "commit.gpgsign=false", "commit", "-qm", "Initial fixture"]]) {
+      const git = spawnSync("git", args, { cwd: project, env, encoding: "utf8" });
+      assert.equal(git.status, 0, `${git.stdout}${git.stderr}`);
+    }
     const rebuilt = await call("POST", "/api/plans", {});
     assert.equal(rebuilt.status, 201, rebuilt.text);
   } finally {

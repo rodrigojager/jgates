@@ -46,7 +46,7 @@ jgates ci --policy <policy-folder> --sarif jgates.sarif
 
 The policy is checked out **outside** the project: on GitHub, two `actions/checkout` steps (`path: project` and `path: policy`) and the command runs in `project`; on GitLab, the project is `$CI_PROJECT_DIR` and the policy is cloned into `$CI_BUILDS_DIR`. A policy inside the analyzed project is refused with `POLICY_INSIDE_PROJECT`.
 
-Other options: `--head <commit>` (default: the checkout's HEAD), `--scope full|changed` (in CI `changed` is widened to the whole commit), `--base <ref>`, `--profile <id>`, `--out <folder>`, `--fail-fast` and `--events-jsonl <file>`. Exit codes: 0 passed, 1 failed, 2 incomplete, 3 refused option or policy problem, 4 internal error, 130 cancelled.
+Other options: `--head <commit>` (default: the checkout's HEAD), `--scope full|changed` (in CI `changed` is widened to the whole commit), `--base <ref>`, `--profile <id>`, `--out <folder>`, `--fail-fast` and `--events-jsonl <file>`. Exit codes: 0 passed, 1 failed, 2 incomplete, 3 refused option or policy problem, 4 internal error, 130 cancelled. A required tool that is missing, or a template forced with an incompatible stack, stops the plan before anything runs: exit 3 `PLAN_NOT_APPROVABLE` (it used to run and end incomplete, exit 2).
 
 ### The job runs in the tools image
 
@@ -111,6 +111,12 @@ and never change the exit code, including governed CI, any profile and any rigor
 per-occurrence waiver action, not approval of an ASVS requirement, and Review alone never produces
 "approved with N waivers". Governed CI still accepts only the pinned policy's waivers, never the project's.
 See [Quality integrations](quality-integrations.en.md) and [the ASVS map](asvs-coverage.en.md).
+
+## Pinned exceptions and dependency preparation
+
+Governed CI classifies matching, active `exceptions` from the pinned policy as waivers. Expired or absent exceptions leave the finding active. Local runs use their ordinary waiver rules. An expiry must be a real date in `YYYY-MM-DD` format and is valid through that UTC day.
+
+An empty governed dependency recipe creates no install container or dependency volume. Container preparation mounts the source once at its destination and rejects duplicate destinations before launching the engine.
 
 ## Protect the pipeline
 

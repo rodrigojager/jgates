@@ -84,10 +84,15 @@ test("V2-58 a core summary renders the singular for 1 and the plural for 15, in 
   assert.match(pt("vitest_reason_tests", params(15)), /15 testes executados,/);
   assert.match(en("vitest_reason_tests", params(1)), /1 test run,/);
   assert.match(en("vitest_reason_tests", params(15)), /15 tests run,/);
-  // Several counts in one message each take their own form, and a verb agrees with its count.
+  // The retention preview renders the two independent counts in both languages.
   const gc = translator("gc", "pt-BR");
-  assert.match(gc("gc_text_summary_dry", { count: 1, bytes: 10 }), /^1 run seria apagado /);
-  assert.match(gc("gc_text_summary_dry", { count: 3, bytes: 10 }), /^3 runs seriam apagados /);
+  const gcEn = translator("gc", "en");
+  const oneRun = { count: 1, workspaces: 2, bytes: 10 };
+  const oneWorkspace = { count: 3, workspaces: 1, bytes: 10 };
+  assert.match(gc("gc_text_summary_dry", oneRun), /^A remoção incluiria 1 run e 2 workspaces \(10 bytes\)/);
+  assert.match(gc("gc_text_summary_dry", oneWorkspace), /^A remoção incluiria 3 runs e 1 workspace \(10 bytes\)/);
+  assert.match(gcEn("gc_text_summary_dry", oneRun), /^Would delete 1 run and 2 workspaces \(10 bytes\)/);
+  assert.match(gcEn("gc_text_summary_dry", oneWorkspace), /^Would delete 3 runs and 1 workspace \(10 bytes\)/);
   assert.match(gc("gc_text_summary_done", { count: 1, workspaces: 2, bytes: 10 }), /1 run e 2 workspaces/);
   // 0 is plural, like 15; a missing count leaves the block as written instead of guessing.
   assert.match(pt("vitest_reason_tests", params(0)), /0 testes executados,/);

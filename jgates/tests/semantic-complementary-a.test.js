@@ -114,7 +114,7 @@ test("each complementary method reports not applicable with the reason when its 
       assert.match(outcome.reason, reason, module.id);
       assert.equal(outcome.calls, 0);
       assert.deepEqual({ state: investigation.applicability.state, code: investigation.applicability.code, missing: investigation.applicability.missing }, { state: "not-applicable", code, missing });
-      assert.ok(investigation.stages.every((s) => s.state === "not-run" && s.reason.startsWith("not applicable:")), module.id);
+      assert.ok(investigation.stages.every((s) => s.state === "not-run" && s.reason === investigation.applicability.reason), module.id);
       assert.equal(investigation.complete, false);
       assert.notEqual(result.decision, "passed", "not applicable is never favorable");
       assert.equal(readJson(path.join(result.runDir, "evidence", "investigation.json")).applicability.code, code);

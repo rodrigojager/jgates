@@ -132,8 +132,10 @@ test("service targets are the compose services and their ports; services are the
 
 test("vocabularies: profiles, templates, tool instances, adapters, capabilities, selectors, layers, languages", async () => {
   const dir = project({ git: false });
+  fs.appendFileSync(path.join(dir, ".jgates/profiles.yml"), "  minimal:\n    label: Essencial\n    extends: builtin:minimal\n");
   const profiles = await pickerList(dir, "profile");
   assert.ok(profiles.items.some((i) => i.value === "mine" && i.label === "Mine" && i.group === "project"));
+  assert.ok(profiles.items.some((i) => i.value === "minimal" && i.label === "Essential" && i.group === "project"));
   assert.ok(profiles.items.some((i) => i.value.startsWith("builtin:") && i.group === "builtin"));
   assert.ok(values(await pickerList(dir, "template")).some((v) => v.startsWith("builtin:")));
   assert.ok(values(await pickerList(dir, "tool-instance")).includes("zz"));

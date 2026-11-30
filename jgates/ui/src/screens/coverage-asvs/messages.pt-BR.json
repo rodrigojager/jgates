@@ -7,6 +7,7 @@
   "asvs_level_label": "Nível do ASVS",
   "asvs_level": "Nível {level}",
   "asvs_level_short": "N{level}",
+  "asvs_level_saved": "O nível {level} agora é a escolha deste projeto e foi gravado em .jgates/asvs.json.",
   "asvs_deterministic_only": "Somente verificações determinísticas",
   "asvs_level_source_option": "Mostrando o nível {level} nesta visão. O nível registrado no projeto não muda.",
   "asvs_level_source_project": "Nível {level}, como registrado neste projeto.",

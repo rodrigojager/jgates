@@ -18,6 +18,7 @@ export interface UnformattedFile {
   column?: number;
   /** Number of separate edits the formatter wants in the file (dotnet and rustfmt report one per hunk). */
   edits: number;
+  rules?: string[];
 }
 
 export interface FormatParse {
@@ -30,12 +31,19 @@ export interface FormatParse {
 const num = (v: string | undefined): number | undefined => (v === undefined ? undefined : Number.parseInt(v, 10));
 
 /** Merges the hunks of one file into one entry (first location, count of hunks), keeping the order of appearance. */
-function byFile(entries: Array<{ file: string; line?: number | undefined; column?: number | undefined }>): UnformattedFile[] {
+function byFile(entries: Array<{ file: string; line?: number; column?: number; rule?: string }>): UnformattedFile[] {
   const out = new Map<string, UnformattedFile>();
   for (const e of entries) {
     const hit = out.get(e.file);
-    if (hit) hit.edits += 1;
-    else out.set(e.file, { file: e.file, ...(e.line !== undefined ? { line: e.line } : {}), ...(e.column !== undefined ? { column: e.column } : {}), edits: 1 });
+    if (hit) {
+      hit.edits += 1;
+      if (e.rule && !hit.rules?.includes(e.rule)) (hit.rules ??= []).push(e.rule);
+    } else {
+      out.set(e.file, {
+        file: e.file, ...(e.line !== undefined ? { line: e.line } : {}), ...(e.column !== undefined ? { column: e.column } : {}),
+        edits: 1, ...(e.rule ? { rules: [e.rule] } : {}),
+      });
+    }
   }
   return [...out.values()];
 }
@@ -93,10 +101,10 @@ export function parseRustfmt(stdout: string, exitCode: number | null): FormatPar
 
 /** `/workspace/Program.cs(1,14): error WHITESPACE: Fix whitespace formatting. Insert '\n'. [/workspace/]` (dotnet format --verify-no-changes). Exit 0 clean, 2 changes needed. */
 export function parseDotnet(output: string, exitCode: number | null): FormatParse {
-  const entries: Array<{ file: string; line?: number; column?: number }> = [];
+  const entries: Array<{ file: string; line: number; column: number; rule: string }> = [];
   for (const raw of output.split(/\r?\n/)) {
-    const m = /^\s*(.+?)\((\d+),(\d+)\): error ([A-Za-z][A-Za-z0-9]*): /.exec(raw);
-    if (m) entries.push({ file: m[1] as string, ...(num(m[2]) !== undefined ? { line: num(m[2]) as number } : {}), ...(num(m[3]) !== undefined ? { column: num(m[3]) as number } : {}) });
+    const m = /^\s*(.+?)\((\d+),(\d+)\): (?:error|warning) ([A-Za-z][A-Za-z0-9]*): /.exec(raw);
+    if (m) entries.push({ file: m[1] as string, line: Number(m[2]), column: Number(m[3]), rule: m[4] as string });
   }
   return conclude(byFile(entries), exitCode, [0], [2]);
 }

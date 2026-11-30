@@ -1,6 +1,7 @@
 // Reads what Vitest writes (the JSON reporter file and the coverage json-summary file) into tests, counts, failures
 // and the line coverage with its numerator and denominator. Pure functions: no process, no file access.
 import path from "node:path";
+import { validateRatioCounts } from "../../core/results/metrics.js";
 
 export interface VitestTestCounts {
   total: number;
@@ -20,6 +21,8 @@ export interface VitestFailure {
   message: string;
   /** The suite failed to load (import error, syntax error) rather than an assertion failing. */
   suite: boolean;
+  /** Index into the report's tests, or -1 for a suite failure. */
+  test: number;
 }
 
 /** One test of the JSON report, whatever its outcome. */
@@ -28,7 +31,13 @@ export interface VitestTestRecord {
   abs: string;
   file: string | null;
   title: string;
+  fullName: string;
   status: string;
+  message: string;
+  line: number | null;
+  /** Reporter coordinate. Result findings require positive columns. */
+  column: number | null;
+  locationSource: "stack" | "declaration" | null;
 }
 
 export interface VitestReport {
@@ -69,14 +78,27 @@ export function firstLine(message: string): string {
 }
 
 /** `file:line:col` of the first stack entry inside the test file, when the failure message has one. */
-function locate(messages: string[], absFile: string): { line: number | null; column: number | null } {
+function locate(messages: string[], absFile: string): { line: number; column: number } | null {
+  if (!absFile || messages.length === 0) return null;
   const escaped = absFile.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const re = new RegExp(`${escaped}:(\\d+):(\\d+)`);
   for (const m of messages) {
     const hit = re.exec(m);
-    if (hit) return { line: Number(hit[1]), column: Number(hit[2]) };
+    if (!hit) continue;
+    const line = Number(hit[1]);
+    const column = Number(hit[2]);
+    if (Number.isSafeInteger(line) && line > 0 && Number.isSafeInteger(column)) return { line, column };
   }
-  return { line: null, column: null };
+  return null;
+}
+
+function declarationLocation(location: unknown): { line: number; column: number } | null {
+  if (!isRec(location)) return null;
+  const { line, column } = location;
+  return typeof line === "number" && Number.isSafeInteger(line) && line > 0
+    && typeof column === "number" && Number.isSafeInteger(column) && column >= 0
+    ? { line, column }
+    : null;
 }
 
 /** Parses the JSON reporter file; `workspace` makes the file paths relative. Never throws. */
@@ -104,18 +126,33 @@ export function parseVitestReport(text: string, workspace: string): VitestReport
     const results = Array.isArray(file.assertionResults) ? file.assertionResults : [];
     let any = false;
     for (const t of results) {
-      if (isRec(t) && typeof t.title === "string") tests.push({ abs, file: rel, title: t.title, status: typeof t.status === "string" ? t.status : "" });
-      if (!isRec(t) || t.status !== "failed") continue;
-      any = true;
-      const messages = Array.isArray(t.failureMessages) ? t.failureMessages.filter((m): m is string => typeof m === "string") : [];
-      const where = locate(messages, abs);
-      failures.push({
-        name: typeof t.fullName === "string" && t.fullName !== "" ? t.fullName : typeof t.title === "string" ? t.title : "(unnamed test)",
-        file: rel,
-        line: where.line,
-        column: where.column,
+      if (!isRec(t)) continue;
+      const status = typeof t.status === "string" ? t.status : "";
+      const title = typeof t.title === "string" ? t.title : undefined;
+      if (title === undefined && status !== "failed" && typeof t.fullName !== "string") continue;
+      const fullName = typeof t.fullName === "string" && t.fullName !== "" ? t.fullName : title ?? "(unnamed test)";
+      const messages = status === "failed" && Array.isArray(t.failureMessages) ? t.failureMessages.filter((m): m is string => typeof m === "string") : [];
+      const stack = locate(messages, abs);
+      const where = stack ?? declarationLocation(t.location);
+      const test = tests.length;
+      const record: VitestTestRecord = {
+        abs, file: rel, title: title ?? fullName, fullName, status,
         message: firstLine(messages[0] ?? ""),
+        line: where?.line ?? null,
+        column: where?.column ?? null,
+        locationSource: stack ? "stack" : where ? "declaration" : null,
+      };
+      tests.push(record);
+      if (status !== "failed") continue;
+      any = true;
+      failures.push({
+        name: record.fullName,
+        file: record.file,
+        line: record.line,
+        column: record.column,
+        message: record.message,
         suite: false,
+        test,
       });
     }
     // A file that failed without any failed test did not load: report the file, never swallow it.
@@ -127,6 +164,7 @@ export function parseVitestReport(text: string, workspace: string): VitestReport
         column: null,
         message: firstLine(typeof file.message === "string" ? file.message : ""),
         suite: true,
+        test: -1,
       });
     }
   }
@@ -143,6 +181,8 @@ export function parseLineCoverage(text: string): { ok: true; lines: LineCoverage
   }
   const lines = isRec(doc) && isRec(doc.total) && isRec(doc.total.lines) ? doc.total.lines : null;
   if (!lines || typeof lines.total !== "number" || typeof lines.covered !== "number") return { ok: false, problem: "no total.lines in the summary" };
+  const problem = validateRatioCounts(lines.covered, lines.total);
+  if (problem !== null) return { ok: false, problem: `total.lines: ${problem}` };
   return { ok: true, lines: { covered: lines.covered, total: lines.total } };
 }
 

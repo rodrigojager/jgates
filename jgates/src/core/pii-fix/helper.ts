@@ -4,6 +4,8 @@
 // the files to scan travel as a tar stream (base64 text, after one line with the request), so the helper never sees
 // the project, only the content JGates chose to send, and the answer comes back on standard output. The host applies
 // whatever the answer proposes, after the preview, itself.
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { stepUser } from "../runner/container.js";
 import {
   engineLabels,
@@ -14,7 +16,7 @@ import {
   type EngineContext,
   type EngineRunSpec,
 } from "../engine/index.js";
-import { IMAGE_SIDECAR_PYTHON } from "../bridge/index.js";
+import { findQualityGateDir, IMAGE_SIDECAR_PYTHON } from "../bridge/index.js";
 import { readVersion } from "../../cli/version.js";
 
 export const HELPER_WORK_DIR = "/tmp/work";
@@ -141,8 +143,26 @@ export async function runPiiHelper(request: unknown, files: readonly HelperFile[
 
 /** Runs the sidecar's tomlkit helper: the request document in, the response document out. */
 export function runTomlHelper(request: unknown, timeoutMs: number, env: NodeJS.ProcessEnv = process.env): HelperOutcome {
+  let command = [IMAGE_SIDECAR_PYTHON, "-m", "quality_sidecar.toml_edit"];
+  let stdin = JSON.stringify(request);
+  const qualityGate = findQualityGateDir();
+  if (qualityGate) {
+    // The packaged codec and Python verifier share a protocol even when the pinned image predates the codec.
+    // Only the package's own source is executable. The document remains a separate JSON request on stdin.
+    try {
+      const source = readFileSync(path.join(qualityGate, "sidecar", "quality_sidecar", "toml_edit.py"), "base64");
+      command = [
+        IMAGE_SIDECAR_PYTHON,
+        "-c",
+        "import base64,sys; exec(compile(base64.b64decode(sys.stdin.readline().strip(),validate=True),'quality_sidecar.toml_edit','exec'))",
+      ];
+      stdin = `${source}\n${stdin}`;
+    } catch (error) {
+      return { kind: "unavailable", reason: error instanceof Error ? error.message : String(error) };
+    }
+  }
   // Pure: the answer depends on the request alone, so the local server reads it from the engine facts cache.
-  const spec = { ...specOf(env, [IMAGE_SIDECAR_PYTHON, "-m", "quality_sidecar.toml_edit"], JSON.stringify(request), timeoutMs, 64), workdir: "/tmp", pure: true };
+  const spec = { ...specOf(env, command, stdin, timeoutMs, 64), workdir: "/tmp", pure: true };
   const started = Date.now();
   const result = runInEngineSync(spec, contextOf(env));
   return outcomeOf(result, Date.now() - started);

@@ -8,7 +8,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { scrub } from "../agent-context/index.js";
 import { INVESTIGATION_RECORD } from "../semantic-executor/index.js";
-import type { Explanation } from "./report-text.js";
+import { mascotForStage } from "../semantic-mascots/index.js";
+import type { Explanation, ReviewHeadline } from "./report-text.js";
 import { selectionView, type SelectionEntryState, type SemanticSelection } from "./selection.js";
 import { readSemanticRun, type SemanticRunView } from "./store.js";
 import { reproductionIndex, runReproduction, type FindingReproductionView, type RunReproduction } from "./reproduction.js";
@@ -20,6 +21,7 @@ const text = (v: unknown): string | null => (typeof v === "string" && v !== "" ?
 
 /** Why a run ended without a favorable result: a kind and its facts (worded by ./report-text). */
 export type SemanticExplanation = Explanation;
+export type { ReviewHeadline } from "./report-text.js";
 
 /**
  * Why a run ended without a favorable result, as facts a screen words in the person's language: the evidence record
@@ -50,6 +52,36 @@ export function explanationOf(outcome: Rec | null, investigation: Rec | null): S
   }
   if (outcome.reason === "cancelled") return { kind: "cancelled" };
   return null;
+}
+
+/** The unfinished work at the end of a review, using the original candidate and source evidence. */
+export function headlineOf(input: {
+  decision: SemanticRunView["decision"];
+  investigation: Rec | null;
+  explanation: SemanticExplanation | null;
+  source: ReviewHeadline["source"];
+  unresolved: number;
+}): ReviewHeadline | null {
+  if (input.decision !== "incomplete") return null;
+  const { investigation, explanation, source, unresolved } = input;
+  const coverage = isRec(investigation?.coverage) ? investigation.coverage : null;
+  const sourceUnfinished = (typeof coverage?.notExamined === "number" && coverage.notExamined > 0) || unresolved > 0;
+
+  const exhausted = explanation?.kind === "budget" ? explanation.stage : null;
+  const stage = exhausted ? list(investigation?.stages).filter(isRec).find((s) => s.id === exhausted) : undefined;
+  const mascot = exhausted ? mascotForStage({
+    id: exhausted,
+    ...(typeof stage?.role === "string" ? { role: stage.role } : {}),
+    verify: stage?.verify === true || stage?.mode === "verify",
+  }) : null;
+  const candidates = { confirmed: 0, pending: 0 };
+  for (const candidate of list(investigation?.candidates).filter(isRec)) {
+    if (candidate.status === "confirmed") candidates.confirmed++;
+    if (candidate.status === "open" || candidate.status === "unresolved" || candidate.status === "needs-validation") candidates.pending++;
+  }
+  const confirmationUnfinished = (explanation?.pending ?? 0) > 0 || mascot === "verdict" || mascot === "seal";
+  const phase = sourceUnfinished ? (confirmationUnfinished ? "both" : "source") : confirmationUnfinished ? "confirmation" : null;
+  return phase ? { phase, source, candidates } : null;
 }
 
 /** The investigation record of a run: the one its outcome carries, else the file of the run folder. */

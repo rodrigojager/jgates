@@ -1,9 +1,8 @@
 // History of the open workspace: its local runs with the filters of the screen, the comparison of two runs and the marks
 // (baseline, preserved). It reads the data folder only; nothing here touches the project.
-import fs from "node:fs";
-import path from "node:path";
-import { listRuns, markRun, type RunInfo } from "../../core/artifacts/index.js";
-import { approvalWording, approvalWordingParams, assignFingerprints, compareWithBaseline, isInformational, isReview, matchFindings } from "../../core/results/index.js";
+import { dirBytes, listRunHeads, listRuns, markRun, type RunHead } from "../../core/artifacts/index.js";
+import { compareRuns, coverageOf, findingClass, readComparableResult } from "../../core/results/baseline.js";
+import { isInformational } from "../../core/results/wording.js";
 import type { ResultFinding, RunResult } from "../../core/run/types.js";
 import { translator } from "../../i18n/index.js";
 import { HttpError } from "../http.js";
@@ -24,58 +23,72 @@ function pageOf(query: Record<string, string>, total: number) {
   return { offset, limit, total };
 }
 
-function readResult(run: RunInfo): RunResult | null {
-  try {
-    const doc = JSON.parse(fs.readFileSync(path.join(run.dir, "result.json"), "utf8")) as unknown;
-    return doc && typeof doc === "object" && !Array.isArray(doc) ? (doc as RunResult) : null;
-  } catch {
-    return null;
-  }
-}
-
 const distinct = (values: Array<string | null | undefined>): string[] => [...new Set(values.filter((v): v is string => typeof v === "string" && v !== ""))].sort();
 
-function approvalOf(result: RunResult | null): { kind: string; waivers: number; findings: number; more: number } {
-  const wording = result ? approvalWording(result) : { kind: "plain" as const, waivers: 0, findings: 0 };
-  return { kind: wording.kind, ...approvalWordingParams(wording) };
+type IndexedRun = ReturnType<typeof listRunHeads>[number];
+
+function filterValues(run: IndexedRun, projectDir: string, currentComponentOf: ReturnType<typeof findingComponent>) {
+  const { facts, frozenPlan, recordedDir } = run.summary;
+  const componentOf = frozenPlan ? findingComponent(projectDir, frozenPlan.components) : currentComponentOf;
+  const resolved = facts.map(({ severity, category, component, path }) => ({
+    severity,
+    category,
+    component: component ?? (path === null ? null : componentOf({ location: { path } }, recordedDir ?? undefined)),
+  }));
+  return {
+    facts: resolved,
+    severities: distinct(resolved.map((f) => f.severity)),
+    categories: distinct(resolved.map((f) => f.category)),
+    components: distinct(resolved.map((f) => f.component)),
+  };
 }
 
-function summary(run: RunInfo, result: RunResult | null, componentOf: ReturnType<typeof findingComponent>) {
-  const findings: ResultFinding[] = result?.findings ?? [];
-  const active = findings.filter((f) => !f.waived);
-  const started = result?.startedAt ? Date.parse(result.startedAt) : NaN;
-  const finished = result?.finishedAt ? Date.parse(result.finishedAt) : NaN;
-  const hashes = (result?.provenance as { hashes?: Record<string, string> } | undefined)?.hashes;
+function matchesFinding(query: Record<string, string>, { facts, severities, categories, components }: ReturnType<typeof filterValues>) {
+  if (!query.severity && !query.category && !query.component) return true;
+  if (query.match === "any-finding") {
+    return (!query.severity || severities.includes(query.severity)) &&
+      (!query.category || categories.includes(query.category)) &&
+      (!query.component || components.includes(query.component));
+  }
+  return facts.some((fact) =>
+    (!query.severity || fact.severity === query.severity) &&
+    (!query.category || fact.category === query.category) &&
+    (!query.component || fact.component === query.component)
+  );
+}
+
+function summary(run: IndexedRun, { severities, categories, components }: ReturnType<typeof filterValues>) {
+  const { durationMs, approval, complete, profile, scope, commit, attribution, policyHash, findings } = run.summary;
   return {
     runId: run.runId,
     workspaceId: run.workspaceId,
     startedAt: run.startedAt,
-    durationMs: Number.isFinite(started) && Number.isFinite(finished) ? Math.max(0, finished - started) : null,
+    durationMs,
     decision: run.decision,
-    // "Approved with N waivers" when a run that passed had findings dismissed (an old result is counted from its findings).
-    approval: approvalOf(result),
-    complete: result?.complete ?? false,
+    approval,
+    complete,
     // A reduced run is a partial round (not the full profile); an unfinished one has no final result.
     partial: run.partial || run.reduced,
     reduced: run.reduced,
     unfinished: run.partial,
     running: run.alive,
-    bytes: run.bytes,
+    bytes: dirBytes(run.dir),
     baseline: run.marks.baseline,
     preserved: run.marks.preserved,
-    profile: result?.selection?.profile ?? null,
-    scope: result?.selection?.scope ?? null,
-    commit: result?.analyzed?.snapshot?.commit ?? null,
-    policyHash: hashes?.policy ?? null,
-    findings: { total: findings.length, active: active.length, blocking: findings.filter((f) => f.blocking).length, informational: findings.filter(isInformational).length, review: findings.filter(isReview).length },
-    severities: distinct(active.map((f) => f.normalizedSeverity)),
-    categories: distinct(active.map((f) => f.category)),
-    components: distinct(active.map((f) => componentOf(f, result?.workspace?.path))),
+    profile,
+    scope,
+    commit,
+    attribution,
+    policyHash,
+    findings,
+    severities,
+    categories,
+    components,
   };
 }
 
-function findRun(server: ServerContext, runId: string): RunInfo {
-  const run = listRuns(server.home, server.workspace.id).find((r) => r.runId === runId);
+function findRun(server: ServerContext, runId: string): RunHead {
+  const run = listRunHeads(server.home, server.workspace.id).find((r) => r.runId === runId);
   if (!run) throw new HttpError(404, "RUN_NOT_FOUND", t("history_run_not_found", { runId }), t("history_run_not_found_fix"));
   return run;
 }
@@ -103,19 +116,18 @@ export const routes: RouteDefinition[] = [
       properties: {
         offset: PAGE_QUERY, limit: PAGE_QUERY, result: { enum: ["all", "passed", "pending"] },
         severity: { type: "string" }, category: { type: "string" }, component: { type: "string" },
+        match: { enum: ["same-finding", "any-finding"] },
       },
       additionalProperties: false,
     },
     handler({ query, server }) {
-      const componentOf = findingComponent(server.projectDir);
-      const runs = listRuns(server.home, server.workspace.id)
-        .map((run) => summary(run, readResult(run), componentOf));
-      const filtered = runs.filter((run) => (
+      const currentComponentOf = findingComponent(server.projectDir);
+      const runs = listRunHeads(server.home, server.workspace.id)
+        .map((run) => ({ run, values: filterValues(run, server.projectDir, currentComponentOf) }));
+      const filtered = runs.filter(({ run, values }) => (
         (query.result !== "passed" || run.decision === "passed") &&
         (query.result !== "pending" || run.decision !== "passed") &&
-        (!query.severity || run.severities.includes(query.severity)) &&
-        (!query.category || run.categories.includes(query.category)) &&
-        (!query.component || run.components.includes(query.component))
+        matchesFinding(query, values)
       ));
       const page = pageOf(query, filtered.length);
       return {
@@ -124,12 +136,12 @@ export const routes: RouteDefinition[] = [
           schemaVersion: 1,
           status: "OK",
           workspace: server.workspace,
-          runs: filtered.slice(page.offset, page.offset + page.limit),
+          runs: filtered.slice(page.offset, page.offset + page.limit).map(({ run, values }) => summary(run, values)),
           page: { ...page, unfilteredTotal: runs.length },
           filters: {
-            severities: distinct(runs.flatMap((r) => r.severities)),
-            categories: distinct(runs.flatMap((r) => r.categories)),
-            components: distinct(runs.flatMap((r) => r.components)),
+            severities: distinct(runs.flatMap(({ values }) => values.severities)),
+            categories: distinct(runs.flatMap(({ values }) => values.categories)),
+            components: distinct(runs.flatMap(({ values }) => values.components)),
           },
         },
       };
@@ -144,7 +156,7 @@ export const routes: RouteDefinition[] = [
       type: "object",
       properties: {
         base: { type: "string", pattern: RUN_ID }, head: { type: "string", pattern: RUN_ID },
-        group: { enum: [...COMPARE_GROUPS] }, offset: PAGE_QUERY, limit: PAGE_QUERY,
+        group: { enum: [...COMPARE_GROUPS, "unverified"] }, offset: PAGE_QUERY, limit: PAGE_QUERY,
       },
       required: ["base", "head"],
       additionalProperties: false,
@@ -153,27 +165,25 @@ export const routes: RouteDefinition[] = [
       if (query.base === query.head) throw new HttpError(400, "COMPARE_SAME_RUN", t("history_compare_same"), t("history_compare_same_fix"));
       const baseRun = findRun(server, query.base as string);
       const headRun = findRun(server, query.head as string);
-      const base = readResult(baseRun);
-      const head = readResult(headRun);
-      for (const [run, result] of [[baseRun, base], [headRun, head]] as const) {
-        if (!result || run.partial) throw new HttpError(422, "RUN_UNFINISHED", t("history_run_unfinished", { runId: run.runId }), t("history_run_unfinished_fix"));
-      }
-      // Results written before the fingerprints get them now, so both sides speak the same language.
-      const before = { ...(base as RunResult), findings: assignFingerprints((base as RunResult).findings ?? []) };
-      const after = { ...(head as RunResult), findings: assignFingerprints((head as RunResult).findings ?? []) };
-      const cmp = compareWithBaseline(before, after);
-      const matched = matchFindings(before.findings, after.findings);
-      const added = after.findings.filter((_, i) => !matched.keptFlags[i]);
-      const kept = after.findings.filter((_, i) => matched.keptFlags[i]);
-      const resolved = matched.resolved;
-      const blockingSide = (f: ResultFinding) => !isInformational(f) && f.review !== true;
+      const readFinished = (run: RunHead): RunResult => {
+        const result = readComparableResult(run.dir);
+        if (!result || coverageOf(result) === "unfinished") {
+          throw new HttpError(422, "RUN_UNFINISHED", t("history_run_unfinished", { runId: run.runId }), t("history_run_unfinished_fix"));
+        }
+        return result;
+      };
+      const { summary: cmp, added, kept, resolved, unverified } = compareRuns(readFinished(baseRun), readFinished(headRun));
+      const blocking = (finding: ResultFinding) => findingClass(finding) === "blocking";
+      const informational = (finding: ResultFinding) => findingClass(finding) === "informational";
+      const review = (finding: ResultFinding) => findingClass(finding) === "review";
       const lists = {
-        new: added.filter(blockingSide), kept: kept.filter(blockingSide), resolved: resolved.filter(blockingSide),
-        newInformational: added.filter(isInformational), keptInformational: kept.filter(isInformational), resolvedInformational: resolved.filter(isInformational),
-        newReview: added.filter(isReview), keptReview: kept.filter(isReview), resolvedReview: resolved.filter(isReview),
+        new: added.filter(blocking), kept: kept.filter(blocking), resolved: resolved.filter(blocking),
+        newInformational: added.filter(informational), keptInformational: kept.filter(informational), resolvedInformational: resolved.filter(informational),
+        newReview: added.filter(review), keptReview: kept.filter(review), resolvedReview: resolved.filter(review),
+        unverified,
       };
       if (query.group) {
-        const list = lists[query.group as (typeof COMPARE_GROUPS)[number]];
+        const list = lists[query.group as keyof typeof lists];
         const page = pageOf(query, list.length);
         return { status: 200, json: { schemaVersion: 1, status: "OK", page, items: list.slice(page.offset, page.offset + page.limit).map(brief) } };
       }
@@ -187,6 +197,10 @@ export const routes: RouteDefinition[] = [
           head: headRun.runId,
           comparable: cmp.comparable,
           warnings: cmp.warnings,
+          dimensions: cmp.dimensions,
+          classes: cmp.classes,
+          unverifiedCount: cmp.unverifiedCount,
+          unverified: unverified.slice(0, limit).map(brief),
           counts: Object.fromEntries(COMPARE_GROUPS.map((group) => [group, lists[group].length])),
           ...Object.fromEntries(COMPARE_GROUPS.map((group) => [group, lists[group].slice(0, limit).map(brief)])),
         },

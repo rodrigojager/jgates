@@ -58,11 +58,15 @@ test("the default prompt files assemble exactly the prompts captured before the 
   const config = { ...defaultConfig };
   assert.equal(systemPrompt(), fixture("system.txt"));
   assert.equal(systemPrompt(resolvePrompts()), fixture("system.txt"));
-  assert.deepEqual(buildPromptChunks(objective, context, config), JSON.parse(fixture("single.json")));
+  const single = buildPromptChunks(objective, context, config);
+  assert.deepEqual(single.map(({ label, prompt }) => ({ label, prompt })), JSON.parse(fixture("single.json")));
+  assert.deepEqual(single.map(({ files }) => files), [["src/app.ts", "src/new.ts"]]);
+  const chunks = buildPromptChunks(objective, context, { ...config, contextStrategy: "chunked", maxContextChars: 10790 });
   assert.deepEqual(
-    buildPromptChunks(objective, context, { ...config, contextStrategy: "chunked", maxContextChars: 10790 }),
+    chunks.map(({ label, prompt }) => ({ label, prompt })),
     JSON.parse(fixture("chunked.json")),
   );
+  assert.deepEqual(chunks.map(({ files }) => files), [["src/app.ts"], ["src/new.ts"]]);
   assert.equal(buildSynthesisPrompt(objective, context, [{ status: "APPROVED", score: 95 }], config), fixture("synthesis.txt"));
 });
 
@@ -116,7 +120,7 @@ test("system in replace mode swaps the system prompt; the format instruction sta
   assert.ok(prompts.system.endsWith(SYSTEM_FORMAT_LINE));
   assert.equal(prompts.review, fs.readFileSync(defaultPromptPaths().review, "utf8"), "the rubric is untouched");
   const [chunk] = buildPromptChunks(objective, context, { ...defaultConfig }, prompts);
-  assert.deepEqual([chunk], JSON.parse(fixture("single.json")), "the user prompt is the default one");
+  assert.deepEqual([{ label: chunk.label, prompt: chunk.prompt }], JSON.parse(fixture("single.json")), "the user prompt is the default one");
   assert.ok(chunk.prompt.trimEnd().endsWith(OUTPUT_TAIL));
   // system in append mode keeps the packaged lines and still closes with the format line.
   const appended = resolvePrompts({ system: { mode: "append", file } });

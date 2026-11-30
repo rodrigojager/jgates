@@ -28,6 +28,8 @@ export interface ServicesSelection {
   start: string[];
   /** Names the configuration asks for that the compose files do not have. */
   unknown: string[];
+  /** Started targets or named services that cannot join the shared network. */
+  unreachable: Array<{ service: string; networkMode: string }>;
   /** Host effects of the services that start. */
   hostEffects: HostEffect[];
   /** The ones a governed run refuses (empty in local mode). */
@@ -78,7 +80,7 @@ export function selectServices(input: SelectServicesInput): ServicesSelection | 
     steps.set(item.tool, { named: [...new Set([...(known?.named ?? []), ...need])], required: null });
   }
   if (steps.size === 0) return null;
-  const empty = { start: [], unknown: [], hostEffects: [], refused: [], writable: [], builds: [] };
+  const empty = { start: [], unknown: [], unreachable: [], hostEffects: [], refused: [], writable: [], builds: [] };
   if (!config) {
     for (const need of steps.values()) need.required = { reason: "not-configured", service: need.named[0] ?? null };
     return { config, discovery: null, steps, ...empty };
@@ -99,6 +101,9 @@ export function selectServices(input: SelectServicesInput): ServicesSelection | 
     else if (unselected) need.required = { reason: "unselected-service", service: unselected };
   }
   const started = discovery.services.filter((s) => start.includes(s.name));
+  const unreachable = started.flatMap(({ name, networkMode }) =>
+    networkMode !== null && (name === config.target?.service || named.includes(name)) ? [{ service: name, networkMode }] : [],
+  );
   const hostEffects = started.flatMap((s) => s.hostEffects);
   const writable = config.writableBinds.filter((n) => start.includes(n));
   const refused = input.governed
@@ -109,5 +114,5 @@ export function selectServices(input: SelectServicesInput): ServicesSelection | 
       ]
     : [];
   const builds = config.build === "allow" ? started.filter((s) => s.build !== null).map((s) => s.name) : [];
-  return { config, discovery, steps, start, unknown, hostEffects, refused, writable, builds };
+  return { config, discovery, steps, start, unknown, unreachable, hostEffects, refused, writable, builds };
 }

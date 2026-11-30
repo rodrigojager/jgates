@@ -9,16 +9,17 @@ import { selectionFromOptions } from "../../adapters/quality-bridge/index.js";
 import type { BridgeSelection } from "../../adapters/quality-bridge/requirements.js";
 import { ROOT_FILE } from "../config/load/index.js";
 import { resolveHome } from "../home/index.js";
-import { contentHash, workspaceId } from "../ids/index.js";
-import { buildPlan } from "../plan/index.js";
+import { canonicalJson, contentHash, workspaceId } from "../ids/index.js";
+import { buildPlan, planStops } from "../plan/index.js";
 import type { Plan, PlanScopeKind } from "../plan/types.js";
 import { legacyPlan } from "../run/legacy-plan.js";
 import { buildSemanticPlan, type SemanticPlan } from "../semantic/plan.js";
-import type { ScopeRequest, SemanticPurpose, SemanticRigor } from "../semantic-scope/index.js";
+import type { ScopeRequest, SemanticPurpose, SemanticRigor, SemanticScopeResolution } from "../semantic-scope/index.js";
 import type { GateKind } from "../gates/types.js";
 import { translator } from "../../i18n/index.js";
 import type { SemanticScopeShape } from "./approval.js";
 import { isCombined, resolveGateSelection, type GateSelection, type QualityCoveragePolicy } from "./selection.js";
+import { resolveGateTarget, semanticScopeOfTarget, targetOfPlanScope, type GateTarget } from "./target.js";
 
 const t = translator("sequence");
 
@@ -72,6 +73,7 @@ export interface GatePlan {
   kind: "jgates-gate-plan";
   workspace: { id: string; path: string };
   selection: GateSelection;
+  target: GateTarget | null;
   /** The Quality plan (null when Quality is not selected or the plan could not be built: see qualityError). */
   quality: Plan | null;
   qualitySource: "built" | "file" | "options" | null;
@@ -89,16 +91,30 @@ export interface GatePlan {
 /** The Semantic scope matching the Quality plan's scope: the same subjects for both gates by default. */
 export function semanticScopeFromQuality(scope: { requested: PlanScopeKind; paths: string[]; base: string | null; head: string | null } | null): ScopeRequest | null {
   if (!scope) return null;
-  if (scope.requested === "paths" && scope.paths.length > 0) return { mode: "selected", subjects: scope.paths.map((value) => ({ kind: "path" as const, value })) };
-  if (scope.requested === "changed") return { mode: "incremental", ...(scope.base ? { base: scope.base } : {}), ...(scope.head ? { target: scope.head } : {}) };
-  return null;
+  const { dirty, ...request } = semanticScopeOfTarget(targetOfPlanScope(scope));
+  // Keep the legacy representation of defaults for callers of this helper.
+  if (request.mode === "full" && !request.target) return null;
+  return dirty === "all" ? { ...request, dirty } : request;
 }
 
-/** The shape of a Semantic scope request the assessment compares with the Quality scope. */
-export function semanticScopeShape(scope: ScopeRequest | null | undefined): SemanticScopeShape {
+/** Legacy summary of a requested scope. Sequence approval uses the resolved scope. */
+export function semanticScopeShape(scope: ScopeRequest | null | undefined): Pick<SemanticScopeShape, "mode" | "subjects" | "base"> {
   if (!scope || !scope.mode || scope.mode === "full") return { mode: "full", subjects: [], base: null };
   if (scope.mode === "selected") return { mode: "selected", subjects: (scope.subjects ?? []).filter((s) => s.kind === "path").map((s) => s.value), base: null };
   return { mode: "incremental", subjects: [], base: scope.base ?? null };
+}
+
+/** The subjects and revision the Semantic plan resolved for review. */
+export function semanticScopeShapeOf(resolution: SemanticScopeResolution): SemanticScopeShape {
+  return {
+    mode: resolution.mode,
+    subjects: resolution.subjects.map(({ path }) => path),
+    requested: resolution.spec.subjects.map(({ kind, value }) => `${kind}:${value}`),
+    base: resolution.spec.resolved.base?.commit ?? null,
+    target: resolution.target.commit,
+    localChanges: resolution.spec.resolved.dirtyInputs.length > 0,
+    scopeHash: resolution.scopeHash,
+  };
 }
 
 /** What decides a Semantic run apart from the attached Quality report: equal before and after Quality when nothing changed. */
@@ -136,9 +152,7 @@ export function buildQualityPlan(request: GatePlanRequest): { plan: Plan; source
 
 /** The blockers of a Quality plan that cannot run (a missing required coverage has its own code). */
 export function qualityPlanBlockers(plan: Plan): GatePlanBlocker[] {
-  if (!plan.blocked && plan.approvable) return [];
-  const blockers = plan.blocked ? [plan.blocked, ...plan.blockers] : plan.blockers;
-  return blockers.map((b) => ({
+  return planStops(plan).map((b) => ({
     gate: "quality" as const,
     code: b.code === "REQUIREMENT_UNCOVERED" ? "QUALITY_COVERAGE_MISSING" : "QUALITY_PLAN_NOT_APPROVABLE",
     message: b.code === "REQUIREMENT_UNCOVERED" ? t("sequence_quality_coverage_missing", { detail: b.message }) : t("sequence_quality_plan_not_approvable", { code: b.code, detail: b.message }),
@@ -152,11 +166,20 @@ export function buildGatePlan(request: GatePlanRequest): GatePlan {
   const home = request.home ?? resolveHome({ env });
   const dir = path.resolve(request.workspacePath);
   const selection = resolveGateSelection(dir, { ...(request.profile !== undefined ? { profile: request.profile } : {}), ...(request.gates ? { gates: request.gates } : {}) });
+  const resolved = request.qualityPlan
+    ? { ok: true as const, target: targetOfPlanScope(request.qualityPlan.scope) }
+    : resolveGateTarget(dir, request.quality ?? {}, env, request.profile);
+  const target = resolved.ok ? resolved.target : null;
   const blockers: GatePlanBlocker[] = [];
   let quality: Plan | null = null;
   let qualitySource: GatePlan["qualitySource"] = null;
   let qualityError: GatePlan["qualityError"] = null;
-  if (selection.gates.includes("quality")) {
+  if (!resolved.ok) {
+    const { error } = resolved;
+    for (const gate of selection.gates) blockers.push({ gate, code: error.code, message: error.message, details: { error } });
+    if (selection.gates.includes("quality")) qualityError = { ...error, errors: [error], diagnostics: [] };
+  }
+  if (target && selection.gates.includes("quality")) {
     const built = buildQualityPlan({ ...request, home, env });
     if ("error" in built) {
       qualityError = built.error;
@@ -171,14 +194,18 @@ export function buildGatePlan(request: GatePlanRequest): GatePlan {
     } else {
       quality = built.plan;
       qualitySource = built.source;
+      const scopeChanged = built.source === "built" && (quality.scope.requested !== target.scope || canonicalJson(quality.scope.paths) !== canonicalJson(target.paths));
+      if (scopeChanged || quality.scope.base !== (target.base?.commit ?? null) || quality.scope.head !== (target.head?.commit ?? null)) {
+        for (const gate of selection.gates) blockers.push({ gate, code: "TARGET_CHANGED", message: t("sequence_target_changed") });
+      }
       blockers.push(...qualityPlanBlockers(built.plan));
     }
   }
   let semantic: SemanticPlan | null = null;
   let semanticRequest: GatePlan["semanticRequest"] = null;
-  if (selection.gates.includes("semantic")) {
+  if (target && selection.gates.includes("semantic")) {
     const choices = request.semantic ?? {};
-    const scope = choices.scope !== undefined ? choices.scope : quality ? semanticScopeFromQuality(quality.scope) : semanticScopeFromQuality(request.quality?.scope ? { requested: request.quality.scope, paths: request.quality.paths ?? [], base: request.quality.base ?? null, head: request.quality.head ?? null } : null);
+    const scope = choices.scope !== undefined ? choices.scope : semanticScopeOfTarget(target);
     semanticRequest = { purpose: choices.purpose ?? null, rigor: choices.rigor ?? null, budget: choices.budget ?? null, scope };
     semantic = buildSemanticPlan({
       workspacePath: dir,
@@ -199,6 +226,7 @@ export function buildGatePlan(request: GatePlanRequest): GatePlan {
     kind: "jgates-gate-plan",
     workspace: { id: workspaceId(dir), path: dir },
     selection,
+    target,
     quality,
     qualitySource,
     qualityError,

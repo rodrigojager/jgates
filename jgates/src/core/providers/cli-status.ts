@@ -737,7 +737,7 @@ export async function cachedCliProvidersStatus(options: CliStatusOptions & { ref
       }
       if (!withModels && !refresh) return (await detectOne(id, options, false)).status;
       if (refresh) detectionCache.delete(key);
-      let running = detectionInflight.get(key);
+      let running = refresh ? undefined : detectionInflight.get(key);
       if (!running) {
         const started: Promise<CliProviderStatus> = detectOne(id, options, true)
           .then((d) => {

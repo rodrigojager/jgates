@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
-import { ApiError, api } from "../../api";
+import { ApiError, SessionLostError, api } from "../../api";
 import { DiffView } from "../../components/DiffView";
 import { Editor } from "../../components/Editor";
 import { ErrorNotice, Loading, Pill, Updating, useAsync } from "../../components/common";
@@ -55,6 +55,7 @@ interface Diagnostic {
 interface CheckPreview {
   valid: boolean;
   diagnostics: Diagnostic[];
+  warnings?: Diagnostic[];
   revision: string | null;
   diff: string;
 }
@@ -115,12 +116,12 @@ function targetFromHash(n: number): Target {
   return { path: q.get("path") ?? "", line: Number.isInteger(line) && line > 0 ? line : null, n };
 }
 
-function Diagnostics({ list, file, onGoto }: { list: Diagnostic[]; file: string; onGoto: (line: number) => void }) {
+function Diagnostics({ list, file, onGoto, warning = false }: { list: Diagnostic[]; file: string; onGoto: (line: number) => void; warning?: boolean }) {
   const mine = list.filter((d) => d.inThisFile);
   const others = list.filter((d) => !d.inThisFile);
   const item = (d: Diagnostic, i: number) => (
     <li key={`${d.file}:${d.path}:${d.code}:${i}`} data-diagnostic={d.code}>
-      <Pill tone="red">{t(`cfy_kind_${d.kind}`)}</Pill> <code data-testid="diag-file">{d.file}</code>
+      <Pill tone={warning ? "gold" : "red"}>{t(`cfy_kind_${d.kind}`)}</Pill> <code data-testid="diag-file">{d.file}</code>
       {d.path ? (
         <>
           {" "}
@@ -138,14 +139,14 @@ function Diagnostics({ list, file, onGoto }: { list: Diagnostic[]; file: string;
     </li>
   );
   return (
-    <div className="notice error" role="alert" data-testid="check-errors">
+    <div className={warning ? "notice warn" : "notice error"} role={warning ? "status" : "alert"} data-testid={warning ? "check-warnings" : "check-errors"}>
       <Icon name="alert" />
       <div className="stack tight">
-        <strong>{t("cfy_errors", { count: list.length })}</strong>
+        <strong>{t(warning ? "cfy_warnings" : "cfy_errors", { count: list.length })}</strong>
         <ul className="yaml-diags">{mine.map(item)}</ul>
         {others.length > 0 ? (
           <>
-            <p className="small muted">{t("cfy_other_files", { file })}</p>
+            <p className="small muted">{t(warning ? "cfy_warnings_other_files" : "cfy_other_files", { file })}</p>
             <ul className="yaml-diags">{others.map(item)}</ul>
           </>
         ) : null}
@@ -225,10 +226,11 @@ function Opened({ list, entry, target, onChanged, beforeLeave, navigating }: {
   const stale = conflict || (recovered?.stale ?? false) || (result !== undefined && result.revision !== baseRevision);
   const canSave = !!reviewed && reviewed.preview.revision !== null && (!stale || reviewed.payload.compareRequested);
   const diagnostics = saveDiagnostics ?? (result && !result.valid ? result.diagnostics : null);
+  const warnings = result?.warnings ?? [];
   const mine = (diagnostics ?? []).filter((d) => d.inThisFile);
   const blocked = mine.length > 0;
 
-  const persist = useCallback(async (): Promise<boolean> => {
+  const persist = useCallback(async (saving = false): Promise<boolean> => {
     if (timer.current !== null) window.clearTimeout(timer.current);
     timer.current = null;
     if (!draftBuffers.has(entry.file)) return true;
@@ -238,10 +240,14 @@ function Opened({ list, entry, target, onChanged, beforeLeave, navigating }: {
       onChanged();
       return true;
     } catch (e) {
+      if (e instanceof SessionLostError) {
+        clear();
+        if (saving) throw e;
+      }
       setDraftError(e);
       return false;
     }
-  }, [entry.file, onChanged]);
+  }, [clear, entry.file, onChanged]);
 
   useEffect(() => {
     beforeLeave.current = async () => !writing.current && await persist();
@@ -284,7 +290,7 @@ function Opened({ list, entry, target, onChanged, beforeLeave, navigating }: {
     setBusy(true);
     setError(null);
     try {
-      await persist();
+      await persist(true);
       const { file, text } = reviewed.payload;
       const answer = await api<Opened>("PUT", "/api/config/yaml/file", { file, text, expectedRevision: reviewed.preview.revision, ...(allowInvalid ? { allowInvalid: true } : {}) });
       draftBuffers.delete(file);
@@ -294,6 +300,7 @@ function Opened({ list, entry, target, onChanged, beforeLeave, navigating }: {
       setLoadTick((n) => n + 1);
       onChanged();
     } catch (e) {
+      if (e instanceof SessionLostError) clear();
       if (e instanceof ApiError && e.code === "CONFIG_INVALID") {
         const details = (e.body.details as { diagnostics?: Diagnostic[] } | undefined)?.diagnostics;
         if (details) setSaveDiagnostics(details);
@@ -408,13 +415,16 @@ function Opened({ list, entry, target, onChanged, beforeLeave, navigating }: {
       {result?.valid && !saveDiagnostics ? (
         <div className="notice ok" role="status" data-testid="check-ok">
           <Icon name="check-circle" />
-          <p className="small">{t("cfy_check_ok")}</p>
+          <p className="small">{warnings.length > 0 ? t("cfy_check_ok_warnings", { count: warnings.length }) : t("cfy_check_ok")}</p>
         </div>
       ) : null}
       {diagnostics ? <Diagnostics list={diagnostics} file={entry.file} onGoto={goto} /> : null}
-      {error ? <ErrorNotice error={error} /> : null}
-      {checkError ? <ErrorNotice error={checkError} /> : null}
-      {draftError ? <ErrorNotice error={draftError} onRetry={() => void persist()} /> : null}
+      {warnings.length > 0 ? <Diagnostics list={warnings} file={entry.file} onGoto={goto} warning /> : null}
+      {error ? <ErrorNotice error={error} onRetry={error instanceof SessionLostError ? recheck : undefined} /> : null}
+      {checkError ? <ErrorNotice error={checkError} onRetry={checkError instanceof SessionLostError ? recheck : undefined} /> : null}
+      {draftError ? <ErrorNotice error={draftError} onRetry={() => void persist().then((ok) => {
+        if (ok && draftError instanceof SessionLostError) recheck();
+      })} /> : null}
 
       <Editor
         key={`${entry.file}:${loadTick}:${opened.data.revision}`}

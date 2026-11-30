@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ValuePicker } from "../../components/pickers";
+import { t } from "../../i18n";
 import { ft } from "../i18n";
 import { display, freeTextReason, shownText, shownValue, withUnit } from "./model";
 import type { DerivedField, DerivedOption, DerivedShape, FieldEdit } from "./types";
@@ -69,15 +70,23 @@ function SwitchControl({ field, id, labelId, helpId, edit, disabled, onSwitch, b
 function RadioControl({ field, id, labelId, helpId, edit, disabled, onEdit }: ControlProps) {
   const value = shownValue(field, edit);
   const options = field.options ?? [];
+  const validationScope = field.pattern === "profiles.*.scope" || field.pattern === "selection.scope";
   return (
     <div className="row wrap df-radios" role="radiogroup" id={id} aria-labelledby={labelId} aria-describedby={helpId}>
-      {options.map((o, i) => (
-        <label key={String(o.value)} className="row choice df-choice">
-          <input type="radio" id={`${id}-${i}`} name={id} checked={sameOption(value, o.value)} disabled={disabled} onChange={() => onEdit({ value: o.value })} />
-          <span>{o.label}</span>
-          {o.label !== o.secondary ? <code className="muted">{o.secondary}</code> : null}
-        </label>
-      ))}
+      {options.map((o, i) => {
+        const localized = validationScope && (o.value === "changed" || o.value === "full" || o.value === "paths");
+        const label = localized
+          ? t(`vch_target_${o.value}`)
+          : o.label;
+        const secondary = label !== o.secondary ? <code className="muted">{o.secondary}</code> : null;
+        return (
+          <label key={String(o.value)} className="row choice df-choice">
+            <input type="radio" id={`${id}-${i}`} name={id} checked={sameOption(value, o.value)} disabled={disabled} onChange={() => onEdit({ value: o.value })} />
+            <span>{label}{localized && secondary ? <>{" "}{secondary}</> : null}</span>
+            {localized ? null : secondary}
+          </label>
+        );
+      })}
     </div>
   );
 }

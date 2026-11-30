@@ -429,7 +429,8 @@
         "cause": {
           "enum": [
             "cancelled",
-            "fail-fast"
+            "fail-fast",
+            "budget"
           ]
         },
         "stepId": {
@@ -437,6 +438,48 @@
         },
         "detail": {
           "type": "string"
+        }
+      }
+    },
+    "budgets": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["limits", "totalExceeded", "log", "unbounded"],
+      "properties": {
+        "limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["totalSeconds", "memoryMegabytes", "processes", "logMegabytes"],
+          "properties": {
+            "totalSeconds": { "type": ["integer", "null"], "minimum": 1 },
+            "memoryMegabytes": { "type": ["integer", "null"], "minimum": 1 },
+            "processes": { "type": ["integer", "null"], "minimum": 1 },
+            "logMegabytes": { "type": ["integer", "null"], "minimum": 1 }
+          }
+        },
+        "totalExceeded": { "type": "boolean" },
+        "log": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["keptBytes", "droppedBytes", "reached"],
+          "properties": {
+            "keptBytes": { "type": "integer", "minimum": 0 },
+            "droppedBytes": { "type": "integer", "minimum": 0 },
+            "reached": { "type": "boolean" }
+          }
+        },
+        "unbounded": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["subject", "budgets", "reason"],
+            "properties": {
+              "subject": { "type": "string" },
+              "budgets": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "enum": ["memoryMegabytes", "processes"] } },
+              "reason": { "type": "string" }
+            }
+          }
         }
       }
     },
@@ -531,11 +574,23 @@
         "required": ["tool", "status", "verified", "nodes", "edges", "unresolved", "unresolvedSample"],
         "properties": {
           "tool": { "type": "string" },
+          "instance": { "type": "string" },
           "status": { "enum": ["complete", "partial", "empty"] },
           "verified": { "type": "boolean" },
           "nodes": { "type": "integer", "minimum": 0 },
           "edges": { "type": "integer", "minimum": 0 },
           "unresolved": { "type": "integer", "minimum": 0 },
+          "policies": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["evaluated", "native", "declared", "graphOnly"],
+            "properties": {
+              "evaluated": { "type": "integer", "minimum": 0 },
+              "native": { "type": "integer", "minimum": 0 },
+              "declared": { "type": "integer", "minimum": 0 },
+              "graphOnly": { "type": "boolean" }
+            }
+          },
           "unresolvedSample": {
             "type": "array",
             "items": {
@@ -573,7 +628,7 @@
         "durationMs": { "type": "integer", "minimum": 0 },
         "reason": { "type": "string" },
         "code": { "enum": ["MASKING_COMMAND_FAILED", "MASKING_UNRESOLVED", "MASKING_BLOCKED"], "description": "Why nothing was sent, when the masking of the context decided it." },
-        "context": { "type": "object" },
+        "context": { "$ref": "#/$defs/semanticContext" },
         "conclusion": { "type": "object" },
         "prompts": { "$ref": "#/$defs/semanticPrompts" },
         "effective": {
@@ -602,7 +657,11 @@
         "schemaVersion": { "const": 1 },
         "enforcement": { "enum": ["advisory"] },
         "methods": { "type": "array", "items": { "type": "string", "minLength": 1 } },
-        "outcome": { "type": ["object", "null"], "description": "The outcome of the review, with the shape of $.semantic." },
+        "outcome": {
+          "type": ["object", "null"],
+          "description": "The outcome of the review, with the shape of $.semantic.",
+          "properties": { "context": { "$ref": "#/$defs/semanticContext" } }
+        },
         "source": {
           "type": "object",
           "additionalProperties": false,
@@ -628,6 +687,62 @@
             "currentApproval": { "type": "boolean", "description": "true only for a current, passed, complete and not reduced Quality run." }
           }
         }
+      }
+    },
+    "againstBase": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["base", "tree", "reusedFrom", "runDir", "tools", "newFindings", "preExisting"],
+      "properties": {
+        "base": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "commit"],
+              "properties": { "kind": { "const": "commit" }, "commit": { "type": "string" } }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "tree"],
+              "properties": { "kind": { "const": "empty-tree" }, "tree": { "type": "string" } }
+            }
+          ]
+        },
+        "tree": { "type": "string" },
+        "reusedFrom": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["runId", "at"],
+          "properties": { "runId": { "type": "string" }, "at": { "type": "string" } }
+        },
+        "runDir": { "type": ["string", "null"] },
+        "tools": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["stageId", "state", "reason"],
+            "properties": {
+              "stageId": { "type": "string" },
+              "state": { "enum": ["compared", "unavailable"] },
+              "reason": { "type": ["string", "null"] }
+            }
+          }
+        },
+        "newFindings": { "type": "integer", "minimum": 0 },
+        "preExisting": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "servicesCleanup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["project", "files", "error"],
+      "properties": {
+        "project": { "type": "string" },
+        "files": { "type": "array", "items": { "type": "string" } },
+        "error": { "type": "string" }
       }
     },
     "baseline": {
@@ -692,35 +807,36 @@
         },
         "resolved": {
           "type": "array",
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": [
-              "fingerprint",
-              "ruleId"
-            ],
-            "properties": {
-              "fingerprint": {
-                "type": "string"
-              },
-              "ruleId": {
-                "type": "string"
-              },
-              "tool": {
-                "type": "string"
-              },
-              "path": {
-                "type": "string"
-              },
-              "line": {
-                "type": "integer",
-                "minimum": 1
-              }
-            }
+          "items": { "$ref": "#/$defs/baselineFinding" }
+        },
+        "unverified": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/baselineFinding" }
+        },
+        "unverifiedCount": { "type": "integer", "minimum": 0 },
+        "dimensions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["policy", "rules", "scope"],
+          "properties": {
+            "policy": { "$ref": "#/$defs/comparisonDimension" },
+            "rules": { "$ref": "#/$defs/comparisonDimension" },
+            "scope": { "$ref": "#/$defs/comparisonDimension" }
+          }
+        },
+        "classes": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["blocking", "informational", "review"],
+          "properties": {
+            "blocking": { "$ref": "#/$defs/comparisonClassCounts" },
+            "informational": { "$ref": "#/$defs/comparisonClassCounts" },
+            "review": { "$ref": "#/$defs/comparisonClassCounts" }
           }
         },
         "matchedBy": {
           "enum": [
+            "identity",
             "anchor",
             "fingerprint",
             "mixed"
@@ -818,6 +934,30 @@
     }
   ],
   "$defs": {
+    "baselineFinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fingerprint", "ruleId"],
+      "properties": {
+        "fingerprint": { "type": "string" },
+        "ruleId": { "type": "string" },
+        "tool": { "type": "string" },
+        "path": { "type": "string" },
+        "line": { "type": "integer", "minimum": 1 },
+        "class": { "enum": ["blocking", "informational", "review"] }
+      }
+    },
+    "comparisonDimension": { "enum": ["same", "different", "unknown"] },
+    "comparisonClassCounts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["new", "kept", "resolved"],
+      "properties": {
+        "new": { "type": "integer", "minimum": 0 },
+        "kept": { "type": "integer", "minimum": 0 },
+        "resolved": { "type": "integer", "minimum": 0 }
+      }
+    },
     "gitStatusRecord": {
       "anyOf": [
         {
@@ -1116,8 +1256,12 @@
             "blocking-category",
             "blocking-tool",
             "score-below-threshold",
-            "legacy-verdict"
+            "legacy-verdict",
+            "policy-severity"
           ]
+        },
+        "policyRule": {
+          "type": "string"
         },
         "review": {
           "type": "boolean",
@@ -1132,6 +1276,14 @@
         },
         "waiverReason": {
           "type": "string"
+        },
+        "identity": {
+          "type": "string",
+          "description": "Stable native identifier for the subject of the finding."
+        },
+        "component": {
+          "type": "string",
+          "description": "Component attributed from the run inventory."
         },
         "nativeFingerprint": {
           "type": "string",
@@ -1174,6 +1326,7 @@
           ],
           "description": "Against the baseline run: new or kept."
         },
+        "baseState": { "enum": ["new", "pre-existing", "unknown"] },
         "asvsRequirements": {
           "type": "array",
           "items": {
@@ -1257,7 +1410,8 @@
                 "preflight",
                 "dependency",
                 "fail-fast",
-                "cancelled"
+                "cancelled",
+                "budget"
               ]
             },
             "detail": {
@@ -1338,6 +1492,15 @@
           "$ref": "#/$defs/hash",
           "description": "Discovery inventory."
         }
+      }
+    },
+    "inputReadError": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "code"],
+      "properties": {
+        "path": { "type": "string" },
+        "code": { "type": "string" }
       }
     },
     "analyzed": {
@@ -1571,6 +1734,14 @@
                 "type": "string"
               }
             },
+            "unreadable": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/inputReadError" }
+            },
+            "unenumerated": {
+              "type": "array",
+              "items": { "$ref": "#/$defs/inputReadError" }
+            },
             "verified": {
               "type": "boolean",
               "description": "The manifest was taken again after the steps."
@@ -1668,6 +1839,8 @@
                 "DIRTY_WORKING_TREE",
                 "INPUTS_CHANGED",
                 "INPUTS_UNTRACEABLE",
+                "INPUTS_UNREADABLE",
+                "INPUTS_NOT_MATERIALIZED",
                 "NO_COMMIT"
               ]
             },
@@ -1867,6 +2040,23 @@
         "findings": { "type": "integer", "minimum": 0, "description": "How many findings of the run it waived." },
         "reviewed": { "type": "integer", "minimum": 0, "description": "Of these findings, how many were marked as reviewed; excluded from approval wording." },
         "cause": { "enum": ["line-changed", "count-changed"], "description": "Stale waivers: why." }
+      }
+    },
+    "semanticContext": {
+      "type": "object",
+      "properties": {
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "state"],
+            "properties": {
+              "path": { "type": "string", "minLength": 1 },
+              "state": { "enum": ["available", "declared", "observed"] }
+            }
+          }
+        }
       }
     },
     "semanticPrompts": {

@@ -117,5 +117,7 @@
   "pk_cli_path": "Executável:",
   "pk_cli_model_follow": "Padrão do próprio {name}",
   "pk_cli_model_follow_configured": "Padrão do próprio {name} (hoje: {model})",
-  "pk_cli_model_help": "Vale para todos os projetos que usam o {name} sem fixar um modelo."
+  "pk_cli_model_help": "Vale para todos os projetos que usam o {name} sem fixar um modelo.",
+  "pk_model_other_required": "Informe o nome do modelo para salvar um modelo personalizado.",
+  "pk_cli_model_reset": "Ao salvar, {model} sai das suas preferências e a escolha passa a ser {fallback}."
 }

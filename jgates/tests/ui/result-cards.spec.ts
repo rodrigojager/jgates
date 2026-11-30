@@ -107,8 +107,8 @@ async function writeStoredRun(fixture: Fixture) {
   // Two more stored runs with a pack stage: blocking plus informational findings, and informational findings only.
   for (const extra of [
     // Older than the main run, so the overview and the history still lead with it.
-    { id: MIXED_RUN, findings: [BLOCKING_PACK, ...INFO_PACK, ...REVIEW_PACK], over: { ...OLDER, stages: PACK_STAGE, decision: "failed", blockingViolations: 1 } },
-    { id: REVIEW_BASE_RUN, findings: [BLOCKING_PACK, ...INFO_PACK, REVIEW_PACK[0], reviewFinding("c", "jgates.python.cookie-by-default")], over: { startedAt: "2026-11-10T10:00:00.000Z", stages: PACK_STAGE, decision: "failed", blockingViolations: 1 } },
+    { id: MIXED_RUN, findings: [BLOCKING_PACK, ...INFO_PACK, ...REVIEW_PACK], over: { ...OLDER, stages: PACK_STAGE, decision: "failed", complete: true, blockingViolations: 1 } },
+    { id: REVIEW_BASE_RUN, findings: [BLOCKING_PACK, ...INFO_PACK, REVIEW_PACK[0], reviewFinding("c", "jgates.python.cookie-by-default")], over: { startedAt: "2026-11-10T10:00:00.000Z", stages: PACK_STAGE, decision: "failed", complete: true, blockingViolations: 1 } },
     { id: INFO_ONLY_RUN, findings: INFO_PACK, over: { ...OLDER, stages: PACK_STAGE, decision: "passed", complete: true, exitCode: 0, blockingViolations: 0 } },
   ]) {
     const extraDir = path.join(fixture.home, "workspaces", await workspaceIdOf(fixture), "runs", extra.id);
@@ -514,7 +514,11 @@ for (const width of [1280, 375]) {
         const newChecks = page.locator('[data-testid="new-checks"][data-where="result"]');
         await expect(newChecks).toBeVisible();
         await expect(newChecks).not.toHaveAttribute("open", "");
-        expect(height, "height of the run page at 1280 px").toBeLessThan(3100);
+        const warnings = page.getByRole("region", { name: "Avisos (1)" });
+        await expect(warnings.getByRole("heading", { name: "Avisos (1)" })).toBeVisible();
+        await expect(warnings.getByRole("listitem")).toHaveCount(1);
+        // QA-31 gives the warning its own heading, column labels and spacing.
+        expect(height, "height of the run page and separate warning group at 1280 px").toBeLessThan(3100 + 140);
       }
 
       // No column is cut: every cell is inside the card of the table.

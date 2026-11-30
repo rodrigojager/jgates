@@ -14,6 +14,7 @@ import { type ResolveIssue } from "../../core/config/resolve/index.js";
 import { templateOps } from "../../core/config/resolve/layers.js";
 import { TemplateGraph } from "../../core/config/resolve/templates.js";
 import { builtinTemplateText } from "../../core/catalog/index.js";
+import { capabilityCredit } from "../../core/plan/credit.js";
 import { writeBytesAtomic } from "../../core/documents/atomic.js";
 import { unifiedDiff } from "../../core/documents/diff.js";
 import type { Classification } from "../../core/discovery/types.js";
@@ -300,7 +301,7 @@ function editableCheck(value: Rec, id: string) {
     evidence: evidence.kind === "test-runner" && typeof evidence.runner === "string" ? { kind: "test-runner", runner: evidence.runner } : { kind: "exit-code" },
     extraCapabilities: capabilities.length > 1,
   };
-  return { key, model, capabilities, effects };
+  return { key, model, capabilities, effects, evidence };
 }
 
 const EFFECTS = ["readsCode", "writesOutputs", "mayChangeCode", "executesProjectCode", "usesNetwork"] as const;
@@ -371,6 +372,8 @@ interface Change {
 type Revisions = Record<string, string | null>;
 
 interface Plan {
+  tool: string;
+  evidence: Rec;
   changes: Change[];
   revisions: Revisions;
   /** Applies the reviewed plan with jgates.yml last. */
@@ -417,6 +420,8 @@ function planCreate(server: ServerContext, body: CreateBody, expected?: Revision
   const edit = registerEdit(root.list, body.id, relative, body.languages ?? [], body.frameworks ?? []);
   const rootAfter = patchYamlText(root.text, [edit]).text;
   return {
+    tool: `${body.id}-check`,
+    evidence: body.evidence ?? { kind: "exit-code" },
     changes: [
       { file: relative, before: null, after: text },
       { file: ROOT_FILE, before: root.text, after: rootAfter },
@@ -481,7 +486,9 @@ function planEdit(server: ServerContext, id: string, body: CreateBody, expected?
   const hasMatch = languages.length + frameworks.length > 0;
   const fileEdits: YamlEdit[] = [];
   const setChanged = (path: string[], before: unknown, value: unknown) => {
-    if (JSON.stringify(before) !== JSON.stringify(value)) fileEdits.push({ op: "set", path, value });
+    if (JSON.stringify(before) === JSON.stringify(value)) return false;
+    fileEdits.push({ op: "set", path, value });
+    return true;
   };
   setChanged(["label"], previous.label, body.label === undefined ? previous.label : body.label.trim() || id);
   if (matchChanged) fileEdits.push(hasMatch ? { op: "set", path: ["match"], value: matchOf(languages, frameworks) } : { op: "delete", path: ["match"] });
@@ -498,9 +505,10 @@ function planEdit(server: ServerContext, id: string, body: CreateBody, expected?
       fileEdits.push({ op: "set", path: [...tool, "config", "effects"], value: { ...check.effects, ...effects } });
     }
   }
+  let evidence = check.evidence;
   if (body.evidence) {
-    const evidence = body.evidence.kind === "test-runner" ? { kind: "test-runner", runner: body.evidence.runner } : { kind: "exit-code" };
-    setChanged([...tool, "config", "evidence"], previous.evidence, evidence);
+    const proposed = body.evidence.kind === "test-runner" ? { kind: "test-runner", runner: body.evidence.runner } : { kind: "exit-code" };
+    if (setChanged([...tool, "config", "evidence"], previous.evidence, proposed)) evidence = proposed;
   }
   const after = fileEdits.length > 0 ? patchYamlText(current.text, fileEdits).text : current.text;
   const problems = validateDocument("template", parseYamlText(after, row.source).value, row.source);
@@ -518,6 +526,8 @@ function planEdit(server: ServerContext, id: string, body: CreateBody, expected?
   }
   const rootAfter = entryEdits.length > 0 ? patchYamlText(root.text, entryEdits).text : root.text;
   return {
+    tool: check.key,
+    evidence,
     changes: [
       { file: source, before: current.text, after },
       ...(rootAfter !== root.text ? [{ file: ROOT_FILE, before: root.text, after: rootAfter }] : []),
@@ -548,12 +558,17 @@ function planEdit(server: ServerContext, id: string, body: CreateBody, expected?
   };
 }
 
-function previewOf(plan: Plan): Rec {
+function previewOf(plan: Plan, body: CreateBody): Rec {
+  const kind = typeof plan.evidence.kind === "string" ? plan.evidence.kind : "exit-code";
+  const runner = kind === "test-runner" && typeof plan.evidence.runner === "string" ? plan.evidence.runner : null;
   return {
     schemaVersion: 1,
     status: "OK",
     changed: plan.changes.some((c) => c.before !== c.after),
     revisions: plan.revisions,
+    tool: plan.tool,
+    evidence: { kind, runner },
+    credit: capabilityCredit(body.capability, kind),
     files: plan.changes.map((c) => ({ file: c.file, created: c.before === null, diff: unifiedDiff(c.before ?? "", c.after, { oldLabel: c.before === null ? "/dev/null" : `a/${c.file}`, newLabel: `b/${c.file}` }) })),
   };
 }
@@ -678,7 +693,7 @@ export const routes: RouteDefinition[] = [
     body: createBodySchema(["id", "command", "capability"], { edit: { type: "boolean" } }),
     handler({ body, server }) {
       const b = body as CreateBody & { edit?: boolean };
-      return { status: 200, json: previewOf(b.edit === true ? planEdit(server, b.id, b) : planCreate(server, b)) };
+      return { status: 200, json: previewOf(b.edit === true ? planEdit(server, b.id, b) : planCreate(server, b), b) };
     },
   },
   {

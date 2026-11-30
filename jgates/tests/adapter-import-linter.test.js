@@ -187,7 +187,7 @@ test("a violation is still reported when the graph is partial (failed wins over 
   }
 });
 
-test("without a contract (no architecture.yml, no native configuration) the plan says why and the stage is not passed", () => {
+test("without a contract (no architecture.yml, no native configuration) the plan explains why it cannot start", () => {
   const fix = fixture.createMainFixture();
   const p = setup(fix, { architecture: null });
   try {
@@ -197,8 +197,12 @@ test("without a contract (no architecture.yml, no native configuration) the plan
     assert.equal(item.availability.status, "unavailable");
     assert.match(item.availability.reason, /não tem contratos/);
     const ran = p.run();
-    assert.notEqual(ran.doc.decision, "passed");
-    assert.equal(stageOf(ran.doc).state, "blocked");
+    assert.equal(ran.code, 3, ran.out + ran.err);
+    assert.equal(ran.doc.code, "PLAN_NOT_APPROVABLE");
+    assert.equal(ran.doc.executed, false);
+    const { blocked, blockers } = planned.doc.plan;
+    assert.deepEqual(ran.doc.blockers, blocked ? [blocked, ...blockers] : blockers);
+    assert.ok(ran.doc.blockers.length > 0);
   } finally {
     p.cleanup();
   }

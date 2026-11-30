@@ -183,6 +183,8 @@ link para o resultado) ou o tipo de evidência que ela espera. "Não se aplica" 
 um diálogo com o motivo obrigatório e a entrada que será escrita, e depois oferece desfazer; fica desativado, com o
 motivo, no modo governado. O resultado do Quality, o do Semantic e a visão geral têm link para ele.
 
+O rótulo do nível identifica o padrão, a escolha do projeto ou uma opção temporária. Selecionar o nível já salvo pelo projeto mantém o rótulo do projeto. O mapa confirma a alteração assim que `.jgates/asvs.json` é gravado.
+
 ## O arquivo do projeto `.jgates/asvs.json`
 
 ```json

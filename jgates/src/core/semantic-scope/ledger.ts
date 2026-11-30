@@ -12,6 +12,7 @@ import { categoriesOf, isGlobalConfiguration, isJs, isManifest, isPython } from 
 import { importClosure, type ImportGraph } from "./imports.js";
 import type { FileView } from "./views.js";
 import type { Reason, ReuseEntry, ReuseReport } from "./types.js";
+import type { ExaminationEvidence } from "../semantic-executor/types.js";
 import { renameWithRetry } from "../fs-retry/index.js";
 
 const t = translator("semantic-scope");
@@ -35,6 +36,7 @@ export interface LedgerUnit {
   id: string;
   state: UnitState;
   reason: Reason;
+  evidence?: Exclude<ExaminationEvidence, "available">;
   fingerprint: UnitFingerprint;
   /** The run whose examination produced the evidence (the first one, for a unit carried forward). */
   origin: { runId: string; gate: "semantic" };

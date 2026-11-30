@@ -130,9 +130,11 @@ class CommitView extends BaseView {
     private dir: string,
     readonly commit: string,
     private env: NodeJS.ProcessEnv,
+    regularFilesOnly = false,
   ) {
     super();
     const r = runGit(git.git, ["ls-tree", "-r", "-z", "--long", "--full-tree", commit], dir, env);
+    if (regularFilesOnly && r.status !== 0) throw new Error("Cannot read the reviewed commit tree");
     const files: string[] = [];
     if (r.status === 0) {
       for (const entry of r.stdout.split("\0")) {
@@ -141,6 +143,7 @@ class CommitView extends BaseView {
         if (tab < 0) continue;
         const meta = entry.slice(0, tab).trim().split(/\s+/);
         if (meta[1] !== "blob") continue;
+        if (regularFilesOnly && meta[0] !== "100644" && meta[0] !== "100755") continue;
         const full = entry.slice(tab + 1);
         if (git.prefix !== "" && !full.startsWith(git.prefix)) continue;
         const rel = full.slice(git.prefix.length);
@@ -268,8 +271,8 @@ export function workingTreeView(workspacePath: string, git: GitContext, env: Nod
   return new DiskView("directory", null, workspacePath, walked.files, walked.truncated);
 }
 
-export function commitView(workspacePath: string, git: RepoContext, commit: string, env: NodeJS.ProcessEnv): FileView {
-  return new CommitView(git, workspacePath, commit, env);
+export function commitView(workspacePath: string, git: RepoContext, commit: string, env: NodeJS.ProcessEnv, options: { regularFilesOnly?: boolean } = {}): FileView {
+  return new CommitView(git, workspacePath, commit, env, options.regularFilesOnly === true);
 }
 
 /** A commit plus selected dirty paths (true: present on disk, false: removed in the working tree). */

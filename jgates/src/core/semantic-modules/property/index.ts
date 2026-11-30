@@ -26,7 +26,7 @@
 //                 ones, which become Quality checks only through `jgates regressions incorporate --approve`.
 import path from "node:path";
 import type { ArtifactCheck, ArtifactCheckContext, InvestigationModule, ModuleApplicability, ModuleApplicabilityInput, ModuleBriefInput, ModuleFinalizeInput, ModuleFinalizeOutput } from "../../semantic-executor/index.js";
-import { FINDING_SEVERITIES, type FindingSeverity } from "../../semantic-executor/index.js";
+import { FINDING_SEVERITIES, SEVERITY_SHAPE, type FindingSeverity } from "../../semantic-executor/index.js";
 import { checkProposedTest, proposalsFile, REGRESSIONS_DIR } from "../../regressions/proposals.js";
 import { briefJson, checkVerdict, isCodePath, isObj, isTestPath, list, maskBrief, seenRef, str } from "../complementary/shared.js";
 import { attachedQualityResult } from "../supply-chain/quality-evidence.js";
@@ -110,8 +110,8 @@ interface AcceptedInvariant {
   test: { file: string; content: string } | null;
 }
 
-const INVARIANTS_SHAPE = `{"summary": "...", "invariants": [{"id": "I1", "kind": "${TARGET_KINDS.join("|")}", "target": {"path": "file you read", "line": 12}, "statement": "for every <input in the domain>, <what must hold>", "domain": "the inputs or operation sequences it ranges over", "status": "holds|violated|unknown", "severity": "blocking|important|suggestion|nit (violated only)", "counterexample": {"input": "a concrete input", "expected": "what the invariant requires", "observed_by_reading": "what the code you read does instead"}, "test": {"name": "short-name.test.mjs", "content": "a node:test module (node:assert); it lives at ${REGRESSIONS_DIR}/<name> and imports project files relative to that folder, e.g. ../../src/x.js"}}], "uncovered": [{"path": "target you did not state an invariant for", "reason": "..."}]}`;
-const FALSIFY_SHAPE = `{"candidateId": "C1", "confirmation": "confirmed|rejected|needs-validation", "reason": "...", "evidence": [{"path": "...", "line": 12, "note": "..."}], "severity": "optional correction", "counterexample_holds": true, "guard": "required when rejected: the check that prevents the counterexample"}`;
+const INVARIANTS_SHAPE = `{"summary": "...", "invariants": [{"id": "I1", "kind": "${TARGET_KINDS.join("|")}", "target": {"path": "file you read", "line": 12}, "statement": "for every <input in the domain>, <what must hold>", "domain": "the inputs or operation sequences it ranges over", "status": "holds|violated|unknown", "severity": "${SEVERITY_SHAPE} (violated only)", "counterexample": {"input": "a concrete input", "expected": "what the invariant requires", "observed_by_reading": "what the code you read does instead"}, "test": {"name": "short-name.test.mjs", "content": "a node:test module (node:assert); it lives at ${REGRESSIONS_DIR}/<name> and imports project files relative to that folder, e.g. ../../src/x.js"}}], "uncovered": [{"path": "target you did not state an invariant for", "reason": "..."}]}`;
+const FALSIFY_SHAPE = `{"candidateId": "C1", "confirmation": "confirmed|rejected|needs-validation", "reason": "...", "evidence": [{"path": "...", "line": 12, "note": "..."}], "severity": "${SEVERITY_SHAPE} (optional correction)", "counterexample_holds": true, "guard": "required when rejected: the check that prevents the counterexample"}`;
 
 function checkInvariants(value: Record<string, unknown>, ctx: ArtifactCheckContext): ArtifactCheck {
   const problems: string[] = [];

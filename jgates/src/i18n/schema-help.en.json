@@ -1,4 +1,8 @@
 {
+  "h_5e6aa130d031": "import-linter, dependency-cruiser: allow a complete dependency graph to satisfy the architecture check when zero policies are evaluated. Existing contracts and rules still run.",
+  "h_5188c7859749": "Minimum number of tests executed for this capability. Append the component ID to override the capability-wide limit.",
+  "h_03f50b2f0386": "Maximum number of skipped tests for this capability. Append the component ID to override the capability-wide limit.",
+  "h_551b7b6ee2da": "Maximum percentage of collected tests that may be skipped for this capability. Append the component ID to override the capability-wide limit.",
   "h_1f71f3070e58": "The architecture the user wants, as an explicit contract: layers (or modules) with selectors and rules. Three families of rule: dependency (forbidden-dependency, component-boundary), cycles (no-cycles) and fan-in/fan-out (fan-limit). Never inferred. References between rules and layers are checked by the loader.",
   "h_bb66c47a449a": "Layers or modules. A node belongs to a layer when its path matches one of `paths` or its identity matches one of `modules`.",
   "h_110ba3a458f2": "Restricts the layer to the nodes of one workspace component.",

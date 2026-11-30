@@ -28,11 +28,20 @@ export const FRAMEWORKS = ["django", "alembic", "prisma", "efcore", "squawk"] as
 export type MigrationFramework = (typeof FRAMEWORKS)[number];
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const MAX_DETAIL_LINES = 40;
-const MAX_SQL_FINDINGS = 200;
 
 /** The SQL files squawk lints when the instance names none (its own patterns, relative to the component). */
 export const DEFAULT_SQL = ["migrations/**/*.sql"];
-const SQL_PATTERN = /^(?![/\\]|[A-Za-z]:)(?!(?:.*[/\\])?\.\.(?:[/\\]|$))[^\s,]+\.sql$/;
+
+function sqlPathProblem(p: string): "blank" | "absolute" | "parent" | "comma" | "control" | "not-sql" | null {
+  const segments = p.split(/[/\\]/);
+  if (p.trim() === "" || segments.some((segment) => segment.startsWith(" ") || segment.endsWith(" "))) return "blank";
+  if (/^(?:[/\\]|[A-Za-z]:)/.test(p)) return "absolute";
+  if (segments.includes("..")) return "parent";
+  if (p.includes(",")) return "comma";
+  if (/(?:\p{Cc}|[^\S ])/u.test(p)) return "control";
+  if (p.length <= ".sql".length || !p.endsWith(".sql")) return "not-sql";
+  return null;
+}
 
 interface MigrationContract extends KitContract {
   framework: MigrationFramework | null;
@@ -150,7 +159,15 @@ function planMigration(input: ExternalPlanInput): ExternalPlan {
       if (tool.problem !== null && inImageOverride(input.env, "JGATES_MIGRATION_TOOL") === null) missing = `squawk (${tool.detail})`;
       version = tool.version;
       const sql = Array.isArray(body.sql) ? body.sql.filter((p): p is string => typeof p === "string") : DEFAULT_SQL;
-      if (body.sql !== undefined && (!Array.isArray(body.sql) || sql.length === 0 || sql.length !== body.sql.length || !sql.every((p) => SQL_PATTERN.test(p)))) problems.push(t("migration_setting_sql", { tool: input.tool }));
+      if (body.sql !== undefined && (!Array.isArray(body.sql) || sql.length === 0 || sql.length !== body.sql.length)) {
+        problems.push(t("migration_setting_sql", { tool: input.tool }));
+      }
+      for (const sqlPath of sql) {
+        const problem = sqlPathProblem(sqlPath);
+        if (problem !== null) {
+          problems.push(t("migration_setting_sql_path", { tool: input.tool, path: sqlPath, restriction: t("migration_setting_sql_" + problem) }));
+        }
+      }
       commands = [cmd("squawk", ["--reporter", "json", ...sql])];
       imageTool = "squawk";
       configFiles.push(...[".squawk.toml"].filter((f) => fs.existsSync(path.join(dir, f))));
@@ -259,30 +276,43 @@ export function parseSquawk(stdout: string): SquawkViolation[] | null {
   return out;
 }
 
-export function readDrift(framework: MigrationFramework, exitCode: number | null, stdout: string, stderr: string): { state: "drift" | "clean" | "unknown"; detail: string[] } {
-  const text = `${stdout}\n${stderr}`;
+export function readDrift(framework: MigrationFramework, exitCode: number | null, stdout: string, stderr: string): { state: "drift" | "clean" | "unknown"; detail: string[]; why?: "contradictory" } {
   // eslint-disable-next-line no-control-regex
   const lines = (s: string): string[] => s.replace(/\u001b\[[0-9;]*m/g, "").split(/\r?\n/).map((l) => l.trimEnd()).filter((l) => l.trim() !== "");
-  switch (framework) {
-    case "django":
-      if (exitCode === 0 && /No changes detected/i.test(text)) return { state: "clean", detail: [] };
-      if (exitCode === 1 && /Migrations for '/.test(stdout)) return { state: "drift", detail: lines(stdout.slice(stdout.search(/Migrations for '/))) };
-      return { state: "unknown", detail: [] };
-    case "alembic":
-      if (exitCode === 0 && /No new upgrade operations detected/i.test(text)) return { state: "clean", detail: [] };
-      if (exitCode !== 0 && /New upgrade operations detected/i.test(text)) return { state: "drift", detail: lines(text).filter((l) => /New upgrade operations detected/i.test(l)) };
-      return { state: "unknown", detail: [] };
-    case "prisma":
-      if (exitCode === 0) return { state: "clean", detail: [] };
-      if (exitCode === 2) return { state: "drift", detail: lines(stdout) };
-      return { state: "unknown", detail: [] };
-    case "squawk":
-      return { state: "unknown", detail: [] };
-    case "efcore":
-      if (exitCode === 0 && /No changes have been made to the model/i.test(text)) return { state: "clean", detail: [] };
-      if (exitCode !== 0 && /Changes have been made to the model since the last migration/i.test(text)) return { state: "drift", detail: lines(text).filter((l) => /Changes have been made to the model/i.test(l)) };
-      return { state: "unknown", detail: [] };
+  if (framework === "prisma") {
+    if (exitCode === 0) return { state: "clean", detail: [] };
+    if (exitCode === 2) return { state: "drift", detail: lines(stdout) };
+    return { state: "unknown", detail: [] };
   }
+  if (framework === "squawk") return { state: "unknown", detail: [] };
+
+  const { negative, affirmative } = {
+    django: { negative: /\bNo changes detected\b/i, affirmative: /Migrations for '/i },
+    alembic: { negative: /\bNo new upgrade operations\b/i, affirmative: /New upgrade operations detected/i },
+    efcore: { negative: /\bNo changes have been made to the model\b/i, affirmative: /Changes have been made to the model since the last migration/i },
+  }[framework];
+  const stdoutLines = lines(stdout);
+  const output = [...stdoutLines, ...lines(stderr)];
+  const hasNegative = output.some((line) => negative.test(line));
+  const affirmativeLines = output.filter((line) => !negative.test(line) && affirmative.test(line));
+  if (hasNegative) {
+    if (exitCode !== 0 || affirmativeLines.length > 0) return { state: "unknown", detail: [], why: "contradictory" };
+    return { state: "clean", detail: [] };
+  }
+
+  if (framework === "django") {
+    const start = stdoutLines.findIndex((line) => affirmative.test(line));
+    const first = stdoutLines[start];
+    if (exitCode === 1 && first !== undefined) {
+      return { state: "drift", detail: [first.slice(first.search(affirmative)), ...stdoutLines.slice(start + 1)] };
+    }
+  } else if (exitCode !== null && exitCode !== 0 && affirmativeLines.length > 0) {
+    const detail = framework === "efcore"
+      ? output.filter((line) => /Changes have been made to the model/i.test(line))
+      : affirmativeLines;
+    return { state: "drift", detail };
+  }
+  return { state: "unknown", detail: [] };
 }
 
 async function runMigration(context: AdapterContext, planDoc: Plan, tool: string): Promise<AdapterOutput> {
@@ -316,7 +346,7 @@ async function runMigration(context: AdapterContext, planDoc: Plan, tool: string
         const rel = file.replace(/\\/g, "/").replace(/^\.\//, "");
         return run.contract.root ? `${run.contract.root}/${rel}` : rel;
       };
-      const findings: ResultFinding[] = violations.slice(0, MAX_SQL_FINDINGS).map((v) => {
+      const findings: ResultFinding[] = violations.map((v) => {
         // Like the other linters: every finding, whatever its level, blocks (the project's .squawk.toml turns rules off).
         const error = true;
         return {
@@ -342,7 +372,11 @@ async function runMigration(context: AdapterContext, planDoc: Plan, tool: string
     }
     const drift = readDrift(framework, result.exitCode, result.stdout, result.stderr);
     if (drift.state === "unknown" || result.truncated) {
-      return run.all("error", t("migration_unexplained", { framework, code: result.exitCode ?? "-", detail: tail(result.stderr || result.stdout) || "-" }), { interpreted: false, nativeStatus: native });
+      const contradictory = drift.why === "contradictory";
+      const detail = contradictory
+        ? [tail(result.stdout), tail(result.stderr)].filter(Boolean).join(" ")
+        : tail(result.stderr || result.stdout);
+      return run.all("error", t(contradictory ? "migration_contradictory" : "migration_unexplained", { framework, code: result.exitCode ?? "-", detail: detail || "-" }), { interpreted: false, nativeStatus: native });
     }
     const item = run.items[0] as Plan["groups"]["willRun"][number];
     if (drift.state === "clean") {

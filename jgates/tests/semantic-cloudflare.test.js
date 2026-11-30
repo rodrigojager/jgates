@@ -448,9 +448,9 @@ test("coverage pass: a context that reads none of its files ends the pass; the f
     assert.equal(outcome.state, "completed");
     assert.equal(investigation.complete, false);
     assert.equal(result.decision, "incomplete");
-    assert.match(outcome.reason, /The review finished, but 3 files of the scope were never read \(.*requirements\.txt.*\), so it is not complete\./);
+    assert.match(outcome.reason, /The review finished, but no artifact declared 3 files of the scope as read \(.*requirements\.txt.*\), so it is not complete\./);
     assert.deepEqual(gapsOf(investigation, "NOT_EXAMINED"), DUE);
-    assert.equal(investigation.coverage.gaps.find((g) => g.path === "pyproject.toml").reason, "the coverage pass asked a context to read it and the context did not");
+    assert.equal(investigation.coverage.gaps.find((g) => g.path === "pyproject.toml").reason, "the coverage pass asked a context to read it and no artifact declared it as read");
     assert.ok(investigation.coverage.gaps.some((g) => g.code === "DECLARED_BY_MODEL" && g.stage === "coverage-pass" && g.path === "pyproject.toml"), "what the context said about it is kept");
   } finally {
     setLocale(before);

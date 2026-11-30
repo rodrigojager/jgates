@@ -17,6 +17,7 @@
   "setup_req_engine_ok": "Motor de contêineres {version} funcionando.",
   "setup_req_engine_missing": "Nenhum motor de contêineres encontrado.",
   "setup_req_engine_stopped": "O motor de contêineres está instalado, mas não está rodando.",
+  "setup_req_engine_unreachable": "O JGates não conseguiu acessar o motor de contêineres no endpoint configurado {endpoint}.",
   "setup_req_engine_unsupported": "O motor roda {platform}; o JGates precisa de Linux em x86_64.",
   "setup_req_memory_ok": "{have} de memória para o motor ({need} recomendados).",
   "setup_req_memory_low": "{have} de memória para o motor; {need} recomendados. Cada verificação usa até 4 GB: as maiores podem falhar ou ficar lentas.",

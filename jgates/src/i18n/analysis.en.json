@@ -6,6 +6,8 @@
   "analysis_approval_dirty_unborn": "The tree had local changes ({count, plural, one {# file} other {# files}}) and has no commit yet: the result applies only to that state.",
   "analysis_approval_stale": "{count, plural, one {# analyzed file} other {# analyzed files}} changed during the run: the result is out of date and is not attributed to any state. Run again.",
   "analysis_approval_untraceable": "The folder has more files than the manifest limit ({count} checked): the analyzed state is not fully traceable and the result does not approve a commit.",
+  "analysis_approval_unreadable": "The input manifest is incomplete. These inputs could not be read or listed: {paths}. Restore access and run again to verify the source.",
+  "analysis_approval_not_materialized": "Git LFS objects are missing for: {paths}. Fetch the objects and run again to verify commit approval.",
   "analysis_approval_no_git": "Git was not found (set JGATES_GIT or put git on the PATH): the result applies to the folder contents, not to a commit.",
   "analysis_approval_not_repository": "The folder is not a Git repository: the result applies to its contents, not to a commit.",
   "analysis_approval_unsafe_repository": "Git refused the repository ({detail}): the result applies to the folder contents, not to a commit. To trust the folder, run: {fix}",

@@ -18,6 +18,8 @@
   "agent_context_disabled_item": "- {id} (origem: {origin}){reason}",
   "agent_context_stages_title": "Etapas",
   "agent_context_stage_item": "- {id}: {state}{reason}",
+  "agent_context_omitted_stages": "Etapas omitidas ({blocking} que exigem atenção, {other} restantes).",
+  "agent_context_omitted_findings": "Achados omitidos ({blocking} bloqueantes, {other} restantes).",
   "agent_context_approved_waivers": "Aprovação: aprovado com {waivers, plural, one {# dispensa} other {# dispensas}}{more, plural, =0 {} other { ({findings, plural, one {# achado} other {# achados}})}}. Os achados listados como dispensados abaixo foram dispensados por uma pessoa; não foram corrigidos.",
   "agent_context_waivers_rule": "O agente não deve criar, editar nem remover dispensas (.jgates/waivers.json ou --waiver): dispensar um achado é decisão de uma pessoa, nunca de um agente.",
   "agent_context_waived_title": "Achados dispensados por dispensas ({shown} de {total})",
@@ -37,6 +39,9 @@
   "agent_context_architecture_title": "Cobertura de arquitetura",
   "agent_context_architecture_item": "- {tool}: grafo {status}, {unresolved, plural, one {# dependência não resolvida} other {# dependências não resolvidas}}{reason}",
   "agent_context_reproduce_title": "Como reproduzir",
+  "agent_context_note_current_files": "Este comando valida os arquivos atuais.",
+  "agent_context_note_fields_missing": "O resultado salvo não registrou a solicitação com estes campos ({fields}).",
+  "agent_context_note_refs_pinned": "O comando usa as revisões Git resolvidas registradas pela validação.",
   "agent_context_truncated": "A lista foi cortada em {max} itens; veja o resultado completo com: {command}",
   "agent_context_report_command": "jgates report {runId} --format json"
 }

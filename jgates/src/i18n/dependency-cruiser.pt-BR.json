@@ -14,5 +14,7 @@
   "dependency_cruiser_reason_incomplete": "Arquitetura não provada: {detail} (cobertura {coverage}, {unresolved, plural, one {# dependência não resolvida} other {# dependências não resolvidas}}; veja coverage.json).",
   "dependency_cruiser_condition_generated": "A configuração do dependency-cruiser é gerada na pasta do run a partir de .jgates/architecture.yml; as regras são avaliadas pelo JGates sobre o grafo normalizado.",
   "dependency_cruiser_condition_binding": "Usa a configuração nativa do binding ({file}); o dependency-cruiser carrega esse arquivo JavaScript.",
+  "dependency_cruiser_condition_extract": "Gera uma configuração do dependency-cruiser na pasta do run para extrair o grafo de dependências.",
+  "dependency_cruiser_condition_graph_only": "Um grafo de dependências completo pode satisfazer esta verificação quando nenhuma política for avaliada.",
   "dependency_cruiser_condition_binary": "Executável: {tool} ({source}); nada é baixado durante o run."
 }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ApiError, api } from "../../api";
-import { Dialog, Spinner, useAsync } from "../../components/common";
+import { ApiError, SessionLostError, api } from "../../api";
+import { Dialog, ErrorNotice, Spinner, useAsync } from "../../components/common";
 import { DiffView } from "../../components/DiffView";
 import { Icon } from "../../components/icons";
 import { ProjectMascotStrip } from "../../components/ProjectMascotStrip";
@@ -47,7 +47,7 @@ interface Preview {
   revisions: Record<string, string | null>;
 }
 interface TestResult {
-  state: "ok" | "findings" | "unreadable" | "blocked" | "build-failed" | "not-found";
+  state: "ok" | "findings" | "failed" | "unreadable" | "blocked" | "build-failed" | "not-found";
   reason: string | null;
   findingCount: number;
   blockingCount: number;
@@ -302,7 +302,7 @@ export function CustomToolDialog({ components, existing, preselect, edit, onClos
       go("test");
     } catch (e) {
       // A file moved after the review: the diff on screen is no longer what a save would write.
-      if (e instanceof ApiError && e.code === "REVISION_CONFLICT") clear();
+      if (e instanceof SessionLostError || (e instanceof ApiError && e.code === "REVISION_CONFLICT")) clear();
       setError(e);
     } finally {
       setBusy(null);
@@ -661,7 +661,7 @@ export function CustomToolDialog({ components, existing, preselect, edit, onClos
           </div>
         ) : null}
 
-        {error ? <Refusal error={error} /> : null}
+        {error instanceof SessionLostError ? <ErrorNotice error={error} onRetry={step === "review" ? loadPlan : undefined} /> : error ? <Refusal error={error} /> : null}
 
         <div className="row wrap">
           {index > 0 && step !== "test" ? (

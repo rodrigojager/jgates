@@ -5,6 +5,21 @@ const { spawn, spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const {
+  LARGE_OUTPUT_LIMIT, assertGitCommandSucceeded, commandLine, createRevisionView,
+  gitChecked, parseNumstatZ, pinRange, quoteForDisplay, recordCommand, runCapturedLarge, scopeError, splitNul
+} = require("./scope/git.js");
+const { compileRules, decide, matchesPattern } = require("./scope/ignore.js");
+const { createProjection, signalExitCodes, sweepStaleProjections } = require("./scope/projection.js");
+const englishScopeMessages = require("./scope/messages.en.json");
+const portugueseScopeMessages = require("./scope/messages.pt-BR.json");
+
+function scopeMessage(parsed, key, values = {}) {
+  const env = parsed.gitEnv || process.env;
+  const locale = env.LC_ALL || env.LC_MESSAGES || env.LANG || "";
+  const catalog = /^pt(?:[-_.]|$)/i.test(locale) ? portugueseScopeMessages : englishScopeMessages;
+  return catalog[key].replace(/\{(\w+)\}/g, (_, name) => String(values[name]));
+}
 
 const DEFAULT_IMAGE = "jgates/quality-sidecar:latest";
 const PACKAGE_ROOT = path.resolve(__dirname, "..");
@@ -47,7 +62,6 @@ const INPUT_FILE_FLAGS = new Set([
   "--policy-file",
   "--test-report"
 ]);
-const LARGE_OUTPUT_LIMIT = 64 * 1024 * 1024;
 const OPERATIONAL_EXIT_CODE = 3;
 
 function takeValue(raw, index, flag, options = {}) {
@@ -76,12 +90,14 @@ function parseArgs(rawArgs, env = process.env) {
     help: false,
     version: false,
     scope: env.QUALITY_GATE_SCOPE || "changed",
+    scopeOnly: false,
     base: env.QUALITY_GATE_BASE || undefined,
     head: env.QUALITY_GATE_HEAD || undefined,
     paths: [],
     excludes: [],
     includes: [],
     ignoreFiles: [],
+    keepScope: env.QUALITY_GATE_KEEP_SCOPE === "1",
     json: false,
     ci: false,
     noInteractive: false,
@@ -110,6 +126,11 @@ function parseArgs(rawArgs, env = process.env) {
     if (arg === "--scope") {
       parsed.scope = takeValue(raw, i, arg);
       i += 1;
+      continue;
+    }
+
+    if (arg === "--scope-only") {
+      parsed.scopeOnly = true;
       continue;
     }
 
@@ -171,6 +192,11 @@ function parseArgs(rawArgs, env = process.env) {
 
     if (arg.startsWith("--ignore-file=")) {
       parsed.ignoreFiles.push(arg.slice("--ignore-file=".length));
+      continue;
+    }
+
+    if (arg === "--keep-scope") {
+      parsed.keepScope = true;
       continue;
     }
 
@@ -333,6 +359,7 @@ function buildDockerArgs(parsed, targetPath, reportsPath = path.join(targetPath,
     "-e",
     `QUALITY_GATE_SCOPE=${parsed.scope}`,
     ...parsed.dockerArgs,
+    ...(parsed.noPull ? ["--pull=never"] : []),
     "-v",
     `${targetPath}:/workspace`,
     "-v",
@@ -420,203 +447,316 @@ function normalizeInputFileArgs(args = [], targetPath) {
 }
 
 function normalizeInputPath(value, targetPath) {
-  const absolute = path.resolve(targetPath, String(value));
-  const relative = normalizePath(path.relative(targetPath, absolute));
-  return relative && relative !== ".." && !relative.startsWith("../") ? relative : String(value);
+  return userScopePath(targetPath, value) || String(value);
 }
 
-function inputSupportFiles(args = [], targetPath) {
-  const values = [];
-  const policyFiles = [];
+function inputSupportFiles(args = [], targetPath, view = null, worktreeInputs = new Set()) {
+  const policies = new Set();
+  const evidence = new Set();
   for (let index = 0; index < args.length; index += 1) {
-    const arg = String(args[index]);
-    if (INPUT_FILE_FLAGS.has(arg) && index + 1 < args.length) {
-      const value = String(args[++index]);
-      values.push(value);
-      if (arg === "--policy-file") policyFiles.push(value);
-      continue;
-    }
-    const matched = [...INPUT_FILE_FLAGS].find((flag) => arg.startsWith(`${flag}=`));
-    if (matched) {
-      const value = arg.slice(matched.length + 1);
-      values.push(value);
-      if (matched === "--policy-file") policyFiles.push(value);
-    }
+    const [flag, ...valueParts] = String(args[index]).split("=");
+    if (!INPUT_FILE_FLAGS.has(flag)) continue;
+    const value = valueParts.length ? valueParts.join("=") : args[++index];
+    if (value === undefined) continue;
+    const file = userScopePath(targetPath, value);
+    if (!file) continue;
+    (flag === "--policy-file" ? policies : evidence).add(file);
   }
-  if (!policyFiles.length && fs.existsSync(path.join(targetPath, ".quality-gate-policy.json"))) {
-    policyFiles.push(".quality-gate-policy.json");
-  }
-  for (const policyFile of policyFiles) {
-    const policyPath = path.join(targetPath, normalizeInputPath(policyFile, targetPath));
+  if (!policies.size) policies.add(".quality-gate-policy.json");
+
+  const available = new Set();
+  for (const file of policies) {
+    if (view?.has(file)) available.add(file);
+    const content = readScopeText(targetPath, file, view);
+    if (content === null) continue;
+    available.add(file);
+    let policy;
     try {
-      const policy = JSON.parse(fs.readFileSync(policyPath, "utf8"));
-      for (const sectionName of ["dependencyGraph", "evidence", "testQuality"]) {
-        const reports = policy?.[sectionName]?.reports;
-        if (Array.isArray(reports)) values.push(...reports.filter((item) => typeof item === "string"));
-      }
+      policy = JSON.parse(content);
     } catch {
       // The sidecar reports malformed policy as an operational configuration error.
-    }
-  }
-  return [...new Set(values.map((value) => normalizeInputPath(value, targetPath)).filter((value) => {
-    const absolute = path.join(targetPath, value);
-    return !value.startsWith("../") && fs.existsSync(absolute) && fs.statSync(absolute).isFile();
-  }))];
-}
-
-function quoteForDisplay(value) {
-  if (/^[A-Za-z0-9_./:=@-]+$/.test(value)) {
-    return value;
-  }
-  return `"${value.replace(/(["\\$`])/g, "\\$1")}"`;
-}
-
-function commandLine(command, args) {
-  return [command, ...args].map(quoteForDisplay).join(" ");
-}
-
-function resolveScopedTarget(targetPath, parsed) {
-  const reportsPath = path.isAbsolute(parsed.output)
-    ? parsed.output
-    : path.resolve(targetPath, parsed.output);
-  const selected = resolveScopeFiles(targetPath, parsed);
-  if (parsed.scope === "full" && selected.ignoredCount === 0 && parsed.excludes.length === 0 && parsed.includes.length === 0 && parsed.ignoreFiles.length === 0) {
-    return { effectiveTarget: targetPath, reportsPath, scope: selected };
-  }
-  const projectionRoot = path.join(targetPath, ".quality", "scopes", `quality-${Date.now()}-${Math.random().toString(16).slice(2)}`);
-  const effectiveTarget = path.join(projectionRoot, "workspace");
-  fs.mkdirSync(effectiveTarget, { recursive: true });
-  for (const file of selected.files) {
-    const source = path.join(targetPath, file);
-    const destination = path.join(effectiveTarget, file);
-    if (!fs.existsSync(source) || !fs.statSync(source).isFile()) {
       continue;
     }
-    fs.mkdirSync(path.dirname(destination), { recursive: true });
-    fs.copyFileSync(source, destination);
+    for (const name of ["dependencyGraph", "evidence", "testQuality"]) {
+      const reports = policy?.[name]?.reports;
+      if (!Array.isArray(reports)) continue;
+      for (const value of reports) {
+        const report = typeof value === "string" && userScopePath(targetPath, value);
+        if (report) evidence.add(report);
+      }
+    }
   }
-  return { effectiveTarget, reportsPath, scope: selected };
+  for (const file of evidence) {
+    if (view?.has(file)) {
+      available.add(file);
+    } else if (worktreeFile(targetPath, file)) {
+      available.add(file);
+      if (view) worktreeInputs.add(file);
+    }
+  }
+  return [...available];
 }
 
-function resolveScopeFiles(targetPath, parsed) {
-  const ignorePlan = loadIgnorePlan(targetPath, parsed);
-  let files = [];
-  const commands = [];
+function scopedRelativePath(targetPath, value) {
+  const resolved = path.resolve(targetPath, value);
+  const relative = path.relative(targetPath, resolved).split(path.sep).join("/");
+  return relative === ".." || relative.startsWith("../") || path.isAbsolute(relative) ? null : relative;
+}
 
-  if (parsed.scope === "changed") {
-    const range = resolveGitRange(parsed);
-    if (range.base || range.head) {
-      const args = ["diff", "--name-only", `${range.base || "HEAD"}...${range.head || "HEAD"}`];
-      const result = runCaptured("git", args, targetPath);
-      commands.push(recordCommand("git", args, result));
-      assertGitCommandSucceeded(result, args, "resolve the changed-file scope", {
-        scope: parsed.scope,
-        base: range.base || null,
-        head: range.head || null,
-        commands
-      });
-      files.push(...splitLines(result.stdout));
-    } else {
-      for (const args of [["diff", "--name-only"], ["diff", "--cached", "--name-only"], ["ls-files", "--others", "--exclude-standard"]]) {
-        const result = runCaptured("git", args, targetPath);
-        commands.push(recordCommand("git", args, result));
-        assertGitCommandSucceeded(result, args, "resolve local changed files", {
-          scope: parsed.scope,
-          base: null,
-          head: null,
-          commands
-        });
-        files.push(...splitLines(result.stdout));
+function userScopePath(targetPath, value) {
+  return scopedRelativePath(targetPath, String(value).replace(/\\/g, "/"));
+}
+
+function worktreeFile(targetPath, file) {
+  const stat = fs.statSync(path.join(targetPath, file), { throwIfNoEntry: false });
+  return stat?.isFile() ?? false;
+}
+
+function readScopeText(targetPath, file, view) {
+  if (view) return view.readText(file);
+  return worktreeFile(targetPath, file) ? fs.readFileSync(path.join(targetPath, file), "utf8") : null;
+}
+
+function pathUnder(file, root) {
+  return root === "" || file === root || file.startsWith(root + "/");
+}
+
+function unmaterializedError(parsed, context, resolution, files) {
+  const notMaterialized = [...new Set(files)].sort();
+  return scopeError("SCOPE_INPUT_NOT_MATERIALIZED",
+    scopeMessage(parsed, "SCOPE_INPUT_NOT_MATERIALIZED", { files: notMaterialized.join(", ") }),
+    { ...context, resolution: { ...resolution, notMaterialized } });
+}
+
+function resolveScopedTarget(targetPath, parsed, hooks = {}) {
+  const reportsPath = path.resolve(targetPath, parsed.output);
+  sweepStaleProjections(targetPath);
+  const snapshot = {};
+  const scope = resolveScopeFiles(targetPath, parsed, snapshot);
+  const realTarget = fs.realpathSync(targetPath);
+  const projection = createProjection(targetPath, {
+    keep: parsed.keepScope, exit: hooks.exit,
+    invalidDirectory: (directory) => scopeMessage(parsed, "SCOPE_PROJECTION_INVALID_DIRECTORY", { path: directory })
+  });
+  const effectiveTarget = path.join(projection.directory, "workspace");
+  const { view, context, worktreeInputs } = snapshot;
+  const localInputs = new Set(worktreeInputs);
+  try {
+    fs.mkdirSync(effectiveTarget);
+    for (let offset = 0; offset < scope.files.length; offset += 128) {
+      const batch = scope.files.slice(offset, offset + 128);
+      const contents = view?.readMany(batch.filter((file) => !localInputs.has(file)));
+      for (const file of batch) {
+        const destination = path.join(effectiveTarget, file);
+        try {
+          fs.mkdirSync(path.dirname(destination), { recursive: true });
+          if (view && !localInputs.has(file)) {
+            const mode = view.entries.get(file).mode === "100755" ? 0o755 : 0o644;
+            fs.writeFileSync(destination, contents.get(file), { mode, flag: "wx" });
+          } else {
+            const source = fs.realpathSync(path.join(targetPath, file));
+            if (!scopedRelativePath(realTarget, source)) {
+              throw new Error();
+            }
+            fs.copyFileSync(source, destination, fs.constants.COPYFILE_EXCL);
+          }
+        } catch {
+          throw unmaterializedError(parsed, context, scope.resolution, [file]);
+        }
       }
     }
-    files = filterToConfiguredPaths(files, parsed.paths);
-  } else if (parsed.scope === "full") {
-    const args = ["ls-files", "-co", "--exclude-standard"];
-    const result = runCaptured("git", args, targetPath);
-    commands.push(recordCommand("git", args, result));
-    files = result.status === 0 ? splitLines(result.stdout) : walkFiles(targetPath).map((file) => normalizePath(path.relative(targetPath, file)));
-  } else {
-    for (const selectedPath of parsed.paths) {
-      const normalized = normalizePath(selectedPath);
-      const args = ["ls-files", "-co", "--exclude-standard", "--", normalized];
-      const result = runCaptured("git", args, targetPath);
-      commands.push(recordCommand("git", args, result));
-      files.push(...(result.status === 0 ? splitLines(result.stdout) : walkFiles(path.join(targetPath, normalized)).map((file) => normalizePath(path.relative(targetPath, file)))));
+    if (parsed.keepScope) {
+      scope.resolution.projection = { kept: true, path: projection.directory };
+      console.error(scopeMessage(parsed, "SCOPE_PROJECTION_KEPT", { path: projection.directory }));
     }
+    return { effectiveTarget, reportsPath, scope, dispose: projection.dispose };
+  } catch (error) {
+    projection.dispose({ force: true });
+    throw error;
   }
+}
 
-  if (parsed.scope === "full") {
-    files.push(...collectIncludedFiles(targetPath, ignorePlan, [""]));
-  } else if (parsed.scope === "paths") {
-    files.push(...collectIncludedFiles(targetPath, ignorePlan, parsed.paths));
-  }
-
-  const primaryUnique = [...new Set(files.map(normalizePath).filter(Boolean))];
-  const selectedPaths = primaryUnique.filter((file) => !isIgnored(file, ignorePlan));
-  const selectedFiles = selectedPaths
-    .filter((file) => fs.existsSync(path.join(targetPath, file)) && fs.statSync(path.join(targetPath, file)).isFile());
-  const standardSupport = [];
-  if (parsed.scope === "full" || (parsed.scope === "changed" && selectedFiles.length > 0)) {
-    for (const support of SUPPORT_FILES) {
-      if (fs.existsSync(path.join(targetPath, support))) {
-        standardSupport.push(support);
-      }
-    }
-  } else if (parsed.scope === "paths" && fs.existsSync(path.join(targetPath, ".quality-gate-policy.json"))) {
-    standardSupport.push(".quality-gate-policy.json");
-  }
-  const explicitSupport = inputSupportFiles(parsed.containerArgs || [], targetPath);
-  const supportFiles = [...new Set([...standardSupport, ...explicitSupport].map(normalizePath))]
-    .filter((file) => fs.existsSync(path.join(targetPath, file)) && fs.statSync(path.join(targetPath, file)).isFile())
-    .filter((file) => explicitSupport.includes(file) || !isIgnored(file, ignorePlan))
-    .filter((file) => !selectedFiles.includes(file));
-  const filtered = [...new Set([...selectedFiles, ...supportFiles])].sort();
-  const diff = collectDiffMetrics(targetPath, parsed, selectedPaths);
-  const history = collectHistoryMetrics(targetPath, parsed, selectedPaths);
-  const range = resolveGitRange(parsed);
-  return {
-    schemaVersion: 1,
-    scope: parsed.scope,
-    base: range.base || null,
-    head: range.head || null,
-    files: filtered,
-    fileCount: filtered.length,
-    selectedFiles: selectedPaths.sort(),
-    selectedFileCount: selectedPaths.length,
-    analyzedFileCount: selectedFiles.length,
-    supportFiles: supportFiles.sort(),
-    ignoredCount: primaryUnique.length - selectedPaths.length,
-    ignoreFiles: ignorePlan.files,
-    diff,
-    history,
-    resolution: { status: "available" },
-    commands
-  };
+function worktreeFiles(targetPath, root, includeDependencies = false) {
+  return walkFiles(path.join(targetPath, root), includeDependencies)
+    .map((file) => path.relative(targetPath, file).split(path.sep).join("/"));
 }
 
 function collectIncludedFiles(targetPath, ignorePlan, roots) {
-  const includePatterns = [...new Set(ignorePlan.rules
-    .filter((rule) => rule.include)
-    .map((rule) => normalizePath(rule.pattern))
-    .filter(Boolean))];
+  if (!ignorePlan.rules.some((rule) => rule.include)) return [];
+  const candidates = roots.flatMap((root) => worktreeFiles(targetPath, root, true));
+  return candidates.filter((file) => decide(file, ignorePlan.rules).rule?.include);
+}
 
-  if (!includePatterns.length) {
-    return [];
+function collectIncludedIgnoredUntracked(targetPath, ignorePlan, context) {
+  if (!ignorePlan.rules.some((rule) => rule.include)) return [];
+  const args = ["ls-files", "-z", "--others", "--ignored", "--exclude-standard"];
+  return splitNul(gitChecked(targetPath, args, "gitListIgnored", context))
+    .filter((file) => decide(file, ignorePlan.rules).rule?.include);
+}
+
+function collectGitIgnored(targetPath, root, context) {
+  const args = ["--literal-pathspecs", "ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--", ...(root ? [root] : [])];
+  const files = splitNul(gitChecked(targetPath, args, "gitListIgnored", context));
+  if (!files.length) return new Map();
+  // check-ignore rejects literal pathspec magic. Prefix each path to keep a leading colon literal.
+  const output = gitChecked(targetPath, ["check-ignore", "-z", "--stdin", "-v"], "gitIgnoreRules", context, {
+    input: files.map((file) => `./${file}\0`).join("")
+  }).split("\0");
+  const rules = new Map();
+  for (let index = 0; index + 3 < output.length; index += 4) {
+    const [source, , pattern, file] = output.slice(index, index + 4);
+    rules.set(file.slice(2), { source, pattern });
   }
+  return rules;
+}
 
-  const selectedRoots = roots.length ? roots : [""];
-  const files = [];
-  for (const root of selectedRoots) {
-    const normalizedRoot = normalizePath(root);
-    const absoluteRoot = path.join(targetPath, normalizedRoot);
-    for (const filePath of walkFiles(absoluteRoot)) {
-      const relative = normalizePath(path.relative(targetPath, filePath));
-      if (includePatterns.some((pattern) => matchesPattern(relative, pattern))) {
-        files.push(relative);
+function resolveScopeFiles(targetPath, parsed, snapshot = {}) {
+  const range = resolveGitRange(parsed);
+  const commands = [];
+  const context = {
+    scope: parsed.scope, base: range.base || null, head: range.head || null, commands,
+    message: (key, values) => scopeMessage(parsed, key, values)
+  };
+  const pinned = range.base || range.head ? pinRange(targetPath, range, context) : null;
+  const view = createRevisionView(targetPath, pinned, context);
+  const ignorePlan = loadIgnorePlan(targetPath, parsed, view, context);
+  const requestedPaths = (parsed.paths || []).map((value) => ({ value, root: userScopePath(targetPath, value) }));
+  const roots = requestedPaths.length ? requestedPaths.map(({ root }) => root).filter((root) => root !== null) : [""];
+  const gitIgnored = new Map();
+  let files = [];
+
+  if (parsed.scope === "changed") {
+    const specs = pinned
+      ? [["diff", "--relative", "--name-only", "-z", pinned.mergeBase, pinned.headSha, "--"]]
+      : [["diff", "--relative", "--name-only", "-z"], ["diff", "--relative", "--cached", "--name-only", "-z"],
+        ["ls-files", "-z", "--others", "--exclude-standard"]];
+    files = specs.flatMap((args) => splitNul(gitChecked(targetPath, args, "gitResolveChanged", context)));
+  } else if (view) {
+    files = [...view.entries.keys()].filter((file) => roots.some((root) => pathUnder(file, root)));
+  } else {
+    for (const root of roots) {
+      const args = ["--literal-pathspecs", "ls-files", "-z", "-co", "--exclude-standard", "--", ...(root ? [root] : [])];
+      const result = runCapturedLarge("git", args, targetPath);
+      commands.push(recordCommand("git", args, result));
+      if (result.error && result.error.code !== "ENOENT") assertGitCommandSucceeded(result, args, "gitResolveLocal", context);
+      if (result.status !== 0) {
+        files.push(...worktreeFiles(targetPath, root));
+        continue;
+      }
+      const listed = splitNul(result.stdout);
+      files.push(...listed);
+      if (parsed.scope === "paths" || !listed.some((file) => !isIgnored(file, ignorePlan) && worktreeFile(targetPath, file))) {
+        for (const [file, rule] of collectGitIgnored(targetPath, root, context)) gitIgnored.set(file, rule);
+      }
+      if (root && !listed.length && isIgnored(root + "/", ignorePlan)) {
+        files.push(...worktreeFiles(targetPath, root, true));
       }
     }
+    files.push(...gitIgnored.keys());
   }
-  return files;
+  if (parsed.scope === "changed") {
+    // A changed scope reviews only what changed. An explicit inclusion can restore a changed file that a rule
+    // excluded, or an untracked file Git ignores (such as a lockfile), but never adds an unchanged file.
+    if (!pinned) files.push(...collectIncludedIgnoredUntracked(targetPath, ignorePlan, context));
+  } else if (!view) {
+    files.push(...collectIncludedFiles(targetPath, ignorePlan, roots));
+  }
+
+  const listed = [...new Set(files)].filter((file) => roots.some((root) => pathUnder(file, root)))
+    .filter((file) => view || parsed.scope === "changed" || worktreeFile(targetPath, file));
+  const omittedByFile = new Map();
+  const selected = listed.filter((file) => {
+    const choice = decide(file, ignorePlan.rules);
+    const source = choice.rule?.source;
+    const gitRule = !source || source === "defaults" || source === ".gitignore" ? gitIgnored.get(file) : null;
+    const rule = choice.rule?.hard ? choice.rule : gitRule || (choice.ignored ? choice.rule : null);
+    if (rule) omittedByFile.set(file, { path: file, source: rule.source, pattern: rule.pattern });
+    return !rule;
+  });
+  const omitted = [...omittedByFile.values()].slice(0, 200);
+  const requested = requestedPaths.map(({ value, root }) => {
+    const targetFiles = root === null ? [] : listed.filter((file) => pathUnder(file, root));
+    const included = targetFiles.filter((file) => !omittedByFile.has(file)).length;
+    const exists = root !== null && (view
+      ? root === "" || [...view.entries.keys()].some((file) => pathUnder(file, root))
+      : fs.existsSync(path.join(targetPath, root)));
+    const state = !exists ? "missing" : included ? "selected" : targetFiles.length ? "fully-excluded" : "empty";
+    const omittedFile = targetFiles.find((file) => omittedByFile.has(file));
+    return { path: value, state, listed: targetFiles.length, selected: included, excludedBy: omittedByFile.get(omittedFile) ?? null };
+  });
+  const missing = requested.find((entry) => entry.state === "missing");
+  const emptyReason = missing ? "missing" : selected.length ? null : omitted.length ? "fully-excluded" :
+    parsed.scope === "changed" ? "unchanged" : "empty";
+  const resolution = {
+    status: "available", requested, emptyReason, omitted,
+    ...(pinned ? { baseSha: pinned.baseSha, headSha: pinned.headSha, notMaterialized: [], worktreeInputs: [] } : {})
+  };
+  const errorContext = { ...context, resolution, ignoredCount: omittedByFile.size, ignoreFiles: ignorePlan.files,
+    ...(pinned ? { sourceCommit: pinned.headSha, mergeBase: pinned.mergeBase } : {}) };
+  if (missing) {
+    throw scopeError("SCOPE_TARGET_MISSING", scopeMessage(parsed, "SCOPE_TARGET_MISSING", missing), errorContext);
+  }
+  if (!selected.length && parsed.scope !== "changed") {
+    const values = { path: requested.map((entry) => entry.path).join(", ") || targetPath };
+    const code = omitted.length ? "SCOPE_TARGET_EXCLUDED" : "SCOPE_TARGET_EMPTY";
+    throw scopeError(code, scopeMessage(parsed, code, { ...values, source: omitted[0]?.source, pattern: omitted[0]?.pattern }), errorContext);
+  }
+
+  const materializable = (file) => view ? view.isBlob(file) : worktreeFile(targetPath, file);
+  const analyzed = selected.filter(materializable);
+  const standard = parsed.scope === "full" || (parsed.scope === "changed" && selected.length)
+    ? SUPPORT_FILES : parsed.scope === "paths" ? [".quality-gate-policy.json"] : [];
+  const ignoreSupport = view && (selected.length || parsed.scope !== "changed") ? ignorePlan.files : [];
+  const worktreeInputs = new Set();
+  const explicit = inputSupportFiles(parsed.containerArgs, targetPath, view, worktreeInputs);
+  const standardSupport = standard.filter((file) =>
+    (view ? view.has(file) : worktreeFile(targetPath, file)) && !isIgnored(file, ignorePlan));
+  const discoveredSupport = [...standardSupport, ...ignoreSupport]
+    .filter((file) => !decide(file, ignorePlan.rules).rule?.hard);
+  // Declared evidence may live under .quality even though source discovery excludes it.
+  const explicitSupport = explicit.filter((file) => !matchesPattern(file, ".git"));
+  const supportFiles = [...new Set([...discoveredSupport, ...explicitSupport])]
+    .filter((file) => !selected.includes(file));
+  const notMaterialized = view
+    ? [...selected, ...supportFiles].filter((file) => view.has(file) && !view.isBlob(file)) : [];
+  const projected = [...new Set([...analyzed, ...supportFiles])].sort();
+  // A repository name must resolve to the same relative file on the host and in the sidecar.
+  const invalidNames = projected.filter((file) => /[\x00-\x1f]/.test(file) ||
+    file.includes("\\") || scopedRelativePath(targetPath, file) !== file ||
+    (process.platform === "win32" && file.split("/").some((part) => /[:<>|?*"]|[. ]$|^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\.|$)/i.test(part))));
+  if (notMaterialized.length || invalidNames.length) {
+    throw unmaterializedError(parsed, errorContext, resolution, [...notMaterialized, ...invalidNames]);
+  }
+  if (view) {
+    resolution.notMaterialized = listed.filter((file) => view.has(file) && !view.isBlob(file)).sort();
+    resolution.worktreeInputs = [...worktreeInputs].filter((file) => supportFiles.includes(file)).sort();
+  }
+
+  const manifest = {
+    schemaVersion: 1,
+    scope: parsed.scope,
+    base: context.base,
+    head: context.head,
+    ...(pinned ? { sourceCommit: pinned.headSha, mergeBase: pinned.mergeBase } : {}),
+    files: projected,
+    fileCount: projected.length,
+    selectedFiles: selected.sort(),
+    selectedFileCount: selected.length,
+    analyzedFileCount: analyzed.length,
+    supportFiles: supportFiles.sort(),
+    ignoredCount: omittedByFile.size,
+    ignoreFiles: ignorePlan.files,
+    diff: collectDiffMetrics(targetPath, parsed, selected, pinned),
+    history: collectHistoryMetrics(targetPath, parsed, selected, pinned),
+    resolution,
+    commands
+  };
+  Object.assign(snapshot, { view, context: errorContext, worktreeInputs: resolution.worktreeInputs || [] });
+  // The public resolver exposes these diagnostics while the sidecar manifest keeps its strict key set.
+  for (const [key, value] of Object.entries({ requested, emptyReason, omitted })) {
+    Object.defineProperty(manifest, key, { value });
+  }
+  return manifest;
 }
 
 function validateGitRef(value, flag, scope = "changed") {
@@ -663,39 +803,18 @@ function resolveGitRange(parsed = {}) {
   return {};
 }
 
-function runCapturedLarge(command, args, cwd, encoding = "utf8") {
-  return spawnSync(command, args, {
-    cwd,
-    encoding,
-    errors: "replace",
-    timeout: 60000,
-    maxBuffer: LARGE_OUTPUT_LIMIT
-  });
-}
-
-function numstatPath(rawPath, selectedFiles) {
-  const normalized = normalizePath(String(rawPath || "").replace(/^"|"$/g, ""));
-  if (selectedFiles.includes(normalized)) return normalized;
-  return selectedFiles.find((file) => normalized.endsWith(file)) || normalized;
-}
-
-function mergeNumstat(result, selectedFiles, entries) {
-  if (result.status !== 0) return false;
-  for (const line of splitLines(result.stdout)) {
-    const parts = line.split("\t");
-    if (parts.length < 3) continue;
-    const file = numstatPath(parts.slice(2).join("\t"), selectedFiles);
-    if (!selectedFiles.includes(file)) continue;
+function mergeNumstat(text, selected, entries) {
+  for (const { file, additions, deletions, binary } of parseNumstatZ(text)) {
+    if (!selected.has(file)) continue;
     const previous = entries.get(file) || { additions: 0, deletions: 0, binary: false };
-    if (parts[0] === "-" || parts[1] === "-") {
+    if (binary) {
       previous.binary = true;
     } else {
-      previous.additions += Number(parts[0]) || 0;
-      previous.deletions += Number(parts[1]) || 0;
+      previous.additions += additions;
+      previous.deletions += deletions;
     }
     entries.set(file, previous);
   }
-  return true;
 }
 
 function fileLineCount(filePath) {
@@ -729,251 +848,143 @@ function patchSize(result) {
   return 0;
 }
 
-function collectDiffMetrics(targetPath, parsed, selectedFiles) {
+function collectDiffMetrics(targetPath, parsed, selectedFiles, pinned) {
   const empty = { status: "not-applicable", fileCount: 0, additions: 0, deletions: 0, changedLines: 0, patchBytes: 0, binaryFiles: 0, files: {} };
   if (parsed.scope !== "changed") return empty;
-  const entries = new Map();
-  const commands = [];
   const range = resolveGitRange(parsed);
-  let successful = 0;
-  let attempted = 0;
+  const commands = [];
+  const context = {
+    scope: parsed.scope, base: range.base || null, head: range.head || null, commands,
+    message: (key, values) => scopeMessage(parsed, key, values)
+  };
+  const revision = pinned === undefined && (range.base || range.head) ? pinRange(targetPath, range, context) : pinned;
+  const entries = new Map();
+  const selected = new Set(selectedFiles);
   let patchBytes = 0;
-
-  if (range.base || range.head) {
-    const spec = `${range.base || "HEAD"}...${range.head || "HEAD"}`;
-    const args = ["diff", "--numstat", spec, "--", ...selectedFiles];
-    const result = runCapturedLarge("git", args, targetPath);
-    attempted += 1;
-    assertGitCommandSucceeded(result, args, "collect changed-file metrics", {
-      scope: parsed.scope,
-      base: range.base || null,
-      head: range.head || null,
-      commands: [...commands, recordCommand("git", args, result)]
-    });
-    if (mergeNumstat(result, selectedFiles, entries)) successful += 1;
-    commands.push(recordCommand("git", args, result));
-    if (selectedFiles.length > 0) {
-      const patchArgs = ["diff", "--binary", "--no-ext-diff", spec, "--", ...selectedFiles];
-      const patch = runCapturedLarge("git", patchArgs, targetPath, null);
-      assertGitCommandSucceeded(patch, patchArgs, "collect changed-file patch bytes", {
-        scope: parsed.scope,
-        base: range.base || null,
-        head: range.head || null,
-        commands: [...commands, recordCommand("git", patchArgs, patch)]
-      }, { allowBufferLimit: true });
-      commands.push(recordCommand("git", patchArgs, patch));
-      patchBytes += patchSize(patch);
-    }
-  } else {
-    const head = runCaptured("git", ["rev-parse", "--verify", "HEAD"], targetPath);
-    const specs = head.status === 0
-      ? [["diff", "--numstat", "HEAD", "--"]]
-      : [["diff", "--numstat", "--cached", "--"], ["diff", "--numstat", "--"]];
-    const patchSpecs = head.status === 0
-      ? [["diff", "--binary", "--no-ext-diff", "HEAD", "--"]]
-      : [["diff", "--binary", "--no-ext-diff", "--cached", "--"], ["diff", "--binary", "--no-ext-diff", "--"]];
-    for (const args of specs) {
-      const result = runCapturedLarge("git", args, targetPath);
-      attempted += 1;
-      assertGitCommandSucceeded(result, args, "collect local changed-file metrics", {
-        scope: parsed.scope,
-        base: null,
-        head: null,
-        commands: [...commands, recordCommand("git", args, result)]
-      });
-      if (mergeNumstat(result, selectedFiles, entries)) successful += 1;
-      commands.push(recordCommand("git", args, result));
-    }
-    if (selectedFiles.length > 0) {
-      for (const baseArgs of patchSpecs) {
-        const args = [...baseArgs, ...selectedFiles];
-        const patch = runCapturedLarge("git", args, targetPath, null);
-        assertGitCommandSucceeded(patch, args, "collect local changed-file patch bytes", {
-          scope: parsed.scope,
-          base: null,
-          head: null,
-          commands: [...commands, recordCommand("git", args, patch)]
-        }, { allowBufferLimit: true });
-        commands.push(recordCommand("git", args, patch));
-        patchBytes += patchSize(patch);
-      }
-    }
+  const specs = revision ? [[revision.mergeBase, revision.headSha]] :
+    runCaptured("git", ["rev-parse", "--verify", "HEAD"], targetPath).status === 0
+      ? [["HEAD"]] : [["--cached"], []];
+  for (const spec of specs) {
+    const args = ["diff", "--relative", "--numstat", "-z", ...spec, "--"];
+    const output = gitChecked(targetPath, args, "gitChangedMetrics", context);
+    mergeNumstat(output, selected, entries);
+    if (!selectedFiles.length) continue;
+    const patchArgs = ["--literal-pathspecs", "diff", "--relative", "--binary", "--no-ext-diff", ...spec, "--", ...selectedFiles];
+    const patch = runCapturedLarge("git", patchArgs, targetPath, null);
+    commands.push(recordCommand("git", patchArgs, patch));
+    assertGitCommandSucceeded(patch, patchArgs, "gitPatchBytes", context, { allowBufferLimit: true });
+    patchBytes += patchSize(patch);
   }
-
-  const untracked = runCaptured("git", ["ls-files", "--others", "--exclude-standard"], targetPath);
-  assertGitCommandSucceeded(untracked, ["ls-files", "--others", "--exclude-standard"], "collect untracked changed files", {
-    scope: parsed.scope,
-    base: range.base || null,
-    head: range.head || null,
-    commands: [...commands, recordCommand("git", ["ls-files", "--others", "--exclude-standard"], untracked)]
-  });
-  commands.push(recordCommand("git", ["ls-files", "--others", "--exclude-standard"], untracked));
-  if (untracked.status === 0) {
-    for (const file of splitLines(untracked.stdout).map(normalizePath).filter((item) => selectedFiles.includes(item))) {
-      if (entries.has(file)) continue;
+  if (!revision && selected.size) {
+    const tracked = new Set(splitNul(gitChecked(targetPath, ["ls-files", "-z", "--cached"], "gitUntracked", context)));
+    for (const file of selected) {
+      if (entries.has(file) || tracked.has(file) || !worktreeFile(targetPath, file)) continue;
       const absolute = path.join(targetPath, file);
       const lines = fileLineCount(absolute);
-      const size = fs.existsSync(absolute) ? fs.statSync(absolute).size : 0;
       entries.set(file, { additions: lines || 0, deletions: 0, binary: lines === null });
-      patchBytes += size;
+      patchBytes += fs.statSync(absolute).size;
     }
   }
-
   let additions = 0;
   let deletions = 0;
   let binaryFiles = 0;
-  const files = {};
-  for (const [file, entry] of entries) {
+  for (const entry of entries.values()) {
     additions += entry.additions;
     deletions += entry.deletions;
     if (entry.binary) binaryFiles += 1;
-    files[file] = entry;
   }
   return {
-    status: successful === attempted ? "available" : successful ? "partial" : "unavailable",
-    base: range.base || null,
-    head: range.head || null,
+    status: "available",
+    base: context.base,
+    head: context.head,
     fileCount: selectedFiles.length,
     additions,
     deletions,
     changedLines: additions + deletions,
     patchBytes,
     binaryFiles,
-    files,
+    files: Object.fromEntries(entries),
     commands
   };
 }
 
-function collectHistoryMetrics(targetPath, parsed, selectedFiles) {
+function collectHistoryMetrics(targetPath, parsed, selectedFiles, pinned) {
   if (parsed.scope !== "changed") return { status: "not-applicable", commitLimit: 500, files: {} };
+  const range = resolveGitRange(parsed);
+  const revision = pinned === undefined && (range.base || range.head)
+    ? pinRange(targetPath, range, { scope: parsed.scope }) : pinned;
   const fileLimit = 500;
   const historyFiles = [...selectedFiles].sort().slice(0, fileLimit);
   const truncated = selectedFiles.length > historyFiles.length;
-  const selected = new Set(historyFiles);
   const collected = new Map(historyFiles.map((file) => [file, { commits: new Set(), additions: 0, deletions: 0 }]));
   let successful = 0;
   let attempted = 0;
   for (let offset = 0; offset < historyFiles.length; offset += 50) {
     const batch = historyFiles.slice(offset, offset + 50);
-    const args = ["log", "--max-count=500", "--format=commit:%H", "--numstat", "--no-renames", "--", ...batch];
+    const args = ["--literal-pathspecs", "log", "--relative", "-z", "--max-count=500",
+      "--format=commit:%H", "--numstat", "--no-renames", ...(revision ? [revision.headSha] : []), "--", ...batch];
     const result = runCapturedLarge("git", args, targetPath);
     attempted += 1;
     if (result.status !== 0) continue;
     successful += 1;
-    let commit = null;
-    for (const line of String(result.stdout || "").split(/\r?\n/)) {
-      if (line.startsWith("commit:")) {
-        commit = line.slice("commit:".length).trim();
-        continue;
-      }
-      const parts = line.split("\t");
-      if (parts.length < 3 || parts[0] === "-" || parts[1] === "-") continue;
-      const file = numstatPath(parts.slice(2).join("\t"), historyFiles);
-      if (!selected.has(file)) continue;
+    for (const { file, commit, additions, deletions, binary } of parseNumstatZ(result.stdout)) {
       const item = collected.get(file);
+      if (!item || binary) continue;
       if (commit) item.commits.add(commit);
-      item.additions += Number(parts[0]) || 0;
-      item.deletions += Number(parts[1]) || 0;
+      item.additions += additions;
+      item.deletions += deletions;
     }
   }
-  const files = {};
-  for (const [file, item] of collected) {
-    files[file] = { commits: item.commits.size, additions: item.additions, deletions: item.deletions, churn: item.additions + item.deletions };
-  }
+  const files = Object.fromEntries([...collected].map(([file, item]) => [file, {
+    commits: item.commits.size, additions: item.additions, deletions: item.deletions, churn: item.additions + item.deletions
+  }]));
   const status = !attempted ? "unavailable" : successful === attempted && !truncated ? "available" : successful ? "partial" : "unavailable";
   return { status, commitLimit: 500, fileLimit, truncatedFiles: selectedFiles.length - historyFiles.length, files };
 }
 
-function loadIgnorePlan(targetPath, parsed) {
+function loadIgnorePlan(targetPath, parsed, view, context) {
   const rules = DEFAULT_IGNORES.map((pattern) => ({ pattern, include: false, source: "defaults" }));
   const files = [];
-  const candidates = [...new Set([".gitignore", ".jgates.ignore", ".quality-gate.ignore", ...parsed.ignoreFiles])];
-  for (const candidate of candidates) {
-    const relative = normalizePath(candidate);
-    const absolute = path.resolve(targetPath, relative);
-    if (!fs.existsSync(absolute) || !fs.statSync(absolute).isFile()) {
+  const candidates = new Map([".gitignore", ".jgates.ignore", ".quality-gate.ignore"].map((file) => [file, null]));
+  for (const value of parsed.ignoreFiles || []) {
+    candidates.set(userScopePath(targetPath, value), value);
+  }
+  for (const [file, configured] of candidates) {
+    const text = file ? readScopeText(targetPath, file, view) : null;
+    if (text === null) {
+      if (view?.has(file)) throw unmaterializedError(parsed, context, {}, [file]);
+      if (configured !== null) {
+        throw scopeError("SCOPE_IGNORE_FILE_MISSING",
+          scopeMessage(parsed, "SCOPE_IGNORE_FILE_MISSING", { path: configured }), context);
+      }
       continue;
     }
-    files.push(relative);
-    for (const rawLine of fs.readFileSync(absolute, "utf8").split(/\r?\n/)) {
-      const line = rawLine.trim();
-      if (!line || line.startsWith("#")) {
-        continue;
-      }
+    files.push(file);
+    // An editor may save the file with a UTF-8 byte order mark; it must not become part of the first rule.
+    for (const rawLine of text.replace(/^\uFEFF/, "").split(/\r?\n/)) {
+      const line = rawLine.replace(/(?<!\\) +$/, "");
+      if (!line || line.startsWith("#")) continue;
       const include = line.startsWith("!");
-      rules.push({ pattern: include ? line.slice(1) : line, include, source: relative });
+      rules.push({ pattern: include ? line.slice(1) : line, include, source: file });
     }
   }
-  for (const pattern of parsed.excludes) {
-    rules.push({ pattern, include: false, source: "--exclude" });
+  for (const [source, patterns, include] of [["--exclude", parsed.excludes, false], ["--include", parsed.includes, true]]) {
+    for (const pattern of patterns || []) {
+      rules.push({ pattern, glob: pattern.replace(/\\/g, "/"), include, source });
+    }
   }
-  for (const pattern of parsed.includes) {
-    rules.push({ pattern, include: true, source: "--include" });
-  }
-  return { files, rules };
+  return { files, rules: compileRules(rules) };
 }
 
 function isIgnored(file, ignorePlan) {
-  let ignored = false;
-  for (const rule of ignorePlan.rules) {
-    if (matchesPattern(file, rule.pattern)) {
-      ignored = !rule.include;
-    }
-  }
-  return ignored;
-}
-
-function filterToConfiguredPaths(files, configuredPaths) {
-  if (!configuredPaths.length) {
-    return files;
-  }
-  const prefixes = configuredPaths.map(normalizePath).filter(Boolean);
-  return files.filter((file) => {
-    const normalized = normalizePath(file);
-    return prefixes.some((prefix) => normalized === prefix || normalized.startsWith(`${prefix}/`));
-  });
+  return decide(file, ignorePlan.rules).ignored;
 }
 
 function runCaptured(command, args, cwd) {
   return spawnSync(command, args, { cwd, encoding: "utf8", errors: "replace", timeout: 30000 });
 }
 
-function recordCommand(command, args, result) {
-  return {
-    command: commandLine(command, args),
-    exitCode: result.status ?? null,
-    stderr: String(result.stderr || result.error?.message || "").trim().slice(0, 4000)
-  };
-}
-
-function assertGitCommandSucceeded(result, args, purpose, context = {}, options = {}) {
-  if (!result.error && result.status === 0) return;
-  if (options.allowBufferLimit && result.error?.code === "ENOBUFS") return;
-  const command = commandLine("git", args);
-  const exitCode = result.status ?? null;
-  const stderr = String(result.stderr || result.error?.message || "Git command failed").trim().slice(0, 4000);
-  const error = new Error(`Unable to ${purpose}: ${command} exited with ${exitCode ?? "no status"}. ${stderr}`.trim());
-  error.name = "ScopeResolutionError";
-  error.code = "GIT_SCOPE_RESOLUTION_FAILED";
-  error.exitCode = OPERATIONAL_EXIT_CODE;
-  error.details = {
-    ...context,
-    command,
-    commandExitCode: exitCode,
-    stderr
-  };
-  throw error;
-}
-
-function splitLines(text) {
-  return String(text || "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
-}
-
-function normalizePath(value) {
-  return String(value || "").replace(/\\/g, "/").replace(/^\.\//, "").replace(/^\/+/, "");
-}
-
-function walkFiles(root) {
+function walkFiles(root, includeDependencies) {
   if (!fs.existsSync(root)) {
     return [];
   }
@@ -987,7 +998,7 @@ function walkFiles(root) {
     for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
       const full = path.join(current, entry.name);
       if (entry.isDirectory()) {
-        if ([".git", "node_modules", ".quality"].includes(entry.name)) {
+        if ([".git", ".quality"].includes(entry.name) || (!includeDependencies && entry.name === "node_modules")) {
           continue;
         }
         stack.push(full);
@@ -997,50 +1008,6 @@ function walkFiles(root) {
     }
   }
   return files;
-}
-
-function matchesPattern(file, pattern) {
-  const normalizedFile = normalizePath(file);
-  const normalizedPattern = normalizePath(pattern);
-  if (!normalizedPattern) {
-    return false;
-  }
-  if (normalizedPattern.endsWith("/")) {
-    const prefix = normalizedPattern.replace(/\/+$/, "");
-    return normalizedFile === prefix || normalizedFile.startsWith(`${prefix}/`) || normalizedFile.includes(`/${prefix}/`);
-  }
-  if (!normalizedPattern.includes("/")) {
-    return normalizedFile.split("/").some((part) => globMatches(part, normalizedPattern));
-  }
-  return globMatches(normalizedFile, normalizedPattern);
-}
-
-function globMatches(value, pattern) {
-  const memo = new Map();
-  const match = (valueIndex, patternIndex) => {
-    const key = `${valueIndex}:${patternIndex}`;
-    if (memo.has(key)) {
-      return memo.get(key);
-    }
-    let matched;
-    if (patternIndex === pattern.length) {
-      matched = valueIndex === value.length;
-    } else if (pattern[patternIndex] === "*" && pattern[patternIndex + 1] === "*") {
-      matched = match(valueIndex, patternIndex + 2) ||
-        (valueIndex < value.length && match(valueIndex + 1, patternIndex));
-    } else if (pattern[patternIndex] === "*") {
-      matched = match(valueIndex, patternIndex + 1) ||
-        (valueIndex < value.length && value[valueIndex] !== "/" && match(valueIndex + 1, patternIndex));
-    } else if (pattern[patternIndex] === "?") {
-      matched = valueIndex < value.length && value[valueIndex] !== "/" && match(valueIndex + 1, patternIndex + 1);
-    } else {
-      matched = valueIndex < value.length && value[valueIndex] === pattern[patternIndex] &&
-        match(valueIndex + 1, patternIndex + 1);
-    }
-    memo.set(key, matched);
-    return matched;
-  };
-  return match(0, 0);
 }
 
 function isDockerAvailable(env = process.env, runner = spawnSync) {
@@ -1315,14 +1282,14 @@ function runLocalSidecar(parsed, scopedTarget, reportsPath, env = process.env, r
     console.error(`Failed to run local quality sidecar: ${result.error.message}`);
     return 3;
   }
-  return result.status ?? 3;
+  return result.status ?? signalExitCodes[result.signal] ?? 3;
 }
 
 function packageVersion() {
   return JSON.parse(fs.readFileSync(path.join(PACKAGE_ROOT, "package.json"), "utf8")).version;
 }
 
-function helpText() {
+function helpText(parsed = {}) {
   return `quality-gate
 
 Usage:
@@ -1338,11 +1305,14 @@ Information commands (--help, --version) never touch Docker.
 
 Scope flags:
   --scope changed|full|paths     changed is the default.
+  --scope-only                   ${scopeMessage(parsed, "SCOPE_ONLY_HELP")}
   --base <ref> / --head <ref>    Explicit Git range; GitLab merge request variables are auto-detected.
   --path <path>                  Add a path for scope=paths; repeatable.
   --exclude <glob>               Exclude files using gitignore-style globs; repeatable.
   --include <glob>               Re-include a previously excluded file; repeatable.
   --ignore-file <path>           Add a custom gitignore-style ignore file; repeatable; supports !path re-inclusion.
+
+  --keep-scope                   ${scopeMessage(parsed, "SCOPE_KEEP_HELP")}
 
 Automation:
   --ci                           Headless CI mode.
@@ -1377,7 +1347,13 @@ All remaining flags are passed to the sidecar check command.
 `;
 }
 
+function emptyScopeMessage(parsed, scope) {
+  const key = scope.resolution?.emptyReason === "fully-excluded" ? "SCOPE_CHANGED_EXCLUDED" : "SCOPE_CHANGED_UNCHANGED";
+  return scopeMessage(parsed, key);
+}
+
 function writeEmptyQualityReport(reportsPath, scope, parsed) {
+  const message = emptyScopeMessage(parsed, scope);
   fs.mkdirSync(reportsPath, { recursive: true });
   const report = {
     schemaVersion: 1,
@@ -1392,7 +1368,7 @@ function writeEmptyQualityReport(reportsPath, scope, parsed) {
     scoreAppliesTo: scoreAppliesToForScope(scope.scope),
     summary: {
       counts: { active: 0, allowed: 0, total: 0 },
-      reasons: ["No files matched the requested scope after ignore rules."],
+      reasons: [message],
       toolErrors: []
     },
     stack: {},
@@ -1400,7 +1376,7 @@ function writeEmptyQualityReport(reportsPath, scope, parsed) {
       scope: scope.scope,
       totals: { files: 0, bytes: 0, textFiles: 0, binaryFiles: 0, lines: 0 },
       change: scope.diff || { status: "unavailable", files: 0, additions: 0, deletions: 0, changedLines: 0, patchBytes: 0, binaryFiles: 0 },
-      notEvaluated: "No files matched the requested scope after ignore rules."
+      notEvaluated: message
     },
     tools: [],
     findings: []
@@ -1408,31 +1384,31 @@ function writeEmptyQualityReport(reportsPath, scope, parsed) {
   fs.writeFileSync(path.join(reportsPath, "quality-report.json"), `${JSON.stringify(report, null, 2)}\n`, "utf8");
   fs.writeFileSync(
     path.join(reportsPath, "quality-report.md"),
-    `# Quality Gate Report\n\nStatus: APPROVED\nScope: ${scope.scope}\nFiles analyzed: 0\n\nNo files matched the requested scope after ignore rules.\n`,
+    `# Quality Gate Report\n\nStatus: APPROVED\nScope: ${scope.scope}\nFiles analyzed: 0\n\n${message}\n`,
     "utf8"
   );
 }
 
 function failedScopeManifest(parsed, error) {
-  const range = resolveGitRange(parsed);
   const details = error.details || {};
   return {
     schemaVersion: 1,
     scope: parsed.scope,
-    base: details.base ?? range.base ?? null,
-    head: details.head ?? range.head ?? null,
+    base: details.base ?? null,
+    head: details.head ?? null,
+    ...(details.sourceCommit ? { sourceCommit: details.sourceCommit, mergeBase: details.mergeBase } : {}),
     files: [],
     fileCount: 0,
     selectedFiles: [],
     selectedFileCount: 0,
     analyzedFileCount: 0,
     supportFiles: [],
-    ignoredCount: 0,
-    ignoreFiles: [],
+    ignoredCount: details.ignoredCount ?? 0,
+    ignoreFiles: details.ignoreFiles ?? [],
     diff: {
       status: "error",
-      base: details.base ?? range.base ?? null,
-      head: details.head ?? range.head ?? null,
+      base: details.base ?? null,
+      head: details.head ?? null,
       fileCount: 0,
       additions: 0,
       deletions: 0,
@@ -1443,6 +1419,7 @@ function failedScopeManifest(parsed, error) {
     },
     history: { status: "not-evaluated", files: {} },
     resolution: {
+      ...details.resolution,
       status: "error",
       code: error.code || "SCOPE_RESOLUTION_FAILED",
       message: error.message,
@@ -1471,7 +1448,7 @@ function writeOperationalQualityReport(reportsPath, scope, parsed, error) {
     summary: {
       counts: { active: 0, allowed: 0, total: 0 },
       reasons: [message],
-      toolErrors: ["git"]
+      toolErrors: code === "GIT_SCOPE_RESOLUTION_FAILED" ? ["git"] : []
     },
     error: { code, message, exitCode },
     stack: {},
@@ -1561,7 +1538,12 @@ function augmentQualityReports(reportsPath, scope) {
   return warnings;
 }
 
-// hooks (tests): { interactive: boolean, ask(question) => string }.
+function writeScopeManifest(reportsPath, scope) {
+  fs.mkdirSync(reportsPath, { recursive: true });
+  fs.writeFileSync(path.join(reportsPath, "quality-scope.json"), `${JSON.stringify(scope, null, 2)}\n`, "utf8");
+}
+
+// hooks (tests): { interactive: boolean, ask(question) => string, exit(status) }.
 function runDockerWrapper(rawArgs, env = process.env, runner = spawnSync, starter = startDetachedProcess, hooks = {}) {
   let parsed;
   let targetPath;
@@ -1570,7 +1552,7 @@ function runDockerWrapper(rawArgs, env = process.env, runner = spawnSync, starte
     parsed = parseArgs(rawArgs, env);
     // Information commands answer here, before anything that could reach the container runtime.
     if (parsed.help) {
-      console.log(helpText());
+      console.log(helpText(parsed));
       return 0;
     }
     if (parsed.version) {
@@ -1585,32 +1567,38 @@ function runDockerWrapper(rawArgs, env = process.env, runner = spawnSync, starte
   }
 
   let scopedTarget;
+  const reportsPath = path.resolve(targetPath, parsed.output);
   try {
-    scopedTarget = resolveScopedTarget(targetPath, parsed);
+    scopedTarget = parsed.scopeOnly
+      ? { scope: resolveScopeFiles(targetPath, parsed) }
+      : resolveScopedTarget(targetPath, parsed, hooks);
   } catch (error) {
     if (!error.code) error.code = "SCOPE_RESOLUTION_FAILED";
     if (!error.exitCode) error.exitCode = OPERATIONAL_EXIT_CODE;
-    const reportsPath = path.isAbsolute(parsed.output)
-      ? parsed.output
-      : path.resolve(targetPath, parsed.output);
     const scope = failedScopeManifest(parsed, error);
-    fs.mkdirSync(reportsPath, { recursive: true });
-    fs.writeFileSync(path.join(reportsPath, "quality-scope.json"), `${JSON.stringify(scope, null, 2)}\n`, "utf8");
-    writeOperationalQualityReport(reportsPath, scope, parsed, error);
+    writeScopeManifest(reportsPath, scope);
+    if (!parsed.scopeOnly) writeOperationalQualityReport(reportsPath, scope, parsed, error);
     console.error(`${error.code}: ${error.message}`);
     return error.exitCode;
   }
-  const reportsPath = scopedTarget.reportsPath;
-  fs.mkdirSync(reportsPath, { recursive: true });
-  fs.writeFileSync(
-    path.join(reportsPath, "quality-scope.json"),
-    `${JSON.stringify(scopedTarget.scope, null, 2)}\n`,
-    "utf8"
-  );
+  if (parsed.scopeOnly) {
+    writeScopeManifest(reportsPath, scopedTarget.scope);
+    return 0;
+  }
+  try {
+    return runResolvedScope(parsed, targetPath, scopedTarget, env, runner, starter, hooks);
+  } finally {
+    scopedTarget.dispose();
+  }
+}
 
-  if (scopedTarget.scope.files.length === 0 && scopedTarget.scope.selectedFileCount === 0) {
+function runResolvedScope(parsed, targetPath, scopedTarget, env, runner, starter, hooks) {
+  const reportsPath = scopedTarget.reportsPath;
+  writeScopeManifest(reportsPath, scopedTarget.scope);
+
+  if (scopedTarget.scope.selectedFileCount === 0) {
     writeEmptyQualityReport(reportsPath, scopedTarget.scope, parsed);
-    console.error("No files matched the requested quality-gate scope after ignore rules.");
+    console.error(emptyScopeMessage(parsed, scopedTarget.scope));
     return 0;
   }
 
@@ -1664,11 +1652,16 @@ function runDockerWrapper(rawArgs, env = process.env, runner = spawnSync, starte
       return 3;
     }
     if (pullResult.status !== 0) {
-      return pullResult.status ?? 3;
+      return pullResult.status ?? signalExitCodes[pullResult.signal] ?? 3;
     }
   }
 
-  if (parsed.build && !imageExists(parsed.image, env, runner)) {
+  if ((parsed.build || parsed.noPull) && !imageExists(parsed.image, env, runner)) {
+    if (parsed.noPull && (!parsed.build || !canBuildBundledImage())) {
+      const key = parsed.build ? "DOCKER_IMAGE_NO_BUILD_CONTEXT_NO_PULL" : "DOCKER_IMAGE_NO_BUILD_NO_PULL";
+      console.error(scopeMessage(parsed, key, { image: parsed.image }));
+      return OPERATIONAL_EXIT_CODE;
+    }
     const buildExitCode = buildBundledImage(parsed.image, env, runner);
     if (buildExitCode !== 0) {
       return buildExitCode;
@@ -1687,7 +1680,7 @@ function runDockerWrapper(rawArgs, env = process.env, runner = spawnSync, starte
   }
 
   augmentQualityReports(reportsPath, scopedTarget.scope);
-  return result.status ?? 3;
+  return result.status ?? signalExitCodes[result.signal] ?? 3;
 }
 
 if (require.main === module) {

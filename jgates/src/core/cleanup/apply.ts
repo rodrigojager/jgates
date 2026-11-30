@@ -3,24 +3,29 @@
 // what is in use, and that refusal is reported as "in use" too, never as a failure.
 import fs from "node:fs";
 import path from "node:path";
-import { applyRetention } from "../artifacts/index.js";
+import { applyRetention, type RetentionRefusal } from "../artifacts/index.js";
 import { engineCommand, type EngineContext } from "../engine/index.js";
+import { workspaceDir } from "../home/index.js";
 import { applyPiiFixRetention } from "../pii-fix/index.js";
 import type { CleanItem, CleanupPlan, UnmanagedImage } from "./plan.js";
 import { totalsOf } from "./plan.js";
 
 export interface AppliedLine {
   item: CleanItem;
-  outcome: "removed" | "in-use" | "failed";
+  outcome: "removed" | "absent" | "refused" | "in-use" | "failed";
   /** Bytes the removal freed (an image: its own layers). */
   freedBytes: number;
   /** Raw engine text of a failure. */
   details?: string;
+  reason?: RetentionRefusal;
+  kept?: string[];
 }
 
 export interface CleanupApplied {
   lines: AppliedLine[];
   removed: number;
+  absent: number;
+  refused: number;
   inUse: number;
   failed: number;
   freedBytes: number;
@@ -63,7 +68,9 @@ export async function applyCleanup(plan: CleanupPlan, home: string, context: Eng
       const run = plan.retention?.runs.find((r) => r.dir === item.id);
       if (!run || !plan.retention) continue;
       const done = applyRetention(home, { ...plan.retention, runs: [run], missingWorkspaces: [], freedBytes: run.bytes });
-      emit(done.removedRuns.length > 0 ? { item, outcome: "removed", freedBytes: run.bytes } : { item, outcome: "failed", freedBytes: 0, details: done.skipped.map((s) => `${s.path}: ${s.reason}`).join("; ") });
+      const refusal = done.refused[0];
+      if (refusal) emit({ item, outcome: refusal.reason === "remove-failed" ? "failed" : "refused", reason: refusal.reason, freedBytes: 0 });
+      else emit({ item, outcome: done.alreadyAbsent.length ? "absent" : "removed", freedBytes: done.freedBytes });
     } else if (item.resource === "pii-backup") {
       const backup = plan.piiBackups.find((b) => b.dir === item.id);
       if (!backup) continue;
@@ -81,20 +88,33 @@ export async function applyCleanup(plan: CleanupPlan, home: string, context: Eng
       }
     }
   }
-  // The plan also removes the workspaces whose folder is gone and that keep no marked run (gc did that too).
+  // Apply workspace retention after the separately listed run removals and report each workspace.
   if (plan.retention && plan.mode === "clean") {
-    const missing = plan.retention.missingWorkspaces.filter((w) => w.removable);
-    if (missing.length > 0) applyRetention(home, { ...plan.retention, runs: [], missingWorkspaces: missing, freedBytes: 0 });
+    for (const workspace of plan.retention.missingWorkspaces) {
+      if (!workspace.removable) continue;
+      const item: CleanItem = {
+        resource: "workspace-artifacts", id: workspaceDir(home, workspace.id), name: workspace.id,
+        category: "runs", kind: null, workspace: workspace.id, run: null, version: null,
+        sizeBytes: workspace.evidence.reduce((sum, group) => sum + group.bytes, 0), uniqueBytes: 0, sharedBytes: 0,
+        action: "remove", why: "retention", inUse: null,
+      };
+      const done = applyRetention(home, { ...plan.retention, runs: [], missingWorkspaces: [workspace], freedBytes: 0 });
+      const refusal = done.refusedWorkspaces[0];
+      if (refusal) emit({ item, outcome: refusal.reason === "remove-failed" ? "failed" : "refused", reason: refusal.reason, kept: refusal.kept, freedBytes: done.freedBytes });
+      else emit({ item, outcome: done.removedWorkspaces.length ? "removed" : "absent", freedBytes: done.freedBytes });
+    }
   }
 
   const removedImages = lines.filter((l) => l.outcome === "removed" && l.item.resource === "image").map((l) => l.item);
   // The layers the removed images shared are freed only when no image that may share them stays.
   const imageStays = plan.items.some((i) => i.resource === "image" && i.action === "skip") || lines.some((l) => l.item.resource === "image" && l.outcome !== "removed");
   const shared = imageStays ? 0 : Math.min(plan.totals.images.sharedBytes, totalsOf(removedImages).images.sharedBytes);
-  const freedBytes = lines.filter((l) => l.outcome === "removed").reduce((n, l) => n + l.freedBytes, 0) + shared;
+  const freedBytes = lines.reduce((n, l) => n + l.freedBytes, 0) + shared;
   return {
     lines,
     removed: lines.filter((l) => l.outcome === "removed").length,
+    absent: lines.filter((l) => l.outcome === "absent").length,
+    refused: lines.filter((l) => l.outcome === "refused").length,
     inUse: lines.filter((l) => l.outcome === "in-use").length,
     failed: lines.filter((l) => l.outcome === "failed").length,
     freedBytes,

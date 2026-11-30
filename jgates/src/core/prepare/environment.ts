@@ -135,7 +135,7 @@ function probeAdapter(manifest: AdapterManifest, env: NodeJS.ProcessEnv, project
   }
   if (manifest.id === "pytest") {
     // The project's own Python: pytest runs the project's code, so it is the one the tests need.
-    const p = probePytest(env, projectDir);
+    const p = probePytest(env, projectDir, { checkCoverage: false });
     if (p.problem === "python_missing") return { executable: null, version: null, problem: "not_found", detail: `python (${p.detail})` };
     if (p.problem === "no_pytest") return { executable: null, version: null, problem: "not_found", detail: `pytest, ${p.detail}` };
     return { executable: p.python, version: p.version, problem: null, detail: "" };

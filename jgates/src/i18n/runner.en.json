@@ -1,4 +1,7 @@
 {
+  "runner_budget_stopped": "Execution stopped because the run reached its time budget of {seconds} seconds.",
+  "runner_not_run_budget": "Stage blocked because the run reached its time budget of {seconds} seconds.",
+  "runner_log_budget_marker": "[jgates] output truncated: the run's log budget of {megabytes} MB was reached",
   "runner_runtime_missing": "The runtime {name} was not found ({detail}).",
   "runner_binary_not_found": "The executable {executable} was not found.",
   "runner_binary_not_executable": "The file {executable} exists, but has no execute permission.",
@@ -13,6 +16,7 @@
   "runner_cancelled_running": "Cancelled while running: the stage processes were ended and what it produced does not count.",
   "runner_not_run_fail_fast": "Not run: --fail-fast stopped the run after the failure in {step} ({detail}).",
   "runner_blocked_dependency": "Blocked: depends on {steps}, which did not finish well ({states}).",
+  "runner_blocked_by_cycle": "Blocked: depends on {steps}, which is part of a circular dependency ({cycle}).",
   "runner_unknown_dependency": "Blocked: depends on {steps}, which is not in the plan.",
   "runner_dependency_cycle": "Blocked: circular dependency between {steps}.",
   "runner_blocked_preflight": "Blocked before starting: {detail}",

@@ -17,6 +17,7 @@
   "setup_req_engine_ok": "Container engine {version} running.",
   "setup_req_engine_missing": "No container engine found.",
   "setup_req_engine_stopped": "The container engine is installed but not running.",
+  "setup_req_engine_unreachable": "JGates could not reach the container engine at the configured endpoint {endpoint}.",
   "setup_req_engine_unsupported": "The engine runs {platform}; JGates needs Linux on x86_64.",
   "setup_req_memory_ok": "{have} of memory for the engine ({need} recommended).",
   "setup_req_memory_low": "{have} of memory for the engine; {need} recommended. Each check is limited to 4 GB: the larger ones may fail or be slow.",

@@ -1,4 +1,4 @@
-import type { DetectContext } from "./detectors.js";
+import { goWorkOf, type DetectContext } from "./detectors.js";
 import { compareStrings } from "./walk.js";
 
 /**
@@ -221,8 +221,8 @@ interface Lock {
 }
 
 /** Lockfiles of the ecosystem in the directory itself, or in the nearest ancestor that has any (workspace roots). */
-function findLocks(ctx: DetectContext, dir: string, ecosystem: DependencyEcosystem): Lock[] {
-  for (const d of chain(dir)) {
+function findLocks(ctx: DetectContext, dirs: string[], ecosystem: DependencyEcosystem): Lock[] {
+  for (const d of dirs) {
     const locks = namesIn(ctx, d)
       .filter((n) => LOCKFILE_ECOSYSTEM[n] === ecosystem)
       .map((n) => ({ name: n, dir: d, manager: LOCKFILES[n] as DependencyManager }));
@@ -281,7 +281,17 @@ export function detectDependencies(ctx: DetectContext, componentRoot: string, la
   if (!ecosystem) return null;
   const names = namesIn(ctx, componentRoot);
   const pkg = ecosystem === "node" ? jsonObject(names.includes("package.json") ? ctx.read(join(componentRoot, "package.json")) : undefined) : null;
-  const locks = findLocks(ctx, componentRoot, ecosystem);
+  let lockDirs = chain(componentRoot);
+  let installRoot = componentRoot;
+  if (ecosystem === "go") {
+    const moduleRoot = lockDirs.find((dir) => namesIn(ctx, dir).includes("go.mod")) ?? componentRoot;
+    const workRoot = goWorkOf(ctx).get(moduleRoot) ?? moduleRoot;
+    const boundary = lockDirs.indexOf(workRoot);
+    // A go.work outside the module's ancestor chain can still list it via a relative path.
+    lockDirs = boundary >= 0 ? lockDirs.slice(0, boundary + 1) : [...lockDirs.slice(0, lockDirs.indexOf(moduleRoot) + 1), workRoot];
+    installRoot = moduleRoot;
+  }
+  const locks = findLocks(ctx, lockDirs, ecosystem);
   const lockManagers = uniqSorted(locks.map((l) => l.manager));
   const chosen = pickManager(ecosystem, override?.manager);
 
@@ -290,7 +300,6 @@ export function detectDependencies(ctx: DetectContext, componentRoot: string, la
   let reasonCode: string | null = null;
   let candidates: DependencyManager[] = [];
   let lock: Lock | undefined;
-  let installRoot = componentRoot;
   let chosenBy: "detected" | "workspace-config" = "detected";
 
   if (chosen) {
@@ -314,7 +323,6 @@ export function detectDependencies(ctx: DetectContext, componentRoot: string, la
     } else manager = MANAGERS_OF[ecosystem][0] as DependencyManager;
   }
   if (lock) installRoot = lock.dir;
-  else if (ecosystem === "python" || ecosystem === "node") installRoot = componentRoot;
 
   if (manager === "bun" && state !== "configured") {
     state = "unsupported";

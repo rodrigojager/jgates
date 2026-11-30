@@ -117,5 +117,7 @@
   "pk_cli_path": "Executable:",
   "pk_cli_model_follow": "{name}'s own default",
   "pk_cli_model_follow_configured": "{name}'s own default (now: {model})",
-  "pk_cli_model_help": "Applies to every project that uses {name} without pinning a model."
+  "pk_cli_model_help": "Applies to every project that uses {name} without pinning a model.",
+  "pk_model_other_required": "Enter a model name to save a custom model.",
+  "pk_cli_model_reset": "Saving removes {model} from your preferences and uses {fallback}."
 }

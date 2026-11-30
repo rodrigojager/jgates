@@ -9,14 +9,14 @@ import { SnapshotError } from "../../core/snapshot/index.js";
 import type { RunEvent } from "../../core/events/index.js";
 import { buildAgentContext } from "../../core/agent-context/index.js";
 import { RunProgress, formatElapsed, paint, terminalStyle, type Paint, type TerminalStyle } from "../terminal.js";
-import { semanticHook } from "../../adapters/semantic-gate/index.js";
+import { readSemanticState, semanticHook } from "../../adapters/semantic-gate/index.js";
 import { ADAPTER_ID, selectionFromOptions } from "../../adapters/quality-bridge/index.js";
 import { BuiltinError } from "../../builtin/index.js";
 import { ROOT_FILE } from "../../core/config/load/index.js";
 import { encodePointer, resolveConfig } from "../../core/config/resolve/index.js";
 import { combineWaivers, findingLines, resultSummary, loadWaiverFile, parseWaiverFlag, waiverLines, WAIVERS_FILE, type Waiver } from "../../core/results/index.js";
 import { assessEnvironment, lineTerminal, NO_TERMINAL, isYes, offerInstall, type InstallExecutor, type InstallTerminal } from "../../core/install/index.js";
-import { buildPlan, readPlanFile, validatePlanAgainstWorkspace, type Plan, type PlanScopeKind } from "../../core/plan/index.js";
+import { buildPlan, planStops, readPlanFile, validatePlanAgainstWorkspace, type Plan, type PlanScopeKind } from "../../core/plan/index.js";
 import type { BridgeSelection } from "../../adapters/quality-bridge/requirements.js";
 import type { GateKind } from "../../core/gates/types.js";
 import { SEMANTIC_PURPOSES, SEMANTIC_RIGORS, type SemanticPurpose, type SemanticRigor } from "../../core/semantic-scope/index.js";
@@ -45,7 +45,7 @@ const PLAN_OPTIONS = ["profile", "scope", "path", "base", "head", "skip", "only"
 /** Flags of the option-driven bridge run (valid only while the project has no JGates configuration). */
 const LEGACY_OPTIONS = ["bridge-mode", "enable-pii", "enable-secrets", "disable-iac", "run-project-tests", "enable-coverage"] as const;
 /** Flags of a gate selection that includes Semantic (or of its dry run); none of them applies to a Quality-only run. */
-const SEQUENCE_OPTIONS = ["dry-run", "sequence-id", "advance", "manual-advance", "reuse-quality", "quality", "purpose", "rigor"] as const;
+const SEQUENCE_OPTIONS = ["dry-run", "sequence-id", "advance", "manual-advance", "reuse-quality", "quality", "purpose", "rigor", "semantic-settings-hash"] as const;
 /** Quality plan flags that mean nothing to a Semantic-only run. */
 const SEMANTIC_ONLY_REJECTS = ["skip", "only", "template", "plan", ...LEGACY_OPTIONS] as const;
 
@@ -130,7 +130,7 @@ function plannedRunOptions(workspacePath: string, version: string, plan: Plan, s
     runFiles: { "plan.json": `${JSON.stringify(plan, null, 2)}\n` },
     plan,
     // A plan assembled from the option flags keeps the step that built it (no jgates.yml to plan from).
-    steps: (context) => (isLegacyPlan(plan) ? legacySteps(context, plan) : planSteps(context, plan)),
+    steps: (context, activePlan = plan) => (isLegacyPlan(activePlan) ? legacySteps(context, activePlan) : planSteps(context, activePlan)),
     ...(isLegacyPlan(plan) ? {} : { disabled: planDisabled(plan) }),
     summarize: summarizeResult,
   };
@@ -259,6 +259,7 @@ export const command: CommandModule = {
     { name: "advance", type: "string", get description() { return tr("run_option_advance"); } },
     { name: "reuse-quality", type: "boolean", get description() { return tr("run_option_reuse_quality"); } },
     { name: "sequence-id", type: "string", get description() { return tr("run_option_sequence_id"); } },
+    { name: "semantic-settings-hash", type: "string", get description() { return tr("run_option_semantic_settings_hash"); } },
     { name: "quality", type: "string", get description() { return tr("run_option_quality"); } },
     { name: "purpose", type: "string", get description() { return tr("run_option_purpose"); } },
     { name: "rigor", type: "string", get description() { return tr("run_option_rigor"); } },
@@ -411,16 +412,19 @@ async function runOnce(ctx: CommandContext, holder: { result: RunResult | null }
     const selection = choseGates ? resolveGateSelection(workspacePath, { ...(selectionProfile !== undefined ? { profile: selectionProfile } : {}), ...(gatesOverride ? { gates: gatesOverride } : {}) }) : null;
     const gates: GateKind[] = selection?.gates ?? ["quality"];
     if (ctx.options["dry-run"] === true || gates.includes("semantic")) {
-      if (ctx.options.semantic === true) return usage("OPTION_NOT_SUPPORTED", "run_semantic_flag_with_gates", { name: "--semantic" });
+      if (semantic && gates.includes("semantic")) return usage("OPTION_NOT_SUPPORTED", "run_semantic_flag_with_gates", { name: "--semantic" });
       const semanticChoices = semanticFlags(ctx);
       if (!semanticChoices.ok) return usage(semanticChoices.code, semanticChoices.key, semanticChoices.params);
       const combined = gates.includes("quality") && gates.includes("semantic");
       const misplaced = combined
         ? sequenceFlags.filter((n) => n === "quality")
         : gates.includes("semantic")
-          ? [...sequenceFlags.filter((n) => ["manual-advance", "reuse-quality", "sequence-id"].includes(n)), ...SEMANTIC_ONLY_REJECTS.filter((n) => ctx.options[n] !== undefined)]
+          ? [...sequenceFlags.filter((n) => ["manual-advance", "reuse-quality", "sequence-id", "semantic-settings-hash"].includes(n)), ...SEMANTIC_ONLY_REJECTS.filter((n) => ctx.options[n] !== undefined)]
           : sequenceFlags.filter((n) => n !== "dry-run");
       if (misplaced.length > 0) return usage("OPTION_NOT_SUPPORTED", "run_option_not_for_gates", { name: `--${misplaced[0]}`, gates: gates.join(",") });
+      if (ctx.options["dry-run"] === true && ctx.options["semantic-settings-hash"] !== undefined) {
+        return usage("OPTION_NOT_SUPPORTED", "run_settings_hash_with_dry_run");
+      }
       let receivedPlan: Plan | undefined;
       if (planFile !== undefined && planDoc) {
         if (planFlags.length > 0) return usage("PLAN_WITH_FLAGS", "run_plan_with_flags", { name: `--${planFlags[0]}` });
@@ -445,8 +449,18 @@ async function runOnce(ctx: CommandContext, holder: { result: RunResult | null }
         attachQuality: str(ctx, "quality") ?? null,
       });
       if (ctx.options["dry-run"] === true) {
-        if (ctx.json) writeJson(ctx, { schemaVersion: 1, status: "OK", tool: "jgates", version: ctx.version, plan: gatePlan });
-        else gatePlanText(ctx, gatePlan);
+        const advisory = semantic ? readSemanticState(workspacePath) : null;
+        const advisoryReview = advisory ? { requested: true, state: advisory.state, problems: advisory.problems } : undefined;
+        if (ctx.json) {
+          writeJson(ctx, { schemaVersion: 1, status: "OK", tool: "jgates", version: ctx.version, plan: gatePlan, ...(advisoryReview ? { advisoryReview } : {}) });
+        } else {
+          gatePlanText(ctx, gatePlan);
+          if (advisoryReview) {
+            const state = t(`run_advisory_state_${advisoryReview.state}`);
+            ctx.stdout(`${t("run_text_advisory_review", { state })}\n`);
+            for (const problem of advisoryReview.problems) ctx.stdout(`  - ${problem}\n`);
+          }
+        }
         return 0;
       }
       if (!combined) return runSemanticOnly(ctx, gatePlan, eventsFile, style);
@@ -551,13 +565,21 @@ async function runOnce(ctx: CommandContext, holder: { result: RunResult | null }
       }
 
       // A plan that cannot be approved (empty, uncovered requirement, tool unavailable) never runs.
-      if (plan.blocked || !plan.approvable) {
-        const blockers = plan.blocked ? [plan.blocked, ...plan.blockers] : plan.blockers;
+      const blockers = planStops(plan);
+      if (blockers.length > 0) {
         const code = "PLAN_NOT_APPROVABLE";
         const message = t("run_plan_not_approvable", { code: blockers[0]?.code ?? "-", detail: blockers.map((b) => b.message).join(" ") });
         const fix = t("run_plan_not_approvable_fix");
         if (ctx.json) writeJson(ctx, { ...errorPayload(code, message, fix, EXIT_USAGE), executed: false, blockers });
-        else ctx.stderr(`ERROR ${code}\n${message}\n${fix}\n`);
+        else {
+          ctx.stderr(`ERROR ${code}\n${message}\n`);
+          for (const { action } of blockers) {
+            if (!action) continue;
+            const target = action.command ?? action.url ?? action.route;
+            ctx.stderr(`- ${action.label}${target ? ` (${target})` : ""}\n`);
+          }
+          ctx.stderr(`${fix}\n`);
+        }
         return EXIT_USAGE;
       }
 
@@ -612,6 +634,15 @@ async function runOnce(ctx: CommandContext, holder: { result: RunResult | null }
 /** The plan of a gate selection in text: the gates and their origin, each gate's plan in short, the blockers. */
 function gatePlanText(ctx: CommandContext, plan: GatePlan): void {
   const t = tr;
+  const target = plan.target;
+  if (target) {
+    const revision = target.head
+      ? t("run_text_target_commit", target.head)
+      : t("run_text_target_working_tree");
+    const comparison = target.base ? t("run_text_target_base", target.base) : "";
+    const subjects = target.paths.length > 0 ? ` [${target.paths.join(", ")}]` : "";
+    ctx.stdout(`${t("run_text_target", { scope: target.scope, revision, comparison, subjects })}\n`);
+  }
   const o = plan.selection.origin;
   ctx.stdout(`${t("run_text_gates", { gates: plan.selection.gates.join(", "), origin: `${o.layer}${o.source ? ` (${o.source})` : ""}`, scope: o.runOnly ? t("run_text_run_only") : t("run_text_saved") })}\n`);
   if (o.runOnly) {
@@ -695,6 +726,10 @@ function sequenceProgress(ctx: CommandContext): (record: { sequenceId: string; s
 async function runCombined(ctx: CommandContext, input: CombinedInput): Promise<number> {
   const { gatePlan, progress } = input;
   const sequenceId = str(ctx, "sequence-id");
+  const settingsHash = str(ctx, "semantic-settings-hash");
+  if (settingsHash !== undefined && !/^sha256:[0-9a-f]{64}$/.test(settingsHash)) {
+    return reportError(ctx, ctx.json, "BAD_SEMANTIC_SETTINGS_HASH", tr("run_bad_semantic_settings_hash"), tr("run_gates_not_ready_fix"), EXIT_USAGE);
+  }
   const onUpdate = ctx.json ? undefined : sequenceProgress(ctx);
   let outcome: SequenceOutcome;
   try {
@@ -704,7 +739,7 @@ async function runCombined(ctx: CommandContext, input: CombinedInput): Promise<n
         version: ctx.version,
         ...(sequenceId !== undefined ? { sequenceId } : {}),
         plan: gatePlan,
-        request: input.request,
+        request: { ...input.request, semantic: { ...input.request.semantic, ...(settingsHash !== undefined ? { settingsHash } : {}) } },
         ...(input.noWaivers ? { noWaivers: true } : {}),
         signal,
         ownsProcess: true,

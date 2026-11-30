@@ -14,6 +14,7 @@ import defusedxml.ElementTree as ET
 
 from .detectors import detect_iac_files
 from .findings import Finding, normalize_severity
+from .i18n import translate
 
 
 @dataclass
@@ -1388,7 +1389,9 @@ def _validate_tool_payload(name: str, payload: Any) -> None:
         if not isinstance(payload, list) or not all(isinstance(item, dict) for item in payload):
             raise ValueError("Gitleaks report needs an array of findings")
     elif name == "trivy":
-        if not isinstance(payload, dict) or not isinstance(payload.get("Results"), list):
+        if not isinstance(payload, dict) or not (
+            isinstance(payload.get("Results"), list) or _is_official_empty_trivy_report(payload)
+        ):
             raise ValueError("Trivy report needs a Results array")
     elif name == "checkov":
         documents = payload if isinstance(payload, list) else [payload]
@@ -1429,6 +1432,21 @@ def _is_official_empty_checkov_summary(payload: dict[str, Any]) -> bool:
     )
 
 
+def _is_official_empty_trivy_report(payload: dict[str, Any]) -> bool:
+    """Recognize the filesystem report emitted when no scan targets apply."""
+    schema_version = payload.get("SchemaVersion")
+    artifact_name = payload.get("ArtifactName")
+    return (
+        "Results" not in payload
+        and isinstance(schema_version, int)
+        and schema_version == 2
+        and payload.get("ArtifactType") == "filesystem"
+        and isinstance(artifact_name, str)
+        and bool(artifact_name.strip())
+        and not any(isinstance(value, list) for value in payload.values())
+    )
+
+
 def parse_tool_findings(name: str, result: ToolResult, root: Path) -> list[Finding]:
     if result.status in {"missing", "timeout", "error", "skipped"}:
         return []
@@ -1464,6 +1482,10 @@ def parse_tool_findings(name: str, result: ToolResult, root: Path) -> list[Findi
         result.summary["evidenceValid"] = False
         return []
     result.summary["evidenceValid"] = True
+    if name == "trivy" and "Results" not in payload:
+        # Validation has already established the official empty shape.
+        result.summary["reason"] = translate(None, "trivy_empty_scan")
+        result.summary["emptyScan"] = True
     return findings
 
 

@@ -54,7 +54,7 @@ jgates api GET /api/semantic --cwd . --json
 jgates api PUT /api/config/semantic/provider --cwd . --body-file semantic-provider.json --json
 ```
 
-No corpo, use em `expectedRevision` o valor de `form.revision` retornado por `GET /api/semantic` e envie `provider`, `model` e o `reasoningEffort` ou `variant` que o provedor suporta. Consulte os esquemas de gravação com `jgates api routes /api/config/semantic --json`. Para versionar a configuração, escreva os mesmos campos em `extensions.semantic-gate` no `jgates.yml`. Omita os campos que devem herdar o padrão. No OpenCode, use em `variant` o nome exato que o catálogo informa para o modelo.
+No corpo, use em `expectedRevision` o valor de `form.revision` retornado por `GET /api/semantic` e envie `provider`, `model` e o `reasoningEffort` ou `variant` que o provedor suporta. Salvar um provedor não liga um projeto desativado: envie também `"enable": true` para ligar a revisão por IA. Consulte os esquemas de gravação com `jgates api routes /api/config/semantic --json`. Para versionar a configuração, escreva os mesmos campos em `extensions.semantic-gate` no `jgates.yml`. Omita os campos que devem herdar o padrão. No OpenCode, use em `variant` o nome exato que o catálogo informa para o modelo.
 
 O catálogo vem da CLI instalada ou da API do provedor. Codex e OpenCode informam opções específicas por modelo. A ajuda do Claude Code lista os esforços aceitos pela CLI como um todo. Os provedores via API informam opções por modelo quando o catálogo inclui esse dado. Um servidor local em execução mantém as consultas bem-sucedidas em cache por até 30 minutos. Use `--server` para compartilhar esse cache pela CLI e `?refresh=1` para consultar novamente. O comando independente `semantic-gate` também aceita `--variant` ou `SEMANTIC_GATE_VARIANT`.
 
@@ -303,6 +303,8 @@ extensions:
 
 ```markdown
 <!-- .jgates/semantic-review.md -->
+A prévia avisa quando não consegue ler um arquivo de prompt configurado. Confira o caminho se pretendia usar um prompt personalizado. O aviso sozinho não bloqueia a revisão.
+
 ## Project Criteria
 
 - Money values are never floats: block a change that adds one.
@@ -324,7 +326,7 @@ A conclusão fica em `result.semantic`, ao lado da decisão e sem alterá-la. O 
 | `not-configured` | Foi pedida com `--semantic`, mas não há provider configurado. |
 | `unavailable` | O provider não respondeu ou recusou. |
 | `timeout` | Passou do `timeoutSeconds`. |
-| `budget-exhausted` | Passou do `maxCalls` (uma chamada por trecho de contexto). |
+| `budget-exhausted` | A revisão usou o orçamento de `maxCalls` antes de concluir o trabalho obrigatório, incluindo eventuais reparos da resposta. |
 | `blocked` | `masking.onMatch: block` e o mascaramento achou algo; nada foi enviado (`code: MASKING_BLOCKED`). |
 
 Quando o mascaramento impede o envio, `result.semantic.code` diz por quê: `MASKING_COMMAND_FAILED` ou `MASKING_UNRESOLVED` (estado `unavailable`) e `MASKING_BLOCKED` (estado `blocked`).
@@ -360,7 +362,23 @@ Durante uma revisão o agente roda sem os seus hooks: o Codex com o recurso de h
 - O smoke com um provider real ainda não foi feito; os testes usam um provider falso e não gastam tokens. Veja [limitações](limitations.pt-BR.md).
 - O pedido é a flag `--semantic`, não um campo do `plan.json`: um `jgates run --plan ./plan.json` não carrega o pedido, e o hash do plano não muda por causa da revisão.
 - O custo é seu: `maxCalls` limita as chamadas e `costPerCall`, quando informado, faz o resultado trazer o custo total (chamadas vezes o valor).
+- `SEMANTIC_DISABLED`: a revisão por IA está desligada no `jgates.yml`; ligue-a em Ferramentas (ou envie `"enable": true` ao salvar o provedor).
+- `SEMANTIC_CREDENTIAL_MISSING`: o provedor precisa da sua chave de API; defina-a em Provedores e chaves ou no ambiente.
+- `METHOD_NO_SUBJECT_IN_FOCUS`: nenhum dos assuntos selecionados está no foco do método, então o método não se aplica a este escopo.
+- `REUSE_SUBJECT_CHANGED`: um assunto mudou em relação à base de comparação, então uma revisão anterior dele não é reaproveitada e ele é examinado de novo.
 
 ## Usar com um agente
 
 O contexto para agente e o ciclo de correção estão em [agentes](agents.pt-BR.md). A revisão por IA é complementar a eles, não substitui o gate determinístico.
+
+## Escopo e limites de prompt do comando independente
+
+No comando independente `semantic-gate`, use `--scope changed`, `--scope full` ou `--scope paths`. Uma comparação de mudanças com `--base` e `--head` resolve as referências antes da revisão e lê o código e os arquivos de exclusão do repositório a partir da revisão final fixada. Referências inválidas e caminhos solicitados ausentes causam erros de escopo. Seleções completas ou por caminho que terminam vazias são recusadas. Um escopo de mudanças válido sem arquivos restantes indica se não houve mudanças ou se tudo foi excluído. Caminhos omitidos identificam a regra correspondente. Os padrões respeitam a raiz e as correspondências recursivas, e a inclusão explícita tem precedência. A opção de arquivos não rastreados vale nos três modos ao usar a árvore de trabalho.
+
+`--max-file-chars` limita o texto decodificado e `--max-file-bytes` limita os bytes separadamente (as configurações são `maxFileChars` e `maxFileBytes`, ou as variáveis de ambiente `SEMANTIC_GATE_MAX_FILE_CHARS` e `SEMANTIC_GATE_MAX_FILE_BYTES`). Revisões grandes dividem as solicitações e a síntese em prompts com tamanho limitado. Um bloqueio encontrado em um trecho é preservado quando omitido na síntese, salvo quando a síntese justifica a decisão sobre aquela ocorrência. Opções desconhecidas, fora do comando certo ou sem valor geram diagnósticos. `--no-verify` em `models set-default` pula a verificação do provedor.
+
+## Executar e compartilhar a revisão
+
+A prévia usa as escolhas atuais sem gravá-las como padrões. Informe um modelo não vazio ou restaure os padrões. Uma nova consulta ao catálogo prevalece sobre respostas antigas. Um gateway nomeado precisa da credencial configurada. Se as revisões estiverem desligadas, a etapa do provedor pede ativação explícita. Um plano desatualizado pode recusar o início e mostrar o bloqueio na prévia atualizada.
+
+As solicitações ao provedor recebem o tempo restante e o sinal de cancelamento. O orçamento confere os tokens restantes antes da chamada. Um excesso informado pela CLI do agente deixa a revisão incompleta. A telemetria separa os turnos do provedor e as chamadas de processo do agente e indica quando a CLI desconhece a contagem de turnos. Uma revisão consultiva anexada com resposta inválida pode receber um reparo se houver orçamento para mais uma chamada. O Quality exibe a revisão consultiva em um cartão próprio com o diagnóstico, o modelo exato e as chamadas. Uma revisão incompleta já encerrada pode ser copiada ou baixada como Markdown ou JSON, mesmo com zero achados.

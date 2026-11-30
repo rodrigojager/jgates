@@ -1,68 +1,163 @@
-// Comparison of a run with the run marked as baseline: findings are told apart by fingerprint into new, resolved and
-// kept. A different policy, rules or scope (or a reduced or partial run) is reported as a warning and the comparison
-// is flagged not comparable: the lists are still there, but they must not be read as a like-for-like diff.
-import type { BaselineComparison, ResultFinding, RunResult } from "../run/types.js";
+// Read archived findings and compare the evidence of two validation runs.
+import fs from "node:fs";
+import path from "node:path";
+import { translator } from "../../i18n/index.js";
+import type { BaselineComparison, ComparisonClassCounts, ComparisonDimension, ComparisonFindingClass, ResultFinding, RunResult } from "../run/types.js";
+import { assignFingerprints, FINGERPRINT_PREFIX, findingGroupKey, normalizeFindingPath } from "./fingerprint.js";
 import { isInformational, isReview } from "./wording.js";
 
-type Warning = BaselineComparison["warnings"][number];
+const t = translator("baseline");
+type ComparisonInput = Pick<RunResult, "findings" | "provenance" | "selection" | "reduced" | "partial" | "complete">;
 
-const hashesOf = (r: Pick<RunResult, "provenance">): Record<string, string> => {
-  const h = (r.provenance as { hashes?: Record<string, string> } | undefined)?.hashes;
-  return h && typeof h === "object" ? h : {};
-};
-
-function differs(a: Record<string, string>, b: Record<string, string>, keys: string[]): boolean {
-  return keys.some((k) => a[k] !== undefined && b[k] !== undefined && a[k] !== b[k]);
+function comparableFindings(findings: ResultFinding[]): ResultFinding[] {
+  if (findings.every((f) => f.fingerprint?.startsWith(FINGERPRINT_PREFIX))) return findings;
+  const normalized = assignFingerprints(findings);
+  // Keep identities that were already recorded as v1.
+  return normalized.map((f, i) => findings[i]!.fingerprint?.startsWith(FINGERPRINT_PREFIX) ? findings[i]! : f);
 }
 
-export function compareWithBaseline(
-  baseline: Pick<RunResult, "findings" | "provenance" | "selection" | "reduced" | "runId" | "partial">,
-  current: Pick<RunResult, "findings" | "provenance" | "selection" | "reduced">,
-): BaselineComparison {
-  const warnings: Warning[] = [];
-  const bh = hashesOf(baseline);
-  const ch = hashesOf(current);
-  if (baseline.partial) warnings.push({ code: "BASELINE_PARTIAL", message: "the baseline run did not finish" });
-  if (baseline.reduced || current.reduced) warnings.push({ code: "REDUCED_RUN", message: "a run with checks switched off for that run is a partial round" });
-  if (differs(bh, ch, ["policy"])) warnings.push({ code: "POLICY_CHANGED", message: "the policy differs between the baseline and this run" });
-  if (differs(bh, ch, ["config", "templates", "tools", "nativeFiles"])) {
-    warnings.push({ code: "RULES_CHANGED", message: "the rules, tools or configuration differ between the baseline and this run" });
-  }
-  const scopeOf = (r: { selection?: RunResult["selection"] }) => JSON.stringify([r.selection?.scope ?? null, r.selection?.request ?? null]);
-  if (scopeOf(baseline) !== scopeOf(current)) warnings.push({ code: "SCOPE_CHANGED", message: "the scope differs between the baseline and this run" });
+export function normalizeForComparison(result: RunResult): RunResult {
+  return { ...result, findings: comparableFindings(result.findings ?? []) };
+}
 
-  const m = matchFindings(baseline.findings ?? [], current.findings);
-  // Informational findings (they do not block) are counted apart: `new` and `kept` hold the blocking side only.
-  const keptInformational = m.keptFlags.filter((flag, i) => flag && isInformational(current.findings[i]!)).length;
-  const blockingSide = (f: ResultFinding): boolean => !isInformational(f) && f.review !== true;
-  const kept = m.keptFlags.filter((flag, i) => flag && blockingSide(current.findings[i]!)).length;
-  const informationalNow = current.findings.filter(isInformational).length;
-  const resolvedInformational = m.resolved.filter(isInformational).length;
-  const keptReview = m.keptFlags.filter((flag, i) => flag && isReview(current.findings[i]!)).length;
-  const reviewNow = current.findings.filter(isReview).length;
-  const resolvedReview = m.resolved.filter(isReview).length;
-  const resolved = m.resolved.map((f) => ({
+export function readComparableResult(runDir: string): RunResult | null {
+  try {
+    const result = JSON.parse(fs.readFileSync(path.join(runDir, "result.json"), "utf8")) as RunResult | null;
+    if (!result || typeof result !== "object" || Array.isArray(result)) return null;
+    return normalizeForComparison(result);
+  } catch {
+    return null;
+  }
+}
+
+export function coverageOf(result: Pick<RunResult, "partial" | "complete">): "complete" | "incomplete" | "unfinished" {
+  if (result.partial === true) return "unfinished";
+  return result.complete === false ? "incomplete" : "complete";
+}
+
+const hashesOf = (r: Pick<RunResult, "provenance">): Record<string, string> => {
+  const hashes = (r.provenance as { hashes?: Record<string, string> } | undefined)?.hashes;
+  return hashes && typeof hashes === "object" ? hashes : {};
+};
+
+function dimensionOf(base?: string, head?: string): ComparisonDimension {
+  if (!base || !head) return "unknown";
+  return base === head ? "same" : "different";
+}
+
+function rulesDimension(base: Record<string, string>, head: Record<string, string>): ComparisonDimension {
+  const dimensions = ["config", "templates", "tools", "nativeFiles"].map((key) => dimensionOf(base[key], head[key]));
+  if (dimensions.includes("different")) return "different";
+  return dimensions.includes("unknown") ? "unknown" : "same";
+}
+
+function scopeKey(selection: RunResult["selection"] | undefined): string | undefined {
+  if (!selection?.scope && !selection?.request) return undefined;
+  const request = selection.request ? { ...selection.request } : null;
+  if (request) {
+    for (const key of ["paths", "skip", "only"]) {
+      const values = request[key];
+      if (Array.isArray(values) && values.every((value) => typeof value === "string")) {
+        request[key] = [...new Set(values.map(normalizeFindingPath))].sort();
+      }
+    }
+  }
+  return JSON.stringify([selection.scope ?? null, request]);
+}
+
+/** A dismissed Review finding stays out of the active counts. */
+export function findingClass(finding: ResultFinding): ComparisonFindingClass | undefined {
+  if (isInformational(finding)) return "informational";
+  if (isReview(finding)) return "review";
+  return finding.review === true ? undefined : "blocking";
+}
+
+function baselineFinding(f: ResultFinding): BaselineComparison["resolved"][number] {
+  return {
     fingerprint: f.fingerprint!,
     ruleId: f.ruleId,
     tool: f.tool,
     ...(f.location?.path ? { path: f.location.path } : {}),
     ...(typeof f.location?.line === "number" ? { line: f.location.line } : {}),
-  }));
-  return {
-    runId: baseline.runId,
-    comparable: warnings.length === 0,
-    warnings,
-    new: current.findings.filter(blockingSide).length - kept,
-    kept,
-    newInformational: informationalNow - keptInformational,
-    keptInformational,
-    resolvedInformational,
-    newReview: reviewNow - keptReview,
-    keptReview,
-    resolvedReview,
-    resolved,
-    matchedBy: m.matchedBy,
+    class: findingClass(f) ?? "review",
   };
+}
+
+export function classCountsOf(cmp: BaselineComparison): ComparisonClassCounts {
+  const typed = cmp.resolved.every((item) => item.class !== undefined);
+  const resolved = (kind: ComparisonFindingClass): number => cmp.resolved.filter((item) => item.class === kind).length;
+  const informational = typed ? resolved("informational") : cmp.resolvedInformational ?? 0;
+  const review = typed ? resolved("review") : cmp.resolvedReview ?? 0;
+  return {
+    blocking: { new: cmp.new, kept: cmp.kept, resolved: cmp.resolved.length - informational - review },
+    informational: { new: cmp.newInformational ?? 0, kept: cmp.keptInformational ?? 0, resolved: informational },
+    review: { new: cmp.newReview ?? 0, kept: cmp.keptReview ?? 0, resolved: review },
+  };
+}
+
+export interface RunComparison {
+  summary: BaselineComparison;
+  added: ResultFinding[];
+  kept: ResultFinding[];
+  resolved: ResultFinding[];
+  unverified: ResultFinding[];
+}
+
+export function compareRuns(base: ComparisonInput & Pick<RunResult, "runId">, head: ComparisonInput): RunComparison {
+  const baseCoverage = coverageOf(base);
+  const headCoverage = coverageOf(head);
+  const baseHashes = hashesOf(base);
+  const headHashes = hashesOf(head);
+  const dimensions = {
+    policy: dimensionOf(baseHashes.policy, headHashes.policy),
+    rules: rulesDimension(baseHashes, headHashes),
+    scope: dimensionOf(scopeKey(base.selection), scopeKey(head.selection)),
+  };
+  const codes: string[] = [];
+  if (baseCoverage === "unfinished") codes.push("BASELINE_PARTIAL");
+  if (headCoverage === "unfinished") codes.push("HEAD_PARTIAL");
+  if (baseCoverage === "incomplete") codes.push("BASELINE_INCOMPLETE");
+  if (headCoverage === "incomplete") codes.push("HEAD_INCOMPLETE");
+  if (base.reduced || head.reduced) codes.push("REDUCED_RUN");
+  if (dimensions.policy === "different") codes.push("POLICY_CHANGED");
+  if (dimensions.rules === "different") codes.push("RULES_CHANGED");
+  if (dimensions.scope === "different") codes.push("SCOPE_CHANGED");
+
+  const before = comparableFindings(base.findings ?? []);
+  const after = comparableFindings(head.findings ?? []);
+  const match = matchFindings(before, after);
+  const added = after.filter((_, i) => !match.keptFlags[i]);
+  const kept = after.filter((_, i) => match.keptFlags[i]);
+  const canResolve = headCoverage === "complete" && baseCoverage !== "unfinished";
+  const resolved = canResolve ? match.resolved : [];
+  const unverified = canResolve ? [] : match.resolved;
+  const count = (findings: ResultFinding[], kind: ComparisonFindingClass): number =>
+    findings.filter((finding) => findingClass(finding) === kind).length;
+  const resolvedItems = resolved.map(baselineFinding);
+  const summary: BaselineComparison = {
+    runId: base.runId,
+    comparable: codes.length === 0,
+    warnings: codes.map((code) => ({ code, message: t(`baseline_warning_${code}`) })),
+    dimensions,
+    new: count(added, "blocking"),
+    kept: count(kept, "blocking"),
+    newInformational: count(added, "informational"),
+    keptInformational: count(kept, "informational"),
+    resolvedInformational: resolvedItems.filter((item) => item.class === "informational").length,
+    newReview: count(added, "review"),
+    keptReview: count(kept, "review"),
+    resolvedReview: resolvedItems.filter((item) => item.class === "review").length,
+    resolved: resolvedItems,
+    unverified: unverified.map(baselineFinding),
+    unverifiedCount: unverified.length,
+    matchedBy: match.matchedBy,
+  };
+  summary.classes = classCountsOf(summary);
+  return { summary, added, kept, resolved, unverified };
+}
+
+export function compareWithBaseline(base: ComparisonInput & Pick<RunResult, "runId">, head: ComparisonInput): BaselineComparison {
+  return compareRuns(base, head).summary;
 }
 
 /** Marks each finding of the current run as new or kept against the baseline. */
@@ -79,17 +174,13 @@ export interface FindingMatch {
   matchedBy: NonNullable<BaselineComparison["matchedBy"]>;
 }
 
-const groupOf = (f: ResultFinding): string => JSON.stringify([f.tool, f.ruleId, f.location?.path ?? ""]);
+type MatchMode = Exclude<FindingMatch["matchedBy"], "mixed">;
 
-/**
- * The one matcher of the baseline comparison. Findings are grouped by tool, rule and path. A group whose findings, on both
- * sides, all carry an anchor is matched by anchor; every other group is matched by the fingerprint v1 as always. Never a mix
- * inside one group.
- */
-export function matchFindings(before: ResultFinding[], now: ResultFinding[]): FindingMatch {
+/** Each tool, rule and normalized path group uses one key shared by both sides. */
+export function matchFindings(before: ResultFinding[], now: ResultFinding[], occurrenceOnly = false): FindingMatch {
   const groups = new Map<string, { b: ResultFinding[]; c: ResultFinding[] }>();
   const slot = (f: ResultFinding) => {
-    const key = groupOf(f);
+    const key = findingGroupKey(f);
     let g = groups.get(key);
     if (!g) groups.set(key, (g = { b: [], c: [] }));
     return g;
@@ -97,25 +188,57 @@ export function matchFindings(before: ResultFinding[], now: ResultFinding[]): Fi
   for (const f of before) slot(f).b.push(f);
   for (const f of now) slot(f).c.push(f);
 
-  const byAnchor = new Map<string, boolean>();
-  let anchorGroups = 0;
-  let fingerprintGroups = 0;
-  for (const [key, g] of groups) {
-    const useAnchor = g.b.length > 0 && g.c.length > 0 && g.b.every((f) => !!f.anchor) && g.c.every((f) => !!f.anchor);
-    byAnchor.set(key, useAnchor);
-    if (g.b.length > 0 && g.c.length > 0) useAnchor ? anchorGroups++ : fingerprintGroups++;
+  const groupModes = new Map<string, MatchMode>();
+  const usedModes = new Set<MatchMode>();
+  for (const [key, { b, c }] of groups) {
+    if (b.length === 0 || c.length === 0) continue;
+    const allHave = (field: "identity" | "anchor") => b.every((f) => !!f[field]) && c.every((f) => !!f[field]);
+    const mode = allHave("identity") ? "identity" : allHave("anchor") ? "anchor" : "fingerprint";
+    groupModes.set(key, mode);
+    usedModes.add(mode);
   }
-  const keyOf = (f: ResultFinding): string | undefined => (byAnchor.get(groupOf(f)) ? f.anchor : f.fingerprint);
+  const keyOf = (f: ResultFinding): string | undefined => f[groupModes.get(findingGroupKey(f)) ?? "fingerprint"];
+
+  if (occurrenceOnly) {
+    const occurrenceKey = (f: ResultFinding): string => {
+      const key = keyOf(f);
+      return key ? JSON.stringify([findingGroupKey(f), key]) : "";
+    };
+    const blocking = (finding: ResultFinding): boolean => finding.blocking && !finding.waived;
+    const available = new Map<string, { blocking: number[]; other: number[] }>();
+    before.forEach((finding, index) => {
+      const key = occurrenceKey(finding);
+      if (!key) return;
+      let group = available.get(key);
+      if (!group) available.set(key, (group = { blocking: [], other: [] }));
+      (blocking(finding) ? group.blocking : group.other).push(index);
+    });
+    const used = new Set<number>();
+    const keptFlags = now.map(() => false);
+    for (const mustBlock of [true, false]) now.forEach((finding, index) => {
+      if (blocking(finding) !== mustBlock) return;
+      const group = available.get(occurrenceKey(finding));
+      const matched = mustBlock ? group?.blocking.pop() : group?.other.pop() ?? group?.blocking.pop();
+      if (matched === undefined) return;
+      used.add(matched);
+      keptFlags[index] = true;
+    });
+    return {
+      keptFlags,
+      resolved: before.filter((_, index) => !used.has(index)),
+      matchedBy: usedModes.size > 1 ? "mixed" : usedModes.values().next().value ?? "fingerprint",
+    };
+  }
 
   const known = new Set<string>();
   for (const f of before) {
     const k = keyOf(f);
-    if (k) known.add(groupOf(f) + "\n" + k);
+    if (k) known.add(findingGroupKey(f) + "\n" + k);
   }
   const seen = new Set<string>();
   const keptFlags = now.map((f) => {
     const k = keyOf(f);
-    const full = k ? groupOf(f) + "\n" + k : "";
+    const full = k ? findingGroupKey(f) + "\n" + k : "";
     if (k && known.has(full)) {
       seen.add(full);
       return true;
@@ -127,11 +250,17 @@ export function matchFindings(before: ResultFinding[], now: ResultFinding[]): Fi
   for (const f of before) {
     const k = keyOf(f);
     if (!k) continue;
-    const full = groupOf(f) + "\n" + k;
+    const full = findingGroupKey(f) + "\n" + k;
     if (seen.has(full) || emitted.has(full)) continue;
     emitted.add(full);
     resolved.push(f);
   }
-  const matchedBy = anchorGroups > 0 && fingerprintGroups > 0 ? "mixed" : anchorGroups > 0 ? "anchor" : "fingerprint";
+  const matchedBy = usedModes.size > 1 ? "mixed" : usedModes.values().next().value ?? "fingerprint";
   return { keptFlags, resolved, matchedBy };
+}
+
+/** New head occurrences against a snapshot of the base, in head order. */
+export function newFindingsAgainst(base: ResultFinding[], head: ResultFinding[]): ResultFinding[] {
+  const { keptFlags } = matchFindings(assignFingerprints(base), assignFingerprints(head));
+  return head.filter((_, index) => !keptFlags[index]);
 }

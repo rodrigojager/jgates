@@ -69,6 +69,10 @@ for (const language of ["pt-BR", "en"] as const) {
       for (const route of SCREENS) {
         await page.goto(`${origin}/#${route}`);
         await expect(page.locator("main h1").first()).toBeVisible({ timeout: 30_000 });
+        if (route === "/config") {
+          await expect(page.locator("#df-profiles-minimal-scope-label")).toBeVisible();
+          await expect(page.locator("main [data-picker=profile] option[value=minimal]").first()).toBeAttached();
+        }
         await page.waitForLoadState("networkidle").catch(() => undefined);
         const text = await visibleText(page);
         for (const re of leaks) if (re.test(text)) found.push(`${route}: ${re} in "${(re.exec(text)?.[0] ?? "").slice(0, 60)}"`);

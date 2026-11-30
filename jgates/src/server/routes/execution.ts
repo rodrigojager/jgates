@@ -1,6 +1,6 @@
 // Configuração > Execução: concurrency, network, fail-fast and the budgets of a run. They are policy of
 // the repository (execution.* in jgates.yml), not a personal preference, and each one is written by patch. The origin of
-// every value is the one `config resolve --explain` gives. Fields the engine does not apply yet say so (the budgets); failFast is read by `jgates run`.
+// every value is the one `config resolve --explain` gives.
 import path from "node:path";
 import { patchYamlText, readRevision, type YamlEdit } from "../../core/codecs/yaml/index.js";
 import { unifiedDiff } from "../../core/documents/diff.js";
@@ -9,6 +9,7 @@ import { encodePointer } from "../../core/config/resolve/index.js";
 import { fileDiagnostics, invalidateProjectCache, projectResolveReadable } from "../../core/cache/project.js";
 import { concurrencyFacts, configuredConcurrency } from "../../core/run/concurrency.js";
 import { chooseConcurrency, MAX_AUTOMATIC_CONCURRENCY } from "../../core/runner/concurrency.js";
+import { DEFAULT_TIMEOUT_SECONDS } from "../../core/plan/build.js";
 import { HttpError, refuseMsg } from "../http.js";
 import type { RouteDefinition, ServerContext } from "../types.js";
 import { assertWritable, conflict, patchConfigFile } from "./templates.js";
@@ -37,14 +38,14 @@ const FIELDS: FieldSpec[] = [
   { key: "concurrency", path: ["execution", "concurrency"], kind: "integer", applied: true, fallback: 1, presets: [1, 2, 4, 8] },
   { key: "network", path: ["execution", "network"], kind: "enum", options: ["explicit", "allow", "deny"], applied: true, fallback: "explicit" },
   { key: "failFast", path: ["execution", "failFast"], kind: "boolean", applied: true, fallback: false },
-  { key: "timeoutSeconds", path: ["execution", "timeoutSeconds"], kind: "integer", applied: true, fallback: null, unit: "seconds", presets: SECONDS },
+  { key: "timeoutSeconds", path: ["execution", "timeoutSeconds"], kind: "integer", applied: true, fallback: DEFAULT_TIMEOUT_SECONDS, unit: "seconds", presets: SECONDS },
   { key: "dataMaxAgeDays", path: ["execution", "dataMaxAgeDays"], kind: "integer", applied: true, fallback: 7, unit: "days", presets: [1, 3, 7, 14, 30] },
   { key: "extensionImage", path: ["execution", "extensionImage"], kind: "enum", options: ["forbid", "pinned"], applied: true, fallback: null },
   { key: "trustSelfReported", path: ["execution", "trustSelfReported"], kind: "boolean", applied: true, fallback: false },
-  { key: "budgets.totalSeconds", path: ["execution", "budgets", "totalSeconds"], kind: "integer", applied: false, fallback: null, unit: "seconds", presets: SECONDS },
-  { key: "budgets.memoryMegabytes", path: ["execution", "budgets", "memoryMegabytes"], kind: "integer", applied: false, fallback: null, unit: "megabytes", presets: MEGABYTES },
-  { key: "budgets.processes", path: ["execution", "budgets", "processes"], kind: "integer", applied: false, fallback: null, presets: [1, 2, 4, 8, 16] },
-  { key: "budgets.logMegabytes", path: ["execution", "budgets", "logMegabytes"], kind: "integer", applied: false, fallback: null, unit: "megabytes", presets: [16, 64, 128, 256, 512, 1024] },
+  { key: "budgets.totalSeconds", path: ["execution", "budgets", "totalSeconds"], kind: "integer", applied: true, fallback: null, unit: "seconds", presets: SECONDS },
+  { key: "budgets.memoryMegabytes", path: ["execution", "budgets", "memoryMegabytes"], kind: "integer", applied: true, fallback: null, unit: "megabytes", presets: MEGABYTES },
+  { key: "budgets.processes", path: ["execution", "budgets", "processes"], kind: "integer", applied: true, fallback: null, presets: [1, 2, 4, 8, 16] },
+  { key: "budgets.logMegabytes", path: ["execution", "budgets", "logMegabytes"], kind: "integer", applied: true, fallback: null, unit: "megabytes", presets: [16, 64, 128, 256, 512, 1024] },
 ];
 
 function describe(server: ServerContext): Rec {

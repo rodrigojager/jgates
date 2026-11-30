@@ -4,6 +4,8 @@
   "reason_ENGINE_NOT_INSTALLED_action": "Download Docker Desktop",
   "reason_ENGINE_STOPPED": "{engine} is installed, but it is stopped.",
   "reason_ENGINE_STOPPED_action": "Open Docker Desktop",
+  "reason_ENGINE_UNREACHABLE": "JGates could not reach {engine} at the configured endpoint {endpoint}.",
+  "reason_ENGINE_UNREACHABLE_action": "Open Environment",
   "reason_ENGINE_LOW_MEMORY": "{engine} has {have} of memory; some checks of this plan need {need}.",
   "reason_ENGINE_LOW_MEMORY_action": "How to increase the memory",
   "reason_DISK_LOW": "{missing} more free space is needed to download the tools.",

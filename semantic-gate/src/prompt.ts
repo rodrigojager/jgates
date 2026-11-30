@@ -3,11 +3,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { SemanticGateError } from "./errors.js";
-import type { GitReviewContext, ObjectiveInput, PromptOverride, PromptSettings, SemanticGateConfig } from "./types.js";
+import type { BlockerRecord, ChunkOutcome, GitReviewContext, ObjectiveInput, PromptOverride, PromptSettings, SemanticGateConfig } from "./types.js";
 
 export interface PromptChunk {
   label: string;
   prompt: string;
+  files: string[];
 }
 
 // The texts of the prompts live in files of templates/ (the code only assembles them): the system prompt and the
@@ -139,43 +140,57 @@ export function buildPromptChunks(
   }
 
   const fileBlocks = context.changedFiles.map(formatFileBlock);
-  const allFiles = fileBlocks.join("\n\n");
-  const singlePrompt = `${shared}\n\n## File Context\n\n${allFiles}\n\n${finalInstruction(config)}`;
-
-  if (config.contextStrategy !== "chunked" && singlePrompt.length <= config.maxContextChars) {
-    return [{ label: "full-review", prompt: singlePrompt }];
-  }
-  if (config.contextStrategy === "single" && singlePrompt.length > config.maxContextChars) {
-    throw new SemanticGateError(
-      `Context exceeds maxContextChars (${singlePrompt.length} > ${config.maxContextChars}). Use a larger model or contextStrategy=chunked.`,
-      "context",
-    );
+  const files = context.changedFiles.map((file) => file.path);
+  if (config.contextStrategy !== "chunked") {
+    const length = promptLength(shared, fileBlocks, 0, config);
+    if (length <= config.maxContextChars) {
+      return [{ label: "full-review", prompt: chunkPrompt(shared, fileBlocks, 0, config), files }];
+    }
+    if (config.contextStrategy === "single") {
+      throw new SemanticGateError(
+        `Context exceeds maxContextChars (${length} > ${config.maxContextChars}). Use a larger model or contextStrategy=chunked.`,
+        "context",
+      );
+    }
   }
 
   const chunks: PromptChunk[] = [];
   let currentBlocks: string[] = [];
-  let currentLength = shared.length + finalInstruction(config).length + 40;
+  let start = 0;
+  const emitChunk = () => {
+    const index = chunks.length + 1;
+    chunks.push({
+      label: `chunk-${index}`,
+      prompt: chunkPrompt(shared, currentBlocks, index, config),
+      files: files.slice(start, start + currentBlocks.length),
+    });
+    start += currentBlocks.length;
+    currentBlocks = [];
+  };
 
   for (const block of fileBlocks) {
-    const blockLength = block.length + 2;
-    if (currentBlocks.length > 0 && currentLength + blockLength > config.maxContextChars) {
-      chunks.push(chunkPrompt(shared, currentBlocks, chunks.length + 1, config));
-      currentBlocks = [];
-      currentLength = shared.length + finalInstruction(config).length + 40;
+    if (
+      currentBlocks.length > 0 &&
+      promptLength(shared, [...currentBlocks, block], chunks.length + 1, config) > config.maxContextChars
+    ) {
+      emitChunk();
     }
-    if (blockLength + shared.length > config.maxContextChars) {
+    if (currentBlocks.length === 0 && promptLength(shared, [block], chunks.length + 1, config) > config.maxContextChars) {
       throw new SemanticGateError(
         `A single file context block exceeds maxContextChars. Lower maxFileChars/maxDiffChars or use a larger model.`,
         "context",
       );
     }
     currentBlocks.push(block);
-    currentLength += blockLength;
   }
 
-  if (currentBlocks.length > 0 || chunks.length === 0) {
-    chunks.push(chunkPrompt(shared, currentBlocks, chunks.length + 1, config));
+  if (currentBlocks.length === 0) {
+    const length = promptLength(shared, [], 1, config);
+    if (length > config.maxContextChars) {
+      throw new SemanticGateError(`Context exceeds maxContextChars (${length} > ${config.maxContextChars}).`, "context");
+    }
   }
+  emitChunk();
   return chunks;
 }
 
@@ -195,16 +210,69 @@ export function buildSynthesisPrompt(
   ].join("\n\n");
 }
 
-function chunkPrompt(
-  shared: string,
-  blocks: string[],
-  index: number,
+export interface SynthesisPartial extends ChunkOutcome {
+  blockers: BlockerRecord[];
+}
+
+export function buildSynthesisStages(
+  objective: ObjectiveInput,
+  context: GitReviewContext,
+  partials: SynthesisPartial[],
   config: SemanticGateConfig,
-): PromptChunk {
-  return {
-    label: `chunk-${index}`,
-    prompt: `${shared}\n\n## File Context Chunk ${index}\n\n${blocks.join("\n\n")}\n\n${finalInstruction(config)}`,
-  };
+  prompts: EffectivePrompts = resolvePrompts(config.prompts),
+  round = 1,
+): Array<{ label: string; prompt: string; partialIndexes: number[] }> {
+  const shared = buildSharedHeader(objective, context, config, prompts);
+  const contract = synthesisInstruction(config);
+  const serialize = (blocks: string[]) => [
+    shared,
+    "## Partial Semantic Reviews",
+    "Synthesize the reviews below into a gate result for the supplied subset. Keep the summary concise for subsequent synthesis.",
+    `[${blocks.join(",\n")}]`,
+    contract,
+  ].join("\n\n");
+  const partialBlocks = partials.map(({ label, result, blockers }) => {
+    const { status, score, hardBlockers, findings, requiredFixPlan, residualRisks, approvalNotes } = result;
+    return JSON.stringify({
+      label, status, score, hardBlockers, findings, requiredFixPlan, residualRisks, approvalNotes,
+      blockers: blockers.map(({ id, chunk, files, source, text }) => ({ id, chunk, files, source, text })),
+    });
+  });
+  const batches: Array<{ prompt: string; partialIndexes: number[] }> = [];
+  let currentBlocks: string[] = [];
+  let partialIndexes: number[] = [];
+  for (const [index, block] of partialBlocks.entries()) {
+    if (serialize([...currentBlocks, block]).length > config.maxContextChars) {
+      if (currentBlocks.length === 0 || serialize([block]).length > config.maxContextChars) return [];
+      batches.push({ prompt: serialize(currentBlocks), partialIndexes });
+      currentBlocks = [];
+      partialIndexes = [];
+    }
+    currentBlocks.push(block);
+    partialIndexes.push(index);
+  }
+  if (currentBlocks.length > 0) batches.push({ prompt: serialize(currentBlocks), partialIndexes });
+  return batches.map((batch, index) => ({
+    ...batch,
+    label: batches.length === 1 ? "final-synthesis" : `synthesis-${round}-${index + 1}`,
+  }));
+}
+
+function synthesisInstruction(config: SemanticGateConfig): string {
+  return [
+    finalInstruction(config),
+    'Include a "blockerDispositions" array in the same JSON object: [{"id":"supplied blocker ID","disposition":"adjudicated","reason":"concrete explanation based on the evidence"}].',
+    'Use only IDs supplied with these partial reviews. Omit undisputed dispositions or mark them "retained". The caller retains original blockers unless explicitly adjudicated with a reason.',
+  ].join("\n\n");
+}
+
+function chunkPrompt(shared: string, blocks: string[], index: number, config: SemanticGateConfig): string {
+  const heading = index === 0 ? "File Context" : `File Context Chunk ${index}`;
+  return `${shared}\n\n## ${heading}\n\n${blocks.join("\n\n")}\n\n${finalInstruction(config)}`;
+}
+
+function promptLength(shared: string, blocks: string[], index: number, config: SemanticGateConfig): number {
+  return chunkPrompt(shared, blocks, index, config).length;
 }
 
 function buildSharedHeader(

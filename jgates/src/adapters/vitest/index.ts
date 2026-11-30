@@ -19,7 +19,7 @@ import { parseLineCoverage, parseVitestReport, thresholdMessage, type VitestRepo
 import { COVERAGE_PROVIDER, findCoverageProvider, findVitest } from "./probe.js";
 import { scanProperties } from "./properties.js";
 import { describeSelection, detectIntegration, resolveIntegrationSelection } from "../../core/selection/tests.js";
-import { runModeOf } from "../test-common/index.js";
+import { judgeCoverage, planExecution, recordExecution, runModeOf, type ExecutionContract } from "../test-common/index.js";
 
 export { propertyTitles, scanProperties } from "./properties.js";
 export { vitestManifest } from "./manifest.js";
@@ -120,6 +120,9 @@ function planVitest(input: ExternalPlanInput): ExternalPlan {
   const config = chooseConfig(input);
   const wanted = wantedCapabilities(input);
   const { mode, integrationElsewhere } = runModeOf(wanted);
+  const instance = isRec(input.config?.tools) ? input.config.tools[input.tool] : undefined;
+  const component = isRec(instance) && typeof instance.component === "string" ? instance.component : null;
+  const execution = planExecution(input.config, mode, component);
   const wantsCoverage = mode !== "integration" && wanted.has(COVERAGE);
   const provider = findCoverageProvider(input.dir, input.componentRoot, probe);
   const coverageReady = probe.version !== null && provider.installed && !provider.mismatch;
@@ -170,6 +173,7 @@ function planVitest(input: ExternalPlanInput): ExternalPlan {
   if (wantsCoverage && !coverageReady && probe.version !== null) {
     conditions.push(provider.installed ? t("vitest_condition_provider_mismatch", { provider: COVERAGE_PROVIDER, found: provider.version ?? "?", version: probe.version }) : t("vitest_condition_provider_missing", { provider: COVERAGE_PROVIDER }));
   }
+  conditions.push(...execution.conditions);
   return {
     label: t("vitest_label"),
     command: {
@@ -190,7 +194,7 @@ function planVitest(input: ExternalPlanInput): ExternalPlan {
     output: { format: "json", schema: null },
     // The tests, the configuration and the setup files are the project's code: the cache never reuses this step.
     effects: { executesProjectCode: true },
-    contract: { mode, selection: described, integrationElsewhere, nothingToRun: mode === "integration" && !detection.present, coverage: { requested: wantsCoverage, collected: wantsCoverage && coverageReady, provider: COVERAGE_PROVIDER, providerVersion: provider.version } },
+    contract: { ...execution.contract, mode, component, selection: described, integrationElsewhere, nothingToRun: mode === "integration" && !detection.present, coverage: { requested: wantsCoverage, collected: wantsCoverage && coverageReady, provider: COVERAGE_PROVIDER, providerVersion: provider.version } },
   };
 }
 
@@ -221,7 +225,7 @@ async function runVitest(context: AdapterContext, plan: Plan, tool: string): Pro
   const stderrLog = path.join(context.logsDir, `${tool}.stderr.log`);
 
   const capOf = (i: PlanItem): string => i.capabilities[0] ?? "";
-  const contract = (invocation.contract ?? {}) as { mode?: string; selection?: string; nothingToRun?: boolean };
+  const contract = (invocation.contract ?? {}) as ExecutionContract & { mode?: string; component?: string | null; selection?: string; nothingToRun?: boolean };
   const integrationRun = contract.mode === "integration";
   // The tests stage: unit, or integration for an instance that runs only the integration selection.
   const unitItem = items.find((i) => capOf(i) === (integrationRun ? "integration" : UNIT));
@@ -257,6 +261,17 @@ async function runVitest(context: AdapterContext, plan: Plan, tool: string): Pro
   );
   base.logs = [relToRun(context.runDir, stdoutLog), relToRun(context.runDir, stderrLog)];
 
+  const { exitCode, signal } = result;
+  const nativeStatus = exitCode === null && signal ? `signal ${signal}` : `exit ${exitCode ?? "-"}`;
+  const withReason = (reasonCode: string): Partial<ResultStage> => ({
+    interpreted: false,
+    nativeStatus,
+    execution: { step: invocation.id, reasonCode },
+  });
+  const stderrTail = tail(result.stderr);
+  const unexplainedExit = (detail: string): AdapterOutput =>
+    all("error", t("vitest_exit_unexplained", { status: nativeStatus, detail: detail || "-" }), withReason("vitest_exit_unexplained"));
+  if (result.cancelled) return all("cancelled", t("vitest_cancelled"), withReason("vitest_cancelled"));
   if (result.spawnError) return { ...all("blocked", t("vitest_blocked", { detail: `${result.spawnError.code}: ${result.spawnError.message}` })), logs: base.logs };
   if (result.timedOut) return { ...all("timeout", t("vitest_timeout", { seconds: timeoutSeconds })), logs: base.logs };
 
@@ -277,13 +292,32 @@ async function runVitest(context: AdapterContext, plan: Plan, tool: string): Pro
   }
   if (!report) {
     // No report: nothing proves what the tests did, whatever the exit code says.
-    const detail = result.exitCode === 0 ? reportProblem : `${t("vitest_exit_error", { code: result.exitCode ?? "-", detail: tail(result.stderr) || String(result.signal ?? "") })} (${reportProblem})`;
-    return { ...all("error", result.exitCode === 0 ? t("vitest_invalid_output", { detail }) : detail, { interpreted: false }), logs: base.logs };
+    if (exitCode !== 0) return unexplainedExit([stderrTail, reportProblem].filter(Boolean).join("\n"));
+    return all("error", t("vitest_invalid_output", { detail: reportProblem }), { interpreted: false, nativeStatus });
+  }
+
+  const counts = report.counts;
+  const prefix = integrationRun ? "tests.integration" : "tests";
+  const metrics: NonNullable<AdapterOutput["metrics"]> = [
+    { id: `${prefix}.executed`, label: t("vitest_metric_executed"), unit: "count", value: counts.passed + counts.failed, scope: "workspace", origin: ADAPTER_ID },
+    { id: `${prefix}.passed`, label: t("vitest_metric_passed"), unit: "count", value: counts.passed, scope: "workspace", origin: ADAPTER_ID },
+    { id: `${prefix}.failed`, label: t("vitest_metric_failed"), unit: "count", value: counts.failed, scope: "workspace", origin: ADAPTER_ID },
+    { id: `${prefix}.skipped`, label: t("vitest_metric_skipped"), unit: "count", value: counts.skipped, scope: "workspace", origin: ADAPTER_ID },
+  ];
+  const testsPassed = report.success && report.failures.length === 0 && counts.failed === 0;
+  const testFailure = exitCode === 1 && report.failures.length > 0;
+  const threshold = exitCode !== null && exitCode !== 0 && testsPassed && collected && coverageItem
+    ? thresholdMessage(result.stderr)
+    : null;
+  if (exitCode === 0 && !testsPassed) {
+    return { ...all("error", t("vitest_exit_mismatch", { detail: stderrTail || "-" }), withReason("vitest_exit_mismatch")), metrics };
+  }
+  if (exitCode !== 0 && !testFailure && threshold === null) {
+    return { ...unexplainedExit(stderrTail), metrics };
   }
 
   const stages: ResultStage[] = [];
   const findings: ResultFinding[] = [];
-  const metrics: NonNullable<AdapterOutput["metrics"]> = [];
   const failedStage = testItem as PlanItem;
   const baseFinding = { tool: ADAPTER_ID, ...(version ? { toolVersion: version } : {}), category: "tests", severity: "error", normalizedSeverity: "high" as const, origin: ADAPTER_ID, blocking: true, blockingReason: "blocking-tool" as const, waived: false };
   // Property tests (fast-check) are told apart by reading the test files that ran; the report does not say.
@@ -292,25 +326,18 @@ async function runVitest(context: AdapterContext, plan: Plan, tool: string): Pro
   const scan = scanProperties(report.tests.map(hostOf).filter((a) => a !== ""));
   const propertyTests = report.tests.filter((r) => r.status !== "skipped" && r.status !== "pending" && r.status !== "todo" && (scan.byFile.get(hostOf(r))?.has(r.title) ?? false));
   const propertyFailed = propertyTests.filter((r) => r.status === "failed");
-  const isPropertyFailure = (f: (typeof report.failures)[number]): boolean => !f.suite && propertyFailed.some((r) => r.file === f.file && f.name.endsWith(r.title));
+  const propertyFailures = new Set(propertyFailed);
   for (const f of report.failures) {
-    const property = isPropertyFailure(f);
+    const assertion = report.tests[f.test];
+    const property = assertion !== undefined && propertyFailures.has(assertion);
     findings.push({
       ...baseFinding,
       stageId: (property && propertiesItem ? propertiesItem : failedStage).id,
       ruleId: f.suite ? "vitest.suite-failed" : property ? "vitest.property-failed" : "vitest.test-failed",
       message: t(f.suite ? "vitest_finding_suite" : property ? "vitest_finding_property" : "vitest_finding_test", { name: f.name, message: f.message || "-" }),
-      ...(f.file ? { location: { path: f.file, ...(f.line !== null ? { line: f.line } : {}), ...(f.column !== null ? { column: f.column } : {}) } } : {}),
+      ...(f.file ? { location: { path: f.file, ...(f.line !== null ? { line: f.line } : {}), ...(f.column !== null ? { column: Math.max(1, f.column) } : {}) } } : {}),
     });
   }
-  const counts = report.counts;
-  const prefix = integrationRun ? "tests.integration" : "tests";
-  metrics.push(
-    { id: `${prefix}.executed`, label: t("vitest_metric_executed"), unit: "count", value: counts.passed + counts.failed, scope: "workspace", origin: ADAPTER_ID },
-    { id: `${prefix}.passed`, label: t("vitest_metric_passed"), unit: "count", value: counts.passed, scope: "workspace", origin: ADAPTER_ID },
-    { id: `${prefix}.failed`, label: t("vitest_metric_failed"), unit: "count", value: counts.failed, scope: "workspace", origin: ADAPTER_ID },
-    { id: `${prefix}.skipped`, label: t("vitest_metric_skipped"), unit: "count", value: counts.skipped, scope: "workspace", origin: ADAPTER_ID },
-  );
   // No property metric for a project that does not use fast-check; one that does gets it even at zero.
   if (!integrationRun && (scan.usesFastCheck || propertyTests.length > 0)) {
     metrics.push(
@@ -319,54 +346,58 @@ async function runVitest(context: AdapterContext, plan: Plan, tool: string): Pro
     );
   }
 
-  // The coverage threshold is checked by Vitest itself: the exit code says it failed although every test passed.
-  const thresholdFailed = collected && report.success && result.exitCode !== 0;
-  if (!report.success && report.failures.length === 0) {
-    return { ...all("error", t("vitest_exit_error", { code: result.exitCode ?? "-", detail: tail(result.stderr) || "-" }), { interpreted: false }), logs: base.logs };
-  }
-
   const tt = translator("test-stacks");
   const owned = (item: PlanItem): number => findings.filter((f) => f.stageId === item.id).length;
   if (misplacedIntegration) stages.push(stageFor(misplacedIntegration, "blocked", tt("test_integration_own_instance", { tool })));
   if (unitItem) {
     const failed = owned(unitItem);
     const reason = t("vitest_reason_tests", { version: version ?? "?", executed: counts.passed + counts.failed, failed: report.failures.length, skipped: counts.skipped });
-    stages.push(stageFor(unitItem, "completed", integrationRun ? `${reason} (${contract.selection ?? "-"})` : reason, { blockingViolations: failed, findings: failed, nativeStatus: `exit ${result.exitCode ?? "-"}` }));
+    const stage = stageFor(unitItem, "completed", integrationRun ? `${reason} (${contract.selection ?? "-"})` : reason, { blockingViolations: failed, findings: failed, nativeStatus });
+    stages.push(recordExecution(stage, findings, {
+      counts: { executed: counts.passed + counts.failed, skipped: counts.skipped },
+      limits: contract.executionLimits, sawFailure: !testsPassed,
+      adapter: ADAPTER_ID, tool, version, component: contract.component ?? null,
+    }));
   }
   if (propertiesItem) {
     if (propertyTests.length === 0) stages.push(stageFor(propertiesItem, "not_applicable", tt("test_reason_no_properties", { framework: "fast-check" })));
     else {
       const n = owned(propertiesItem);
-      stages.push(stageFor(propertiesItem, "completed", tt("test_reason_properties", { framework: "fast-check", total: propertyTests.length, failed: propertyFailed.length }), { blockingViolations: n, findings: n, nativeStatus: `exit ${result.exitCode ?? "-"}` }));
+      stages.push(stageFor(propertiesItem, "completed", tt("test_reason_properties", { framework: "fast-check", total: propertyTests.length, failed: propertyFailed.length }), { blockingViolations: n, findings: n, nativeStatus }));
     }
   }
   if (coverageItem) {
     if (!collected) {
       stages.push(stageFor(coverageItem, "blocked", coverageInstruction(context, version, t)));
     } else {
-      let summary: ReturnType<typeof parseLineCoverage> | null = null;
+      let summary: ReturnType<typeof parseLineCoverage>;
       try {
         summary = parseLineCoverage(fs.readFileSync(summaryFile, "utf8"));
       } catch (error) {
         summary = { ok: false, problem: (error as Error).message };
       }
-      if (!summary.ok) {
-        stages.push(stageFor(coverageItem, "error", t("vitest_coverage_missing", { detail: summary.problem }), { interpreted: false }));
+      const judgement = judgeCoverage(summary.ok
+        ? { ok: true, ...summary.lines, basis: "lines", format: "Istanbul json-summary" }
+        : summary, null);
+      const metric = { id: "coverage.lines", label: t("vitest_metric_coverage_lines"), scope: "workspace", origin: ADAPTER_ID };
+      const blocking = threshold !== null ? 1 : 0;
+      if (threshold !== null) {
+        findings.push({
+          ...baseFinding,
+          stageId: coverageItem.id,
+          ruleId: "vitest.coverage-threshold",
+          category: "coverage",
+          message: t("vitest_finding_threshold", { message: threshold }),
+        });
+      }
+      if (judgement.kind === "measured") {
+        const { covered, total, percent } = judgement;
+        metrics.push(ratioMetric({ ...metric, numerator: covered, denominator: total }));
+        stages.push(stageFor(coverageItem, "completed", t("vitest_reason_coverage", { covered, total, percent }), { blockingViolations: blocking, findings: blocking, nativeStatus }));
       } else {
-        metrics.push(ratioMetric({ id: "coverage.lines", label: t("vitest_metric_coverage_lines"), numerator: summary.lines.covered, denominator: summary.lines.total, scope: "workspace", origin: ADAPTER_ID }));
-        let blocking = 0;
-        if (thresholdFailed) {
-          blocking = 1;
-          findings.push({
-            ...baseFinding,
-            stageId: coverageItem.id,
-            ruleId: "vitest.coverage-threshold",
-            category: "coverage",
-            message: t("vitest_finding_threshold", { message: thresholdMessage(result.stderr) ?? t("vitest_threshold_generic") }),
-          });
-        }
-        const pct = summary.lines.total === 0 ? 0 : Math.round((summary.lines.covered / summary.lines.total) * 10000) / 100;
-        stages.push(stageFor(coverageItem, "completed", t("vitest_reason_coverage", { covered: summary.lines.covered, total: summary.lines.total, percent: pct }), { blockingViolations: blocking, findings: blocking, nativeStatus: `exit ${result.exitCode ?? "-"}` }));
+        const reason = judgement.kind === "unmeasured" ? t("vitest_coverage_empty") : t("vitest_coverage_missing", { detail: judgement.problem });
+        metrics.push({ ...metric, unit: "percent", measured: false, reason });
+        stages.push(stageFor(coverageItem, "completed", reason, { interpreted: false, blockingViolations: blocking, findings: blocking, nativeStatus }));
       }
     }
   }

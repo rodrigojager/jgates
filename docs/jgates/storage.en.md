@@ -56,7 +56,7 @@ jgates clean --workspace <id> --dry-run
 - `--toolchains`: the language and browser versions volume;
 - `--caches`: the shared package caches;
 - `--workspace <id>`: the volumes and own images of one workspace (the id is `ws_` followed by 16 hexadecimal digits; see `jgates workspaces list`);
-- `--orphans`: the objects of workspaces whose folder is gone;
+- `--orphans`: the objects of workspaces whose folder is gone or that were relinked to a new path;
 - `--runs`: only the runs retention.
 
 In **Preferences**, open **Storage** to see space by workspace and category, relink a moved workspace or remove the stored artifacts of a missing workspace after reviewing the preview. The general cleanup shows what it would remove before confirmation. The retention section shows the current limits, any environment overrides in use and the projected cleanup. Use the environment variables listed in [the data folder guide](data-folder.en.md) to configure limits, or pass limit flags to `jgates gc` for a single cleanup.
@@ -87,3 +87,11 @@ In the interface, **Remove everything from JGates…** on the Storage screen ask
 ## Runs retention
 
 `jgates gc` applies the retention to the runs of the data folder (30 days, 2 GiB per workspace, 10 GiB in total by default) and is the runs part of `clean`; see the [data folder](data-folder.en.md#inspect-and-clean).
+
+## Linked evidence and cleanup receipts
+
+Relinking gives old workspace history one owner. History and archived results, including their mascot checks, stay available from the new workspace. A missing workspace offers a link to Storage and a relink command for its ID.
+
+Retention previews inventory linked Quality runs, AI reviews, caches and other evidence. Apply rechecks identity, protection, baselines and active use before removing a target. The receipt distinguishes removed, already absent, refused and failed items, and credits only measured removals. Storage refreshes usage after cleanup, including when an in-use resource is retained.
+
+Cache entries that depend on the environment through runtime configuration are bypassed. Reuse checks the original evidence before copying it. If the original log or evidence has gone, JGates reruns the check and reports `EVIDENCE_LOST`.

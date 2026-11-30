@@ -5,8 +5,9 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { translator } from "../../i18n/index.js";
 import { resolveToolBindings } from "../../core/tools/index.js";
-import type { ArchitectureContract, ArchitectureRule, NormalizedGraph } from "../../core/architecture/index.js";
+import type { ArchitectureContract, ArchitectureLayer, ArchitectureRule, NormalizedGraph } from "../../core/architecture/index.js";
 import { importLinterManifest } from "./manifest.js";
 
 export interface NativeChoice {
@@ -89,12 +90,13 @@ export function globToRegExp(pattern: string): RegExp {
 }
 
 /** The modules of the graph that a layer covers, reduced to the outermost ones (a package stands for its submodules). */
-export function layerModules(layer: { paths?: string[]; modules?: string[]; language?: string }, graph: NormalizedGraph): string[] {
+export function layerModules(layer: ArchitectureLayer, graph: NormalizedGraph): string[] {
   const byPath = (layer.paths ?? []).map(globToRegExp);
   const byModule = (layer.modules ?? []).map(globToRegExp);
   const matched = new Set<string>();
   for (const node of graph.nodes) {
-    if (layer.language && node.language && node.language !== layer.language) continue;
+    if (layer.component && node.component !== layer.component) continue;
+    if (layer.language && node.language !== layer.language) continue;
     const p = (node.path ?? "").replace(/\\/g, "/");
     if ((p && byPath.some((r) => r.test(p))) || byModule.some((r) => r.test(node.id))) matched.add(node.id);
   }
@@ -108,6 +110,7 @@ export interface GeneratedContract {
   ruleId: string;
   source: string[];
   forbidden: string[];
+  missingLayers: string[];
 }
 
 export interface GeneratedConfig {
@@ -115,21 +118,36 @@ export interface GeneratedConfig {
   contracts: GeneratedContract[];
   /** Rules that could not become a contract (a layer with no module in the graph), with the reason. */
   skipped: Array<{ ruleId: string; reason: string }>;
+  residual: ArchitectureRule[];
+  translation: Array<{ ruleId: string; layer: string; role: "from" | "to"; modules: number }>;
 }
 
-/** The INI of the generated contracts. A layer that covers no module of the graph skips its rule (the evaluator then reports the gap). */
+/** Generate the enforceable contracts and pass uncovered layers to the evaluator. */
 export function generateConfig(contract: ArchitectureContract, rules: ArchitectureRule[], graph: NormalizedGraph, rootPackages: string[]): GeneratedConfig {
+  const t = translator("import-linter");
   const layers = new Map((contract.layers ?? []).map((l) => [l.id, l]));
   const contracts: GeneratedContract[] = [];
   const skipped: GeneratedConfig["skipped"] = [];
+  const residual: ArchitectureRule[] = [];
+  const translation: GeneratedConfig["translation"] = [];
   for (const rule of rules) {
-    const source = layers.has(rule.from as string) ? layerModules(layers.get(rule.from as string) as never, graph) : [];
-    const forbidden = [...new Set((rule.to ?? []).flatMap((id) => (layers.has(id) ? layerModules(layers.get(id) as never, graph) : [])))].sort();
+    const modulesOf = (id: string, role: "from" | "to"): string[] => {
+      const layer = layers.get(id);
+      const modules = layer ? layerModules(layer, graph) : [];
+      translation.push({ ruleId: rule.id, layer: id, role, modules: modules.length });
+      return modules;
+    };
+    const source = rule.from === undefined ? [] : modulesOf(rule.from, "from");
+    const targets = (rule.to ?? []).map((id) => ({ id, modules: modulesOf(id, "to") }));
+    const forbidden = [...new Set(targets.flatMap(({ modules }) => modules))].sort();
     if (source.length === 0 || forbidden.length === 0) {
-      skipped.push({ ruleId: rule.id, reason: source.length === 0 ? `layer ${rule.from} covers no Python module` : `the target layers of ${rule.id} cover no Python module` });
+      const reason = source.length === 0 ? t("il_source_layer_empty", { layer: rule.from ?? "-" }) : t("il_target_layers_empty", { rule: rule.id });
+      skipped.push({ ruleId: rule.id, reason });
       continue;
     }
-    contracts.push({ ruleId: rule.id, source, forbidden });
+    const missingLayers = targets.filter(({ modules }) => modules.length === 0).map(({ id }) => id);
+    contracts.push({ ruleId: rule.id, source, forbidden, missingLayers });
+    if (missingLayers.length > 0) residual.push({ ...rule, to: missingLayers });
   }
   const list = (values: string[]): string => values.map((v) => `    ${v}`).join("\n");
   const parts = [
@@ -150,5 +168,5 @@ export function generateConfig(contract: ArchitectureContract, rules: Architectu
       "",
     );
   }
-  return { text: parts.join("\n"), contracts, skipped };
+  return { text: parts.join("\n"), contracts, skipped, residual, translation };
 }

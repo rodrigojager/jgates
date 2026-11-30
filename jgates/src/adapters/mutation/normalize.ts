@@ -5,6 +5,8 @@
 // Score = detected / (detected + survived + not covered): the mutation-testing-elements definition. Mutants that did
 // not compile, crashed the runtime, were ignored or never ran are outside the denominator.
 
+import { displayPercent, validateRatioCounts } from "../../core/results/metrics.js";
+
 export interface SurvivingMutant {
   /** Workspace-relative file with forward slashes (a Python module path for mutmut until the adapter resolves it). */
   file: string;
@@ -26,12 +28,16 @@ export interface MutationReading {
   timedOut: number;
   survived: number;
   notCovered: number;
-  /** Compile errors, runtime errors, ignored and pending mutants: not part of the score. */
+  /** Compile errors, runtime errors and intentionally skipped or ignored mutants. */
   excluded: number;
+  total: number | null;
+  unfinished: number;
+  unknown: number;
+  accounting: { complete: boolean; missing: string | null };
   detected: number;
   /** The denominator of the score. */
   valid: number;
-  /** Percent with two decimals; null when nothing was valid (no mutant to judge). */
+  /** Display percent, or null when the population is incomplete or has no valid mutants. */
   score: number | null;
   survivors: SurvivingMutant[];
 }
@@ -47,10 +53,14 @@ const clip = (text: string): string => {
 };
 
 export function mutationScore(detected: number, valid: number): number | null {
-  return valid === 0 ? null : Math.round((detected / valid) * 10000) / 100;
+  return valid === 0 || validateRatioCounts(detected, valid) !== null ? null : displayPercent(detected, valid);
 }
 
-const empty = (engine: MutationReading["engine"], problem: string): MutationReading => ({ ok: false, problem, engine, killed: 0, timedOut: 0, survived: 0, notCovered: 0, excluded: 0, detected: 0, valid: 0, score: null, survivors: [] });
+const empty = (engine: MutationReading["engine"], problem: string): MutationReading => ({
+  ok: false, problem, engine, killed: 0, timedOut: 0, survived: 0, notCovered: 0, excluded: 0,
+  total: null, unfinished: 0, unknown: 0, accounting: { complete: false, missing: problem },
+  detected: 0, valid: 0, score: null, survivors: [],
+});
 
 /** Stryker's `json` reporter file (mutation-testing-elements report schema, schemaVersion 1). */
 export function parseStrykerReport(text: string): MutationReading {
@@ -91,9 +101,16 @@ export function parseStrykerReport(text: string): MutationReading {
           });
           break;
         }
-        default:
-          // CompileError, RuntimeError, Ignored, Pending: outside the score.
+        case "CompileError":
+        case "RuntimeError":
+        case "Ignored":
           out.excluded++;
+          break;
+        case "Pending":
+          out.unfinished++;
+          break;
+        default:
+          out.unknown++;
       }
     }
   }
@@ -103,7 +120,13 @@ export function parseStrykerReport(text: string): MutationReading {
 function finish(r: MutationReading): MutationReading {
   r.detected = r.killed + r.timedOut;
   r.valid = r.detected + r.survived + r.notCovered;
-  r.score = mutationScore(r.detected, r.valid);
+  const accounted = r.valid + r.excluded + r.unfinished + r.unknown;
+  const gaps: string[] = [];
+  if (r.total !== null && accounted !== r.total) gaps.push(`accounted for ${accounted} of ${r.total} reported mutants`);
+  if (r.unfinished > 0) gaps.push(`${r.unfinished} unfinished mutants`);
+  if (r.unknown > 0) gaps.push(`${r.unknown} mutants with unknown status`);
+  r.accounting = { complete: gaps.length === 0, missing: gaps.length === 0 ? null : gaps.join(", ") };
+  r.score = r.accounting.complete ? mutationScore(r.detected, r.valid) : null;
   r.survivors.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : (a.line ?? 0) - (b.line ?? 0) || (a.column ?? 0) - (b.column ?? 0) || (a.mutator < b.mutator ? -1 : 1)));
   return r;
 }
@@ -122,15 +145,23 @@ export function parseMutmutOutput(statsText: string, resultsText: string): Mutat
   if (!isRec(stats) || typeof stats.total !== "number" || typeof stats.killed !== "number" || typeof stats.survived !== "number") {
     return empty("mutmut", "the statistics have no killed, survived and total counts");
   }
+  for (const key of ["total", "killed", "survived", "segfault", "timeout", "no_tests", "suspicious", "skipped", "check_was_interrupted_by_user", "not_checked"]) {
+    const count = stats[key];
+    if (count !== undefined && (typeof count !== "number" || !Number.isInteger(count) || count < 0)) {
+      return empty("mutmut", `the statistics field ${key} is not a finite non-negative integer`);
+    }
+  }
   const out = empty("mutmut", "");
   out.ok = true;
   delete out.problem;
+  out.total = stats.total;
   out.killed = num(stats.killed) + num(stats.segfault);
   out.timedOut = num(stats.timeout);
   out.survived = num(stats.survived);
   // A mutant no test selected ("no tests") is a coverage gap; a suspicious one (slow or unstable) proves nothing.
   out.notCovered = num(stats.no_tests) + num(stats.suspicious);
   out.excluded = num(stats.skipped);
+  out.unfinished = num(stats.check_was_interrupted_by_user) + num(stats.not_checked);
   for (const line of resultsText.split(/\r?\n/)) {
     const m = /^\s+([A-Za-z_][\w.]*?)\.([^.\s]+)__mutmut_(\d+):\s*(survived|no tests|suspicious)\s*$/.exec(line);
     if (!m) continue;

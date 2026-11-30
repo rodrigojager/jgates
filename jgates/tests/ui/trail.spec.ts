@@ -249,6 +249,10 @@ function createMain(): Main {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "jgates-trail-home-"));
   const emptyBin = fs.mkdtempSync(path.join(os.tmpdir(), "jgates-trail-bin-"));
   const env: NodeJS.ProcessEnv = { ...process.env, ...IN_IMAGE, JGATES_HOME: home, JGATES_PYTHON: PYTHON, PATH: emptyBin, DOCKER_HOST: "tcp://127.0.0.1:1" };
+  // SAST is off in this fixture. Only the plan's inventory probes Semgrep beside the Python override.
+  const semgrepProbe = path.join(home, "semgrep-version.cjs");
+  fs.writeFileSync(semgrepProbe, 'if (process.argv[2] !== "--version") process.exit(2); console.log("1.184.0");\n');
+  env.JGATES_SEMGREP = semgrepProbe;
   delete env.JGATES_NO_CACHE;
   delete env.JGATES_RUFF;
   const cli = (args: string[]) => {

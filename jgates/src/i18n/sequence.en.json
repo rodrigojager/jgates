@@ -11,6 +11,7 @@
   "sequence_reason_quality_failed": "Quality run {runId} failed with {count, plural, one {# blocking violation} other {# blocking violations}}; Semantic does not start.",
   "sequence_reason_quality_timeout": "Quality run {runId} has required stages that timed out: {stages}.",
   "sequence_reason_quality_error": "Quality run {runId} has required stages that ended in error: {stages}.",
+  "sequence_reason_quality_error_requirements_unknown": "Quality run {runId} has errors in {stages}. Its archive has no requirement metadata, so those stages count as required.",
   "sequence_reason_quality_incomplete": "Quality run {runId} is incomplete: {count, plural, one {# required requirement was not satisfied} other {# required requirements were not satisfied}}.",
   "sequence_reason_quality_reduced": "Quality run {runId} was reduced (checks turned off for that run only): it does not approve the selected profile.",
   "sequence_reason_quality_not_passed": "Quality run {runId} did not pass (decision {decision}).",
@@ -18,6 +19,12 @@
   "sequence_reason_source_unverifiable": "It cannot be verified that Quality run {runId} judged the current source ({code}): a stale approval is never assumed current.",
   "sequence_reason_quality_scope_not_permitted": "Quality run {runId} covered only its declared scope ({scope}) and the policy requires repository coverage (selection.sequence.qualityCoverage: repository).",
   "sequence_reason_quality_scope_mismatch": "The scope of Quality run {runId} does not cover these Semantic subjects: {subjects}.",
+  "sequence_reason_quality_revision_mismatch": "Quality run {runId} did not establish a matching revision for the AI review. Quality base {qualityBase}, target {qualityTarget}, local changes {qualityLocal}. AI review base {semanticBase}, target {semanticTarget}, local changes {semanticLocal}.",
+  "sequence_revision_unknown": "unknown",
+  "sequence_revision_local_included": "included",
+  "sequence_revision_local_excluded": "excluded",
+  "sequence_reason_semantic_scope_invalid": "The AI review scope could not be resolved. {blockers}",
+  "sequence_reason_semantic_scope_changed": "The AI review scope changed after the Quality prerequisite was assessed. Review the plan again.",
   "sequence_reason_semantic_settings_changed": "The Semantic settings changed after the plan was reviewed (provider, model, methods, scope or budget): review the plan again.",
   "sequence_reason_sequence_cancelled": "The sequence was cancelled; each run keeps its own decision and evidence.",
   "sequence_reason_awaiting_advance": "Quality approved; the sequence waits for an explicit advance (jgates run --advance {id}).",
@@ -37,6 +44,7 @@
   "sequence_quality_coverage_missing": "The Quality plan leaves required coverage missing, so it cannot run: {detail}",
   "sequence_quality_plan_not_approvable": "The Quality plan cannot be approved ({code}): {detail}",
   "sequence_quality_invalid": "The Quality configuration is invalid ({code}): {detail}",
+  "sequence_target_changed": "A Git reference changed while the plans were being prepared. Create a new plan to use the same target for both gates.",
   "sequence_not_combined": "A sequence needs both gates selected (quality and semantic).",
   "sequence_bad_id": "Not a sequence ID: {id}",
   "sequence_exists": "Sequence {id} already exists.",
@@ -52,5 +60,6 @@
   "sequence_api_policy_mode": "A CI policy folder is being edited: there is nothing to run.",
   "sequence_api_cancel_requested": "Cancel requested for sequence {id}.",
   "sequence_api_plan_changed": "The Quality plan you reviewed ({reviewed}) is not the plan this request gives now ({current}): the configuration, the files, Git or the tools changed.",
-  "sequence_api_plan_changed_fix": "Review the plan again and start from the new review."
+  "sequence_api_plan_changed_fix": "Review the plan again and start from the new review.",
+  "sequence_api_semantic_plan_changed": "The AI review settings changed after you reviewed the plan. Neither gate was started."
 }

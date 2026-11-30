@@ -82,7 +82,7 @@ function modelsHelp(name: string, cli: CliProvider | undefined): string {
   return [t("pk_cli_model_help", { name }), source].filter(Boolean).join(" ");
 }
 
-/** Configurar of a CLI: only the default model, from the CLI's own list (or "Outro…"). Empty follows the CLI. */
+/** The CLI model preference: pick an exact model or explicitly follow the CLI's default. */
 function CliPrefsForm({ entry, cli, modelsLoading, revision, onSaved, onCancel }: { entry: ProviderEntry; cli: CliProvider | undefined; modelsLoading: boolean; revision: string | null; onSaved: (revision: string | null) => void; onCancel: () => void }) {
   const toast = useToast();
   const name = providerLabel(entry.name);
@@ -92,8 +92,11 @@ function CliPrefsForm({ entry, cli, modelsLoading, revision, onSaved, onCancel }
   const [error, setError] = useState<unknown>(null);
   const list = useMemo(() => [...new Set([...(cli?.models?.list ?? []), ...(initial ? [initial] : [])])], [cli, initial]);
   const problem = fieldErrors(error).get("model");
+  const blankModel = model !== null && model.trim() === "";
+  const defaultLabel = followText(name, cli);
   const save = async () => {
-    const next = model === null || model.trim() === "" ? null : model.trim();
+    if (busy || blankModel) return;
+    const next = model === null ? null : model.trim();
     if (next === initial) {
       onCancel();
       return;
@@ -123,16 +126,19 @@ function CliPrefsForm({ entry, cli, modelsLoading, revision, onSaved, onCancel }
         models={list}
         value={model}
         onChange={setModel}
-        defaultLabel={followText(name, cli)}
+        defaultLabel={defaultLabel}
+        explicitDefault
         help={problem ?? modelsHelp(name, cli)}
         loading={!cli?.models && modelsLoading}
         disabled={busy}
         label={t("pk_field_model")}
         testId={`pk-cli-model-${entry.name}`}
       />
+      {blankModel ? <p className="small" role="status">{t("pk_model_other_required")}</p> : null}
+      {model === null && initial !== null ? <p className="small muted">{t("pk_cli_model_reset", { model: initial, fallback: defaultLabel })}</p> : null}
       {error && !problem ? <ErrorNotice error={error} /> : null}
       <div className="row wrap">
-        <button type="submit" className="btn primary" disabled={busy} aria-label={t("pk_save_aria", { name: entry.name })}>
+        <button type="submit" className="btn primary" disabled={busy || blankModel} aria-label={t("pk_save_aria", { name: entry.name })}>
           {busy ? <Spinner /> : <Icon name="check" />}
           {t("pk_save")}
         </button>

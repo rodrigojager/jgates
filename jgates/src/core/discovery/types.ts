@@ -1,6 +1,6 @@
 import type { DependencyInfo, DependencyOverride } from "./dependencies.js";
 
-export const DETECTOR_VERSION = "discovery/1.0.0";
+export const DETECTOR_VERSION = "discovery/1.1.0";
 
 export type ClassificationStatus = "explicit" | "detected" | "ambiguous" | "unsupported" | "ignored";
 export type DiscoveryMode = "auto" | "explicit" | "report-only";
@@ -31,6 +31,14 @@ export interface Inconsistency {
   id: string | null;
 }
 
+export interface WorkspaceProblem {
+  code: "WORKSPACE_PATTERN_UNSUPPORTED";
+  manifest: string;
+  pattern: string;
+  /** Machine-readable reason from the workspace matcher. */
+  detail: string;
+}
+
 export interface DiscoveryLimits {
   maxEntries: number;
   maxDepth: number;
@@ -51,6 +59,7 @@ export interface Inventory {
   languages: string[];
   summary: Record<ClassificationStatus, number>;
   inconsistencies: Inconsistency[];
+  workspaceProblems: WorkspaceProblem[];
   indexed: { entries: number; truncated: boolean };
 }
 

@@ -1,4 +1,5 @@
 {
+  "cfe_inherited_default": "Inherited default ({value})",
   "cfe_nav": "Execution",
   "cfe_title": "Execution",
   "cfe_lead": "How JGates runs the checks in this repository. These are project rules: they apply to everyone and live in jgates.yml. Adjust what you need and save everything at once, seeing first what changes in the file.",
@@ -26,9 +27,9 @@
   "cfe_h_extensionImage": "Forbid refuses any extension image. Pin requires them to be named by their sha256 digest and the tools image to be the one pinned by this JGates. Unset, extensions are not looked at.",
   "cfe_h_trustSelfReported": "Off: a check whose result the project itself controls (its tests, its build) can fail the validation but never approves it alone.",
   "cfe_h_budgets.totalSeconds": "Time limit of a whole validation.",
-  "cfe_h_budgets.memoryMegabytes": "Memory limit of each tool process.",
-  "cfe_h_budgets.processes": "Limit of tool processes at the same time.",
-  "cfe_h_budgets.logMegabytes": "Limit of the space the logs of a validation may take.",
+  "cfe_h_budgets.memoryMegabytes": "Memory ceiling for each container JGates starts for the validation.",
+  "cfe_h_budgets.processes": "Process ceiling for each container JGates starts for the validation.",
+  "cfe_h_budgets.logMegabytes": "Maximum captured process output saved to log files across the validation.",
   "cfe_opt_network_explicit": "Explicit",
   "cfe_opt_network_allow": "Allowed",
   "cfe_opt_network_deny": "Denied",

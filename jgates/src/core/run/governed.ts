@@ -12,6 +12,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { checkPolicyLocation, loadPolicyConfig, normalizePolicyHash, readPolicyBundle, type PolicyBundle, type PolicyErrorCode } from "../policy/index.js";
+import { policyExceptionWaivers } from "../policy/rules.js";
 import { CONFIG_DIR } from "../config/load/index.js";
 import { buildPlan, RUN_DIR_TOKEN, type BuildPlanResult, type Plan, type PlanScopeKind } from "../plan/index.js";
 import { loadWaiverFile, WAIVERS_FILE, type Waiver } from "../results/index.js";
@@ -68,7 +69,7 @@ export interface GovernedPolicy {
   bundle: PolicyBundle;
   from: "option" | "env";
   quality: { file: string | null; text: string; sha256: string };
-  /** The approved waivers of the policy (.jgates/waivers.json of the policy folder). */
+  /** The approved waivers of the policy (its waiver file followed by its policy.yml exceptions). */
   waivers: Waiver[];
   /** Profiles the policy itself defines: the only ids --profile may name. */
   profiles: string[];
@@ -130,15 +131,6 @@ function qualityPolicyOf(bundle: PolicyBundle, env: NodeJS.ProcessEnv): { ok: tr
   return { ok: true, quality: { file: POLICY_QUALITY_FILE, text, sha256: sha256Hex(text) } };
 }
 
-/** `execution.trustSelfReported` of the policy's configuration (never the project's); false when absent or unreadable. */
-function policyTrustsSelfReported(policyDir: string, projectDir: string): boolean {
-  try {
-    return resolveConfig(projectDir, { configDir: policyDir }).fields[encodePointer(["execution", "trustSelfReported"])]?.value === true;
-  } catch {
-    return false;
-  }
-}
-
 /** Ids of the profiles the policy's own configuration documents define. */
 function policyProfiles(policyDir: string, projectDir: string): string[] {
   const ids = new Set<string>();
@@ -176,15 +168,16 @@ export function prepareGovernedPolicy(request: GovernedPolicyRequest): { ok: tru
   if (!quality.ok) return quality;
   const waiverFile = loadWaiverFile(path.join(bundle.dir, ...WAIVERS_FILE.split("/")));
   if (waiverFile.problem) return fail("POLICY_WAIVERS_INVALID", `${WAIVERS_FILE}: ${waiverFile.problem}`, WAIVERS_FILE);
+  const resolved = resolveConfig(request.projectDir, { configDir: bundle.dir });
   return {
     ok: true,
     policy: {
       bundle,
       from: request.from,
       quality: quality.quality,
-      waivers: waiverFile.waivers,
+      waivers: [...waiverFile.waivers, ...policyExceptionWaivers(resolved.config)],
       profiles: policyProfiles(bundle.dir, request.projectDir),
-      trustSelfReported: policyTrustsSelfReported(bundle.dir, request.projectDir),
+      trustSelfReported: resolved.fields[encodePointer(["execution", "trustSelfReported"])]?.value === true,
     },
   };
 }

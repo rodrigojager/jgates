@@ -72,6 +72,8 @@
   "ws_list": "Known workspaces",
   "ws_current": "Open",
   "ws_missing": "Folder not found",
+  "ws_relink_storage": "Relink in Storage",
+  "ws_relink_command_hint": "To use the command below, replace <new folder> with the new path in quotes.",
   "ws_no_branch": "no Git",
   "ws_open": "Open {name}",
   "ws_open_short": "Open",

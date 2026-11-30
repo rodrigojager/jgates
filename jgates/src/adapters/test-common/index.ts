@@ -22,11 +22,15 @@ import type { Plan, PlanItem } from "../../core/plan/types.js";
 import { findOnPath } from "../../core/bridge/index.js";
 import { inImageOverride, probeImageTool } from "../../core/tools-image/catalogue.js";
 import { satisfiesRange } from "../../core/prepare/semver.js";
-import { ratioMetric } from "../../core/results/metrics.js";
+import { compareRatio, ratioMetric } from "../../core/results/metrics.js";
 import { DEFAULT_ENV_ALLOWLIST, runSpec, substituteTokens, type ExecutionResult } from "../../core/runner/index.js";
 import { stepViewOfPaths } from "../../core/runner/container.js";
 import type { AdapterContext, AdapterOutput, ResultFinding, ResultMetric, ResultStage } from "../../core/run/types.js";
 import { describeSelection, detectIntegration, resolveIntegrationSelection, type IntegrationDetection, type ResolvedSelection, type TestStack } from "../../core/selection/tests.js";
+import { planExecution, recordExecution, type ExecutionContract } from "./execution.js";
+
+export { judgeExecution, planExecution, policyExecutionLimits, recordExecution } from "./execution.js";
+export type { ExecutionBreach, ExecutionContract, ExecutionLimit, ExecutionLimits } from "./execution.js";
 
 export const WORKSPACE = "{workspace}";
 export const RUN_DIR = "{runDir}";
@@ -44,6 +48,7 @@ export interface TestCase {
   /** Workspace-relative POSIX path of the test file, or null when the report does not say. */
   file: string | null;
   line: number | null;
+  column?: number | null;
   status: TestStatus;
   /** First line of the failure message (empty when it passed). */
   message: string;
@@ -61,6 +66,21 @@ export interface TestReading {
 }
 
 export type CoverageReading = { ok: true; covered: number; total: number; basis: string; format: string } | { ok: false; problem: string };
+
+export type CoverageJudgement =
+  | { kind: "unreadable"; problem: string }
+  | { kind: "invalid"; problem: string }
+  | { kind: "unmeasured" }
+  | { kind: "measured"; covered: number; total: number; percent: number; below: boolean | null };
+
+export function judgeCoverage(reading: CoverageReading | null, minimum: number | null): CoverageJudgement {
+  if (reading === null || !reading.ok) return { kind: "unreadable", problem: reading?.problem ?? "-" };
+  const { covered, total } = reading;
+  const ratio = compareRatio(covered, total, minimum === null ? null : { percent: minimum, direction: "atLeast" });
+  if (ratio.status === "invalid") return { kind: "invalid", problem: ratio.problem };
+  if (ratio.status === "unmeasured") return { kind: "unmeasured" };
+  return { kind: "measured", covered, total, percent: ratio.percent, below: ratio.meets === null ? null : !ratio.meets };
+}
 
 export interface RunnerProbe {
   executable: string | null;
@@ -133,6 +153,7 @@ export interface TestRunnerSpec {
   framework: string;
   /** A custom probe (Jest: the project's own copy); the default asks image.json. */
   probe?(input: ExternalPlanInput, scanDir: string): RunnerProbe;
+  testSuite?(scanDir: string, workspaceDir?: string): { present: boolean; reason: string };
   prepare(p: PrepareInput): PreparedCommand | { skip: string };
   read(r: ReadInput): { tests: TestReading; coverage: CoverageReading | null };
   properties(cases: TestCase[], r: ReadInput): PropertyScan;
@@ -205,13 +226,14 @@ function sha256File(abs: string): string | null {
 }
 
 /** What the plan records about an instance and the run reads back. */
-interface TestContract {
+interface TestContract extends ExecutionContract {
   mode: RunMode;
   component: string | null;
   selection: string;
   selectionSource: string;
   integrationElsewhere: boolean;
   nothingToRun: boolean;
+  noTestSuite?: string;
   coverage: { requested: boolean; collected: boolean; problem: string | null };
   minimum: number | null;
   minimumSource: string | null;
@@ -253,11 +275,14 @@ export function makeTestAdapter(spec: TestRunnerSpec): ExternalAdapter {
     const body = tools[input.tool];
     const component = isRec(body) && typeof body.component === "string" ? body.component : null;
     const minimum = policyMinimum(input.config, component);
+    const execution = planExecution(input.config, mode, component, mode === "unit" && wanted.has("tests"));
     const coverageRequested = mode !== "integration" && wanted.has("coverage");
     const out = `${RUN_DIR}/outputs/${ADAPTER_ID}/${input.tool}`;
     const prepared = spec.prepare({ input, scanDir, root, mode, selection, detection, coverage: coverageRequested, out, probe });
     const command: PreparedCommand = "skip" in prepared ? { args: [], env: {}, coverage: { collected: false, problem: null } } : prepared;
     const described = describeSelection(selection);
+    const suite = spec.testSuite?.(scanDir, input.dir);
+    const noTestSuite = suite?.present === false ? suite.reason : undefined;
 
     let availability: ExternalPlan["availability"];
     if (probe.problem === "not_found") availability = { status: "unavailable", reason: spec.imageTool ? t("test_missing", { tool: spec.tool, detail: probe.detail }) : t("test_missing_project", { tool: spec.tool, detail: probe.detail }) };
@@ -266,13 +291,16 @@ export function makeTestAdapter(spec: TestRunnerSpec): ExternalAdapter {
     } else if ("skip" in prepared) availability = { status: "unavailable", reason: prepared.skip };
     else availability = { status: "available", reason: null };
 
-    const conditions = [t("test_condition_executes")];
-    if (mode === "unit" && detection.present) conditions.push(t("test_condition_unit_excludes", { selection: described }));
-    if (mode === "integration") conditions.push(t(detection.present ? "test_condition_integration" : "test_no_integration", { selection: described }));
-    if (coverageRequested && !command.coverage.collected && command.coverage.problem) conditions.push(command.coverage.problem);
-    conditions.push(...(command.conditions ?? []));
+    const conditions = noTestSuite ? [noTestSuite] : [t("test_condition_executes")];
+    if (!noTestSuite) {
+      if (mode === "unit" && detection.present) conditions.push(t("test_condition_unit_excludes", { selection: described }));
+      if (mode === "integration") conditions.push(t(detection.present ? "test_condition_integration" : "test_no_integration", { selection: described }));
+      if (coverageRequested && !command.coverage.collected && command.coverage.problem) conditions.push(command.coverage.problem);
+    }
+    conditions.push(...(command.conditions ?? []), ...execution.conditions);
     const contract: TestContract = {
       ...(command.contract ?? {}),
+      ...execution.contract,
       mode,
       component,
       selection: described,
@@ -280,6 +308,7 @@ export function makeTestAdapter(spec: TestRunnerSpec): ExternalAdapter {
       integrationElsewhere,
       // No integration test in the component: the step does not apply and starts nothing (never a blocker).
       nothingToRun: mode === "integration" && !detection.present,
+      ...(noTestSuite ? { noTestSuite } : {}),
       coverage: { requested: coverageRequested, collected: coverage(command, coverageRequested), problem: command.coverage.problem },
       minimum: minimum.value,
       minimumSource: minimum.source,
@@ -365,6 +394,19 @@ export function makeTestAdapter(spec: TestRunnerSpec): ExternalAdapter {
 
     const unavailable = items.find((i) => i.availability.status !== "available");
     if (unavailable) return all("blocked", unavailable.availability.reason ?? t("test_blocked", { tool: spec.tool, detail: command.executable }));
+    const noTestSuite = contract.noTestSuite;
+    if (typeof noTestSuite === "string" && noTestSuite) {
+      const reason = t("test_nothing_executed", { reason: noTestSuite });
+      const execution = { step: tool, reasonCode: "TEST_NOTHING_EXECUTED" };
+      return {
+        ...base,
+        stages: items.map((item) => ["properties", "integration"].includes(capOf(item))
+          ? stageFor(item, "not_applicable", noTestSuite)
+          : stageFor(item, "completed", reason, { interpreted: false, execution })),
+        findings: [],
+        metrics: coverageItem ? [notMeasured(reason)] : [],
+      };
+    }
     if (contract.nothingToRun) return { ...base, stages: items.map((i) => stageFor(i, "not_applicable", t("test_no_integration", { selection: contract.selection }))), findings: [] };
 
     const result: ExecutionResult = await runSpec(
@@ -421,7 +463,7 @@ export function makeTestAdapter(spec: TestRunnerSpec): ExternalAdapter {
         stageId: owner.id,
         ruleId: `${ADAPTER_ID}.${c.suite ? "suite-failed" : property ? "property-failed" : "test-failed"}`,
         message: t(c.suite ? "test_finding_suite" : property ? "test_finding_property" : "test_finding_test", { name: c.name, message: c.message || "-" }),
-        ...(c.file ? { location: { path: c.file, ...(c.line !== null ? { line: c.line } : {}) } } : {}),
+        ...(c.file ? { location: { path: c.file, ...(c.line !== null ? { line: c.line } : {}), ...(c.column != null ? { column: Math.max(1, c.column) } : {}) } } : {}),
         fingerprint: contentHash({ tool: ADAPTER_ID, rule: property ? "property" : c.suite ? "suite" : "test", test: c.name, file: c.file }),
       });
     }
@@ -437,16 +479,16 @@ export function makeTestAdapter(spec: TestRunnerSpec): ExternalAdapter {
         stages.push(stageFor(item, "blocked", t("test_integration_own_instance", { tool }), {}));
         continue;
       }
-      if (executed === 0 && failed.length === 0) {
-        stages.push(stageFor(item, "completed", t("test_no_tests", { tool: spec.tool, selection: contract.selection }), { interpreted: false, nativeStatus: native }));
-        continue;
-      }
       const n = findingsOf(item);
       const reason =
         contract.mode === "integration"
           ? t("test_reason_integration", { tool: spec.tool, version: version ?? "?", selection: contract.selection, executed, failed: failed.length, skipped })
           : t("test_reason_tests", { tool: spec.tool, version: version ?? "?", executed, failed: failed.length, skipped });
-      stages.push(stageFor(item, "completed", reason, { blockingViolations: n, findings: n, nativeStatus: native }));
+      stages.push(recordExecution(stageFor(item, "completed", reason, { blockingViolations: n, findings: n, nativeStatus: native }), findings, {
+        counts: { executed, skipped },
+        limits: capOf(item) === "tests" && contract.mode === "unit" ? contract.testsExecutionLimits : contract.executionLimits,
+        sawFailure: failed.length > 0, adapter: ADAPTER_ID, tool, version, component: contract.component,
+      }));
     }
 
     if (coverageItem) {
@@ -455,25 +497,26 @@ export function makeTestAdapter(spec: TestRunnerSpec): ExternalAdapter {
         metrics.push(notMeasured(reason));
       };
       const cov = reading.coverage;
+      const judgement = judgeCoverage(cov, contract.minimum);
       if (!contract.coverage.collected) unmeasured("blocked", contract.coverage.problem ?? t("test_cov_not_collected", { tool: spec.tool }));
-      else if (!cov || !cov.ok) unmeasured("completed", t("test_cov_unreadable", { detail: cov && !cov.ok ? cov.problem : "-" }), { interpreted: false, nativeStatus: native });
-      else if (cov.total === 0) unmeasured("completed", t("test_cov_empty"), { interpreted: false, nativeStatus: native });
+      else if (judgement.kind === "unreadable" || judgement.kind === "invalid") unmeasured("completed", t("test_cov_unreadable", { detail: judgement.problem }), { interpreted: false, nativeStatus: native });
+      else if (judgement.kind === "unmeasured") unmeasured("completed", t("test_cov_empty"), { interpreted: false, nativeStatus: native });
       else {
-        const metric = ratioMetric({ id: "coverage.lines", label: t("test_metric_coverage"), numerator: cov.covered, denominator: cov.total, ...withComponent, scope, origin: ADAPTER_ID, basis: cov.basis, format: cov.format });
+        const { covered, total, percent, below } = judgement;
+        const evidence = cov?.ok ? { basis: cov.basis, format: cov.format } : {};
+        const metric = ratioMetric({ id: "coverage.lines", label: t("test_metric_coverage"), numerator: covered, denominator: total, ...withComponent, scope, origin: ADAPTER_ID, ...evidence });
         metrics.push(metric);
-        const percent = metric.value as number;
-        const below = contract.minimum !== null && percent < contract.minimum;
         if (below) {
           findings.push({
             ...baseFinding,
             stageId: coverageItem.id,
             ruleId: `${ADAPTER_ID}.coverage-below-minimum`,
             category: "coverage",
-            message: t("test_cov_below", { component: contract.component ?? ".", percent, covered: cov.covered, total: cov.total, minimum: contract.minimum as number, source: contract.minimumSource ?? "-" }),
+            message: t("test_cov_below", { component: contract.component ?? ".", percent, covered, total, minimum: contract.minimum as number, source: contract.minimumSource ?? "-" }),
             fingerprint: contentHash({ tool: ADAPTER_ID, rule: "coverage-below-minimum", component: contract.component, minimum: contract.minimum }),
           });
         }
-        const reason = contract.minimum !== null ? t("test_cov_reason", { percent, covered: cov.covered, total: cov.total, minimum: contract.minimum }) : t("test_cov_reason_nomin", { percent, covered: cov.covered, total: cov.total });
+        const reason = contract.minimum !== null ? t("test_cov_reason", { percent, covered, total, minimum: contract.minimum }) : t("test_cov_reason_nomin", { percent, covered, total });
         stages.push(stageFor(coverageItem, "completed", reason, { blockingViolations: below ? 1 : 0, findings: below ? 1 : 0, nativeStatus: native }));
       }
     }

@@ -11,6 +11,7 @@ import { INVESTIGATION_RECORD, RESERVE_FRACTION, DEFAULT_CALLS } from "../../cor
 import { projectSemanticMascots, type SemanticMascotSnapshot, type SemanticStageInput } from "../../core/semantic-mascots/index.js";
 import { EXECUTION_FILE, INELIGIBLE_SEED_METHODS, REPRODUCTION_METHOD, runnerForSource } from "../../core/semantic-modules/reproduction/index.js";
 import { DEPENDENCY_DEPLOYMENT_METHOD, DEPENDENCY_DEPLOYMENT_REPORT } from "../../core/semantic-modules/dependency-deployment/index.js";
+import { headlineOf } from "../../core/semantic/final-report.js";
 import { FINDING_ID_PATTERN, SEMANTIC_RUN_ID_PATTERN, buildSemanticPlan, explanationOf, findSelection, resolvedFindings, readSemanticRun, reproductionOf, resolveQualityRun, resumeAvailability, semanticMethodCatalog, type RunReproduction, type SemanticRunView } from "../../core/semantic/index.js";
 import { SCOPE_LEDGER_FILE, SCOPE_RECORD_FILE, SEMANTIC_PURPOSES, SEMANTIC_RIGORS, type SemanticPurpose } from "../../core/semantic-scope/index.js";
 import { SEQUENCE_ID_PATTERN, readSequence } from "../../core/sequence/index.js";
@@ -94,7 +95,8 @@ export function semanticStagesOf(view: SemanticRunView): SemanticStageInput[] {
 export function semanticMascotsOf(view: SemanticRunView): SemanticMascotSnapshot {
   const result = view.result;
   const cancelled = result?.stopped?.cause === "cancelled" || (result?.partial !== true && result?.decision === "cancelled");
-  return projectSemanticMascots({ stages: semanticStagesOf(view), runId: view.runId, running: view.lifecycle === "running", cancelled });
+  const skipped = result?.semanticRun?.outcome?.code === "METHOD_NOT_APPLICABLE";
+  return projectSemanticMascots({ stages: semanticStagesOf(view), runId: view.runId, running: view.lifecycle === "running", cancelled, skipped });
 }
 
 /**
@@ -171,7 +173,11 @@ export function semanticReportOf(view: SemanticRunView, reproduction: RunReprodu
   const examined = unitIds(units?.examined);
   const reused = unitIds(units?.reused);
   const omitted = list(units?.omitted).filter(isRec).map((u) => ({ id: String(u.id ?? ""), reason: String(u.reason ?? "") }));
-  const excluded = isRec(planScope?.exclusions) ? list(planScope.exclusions.excluded).filter(isRec).map((e) => ({ id: String(e.path ?? ""), reason: isRec(e.reason) ? String(e.reason.message ?? "") : "" })) : [];
+  const excluded = isRec(planScope?.exclusions) ? list(planScope.exclusions.excluded).filter(isRec).map((e) => ({
+    id: String(e.path ?? ""),
+    code: isRec(e.reason) && typeof e.reason.code === "string" ? e.reason.code : undefined,
+    reason: isRec(e.reason) ? String(e.reason.message ?? "") : "",
+  })) : [];
   const unresolved = ledgerUnits.filter((u) => u.state === "unresolved").map((u) => ({ id: String(u.id ?? ""), reason: isRec(u.reason) ? String(u.reason.message ?? "") : "" }));
   const withFindings = ledgerUnits.filter((u) => u.state === "findings").map((u) => String(u.id ?? ""));
   const subjects = count(completion?.subjects);
@@ -179,11 +185,25 @@ export function semanticReportOf(view: SemanticRunView, reproduction: RunReprodu
   const covered = examined.length + reused.length;
   const investigation = investigationOf(view);
   const coverage = isRec(investigation?.coverage) ? investigation.coverage : null;
+  const evidence = isRec(coverage?.evidence) ? coverage.evidence : null;
+  const scopeRows = new Map<string, { code?: string; reasons: Set<string> }>();
+  const addScopeReason = (id: string, reason: string, code?: string): void => {
+    if (!id) return;
+    const row = scopeRows.get(id) ?? { reasons: new Set<string>() };
+    if (code && !row.code) row.code = code;
+    if (reason.trim()) row.reasons.add(reason.trim());
+    scopeRows.set(id, row);
+  };
+  for (const row of excluded) addScopeReason(row.id, row.reason, row.code);
+  for (const row of omitted) addScopeReason(row.id, row.reason);
   // Files no method could examine (the host never sends them) and files outside what a targeted method examines are
   // not work left undone: the result shows them apart, with that reason, instead of among the unresolved ones.
-  const apart = new Map<string, string>();
+  const apart = new Set<string>();
   for (const g of list(coverage?.gaps).filter(isRec)) {
-    if ((g.code === "WITHHELD" || g.code === "OUT_OF_METHOD_FOCUS") && typeof g.path === "string") apart.set(g.path, String(g.code));
+    if ((g.code === "WITHHELD" || g.code === "OUT_OF_METHOD_FOCUS") && typeof g.path === "string") {
+      apart.add(g.path);
+      addScopeReason(g.path, typeof g.reason === "string" ? g.reason : "", g.code);
+    }
   }
   // Each finding with its candidate ID and its confirmation resolved against the reproduction runs: the same
   // resolution the final report and its exports use (core/semantic resolvedFindings).
@@ -211,7 +231,22 @@ export function semanticReportOf(view: SemanticRunView, reproduction: RunReprodu
   const bySeverity: Record<string, number> = {};
   for (const f of findings) bySeverity[f.severity] = (bySeverity[f.severity] ?? 0) + 1;
   const usage = isRec(investigation?.usage) ? investigation.usage : null;
+  const callUnits = isRec(usage?.units) ? usage.units : null;
+  const tokens = isRec(usage?.tokens) ? usage.tokens : null;
   const budget = isRec(investigation?.budget) ? investigation.budget : null;
+  const unresolvedUnits = unresolved.filter((u) => !apart.has(u.id));
+  const explanation = explanationOf(isRec(outcome) ? outcome : null, investigation);
+  const toExamine = completion?.toExamine;
+  const headline = headlineOf({
+    decision: view.decision,
+    investigation,
+    explanation,
+    source: units && typeof toExamine === "number" ? { covered, toExamine }
+      : typeof coverage?.subjects === "number" && typeof coverage.examined === "number"
+        ? { covered: coverage.examined, toExamine: coverage.subjects }
+        : null,
+    unresolved: unresolvedUnits.length,
+  });
   return {
     runId: view.runId,
     lifecycle: view.lifecycle,
@@ -224,7 +259,8 @@ export function semanticReportOf(view: SemanticRunView, reproduction: RunReprodu
     /** What a targeted method examines (null for a method that reviews the whole scope). */
     focus: typeof coverage?.focus === "string" ? coverage.focus : null,
     reason: typeof outcome?.reason === "string" ? outcome.reason : null,
-    explanation: explanationOf(isRec(outcome) ? outcome : null, investigation),
+    explanation,
+    headline,
     summary: typeof result?.summary === "string" ? result.summary : null,
     purpose: typeof plan?.purpose === "string" ? plan.purpose : null,
     rigor: typeof plan?.rigor === "string" ? plan.rigor : null,
@@ -235,8 +271,8 @@ export function semanticReportOf(view: SemanticRunView, reproduction: RunReprodu
     units: {
       examinedNow: examined,
       reused,
-      unresolved: unresolved.filter((u) => !apart.has(u.id)),
-      outOfScope: [...excluded, ...omitted, ...[...apart].map(([id, code]) => ({ id, reason: "", code }))],
+      unresolved: unresolvedUnits,
+      outOfScope: [...scopeRows].map(([id, { code, reasons }]) => ({ id, ...(code ? { code } : {}), reason: [...reasons].join("; ") })),
       withFindings,
     },
     scope: {
@@ -252,7 +288,14 @@ export function semanticReportOf(view: SemanticRunView, reproduction: RunReprodu
       inheritedCoverage: isRec(planScope?.inheritedCoverage) ? planScope.inheritedCoverage.state ?? null : null,
     },
     investigation: coverage
-      ? { basis: coverage.basis ?? null, subjects: count(coverage.subjects), examined: count(coverage.examined), notExamined: count(coverage.notExamined), gaps: list(coverage.gaps).filter(isRec).slice(0, 200) }
+      ? {
+          basis: coverage.basis ?? null,
+          subjects: count(coverage.subjects),
+          examined: count(coverage.examined),
+          notExamined: count(coverage.notExamined),
+          evidence: evidence ? { observed: count(evidence.observed), declared: count(evidence.declared), available: count(evidence.available) } : null,
+          gaps: list(coverage.gaps).filter(isRec).slice(0, 200),
+        }
       : null,
     findings,
     /** The ASVS review's answers (null when the run did not run that method). */
@@ -275,7 +318,18 @@ export function semanticReportOf(view: SemanticRunView, reproduction: RunReprodu
       calls: count(outcome?.calls),
       durationMs: typeof outcome?.durationMs === "number" ? outcome.durationMs : null,
       cost: outcome?.cost ?? null,
-      tokens: usage && isRec(usage.tokens) ? { input: count(usage.tokens.input), output: count(usage.tokens.output), reported: usage.tokens.reported === true } : null,
+      units: callUnits ? {
+        turns: count(callUnits.turns),
+        processes: count(callUnits.processes),
+        processTurns: count(callUnits.processTurns),
+        processesWithoutTurns: count(callUnits.processesWithoutTurns),
+      } : null,
+      tokens: tokens ? {
+        input: count(tokens.input),
+        output: count(tokens.output),
+        reported: tokens.reported === true,
+        ...(typeof tokens.overrun === "number" ? { overrun: count(tokens.overrun) } : {}),
+      } : null,
       budget: budget ? { limits: budget.limits ?? null, reserve: budget.reserve ?? null, exhausted: budget.exhausted ?? null } : null,
     },
   };

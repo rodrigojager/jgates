@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { canonicalPath, contentHash } from "../ids/index.js";
 import { prepareAnalysis, type AnalyzedState, type PreparedAnalysis } from "../run/analysis.js";
-import { gitContext, resolveCommit, runGit, type GitContext } from "../snapshot/index.js";
+import { gitContext, inputsTraceable, resolveCommit, runGit, type GitContext } from "../snapshot/index.js";
 import type { SourceIdentity, SourceRepository } from "./types.js";
 
 const VERSION = 1;
@@ -44,9 +44,10 @@ const gitId = (repository: SourceRepository, commit: string | null, dirtyContent
 export function sourceIdentityOf(prep: PreparedAnalysis): SourceIdentity {
   const { git, status, snapshot, before } = prep;
   const env = prep.request.env;
+  const traceableInputs = inputsTraceable(before);
   if (snapshot && git.repository) {
     const repository = repositoryOf(git, prep.request.workspacePath, env);
-    const traceable = !before.truncated;
+    const traceable = traceableInputs;
     return {
       schemaVersion: 1,
       id: gitId(repository, snapshot.commit, null, traceable),
@@ -61,7 +62,7 @@ export function sourceIdentityOf(prep: PreparedAnalysis): SourceIdentity {
     };
   }
   if (!git.repository) {
-    const traceable = !before.truncated;
+    const traceable = traceableInputs;
     return {
       schemaVersion: 1,
       id: contentHash({ v: VERSION, inputsHash: before.hash, traceable }),
@@ -79,7 +80,7 @@ export function sourceIdentityOf(prep: PreparedAnalysis): SourceIdentity {
   const byPath = new Map(before.entries.map((e) => [e.path, e.sha256]));
   let dirtyContentHash: string | null;
   let dirtyPaths: number;
-  let traceable = !before.truncated;
+  let traceable = traceableInputs;
   if (status) {
     // Each dirty path with its current content: absent from disk = removed; present but outside the inputs = excluded.
     const paths = [...new Set([...status.tracked.map((t) => t.path), ...status.untracked])].sort();
@@ -156,7 +157,7 @@ export function sourceFromAnalyzed(analyzed: Partial<AnalyzedState> | null | und
     a.git?.repository === true && root ? { id: contentHash({ path: path.resolve(root) }), idBasis: "path", root: path.resolve(root), prefix: "" } : null;
   const changes = a.git?.changes ?? null;
   const dirty = typeof a.dirty === "boolean" ? a.dirty : null;
-  const traceable = a.inputs?.truncated === false && changes?.truncated !== true && a.stale !== true;
+  const traceable = !!a.inputs && inputsTraceable(a.inputs) && changes?.truncated !== true && a.stale !== true;
   return {
     schemaVersion: 1,
     id: contentHash({ v: VERSION, legacy: true, repository: repository?.id ?? null, commit, dirty, inputsHash }),

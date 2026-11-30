@@ -185,6 +185,9 @@ export function discoverWithSettings(projectDir: string, settings: WorkspaceSett
     languages: [...new Set(classifications.filter((c) => c.approvable && c.language).map((c) => c.language as string))].sort(compareStrings),
     summary,
     inconsistencies,
+    workspaceProblems: [...ctx.problems].sort(
+      (a, b) => compareStrings(a.manifest, b.manifest) || compareStrings(a.pattern, b.pattern) || compareStrings(a.detail, b.detail),
+    ),
     indexed: { entries: tree.entries, truncated: tree.truncated },
   };
 }

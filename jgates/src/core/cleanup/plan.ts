@@ -26,10 +26,10 @@ import { readToolsImagePin, toolsImageTarget } from "../tools-image/index.js";
 import { accountLayers, readEngineDisk, type DiskImage, type EngineDisk, type LayerAccounting } from "./usage.js";
 import { effectiveRetention } from "./retention.js";
 
-export type CleanResource = "container" | "volume" | "image" | "network" | "run" | "pii-backup" | "folder";
+export type CleanResource = "container" | "volume" | "image" | "network" | "run" | "pii-backup" | "folder" | "workspace-artifacts";
 export type CleanCategory = "containers" | "networks" | "images" | "extensions" | "data" | "toolchains" | "caches" | "workspace" | "other" | "runs" | "legacy";
 /** Why an object is listed for removal. */
-export type CleanWhy = "scope" | "stopped" | "other-version" | "dangling" | "orphan-workspace" | "retention" | "legacy-folder" | "uninstall";
+export type CleanWhy = "scope" | "stopped" | "other-version" | "dangling" | "orphan-missing" | "orphan-relinked" | "retention" | "legacy-folder" | "uninstall";
 /** Why an object is skipped. */
 export type InUseCode = "RUNNING_CONTAINER" | "RUNNING_RUN" | "PINNED_IMAGE" | "USED_BY_CONTAINER" | "SHARED_VOLUME_IN_USE";
 
@@ -42,6 +42,9 @@ export interface CleanItem {
   kind: string | null;
   workspace: string | null;
   run: string | null;
+  /** Preview identity of a retention candidate. */
+  startedAt?: string | null;
+  directoryIdentity?: string;
   version: string | null;
   /** Size of the object (an image: the whole image, shared layers included). */
   sizeBytes: number;
@@ -138,9 +141,12 @@ function dirBytesOf(dir: string): number {
 export { dirBytesOf as folderBytes };
 
 /** Workspace ids whose project folder is gone (or that were relinked to another path): their engine objects serve no one. */
-export function orphanWorkspaces(home: string): Set<string> {
-  const out = new Set<string>();
-  for (const w of readRegistry(home).workspaces) if (w.relinkedTo || !fs.existsSync(w.path)) out.add(w.id);
+export function orphanWorkspaces(home: string): Map<string, "missing" | "relinked"> {
+  const out = new Map<string, "missing" | "relinked">();
+  for (const w of readRegistry(home).workspaces) {
+    if (w.relinkedTo) out.set(w.id, "relinked");
+    else if (!fs.existsSync(w.path)) out.set(w.id, "missing");
+  }
   return out;
 }
 
@@ -215,12 +221,16 @@ export async function planCleanup(input: CleanupInput): Promise<CleanupPlan> {
       const diskImage = (id: string): DiskImage | undefined => disk.images.find((i) => i.id === id);
       const workspaceIds = new Set(scope.workspace ? workspaceLineage(input.home, scope.workspace) : []);
       const wsMatches = (ws: string | null): boolean => ws !== null && workspaceIds.has(ws);
-      const orphanSelected = (ws: string | null): boolean => (none || scope.orphans === true) && ws !== null && orphans.has(ws);
+      const orphanWhy = (ws: string | null): CleanWhy | undefined => {
+        if (!(none || scope.orphans === true) || ws === null) return undefined;
+        const reason = orphans.get(ws);
+        return reason && `orphan-${reason}`;
+      };
 
       // Containers.
       for (const c of candidates.containers) {
         const ws = c.labels[LABEL_WORKSPACE] ?? null;
-        const stoppedSelected = uninstall || none || (scope.orphans === true && orphanSelected(ws)) || wsMatches(ws);
+        const stoppedSelected = uninstall || none || orphanWhy(ws) || wsMatches(ws);
         if (!stoppedSelected) continue;
         const isRunning = RUNNING.has(c.state ?? "");
         items.push({
@@ -234,7 +244,7 @@ export async function planCleanup(input: CleanupInput): Promise<CleanupPlan> {
       for (const n of candidates.networks) {
         const ws = n.labels[LABEL_WORKSPACE] ?? null;
         const runLabel = n.labels[LABEL_RUN] ?? null;
-        if (!(uninstall || none || (scope.orphans === true && orphanSelected(ws)) || wsMatches(ws))) continue;
+        if (!(uninstall || none || orphanWhy(ws) || wsMatches(ws))) continue;
         const busy = runLabel ? runningRuns.has(runLabel) : ws !== null && runningWorkspaces.has(ws);
         items.push({
           resource: "network", id: n.id, name: n.name, category: "networks", kind: n.labels[LABEL_KIND] ?? null, workspace: ws, run: runLabel, version: n.labels[LABEL_VERSION] ?? null,
@@ -254,8 +264,9 @@ export async function planCleanup(input: CleanupInput): Promise<CleanupPlan> {
           else if (category === "toolchains") selected = scope.toolchains === true;
           else if (category === "caches") selected = scope.caches === true;
           else if (category === "workspace") {
-            selected = wsMatches(ws) || orphanSelected(ws);
-            why = wsMatches(ws) ? "scope" : "orphan-workspace";
+            const orphan = orphanWhy(ws);
+            selected = wsMatches(ws) || orphan !== undefined;
+            why = wsMatches(ws) ? "scope" : orphan ?? "scope";
           }
         }
         if (!selected) continue;
@@ -289,9 +300,10 @@ export async function planCleanup(input: CleanupInput): Promise<CleanupPlan> {
           else if (none && (otherVersion || dangling)) {
             selected = true;
             why = dangling ? "dangling" : "other-version";
-          } else if ((none || scope.orphans) && ws !== null && orphans.has(ws) && kind === "extension-image") {
-            selected = true;
-            why = "orphan-workspace";
+          } else if (kind === "extension-image") {
+            const orphan = orphanWhy(ws);
+            selected = orphan !== undefined;
+            why = orphan ?? "scope";
           }
         }
         if (!selected) continue;
@@ -321,7 +333,7 @@ export async function planCleanup(input: CleanupInput): Promise<CleanupPlan> {
     retention = planRetention(input.home, input.retention ?? effectiveRetention(env).policy);
     piiBackups = planPiiFixRetention(input.home);
     for (const r of retention.runs) {
-      items.push({ resource: "run", id: r.dir, name: `${r.workspaceId}/${r.runId}`, category: "runs", kind: null, workspace: r.workspaceId, run: r.runId, version: null, sizeBytes: r.bytes, uniqueBytes: r.bytes, sharedBytes: 0, action: "remove", why: "retention", inUse: null });
+      items.push({ resource: "run", id: r.dir, name: `${r.workspaceId}/${r.runId}`, category: "runs", kind: null, workspace: r.workspaceId, run: r.runId, startedAt: r.startedAt, directoryIdentity: r.directoryIdentity, version: null, sizeBytes: r.bytes, uniqueBytes: r.bytes, sharedBytes: 0, action: "remove", why: "retention", inUse: null });
     }
     for (const b of piiBackups) {
       items.push({ resource: "pii-backup", id: b.dir, name: `${b.workspaceId}/${b.fixId}`, category: "runs", kind: null, workspace: b.workspaceId, run: null, version: null, sizeBytes: b.bytes, uniqueBytes: b.bytes, sharedBytes: 0, action: "remove", why: "retention", inUse: null });

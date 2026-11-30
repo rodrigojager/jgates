@@ -8,18 +8,22 @@ Request (schemaVersion 1)::
 
     {"schemaVersion": 1, "operation": "read" | "apply" | "validate", "text": "<toml>",
      "section": ["tool", "ruff"],                      # optional key path of the section (default: the root)
-     "intents": [{"path": ["line-length"], "op": "set", "value": 100}, {"path": ["x"], "op": "delete"}]}
+     "intents": [{"path": ["line-length"], "op": "set", "value": 100}, {"path": ["x"], "op": "delete"},
+                 {"path": ["values"], "op": "insert", "index": 0, "value": 7}]}
 
-``path`` is relative to ``section``. Response::
+``path`` is relative to ``section``. An absent or null insert index appends to the array.
+Non-finite floats in response fields travel as opaque objects: {"$tomlFloat": "nan" | "inf" | "-inf"}.
+Dates and times still travel as ISO strings. Response::
 
     {"schemaVersion": 1, "ok": true, "operation": "...", "version": "<tomlkit>", "text": "...", "changed": bool,
-     "exists": bool, "fields": {...}}
+     "exists": bool, "fields": {...}, "verified": bool}  # verified is present only for apply
     {"schemaVersion": 1, "ok": false, "error": {"code": "...", "message": "...", "line": n, "column": n}}
 """
 
 from __future__ import annotations
 
 import json
+import math
 import sys
 from typing import Any
 
@@ -88,14 +92,21 @@ def _check_request(request: Any) -> None:
     if request["operation"] != "apply" and intents:
         raise HelperError("BAD_REQUEST", "intents are only accepted by the apply operation")
     for index, intent in enumerate(intents):
-        if not isinstance(intent, dict) or set(intent) - {"path", "op", "value"}:
-            raise HelperError("BAD_INTENT", f"intent {index} must be {{path, op, value}}")
+        if not isinstance(intent, dict):
+            raise HelperError("BAD_INTENT", f"intent {index} must be an object")
+        op = intent.get("op")
+        allowed = {"path", "op", "value", "index"} if op == "insert" else {"path", "op", "value"}
+        if set(intent) - allowed:
+            raise HelperError("BAD_INTENT", f"intent {index} contains keys outside the protocol")
         if not _is_key_path(intent.get("path")) or not intent["path"]:
             raise HelperError("BAD_INTENT", f"intent {index}: path must be a non-empty list of keys")
-        if intent.get("op") not in ("set", "delete"):
-            raise HelperError("BAD_INTENT", f"intent {index}: op must be set or delete")
-        if intent["op"] == "set" and "value" not in intent:
-            raise HelperError("BAD_INTENT", f"intent {index}: set needs a value")
+        if op not in ("set", "delete", "insert"):
+            raise HelperError("BAD_INTENT", f"intent {index}: op must be set, delete or insert")
+        if op in ("set", "insert") and "value" not in intent:
+            raise HelperError("BAD_INTENT", f"intent {index}: {op} needs a value")
+        at = intent.get("index")
+        if op == "insert" and at is not None and type(at) is not int:
+            raise HelperError("BAD_INTENT", f"intent {index}: index must be an integer or null")
 
 
 def _parse(text: str):
@@ -135,6 +146,19 @@ def _walk(container: Any, path: list[Any], create: bool):
 def _apply_intent(root: Any, section: list[str], intent: dict[str, Any]) -> None:
     tomlkit = _tomlkit()
     path = list(section) + list(intent["path"])
+    if intent["op"] == "insert":
+        array = _walk(root, path, create=False)
+        if not isinstance(array, (tomlkit.items.Array, tomlkit.items.AoT)):
+            raise HelperError("BAD_INTENT", f"cannot insert at {'.'.join(map(str, path))}: the target is not an array")
+        at = intent.get("index")
+        try:
+            if at is None:
+                array.append(intent["value"])
+            else:
+                array.insert(at, intent["value"])
+        except (ValueError, TypeError, OverflowError) as exc:
+            raise HelperError("BAD_INTENT", f"cannot insert at {'.'.join(map(str, path))}: {exc}") from exc
+        return
     parent = _walk(root, path[:-1], create=intent["op"] == "set")
     key = path[-1]
     if intent["op"] == "delete":
@@ -157,6 +181,46 @@ def _apply_intent(root: Any, section: list[str], intent: dict[str, Any]) -> None
         raise HelperError("BAD_INTENT", f"cannot set {'.'.join(map(str, path))}: {exc}") from exc
 
 
+def _apply_plain_intent(root: Any, section: list[str], intent: dict[str, Any]) -> None:
+    """Compute the expected change without using tomlkit's editing or serialization."""
+    path = [*section, *intent["path"]]
+    op = intent["op"]
+    if op == "insert":
+        array = _walk(root, path, create=False)
+        at = intent.get("index")
+        array.insert(len(array) if at is None else at, intent["value"])
+        return
+
+    parent = root
+    for key in path[:-1]:
+        try:
+            child = parent[key]
+        except (KeyError, IndexError, TypeError):
+            if op == "delete":
+                return
+            child = parent[key] = {}
+        parent = child
+    if op == "set":
+        parent[path[-1]] = intent["value"]
+    else:
+        try:
+            del parent[path[-1]]
+        except (KeyError, IndexError):
+            pass
+
+
+def _same(actual: Any, expected: Any) -> bool:
+    if type(actual) is not type(expected):
+        return False
+    if isinstance(actual, dict):
+        return actual.keys() == expected.keys() and all(_same(value, expected[key]) for key, value in actual.items())
+    if isinstance(actual, list):
+        return len(actual) == len(expected) and all(_same(left, right) for left, right in zip(actual, expected))
+    if isinstance(actual, float) and math.isnan(actual):
+        return math.isnan(expected)
+    return actual == expected
+
+
 def handle(request: Any) -> dict[str, Any]:
     _check_request(request)
     operation = request["operation"]
@@ -171,17 +235,30 @@ def handle(request: Any) -> dict[str, Any]:
         response["exists"] = node is not None
         response["fields"] = _unwrap(node) if node is not None else {}
         return response
+    expected = _unwrap(doc)
     for intent in request.get("intents", []):
         _apply_intent(doc, list(section), intent)
+        _apply_plain_intent(expected, section, intent)
     new_text = doc.as_string()
-    # The result must still be valid TOML: a wrong edit is never returned.
-    _parse(new_text)
-    node = _walk(_parse(new_text), list(section), create=False)
+    # Reparse the serialized text before comparing it with the independent expectation.
+    edited = _parse(new_text)
+    node = _walk(edited, list(section), create=False)
+    response["verified"] = _same(_unwrap(edited), expected)
     response["text"] = new_text
     response["changed"] = new_text != text
     response["exists"] = node is not None
     response["fields"] = _unwrap(node) if node is not None else {}
     return response
+
+
+def _transport(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {key: _transport(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_transport(item) for item in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        return {"$tomlFloat": str(value)}
+    return value
 
 
 def _json_default(value: Any) -> Any:
@@ -207,7 +284,7 @@ def main(stdin=None, stdout=None) -> int:
     except Exception as exc:  # never leak a traceback as the protocol answer
         payload = HelperError("INTERNAL", f"{type(exc).__name__}: {exc}").payload()
         code = 1
-    stdout.write(json.dumps(payload, ensure_ascii=False, default=_json_default))
+    stdout.write(json.dumps(_transport(payload), ensure_ascii=False, default=_json_default, allow_nan=False))
     stdout.write("\n")
     return code
 

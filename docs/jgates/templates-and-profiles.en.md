@@ -126,3 +126,21 @@ jgates profiles save --run <runId> --as rapido
 ```
 
 `save` refuses a run that does not exist (`RUN_NOT_FOUND`) and a run that used `--only` (`RUN_USED_ONLY`: a restriction does not become a profile; run again with `--skip` on the items to turn off). In the interface the same is the "Save as profile" button.
+
+## Effective selectors and capability credit
+
+Template review shows the capabilities the plan can actually credit and where their settings came from. A capability can be required, optional or disabled. Required structural blockers stop the plan even when other tools can run. Enabling a tool from a disabled capability shows the other capabilities the same selector will enable before you save it.
+
+Enabled policy selectors take effect in planning and execution. Configured severity increases affect the decision. The project's selected target and paths are saved with the run request, and explicit run options override them.
+
+The saved target lives in `selection` of `jgates.yml`: `selection.scope` (`changed`, `full` or `paths`), `selection.paths` (with `paths`) and `selection.base` (the comparison base, used only with `changed`). `jgates run`, `jgates plan` and the interface follow them when the call gives no `--scope`, `--path` or `--base`; any of those flags wins over the saved target.
+
+## What the policy file can set
+
+A policy only makes the gate stricter. In `policy.rules` (`.jgates/policy.yml`), each key takes effect as follows:
+
+- `severity: error` or `severity: blocking` on a `rule:`, `tool:` or `category:` key raises the matching findings to blocking. The finding shows the blocking reason `policy-severity` and the key that raised it. Informational findings, waived findings and findings that already block are not changed.
+- `security.block-from` with a `severity` blocks every security finding at that level or above.
+- `enabled` on a selector key follows the selection rules above.
+
+Accepted but not applied: lowering a severity (`info` or `warning`), switching a finding rule off, `missing-check.block: false`, and `exceptions` outside `jgates ci` (see [CI](ci.en.md)). The plan reports each configured key as a warning: `POLICY_RULE_APPLIED` when it took effect and `POLICY_RULE_NOT_APPLIED` with the reason when it did not.

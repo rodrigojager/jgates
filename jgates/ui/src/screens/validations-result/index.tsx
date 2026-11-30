@@ -40,6 +40,7 @@ export default function ValidationsResultScreen({ params }: { params: Record<str
       {notFound ? <p>{t("vres_not_found")}</p> : loaded.error ? <ErrorNotice error={loaded.error} onRetry={loaded.reload} /> : null}
       {/* A run of a sequence leads back to it: Advance, the transition and the AI review live on the sequence overview. */}
       {notFound ? null : <SequenceBanner runId={id} />}
+      {loaded.data?.componentBasis === "current-layout" ? <p className="small muted">{t("vres_component_current_layout")}</p> : null}
       {loaded.data ? <ResultView mascots={loaded.data?.mascots} result={result} previous={(loaded.data as any).previous} crashed={result?.partial === true} /> : null}
     </div>
   );

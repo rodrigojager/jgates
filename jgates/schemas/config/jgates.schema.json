@@ -19,6 +19,7 @@
       "properties": {
         "profile": { "type": "string", "minLength": 1 },
         "scope": { "enum": ["changed", "full", "paths"] },
+        "base": { "type": "string", "minLength": 1 },
         "paths": { "type": "array", "items": { "type": "string", "minLength": 1 } },
         "intensity": { "type": "string", "minLength": 1 },
         "gates": {

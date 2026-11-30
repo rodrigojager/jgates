@@ -6,6 +6,8 @@
   "analysis_approval_dirty_unborn": "A árvore tinha mudanças locais ({count, plural, one {# arquivo} other {# arquivos}}) e ainda não tem commit: o resultado vale só para esse estado.",
   "analysis_approval_stale": "{count, plural, one {# arquivo analisado mudou} other {# arquivos analisados mudaram}} durante o run: o resultado está desatualizado e não é atribuído a nenhum estado. Rode de novo.",
   "analysis_approval_untraceable": "A pasta tem mais arquivos do que o limite do manifesto ({count} conferidos): o estado analisado não é rastreável por inteiro e o resultado não aprova um commit.",
+  "analysis_approval_unreadable": "O manifesto de entrada está incompleto. Não foi possível ler ou listar estas entradas: {paths}. Restaure o acesso e rode novamente para verificar o código-fonte.",
+  "analysis_approval_not_materialized": "Faltam objetos do Git LFS para: {paths}. Baixe os objetos e rode novamente para verificar a aprovação do commit.",
   "analysis_approval_no_git": "O Git não foi encontrado (defina JGATES_GIT ou ponha o git no PATH): o resultado vale para o conteúdo da pasta, não para um commit.",
   "analysis_approval_not_repository": "A pasta não é um repositório Git: o resultado vale para o conteúdo dela, não para um commit.",
   "analysis_approval_unsafe_repository": "O Git recusou o repositório ({detail}): o resultado vale para o conteúdo da pasta, não para um commit. Para confiar na pasta, rode: {fix}",

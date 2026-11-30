@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
-import { MAIN, createFixture, openApp, pageGet, reloadPage, startServer, toolsTab, type Fixture, type UiServer } from "./support";
+import { MAIN, REPO, createFixture, openApp, pageGet, reloadPage, startServer, toolsTab, type Fixture, type UiServer } from "./support";
 
 // The screens of the linter engine (PLAN-engine.md section 9, slice G5): the tools catalogue by section and group with
 // "this project" read from the file census, the profile editor with the tier of a tool (off above the profile's tier, with
@@ -247,10 +247,41 @@ test("a live run opens the active and failed areas and counts overlapping steps 
 test("the overview and the result name the checks that are new since the last validation", async ({ page }) => {
   test.setTimeout(420_000);
   await withServer(page, markdownFixture(), async ({ fixture, base }) => {
-    // A first validation with the minimal profile, then a project that moves to Strict: the Markdown tools are new.
+    // The fixture PATH is empty. Replay each recorded tool response through the real runner so the result can prove
+    // these checks started. Extend the baseline with just the three additions this fixture can actually run.
+    for (const tool of MARKDOWN_TOOLS) {
+      const recording = path.join(REPO, "jgates", "tests", "fixtures", "linters", tool, "recorded", "clean.json");
+      const { args, exit, stdout, report } = JSON.parse(fs.readFileSync(recording, "utf8")).calls[0];
+      const script = path.join(fixture.home, `${tool}.mjs`);
+      const replay = [
+        ...(args.includes("--output") ? [
+          'import fs from "node:fs";',
+          'const output = process.argv.slice(2).indexOf("--output");',
+          'if (output < 0 || !process.argv[output + 3]) throw new Error("Missing report path");',
+          `fs.writeFileSync(process.argv[output + 3], ${JSON.stringify(report)});`,
+        ] : []),
+        `process.stdout.write(${JSON.stringify(stdout)});`,
+        `process.exitCode = ${JSON.stringify(exit)};`,
+      ];
+      fs.writeFileSync(script, replay.join("\n"));
+      fixture.env[`JGATES_LINTER_${tool.toUpperCase().replaceAll("-", "_")}`] = script;
+    }
+
     const first = jgates(fixture, "run");
     expect([0, 1, 2]).toContain(first.status);
-    useStrict(fixture);
+    const profilesFile = path.join(fixture.dir, ".jgates", "profiles.yml");
+    fs.appendFileSync(profilesFile, [
+      "  with-markdown:",
+      "    extends: builtin:minimal",
+      "    checks:",
+      ...MARKDOWN_TOOLS.map((tool) => `      tool:${tool}: { enabled: true }`),
+      "",
+    ].join("\n"));
+    const configFile = path.join(fixture.dir, "jgates.yml");
+    const config = fs.readFileSync(configFile, "utf8");
+    const selected = config.replace(/^(\s*profile: )minimal$/m, "$1with-markdown");
+    expect(selected).not.toBe(config);
+    fs.writeFileSync(configFile, selected);
     await page.goto(`${base}#/overview`);
     await reloadPage(page);
     const onOverview = page.locator('[data-testid="new-checks"][data-where="overview"]');
@@ -265,7 +296,7 @@ test("the overview and the result name the checks that are new since the last va
     const onResult = page.locator('[data-testid="new-checks"][data-where="result"]');
     await expect(onResult).toBeVisible();
     await onResult.locator("summary").press("Enter");
-    await expect(onResult.locator('li[data-tool="rumdl"]')).toBeVisible();
+    for (const id of MARKDOWN_TOOLS) await expect(onResult.locator(`li[data-tool="${id}"]`)).toBeVisible();
 
     // Nothing new once the project has validated with them: the overview no longer says it.
     await page.goto(`${base}#/overview`);

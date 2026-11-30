@@ -11,7 +11,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { normalizeScopePath } from "../../semantic-scope/index.js";
 import type { ArtifactCheck, ArtifactCheckContext, ArtifactCandidate, FindingSeverity, InvestigationModule, ModuleBriefInput, ModuleFinalizeInput, ModuleFinalizeOutput } from "../../semantic-executor/index.js";
-import { FINDING_SEVERITIES } from "../../semantic-executor/index.js";
+import { FINDING_SEVERITIES, SEVERITY_SHAPE } from "../../semantic-executor/index.js";
 
 export const GENERAL_REVIEW_METHOD = "general-review";
 export const GENERAL_REVIEW_MODULE_ID = "general-review";
@@ -42,7 +42,7 @@ const OBJECTIVE =
 const dimensionList = DIMENSIONS.map((d) => `- ${d.id} (${d.label}): ${d.focus}`).join("\n");
 
 const PLAN_SHAPE = `{"summary": "what the subjects are and how you will review them", "dimensions": [{"id": "${DIMENSIONS.map((d) => d.id).join("|")}", "files": ["workspace-relative paths to read for this dimension"], "hypotheses": ["a focused, falsifiable suspicion to test in this dimension"], "not_applicable": "optional: why the dimension needs no examination here"}]}`;
-const HUNT_SHAPE = `{"summary": "...", "dimensions": [{"id": "<dimension id>", "state": "examined|pending", "reviewed_paths": ["files you actually read for it"], "checks": ["what you verified and what you found"], "reason": "required when pending: what stopped you"}], "candidates": [{"title": "...", "path": "...", "line": 12, "severity": "blocking|important|suggestion|nit", "category": "<dimension id>", "rationale": "...", "hypothesis": "the planned hypothesis it tests"}], "gaps": [{"path": "optional", "reason": "..."}]}`;
+const HUNT_SHAPE = `{"summary": "...", "dimensions": [{"id": "<dimension id>", "state": "examined|pending", "reviewed_paths": ["files you actually read for it"], "checks": ["what you verified and what you found"], "reason": "required when pending: what stopped you"}], "candidates": [{"title": "...", "path": "...", "line": 12, "severity": "${SEVERITY_SHAPE}", "category": "<dimension id>", "rationale": "...", "hypothesis": "the planned hypothesis it tests"}], "gaps": [{"path": "optional", "reason": "..."}]}`;
 
 const str = (v: unknown, max: number): string => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 

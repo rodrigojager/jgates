@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { readEvents, type RunEvent as StepEvent } from "../../core/events/index.js";
 import { workspaceDir } from "../../core/home/index.js";
+import { planStops } from "../../core/plan/stops.js";
 import { frozenPlan, runMascots } from "../mascots.js";
 import type { RunResult } from "../../core/run/types.js";
 import { RESULT_FILE, RUN_CANCEL_FILE, lastActivity, readLiveness, writeRunCancelRequest } from "../../core/run/index.js";
@@ -192,8 +193,8 @@ export const routes: RouteDefinition[] = [
       const { planHash } = body as { planHash: string };
       const plan = findPlan(server, planHash);
       if (!plan) throw refuse(404, "PLAN_NOT_FOUND");
-      if (plan.blocked || !plan.approvable) {
-        const blockers = plan.blocked ? [plan.blocked, ...plan.blockers] : plan.blockers;
+      const blockers = planStops(plan);
+      if (blockers.length > 0) {
         throw refuse(422, "PLAN_NOT_APPROVABLE", { detail: blockers.map((b) => b.message).join(" ") }, { blockers });
       }
       const active = server.runs.active;

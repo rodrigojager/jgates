@@ -2,6 +2,7 @@
 // not a JUnit report is "not ok", never an empty list of tests.
 import fs from "node:fs";
 import path from "node:path";
+import { translator, type Locale } from "../../i18n/index.js";
 import { attributes, tags, textBetween } from "./xml.js";
 
 export interface JunitCase {
@@ -27,6 +28,18 @@ export interface JunitReport {
   errors: number;
   skipped: number;
   cases: JunitCase[];
+  declared: JunitCounts | null;
+  unlisted: JunitCounts;
+}
+
+const COUNT_KEYS = ["tests", "failures", "errors", "skipped"] as const;
+type JunitCounts = Record<(typeof COUNT_KEYS)[number], number>;
+const zeroCounts = (): JunitCounts => ({ tests: 0, failures: 0, errors: 0, skipped: 0 });
+
+interface Suite {
+  attrs: Record<string, string>;
+  firstCase: number;
+  hasChildSuite: boolean;
 }
 
 const MAX_MESSAGE = 240;
@@ -42,19 +55,77 @@ const positive = (v: string | undefined): number | undefined => {
 };
 const RANK = { passed: 0, skipped: 1, failed: 2, error: 3 } as const;
 
-/** Parses the report. Counts come from the test cases themselves, so the totals always add up. */
-export function readJunit(xml: string): JunitReport {
-  const empty = { total: 0, failed: 0, errors: 0, skipped: 0, cases: [] as JunitCase[] };
-  if (!/<testsuites?[\s/>]/.test(xml)) return { ok: false, problem: "no <testsuite> element", ...empty };
+/** The listed case totals and the declared counts are tracked separately. */
+export function readJunit(xml: string, locale: Locale = "en"): JunitReport {
+  const t = translator("generic-command", locale);
+  const invalid = (problem: string): JunitReport => ({
+    ok: false, problem, total: 0, failed: 0, errors: 0, skipped: 0, cases: [], declared: null, unlisted: zeroCounts(),
+  });
+  const unfinished = (element: string) => invalid(t("generic_junit_unfinished", { element }));
   const cases: JunitCase[] = [];
+  let declared: JunitCounts | null = null;
+  const unlisted = zeroCounts();
   let current: JunitCase | null = null;
   let open: { name: string; from: number; outcome: JunitCase["outcome"] } | null = null;
-  const suiteFile: string[] = [];
+  const elements: string[] = [];
+  const suites: Suite[] = [];
+  let seenRoot = false;
+
+  const reconcile = ({ attrs, firstCase, hasChildSuite }: Suite): string | null => {
+    const listedTests = cases.length - firstCase;
+    const tests = attrs.tests === undefined ? undefined : Number(attrs.tests);
+    if (tests !== undefined && tests < listedTests && /^\d+$/.test(attrs.tests ?? "")) {
+      return t("generic_junit_declared_fewer", { declared: tests, listed: listedTests });
+    }
+    if (hasChildSuite) return null;
+
+    const listed = zeroCounts();
+    listed.tests = listedTests;
+    for (let index = firstCase; index < cases.length; index++) {
+      const outcome = cases[index]?.outcome;
+      if (outcome === "failed") listed.failures++;
+      if (outcome === "error") listed.errors++;
+      if (outcome === "skipped") listed.skipped++;
+    }
+    for (const key of COUNT_KEYS) {
+      const raw = key === "skipped" ? attrs.skipped ?? attrs.disabled : attrs[key];
+      if (raw === undefined) continue;
+      const count = Number(raw);
+      if (!/^\d+$/.test(raw) || !Number.isSafeInteger(count)) return t("generic_junit_bad_count", { key });
+      (declared ??= zeroCounts())[key] += count;
+      unlisted[key] += Math.max(0, count - listed[key]);
+    }
+    return null;
+  };
+
   for (const tag of tags(xml)) {
+    if (elements.length === 0) {
+      if (seenRoot || tag.closing || (tag.name !== "testsuites" && tag.name !== "testsuite")) {
+        return invalid(t(seenRoot ? "generic_junit_invalid" : "generic_junit_no_suite"));
+      }
+      seenRoot = true;
+    }
+    if (tag.closing) {
+      const element = elements.pop();
+      if (tag.name !== element) return unfinished(element ?? tag.name);
+    } else if (!tag.selfClosing) {
+      elements.push(tag.name);
+    }
+
     const attrs = () => attributes(tag.attrs);
     if (tag.name === "testsuite") {
-      if (!tag.closing && !tag.selfClosing) suiteFile.push(attrs().file ?? "");
-      else if (tag.closing) suiteFile.pop();
+      if (!tag.closing) {
+        if (current) return invalid(t("generic_junit_invalid"));
+        const parent = suites.at(-1);
+        if (parent) parent.hasChildSuite = true;
+        suites.push({ attrs: attrs(), firstCase: cases.length, hasChildSuite: false });
+      }
+      if (tag.closing || tag.selfClosing) {
+        const suite = suites.pop();
+        if (!suite) return invalid(t("generic_junit_invalid"));
+        const problem = reconcile(suite);
+        if (problem !== null) return invalid(problem);
+      }
       continue;
     }
     if (tag.name === "testcase") {
@@ -64,10 +135,10 @@ export function readJunit(xml: string): JunitReport {
         open = null;
         continue;
       }
-      if (current) cases.push(current);
+      if (current) return invalid(t("generic_junit_invalid"));
       const a = attrs();
       const line = positive(a.line);
-      const file = a.file ?? (suiteFile[suiteFile.length - 1] || undefined);
+      const file = a.file ?? (suites.at(-1)?.attrs.file || undefined);
       const duration = positive(a.time);
       current = { classname: a.classname ?? "", name: a.name ?? "", outcome: "passed", message: "", text: "", ...(file ? { file } : {}), ...(line !== undefined ? { line: Math.trunc(line) } : {}), ...(duration !== undefined ? { durationSeconds: duration } : {}) };
       open = null;
@@ -101,7 +172,9 @@ export function readJunit(xml: string): JunitReport {
       } else open = null;
     }
   }
-  if (current) cases.push(current);
+  if (!seenRoot) return invalid(t("generic_junit_no_suite"));
+  const element = elements.at(-1);
+  if (element !== undefined) return unfinished(element);
   return {
     ok: true,
     total: cases.length,
@@ -109,6 +182,8 @@ export function readJunit(xml: string): JunitReport {
     errors: cases.filter((c) => c.outcome === "error").length,
     skipped: cases.filter((c) => c.outcome === "skipped").length,
     cases,
+    declared,
+    unlisted,
   };
 }
 

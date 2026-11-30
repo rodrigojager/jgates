@@ -17,20 +17,21 @@ export interface PythonRoot {
 }
 
 const SKIP_DIRS = new Set(["node_modules", "__pycache__", "site-packages", "dist", "build", "venv", "env"]);
-const MAX_DIRS = 20000;
+export const MAX_PYTHON_DIRS = 20_000;
 
 const slash = (p: string): string => p.split(path.sep).join("/");
 
 /** Top-level Python packages (a directory with __init__.py whose parent has none) under `base`. */
-export function discoverPythonRoots(workspace: string, base: string): { roots: PythonRoot[]; truncated: boolean } {
+export function discoverPythonRoots(workspace: string, base: string): { roots: PythonRoot[]; truncated: boolean; visited: number } {
   const roots: PythonRoot[] = [];
   let visited = 0;
   let truncated = false;
   const walk = (dir: string): void => {
-    if (visited++ >= MAX_DIRS) {
+    if (visited >= MAX_PYTHON_DIRS) {
       truncated = true;
       return;
     }
+    visited += 1;
     let entries: fs.Dirent[];
     try {
       entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -47,7 +48,7 @@ export function discoverPythonRoots(workspace: string, base: string): { roots: P
     }
   };
   walk(base);
-  return { roots, truncated };
+  return { roots, truncated, visited };
 }
 
 /** Source of the helper (embedded: the build copies only JSON assets). Reads one JSON argument, prints the graph as JSON. */

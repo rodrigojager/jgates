@@ -14,7 +14,7 @@ import { builtinManifests } from "../../adapters/manifests.js";
 import { builtinProfileBody, listBuiltinProfiles, listBuiltinTemplates } from "../../builtin/index.js";
 import { cachedProject, projectInventory, projectResolve } from "../../core/cache/project.js";
 import { localizedAdapterName, builtinTemplateText, createCoreCatalog } from "../../core/catalog/index.js";
-import { starterProfileText } from "../../core/profiles/index.js";
+import { projectProfileText, starterProfileText } from "../../core/profiles/index.js";
 import { discoverCompose, listComposeFiles, type ComposeService } from "../../core/discovery/compose.js";
 import { buildVocabulary } from "../../core/discovery/vocabulary.js";
 import { defaultReadDir, walkProject } from "../../core/discovery/walk.js";
@@ -291,7 +291,10 @@ function profiles(dir: string) {
   const items: PickerItem[] = [];
   const doc = readYaml(path.join(dir, ".jgates", "profiles.yml"));
   const own = isObject(doc) && isObject(doc.profiles) ? doc.profiles : {};
-  for (const [id, body] of Object.entries(own)) items.push({ value: id, label: isObject(body) && typeof body.label === "string" ? body.label : id, secondary: id, group: "project" });
+  for (const [id, body] of Object.entries(own)) {
+    const label = isObject(body) ? projectProfileText(id, body).label : null;
+    items.push({ value: id, label: label ?? id, secondary: id, group: "project" });
+  }
   for (const item of listBuiltinProfiles()) {
     const label = starterProfileText(item.id, builtinProfileBody(item)).label;
     items.push({ value: item.ref, label: label ?? item.id, secondary: item.ref, group: "builtin" });

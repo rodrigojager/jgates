@@ -1,4 +1,7 @@
 {
+  "error_session_lost": "This tab's editing session ended, probably because the workspace was opened in another tab. Nothing was lost: your draft is still here.",
+  "error_session_renew": "Refresh editing session",
+  "error_session_reload": "Reload the page",
   "doc_path": "File",
   "doc_revision": "Revision",
   "doc_format": "Format",
@@ -98,6 +101,10 @@
   "mascot_configuration": "Current Quality Gate configuration",
   "mascot_enabled": "Enabled",
   "mascot_partial_findings": "Issue found · checks continue",
+  "mascot_checks_stopped": "Checking stopped.",
+  "mascot_findings_stopped": "Issue found · checking stopped",
+  "mascot_findings_done": "Issue found · checks finished",
+  "mascot_check_evidence": "{tool} · Evidence: {evidence}",
   "mascot_warnings": "Warnings found",
   "mascot_checks": "{completed} of {total, plural, one {# check finished} other {# checks finished}}",
   "mascot_excluded": "{count, plural, one {# check disabled} other {# checks disabled}}",

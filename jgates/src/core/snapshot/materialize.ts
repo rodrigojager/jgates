@@ -2,10 +2,11 @@
 // folder (JGATES_HOME/workspaces/<id>/snapshots/), never by checkout or reset in the user's work tree. The commit is
 // read into a private index file next to the snapshot (GIT_INDEX_FILE) and checked out from it with
 // `checkout-index --prefix`: the repository's own index, HEAD and work tree are not touched, and Git applies the
-// same filters (end of line, LFS smudge when installed) it would apply to a checkout.
+// commit's line-ending attributes and checkout filters (including LFS smudge when installed).
 import fs from "node:fs";
 import path from "node:path";
 import { runGit, type GitContext } from "./git.js";
+import { revisionTree, type RevisionRef } from "./revision.js";
 
 export interface NotMaterialized {
   path: string;
@@ -17,6 +18,7 @@ export interface CommitSnapshot {
   kind: "git-commit";
   path: string;
   commit: string;
+  revision: RevisionRef;
   /** Tree of the workspace folder in that commit. */
   tree: string;
   notMaterialized: NotMaterialized[];
@@ -52,20 +54,23 @@ export function materializeCommit(context: GitContext, commit: string, dest: str
   if (!context.repository) throw new SnapshotError("NOT_A_GIT_REPOSITORY", "the workspace is not inside a Git work tree");
   const top = context.toplevel;
   const sub = context.prefix.replace(/\/+$/, "");
-  const treeish = sub === "" ? `${commit}^{tree}` : `${commit}:${sub}`;
-  const type = runGit(context.git, ["cat-file", "-t", treeish], top, env);
-  if (type.status !== 0 || type.stdout.trim() !== "tree") throw new SnapshotError("SNAPSHOT_PATH_MISSING", `${sub || "."} does not exist in ${commit}`);
-  const tree = runGit(context.git, ["rev-parse", "--verify", "--quiet", treeish], top, env).stdout.trim();
+  const revision = { kind: "commit", commit } as const;
+  const tree = revisionTree(context, revision, env);
+  if (!tree) throw new SnapshotError("SNAPSHOT_PATH_MISSING", `${sub || "."} does not exist in ${commit}`);
 
   fs.mkdirSync(path.dirname(dest), { recursive: true, mode: 0o700 });
   fs.mkdirSync(dest, { mode: 0o700 });
   const indexFile = `${dest}.index`;
-  const withIndex = { GIT_INDEX_FILE: indexFile };
+  // Keep uncommitted attributes out of checkout's fallback to the work tree.
+  const withIndex = { GIT_INDEX_FILE: path.resolve(indexFile), GIT_WORK_TREE: path.resolve(dest), GIT_ATTR_NOSYSTEM: "1" };
+  const snapshotEnv = { ...env };
+  delete snapshotEnv.GIT_ATTR_SOURCE;
+  const config = ["-c", "core.autocrlf=false", "-c", "core.eol=lf", "-c", `core.attributesFile=${path.resolve(dest)}.noattributes`];
   try {
-    const read = runGit(context.git, ["read-tree", tree], top, env, withIndex);
+    const read = runGit(context.git, [...config, "read-tree", tree], top, snapshotEnv, withIndex);
     if (read.status !== 0) throw new SnapshotError("SNAPSHOT_FAILED", `git read-tree failed: ${read.stderr.trim()}`);
-    const prefix = dest.split(path.sep).join("/").replace(/\/?$/, "/");
-    const out = runGit(context.git, ["checkout-index", "--all", "--force", `--prefix=${prefix}`], top, env, withIndex);
+    const prefix = path.resolve(dest).split(path.sep).join("/").replace(/\/?$/, "/");
+    const out = runGit(context.git, [...config, "checkout-index", "--all", "--force", `--prefix=${prefix}`], top, snapshotEnv, withIndex);
     if (out.status !== 0) throw new SnapshotError("SNAPSHOT_FAILED", `git checkout-index failed: ${out.stderr.trim()}`);
   } catch (error) {
     removeSnapshot(dest);
@@ -82,5 +87,5 @@ export function materializeCommit(context: GitContext, commit: string, dest: str
     if (tab < 0) continue;
     if (entry.startsWith("160000 ")) notMaterialized.push({ path: entry.slice(tab + 1), kind: "submodule" });
   }
-  return { kind: "git-commit", path: dest, commit, tree, notMaterialized };
+  return { kind: "git-commit", path: dest, commit, revision, tree, notMaterialized };
 }

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { api } from "../../api";
+import { api, ApiError } from "../../api";
 import { currentQuery, navigate } from "../../app/route";
 import { ErrorNotice, Loading, Pill, Spinner, useAsync } from "../../components/common";
 import { Icon, type IconName } from "../../components/icons";
@@ -7,9 +7,8 @@ import { ActionBar, Fold, HubCard, IconButton, PageHeader } from "../../componen
 import { Stepper } from "../../components/Stepper";
 import { t, tOr } from "../../i18n";
 import type { ScreenMeta } from "../../registry";
-import { RunChoicesForm, methodLabel, type MethodApplicability, type SemanticOptions } from "../semantic-config/RunChoicesForm";
-import { notApplicableText } from "../semantic-results/reasons";
-import { problemsOf, readChoices, readScope, requestBody, writeChoices, writeScope, type RunChoices, type ScopeChoices, type ScopeMode } from "./choices";
+import { MethodApplicabilityDetails, RunChoicesForm, methodLabel, type MethodApplicability, type SemanticOptions } from "../semantic-config/RunChoicesForm";
+import { problemsOf, readChoices, readScope, requestBody, writeScope, type RunChoices, type ScopeChoices, type ScopeMode } from "./choices";
 import { PROVIDER_BLOCKERS, providerSummary, useSemanticInfo, type SemanticInfo } from "./provider-model";
 import { ProviderPicker } from "./provider-step";
 import "./setup.css";
@@ -38,7 +37,7 @@ interface Preview {
     context: Array<{ path: string; relation: string; depth: number; bytes: number; reasons: Reason[] }>;
     impact: { unknowns: Array<{ code: string; path: string; message: string }>; recommendedExpansion: Array<{ path: string; reasons: Reason[] }> };
     exclusions: { patterns: string[]; excluded: Array<{ path: string; reason: Reason }> };
-    reuse: { baselineRunId: string | null; reused: Array<{ id: string; reasons: Reason[] }>; invalidated: Array<{ id: string; reasons: Reason[] }>; notCarried: Array<{ id: string; reasons: Reason[] }> };
+    reuse: { baselineRunId: string | null; reexamined?: Array<{ id: string; reasons: Reason[] }>; reused: Array<{ id: string; reasons: Reason[] }>; invalidated: Array<{ id: string; reasons: Reason[] }>; notCarried: Array<{ id: string; reasons: Reason[] }> };
     inheritedCoverage: { state: string; message: string };
     completion: { repositoryFiles: number; subjects: number; toExamine: number; reused: number; context: number; excluded: number; claim: string };
     warnings: Array<{ code: string; message: string }>;
@@ -48,7 +47,15 @@ interface Preview {
   /** The Quality run attached as evidence, as the server resolved the ID sent (null: none attached or not found). */
   quality?: string | null;
   /** Only with asvs-review chosen: the requirements it will review and what it may cost. */
-  asvsReview?: { qualityRun: string | null; asvsVersion: string | null; level: number | null; count: number; units: Array<{ id: string }>; budget: { maxCalls: number } } | null;
+  asvsReview?: {
+    qualityRun: string | null;
+    qualityInput?: { source: "current" | "stale" | "unknown"; settings: "current" | "changed" | "unknown"; changed: string[] };
+    asvsVersion: string | null;
+    level: number | null;
+    count: number;
+    units: Array<{ id: string }>;
+    budget: { maxCalls: number };
+  } | null;
 }
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
@@ -166,11 +173,21 @@ function ProviderBar({ semantic, onChange }: { semantic: SemanticInfo; onChange:
 function AsvsReviewConfirm({ plan, confirmed, onChange }: { plan: NonNullable<Preview["asvsReview"]>; confirmed: boolean; onChange: (next: boolean) => void }) {
   // A refused plan (no Quality run, nothing to review) has no count: the blocker above says why, and there is nothing to confirm.
   if (plan.count === 0) return null;
+  const input = plan.qualityInput;
   return (
     <section className="card flat stack" aria-labelledby="semsetup-asvs" data-testid="semsetup-asvs" data-count={plan.count}>
       <h2 id="semsetup-asvs">{t("semsetup_asvs_title")}</h2>
       <p data-testid="semsetup-asvs-count">{t("semsetup_asvs_count", { count: plan.count, version: plan.asvsVersion ?? "-", level: plan.level ?? "-", qualityRun: plan.qualityRun ?? "-", units: plan.units.length, calls: plan.budget.maxCalls })}</p>
       <p className="small muted">{t("semsetup_asvs_ai")}</p>
+      {input && (input.source !== "current" || input.settings !== "current") ? (
+        <div className="notice warn stack" role="status" data-testid="semsetup-asvs-quality-input">
+          {input.source === "stale" ? <p>{t("semsetup_asvs_stale_source")}</p> : null}
+          {input.source === "unknown" ? <p>{t("semsetup_asvs_unknown_source")}</p> : null}
+          {input.settings === "changed" ? <p>{t("semsetup_asvs_stale_settings", { files: input.changed.join(", ") })}</p> : null}
+          {input.settings === "unknown" ? <p>{t("semsetup_asvs_unknown_settings")}</p> : null}
+          <div><a className="btn" href="#/validations/choose"><Icon name="play" />{t("semsetup_asvs_run_quality")}</a></div>
+        </div>
+      ) : null}
       <label className="row" style={{ gap: 8 }}>
         <input type="checkbox" checked={confirmed} onChange={(e) => onChange(e.target.checked)} data-testid="semsetup-asvs-confirm" />
         <span>{t("semsetup_asvs_confirm")}</span>
@@ -246,8 +263,7 @@ function PreviewStep({ preview, options, choices, attachedQuality, onProvider, a
             {preview.methods.map((m) => (
               <li key={m.id} data-method={m.id} data-applicability={m.applicability.state}>
                 <strong>{methodLabel(m)}</strong> <code>{m.id}</code>{" "}
-                <Pill tone={m.applicability.state === "not-applicable" || m.applicability.state === "error" ? "gold" : m.applicability.state === "unchecked" ? "blue" : "green"}>{t(`semsetup_applicability_${m.applicability.state}`)}</Pill>
-                {m.applicability.reason ? <span className="muted"> · {notApplicableText(m.applicability.code, m.applicability.reason)}</span> : null}
+                <MethodApplicabilityDetails applicability={m.applicability} />
               </li>
             ))}
           </ul>
@@ -284,9 +300,16 @@ function PreviewStep({ preview, options, choices, attachedQuality, onProvider, a
             ))}
           </ul>
         </PreviewList>
-        <PreviewList id="semsetup-reuse" title={t("semsetup_pv_reuse")} count={r.reuse.reused.length}>
+        <PreviewList id="semsetup-reuse" title={t("semsetup_pv_reuse")} count={r.reuse.reused.length + (r.reuse.reexamined?.length ?? 0)}>
           <p className="small">{t("semsetup_pv_reuse_value", { reused: r.reuse.reused.length, invalidated: r.reuse.invalidated.length, notCarried: r.reuse.notCarried.length })}</p>
           <p className="small muted">{r.inheritedCoverage.message}</p>
+          {r.reuse.reexamined?.length ? (
+            <ul className="small">
+              {r.reuse.reexamined.map((unit) => (
+                <li key={unit.id}><code>{unit.id}</code> <span className="muted">· {reasonText(unit.reasons)}</span></li>
+              ))}
+            </ul>
+          ) : null}
         </PreviewList>
         <PreviewList id="semsetup-gaps" title={t("semsetup_pv_gaps")} count={gaps}>
           {gaps === 0 ? <p className="small muted">{t("semsetup_pv_none")}</p> : null}
@@ -320,7 +343,7 @@ export default function SemanticSetupScreen() {
   const [asked, setAsked] = useState<Step | null>(requestedStep);
   const [step, setStep] = useState<Step | null>(() => (requestedStep() === "provider" ? "provider" : null));
   const sem = semantic.data;
-  const configured = sem !== null && sem.provider !== null && sem.state !== "off";
+  const configured = sem !== null && sem.enabled !== false && sem.provider !== null && sem.state !== "off";
   // The address can change while the screen is open (a link to another step of the same setup).
   useEffect(() => {
     const onHash = (): void => {
@@ -339,6 +362,7 @@ export default function SemanticSetupScreen() {
   const [asvsConfirmed, setAsvsConfirmed] = useState(false);
   const [busy, setBusy] = useState<"preview" | "start" | null>(null);
   const [failure, setFailure] = useState<unknown>(null);
+  const startRefused = failure instanceof ApiError && failure.code === "SEMANTIC_NOT_READY";
   const options = useAsync(() => api<SemanticOptions>("GET", "/api/semantic/options"), "semantic-options");
   const problems = problemsOf(choices, scope);
 
@@ -347,7 +371,6 @@ export default function SemanticSetupScreen() {
     setFailure(null);
     try {
       writeScope(scope);
-      writeChoices(choices);
       setAsvsConfirmed(false);
       setPreview(await api<Preview>("POST", "/api/semantic/scope/preview", { ...requestBody(choices, scope), ...(attachedQuality ? { quality: attachedQuality } : {}) }));
       setStep("preview");
@@ -368,7 +391,15 @@ export default function SemanticSetupScreen() {
       // Several methods run one after the other as a queue, which has a screen of its own; one method is one run.
       navigate(started.selection ? `/semantic/selections/${encodeURIComponent(started.selection)}` : `/semantic/runs/${encodeURIComponent(started.run.runId)}`);
     } catch (e) {
-      setFailure(e);
+      if (e instanceof ApiError && e.code === "SEMANTIC_NOT_READY") {
+        setPreview((current) => current && { ...current, ready: false });
+        const messages = Array.isArray(e.body.blockers)
+          ? e.body.blockers.flatMap((blocker) => typeof blocker?.message === "string" ? [blocker.message] : [])
+          : [];
+        setFailure(new ApiError(e.status, e.code, messages.join(" ") || e.message, null, e.body));
+      } else {
+        setFailure(e);
+      }
       setBusy(null);
     }
   }
@@ -423,7 +454,7 @@ export default function SemanticSetupScreen() {
       {(options.loading && !options.data) || (!sem && !semantic.error) ? <Loading /> : null}
       {options.error ? <ErrorNotice error={options.error} onRetry={options.reload} /> : null}
       {semantic.error ? <ErrorNotice error={semantic.error} onRetry={semantic.reload} /> : null}
-      {failure ? <ErrorNotice error={failure} /> : null}
+      {failure ? <ErrorNotice error={failure} {...(startRefused ? { onRetry: () => void showPreview(), retryLabel: t("semsetup_refresh_plan") } : {})} /> : null}
       {step === "provider" && sem ? (
         <ProviderPicker
           semantic={sem}
@@ -434,7 +465,7 @@ export default function SemanticSetupScreen() {
             semantic.replace(next);
             options.reload();
             setPreview(null);
-            setStep("scope");
+            setStep(next.enabled === false ? "provider" : "scope");
           }}
         />
       ) : null}

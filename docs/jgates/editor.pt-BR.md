@@ -62,3 +62,9 @@ Abrir ou editar um arquivo **não executa código do projeto**:
 - inspeções que precisariam executar a ferramenta (como imprimir a configuração efetiva do ESLint) são tarefa do runner, com efeitos declarados, nunca um efeito de digitar.
 
 Uma regra nunca é desligada porque o formulário não reconheceu o valor: na dúvida, o campo vira texto.
+
+## Preservação de arquivos e recuperação de sessão
+
+Alterações estruturadas em YAML preservam CRLF e o BOM quando presentes. JSON e JSONC com chaves duplicadas informam as duas posições e recusam alterações estruturadas. Inserções em TOML preservam tipos e valores exatos, incluindo datas, inteiros grandes e números não finitos.
+
+Quando uma sessão de edição expira, a interface mantém o rascunho. Renove a sessão e obtenha uma nova prévia antes de confirmar um salvamento revisado. Se a renovação estiver indisponível, a interface oferece recarregar.

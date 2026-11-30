@@ -70,7 +70,7 @@ test("offline retention keeps cleanup available and uninstall displays both fina
   const dispose = await openStorage(page, "en", "unavailable");
   try {
     const requests: unknown[] = [];
-    const run = cleanupItem("run", "run_expired", 512);
+    const run = { ...cleanupItem("run", "run_expired", 512), identity: "a".repeat(64) };
     const applied = { removed: 1, freedBytes: 512, homeRemoved: false, keyStoreRemoved: false, lines: [{ resource: "run", id: "run_expired", outcome: "removed" }] };
     await page.route((url) => url.pathname === "/api/storage/cleanup", (route) => {
       const body = route.request().postDataJSON();
@@ -92,7 +92,7 @@ test("offline retention keeps cleanup available and uninstall displays both fina
     await expect(page.getByTestId("cleanup-result").getByRole("listitem")).toHaveText(/Removed\s+run_expired/);
     expect(requests).toEqual([
       { mode: "clean", scope: { runs: true }, dryRun: true },
-      { mode: "clean", scope: { runs: true }, dryRun: false, items: [run.key], confirm: "clean" },
+      { mode: "clean", scope: { runs: true }, dryRun: false, items: [run.key], runIdentities: { [run.key]: run.identity }, confirm: "clean" },
     ]);
     await page.getByRole("dialog").getByRole("button", { name: "Close", exact: true }).last().click();
     await page.getByTestId("uninstall-open").click();

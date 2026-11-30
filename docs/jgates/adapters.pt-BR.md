@@ -121,3 +121,9 @@ Go, Rust e .NET têm templates próprios para lint, build, testes e dependência
 ## Sistemas operacionais
 
 Toda ferramenta roda num contêiner `linux/amd64`. Linux: testado. Windows: o fluxo do primeiro uso foi conferido à mão no Windows 10 com Docker Desktop (veja [limitações](limitations.pt-BR.md)); os testes que dependem do Windows estão marcados e pulam fora dele. macOS: não testado num Mac real. A prova da instalação está em [primeiros passos](getting-started.pt-BR.md).
+
+## Cobertura de arquitetura
+
+A análise de arquitetura atribui cada arquivo ao componente mais específico que o contém. A composição das camadas geradas segue o componente e a linguagem. Arquivos sem componente, alvos de camada ausentes, descoberta truncada e imports não resolvidos podem deixar a cobertura incompleta. Violações cobertas continuam bloqueando. O diagnóstico de ciclo mostra os caminhos direcionados que voltam ao ponto inicial.
+
+Os resultados mostram separadamente a cobertura do grafo e as políticas avaliadas. Uma política nativa sem regras avaliadas deixa incompleta a cobertura obrigatória de políticas. Defina `graphOnly: true` na instância do adaptador para uma execução explícita apenas do grafo. Regras declaradas de ciclos e fronteiras ganham crédito quando avaliadas. A tela de Arquitetura mostra a evidência arquivada mais recente por instância, com contagens, motivos e amostras, mesmo se execuções mais novas omitiram a verificação. Evidências antigas, ausentes ou danificadas são distinguidas de um zero registrado.

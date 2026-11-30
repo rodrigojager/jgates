@@ -1,6 +1,6 @@
 // oasdiff adapter: plans one `oasdiff breaking <base> <spec> --format json` per tool instance (the OpenAPI specification
 // of the scan root against a reference revision or file; the level of a change is kept out of the exit code) and
-// normalizes its changes. The reference is resolved when the run starts: `git show <ref>:<spec>` into the run folder, or
+// normalizes its changes. The reference is resolved when the run starts from a temporary commit snapshot or from
 // the reference file. A reference that cannot be resolved blocks the stage; it is never "nothing changed". The tool is
 // supplied by the customer (see the manifest); the run never installs it.
 import fs from "node:fs";
@@ -12,6 +12,8 @@ import { satisfiesRange } from "../../core/prepare/semver.js";
 import { runSpec, substituteTokens } from "../../core/runner/index.js";
 import { createOutputPaths, redirectionEnv } from "../../core/run/redirection.js";
 import type { AdapterContext, AdapterOutput, ResultStage } from "../../core/run/types.js";
+import { gitContext, resolveCommit } from "../../core/snapshot/git.js";
+import { materializeCommit, removeSnapshot, SnapshotError } from "../../core/snapshot/materialize.js";
 import { oasdiffManifest } from "./manifest.js";
 import { FAIL_ON_LEVELS, parseOasdiffOutput, type FailOn } from "./normalize.js";
 import { probeOasdiff } from "./probe.js";
@@ -133,32 +135,31 @@ function planOasdiff(input: ExternalPlanInput): ExternalPlan {
 
 const relToRun = (runDir: string, p: string): string => path.relative(runDir, p).split(path.sep).join("/");
 
-interface Reference {
-  file: string | null;
-  problem: string | null;
-}
+type Reference = { file: string; commit: string | null } | { problem: string };
 
-/** Puts the reference specification in the run folder (git show) or points at the reference file; never guesses one. */
-async function resolveReference(settings: OasdiffSettings, spec: string, cwd: string, outDir: string, env: NodeJS.ProcessEnv): Promise<Reference> {
+/** Preserves the relative layout of all reference documents in the selected workspace revision. */
+function resolveReference(settings: OasdiffSettings, specPath: string, cwd: string, baseTree: string | null, workspacePath: string, env: NodeJS.ProcessEnv): Reference {
   const t = translator("oasdiff");
   if (settings.baseSpec) {
     const file = path.join(cwd, ...settings.baseSpec.split("/"));
-    if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return { file: null, problem: t("oasdiff_reference_file_missing", { file: settings.baseSpec }) };
-    return { file, problem: null };
+    if (!fs.existsSync(file) || !fs.statSync(file).isFile()) return { problem: t("oasdiff_reference_file_missing", { file: settings.baseSpec }) };
+    return { file, commit: null };
   }
-  if (!settings.baseRef) return { file: null, problem: t("oasdiff_reference_unset") };
-  // The reference is read with the image's git from the synchronized project (.git is copied with it), in a step
-  // container like the comparison itself: nothing starts on the host.
-  const git = (args: string[]) =>
-    runSpec({ executable: "git", args, cwd, env: { GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0" }, stdin: null, timeoutMs: 60_000 }, { parentEnv: env });
-  const ref = await git(["rev-parse", "--verify", "--quiet", `${settings.baseRef}^{commit}`]);
-  if (ref.spawnError || ref.exitCode !== 0) return { file: null, problem: t("oasdiff_reference_ref_missing", { ref: settings.baseRef }) };
-  // "./<path>" is relative to the scan root, so a component works like the workspace.
-  const shown = await git(["show", `${settings.baseRef}:./${spec}`]);
-  if (shown.spawnError || shown.exitCode !== 0 || shown.truncated) return { file: null, problem: t("oasdiff_reference_spec_missing", { ref: settings.baseRef, spec }) };
-  const file = path.join(outDir, `base-spec${path.extname(spec)}`);
-  fs.writeFileSync(file, shown.stdout, { mode: 0o600 });
-  return { file, problem: null };
+  if (!settings.baseRef || !baseTree) return { problem: t("oasdiff_reference_unset") };
+  const ref = settings.baseRef;
+  const missingSpec = () => ({ problem: t("oasdiff_reference_spec_missing", { ref, spec: specPath }) });
+  try {
+    const git = gitContext(workspacePath, env);
+    const commit = resolveCommit(git, workspacePath, ref, env);
+    if (!commit) return { problem: t("oasdiff_reference_ref_missing", { ref }) };
+    materializeCommit(git, commit, baseTree, env);
+    const file = path.join(baseTree, specPath);
+    if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return missingSpec();
+    return { file, commit };
+  } catch (error) {
+    if (error instanceof SnapshotError && error.code === "SNAPSHOT_PATH_MISSING") return missingSpec();
+    return { problem: t("oasdiff_reference_snapshot_failed", { ref, detail: (error as Error).message }) };
+  }
 }
 
 async function runOasdiff(context: AdapterContext, plan: Plan, tool: string): Promise<AdapterOutput> {
@@ -211,18 +212,25 @@ async function runOasdiff(context: AdapterContext, plan: Plan, tool: string): Pr
   if (unavailable) return blockedAll(unavailable.availability.reason ?? t("oasdiff_blocked", { detail: command.executable }));
   if (!spec) return blockedAll(t("oasdiff_no_spec"), "no-spec");
 
-  // Without a reference there is nothing to compare with: blocked, never passed.
-  const reference = await resolveReference(settings, spec, cwd, outDir, context.env);
-  if (reference.file === null) return blockedAll(reference.problem ?? t("oasdiff_reference_unset"), "no-reference");
-
-  const args = command.args.map((a) => (a === BASE_TOKEN ? reference.file as string : substituteTokens(a, tokens)));
   const env: Record<string, string> = {};
   for (const [name, value] of Object.entries(command.env)) env[name] = substituteTokens(value, tokens);
 
-  const result = await runSpec(
-    { executable: command.executable, args, cwd, env, stdin: command.stdin === null ? null : JSON.stringify(command.stdin), timeoutMs: timeoutSeconds * 1000, stdoutFile: stdoutLog, stderrFile: stderrLog },
-    { parentEnv: context.env },
-  );
+  const baseTree = settings.baseRef && !settings.baseSpec ? path.join(outDir, "base-tree") : null;
+  let reference: Reference;
+  let result: Awaited<ReturnType<typeof runSpec>>;
+  try {
+    // The target can already be a commit snapshot, which has no Git metadata.
+    reference = resolveReference(settings, specPath, cwd, baseTree, plan.workspace?.path ?? context.workspacePath, context.env);
+    if ("problem" in reference) return blockedAll(reference.problem, "no-reference");
+    const { file } = reference;
+    const args = command.args.map((a) => (a === BASE_TOKEN ? file : substituteTokens(a, tokens)));
+    result = await runSpec(
+      { executable: command.executable, args, cwd, env, stdin: command.stdin === null ? null : JSON.stringify(command.stdin), timeoutMs: timeoutSeconds * 1000, stdoutFile: stdoutLog, stderrFile: stderrLog },
+      { parentEnv: context.env },
+    );
+  } finally {
+    if (baseTree) removeSnapshot(baseTree);
+  }
   base.logs = [relToRun(context.runDir, stdoutLog), relToRun(context.runDir, stderrLog)];
 
   if (result.spawnError) return { ...blockedAll(t("oasdiff_blocked", { detail: `${result.spawnError.code}: ${result.spawnError.message}` })), logs: base.logs };
@@ -232,10 +240,26 @@ async function runOasdiff(context: AdapterContext, plan: Plan, tool: string): Pr
   // Without --fail-on a finished comparison is exit 0; anything else (a spec that does not parse, a crash) proves nothing.
   if (result.exitCode !== 0) {
     const detail = (result.stderr.trim() || result.stdout.trim()).split(/\r?\n/).slice(-3).join(" ") || String(result.signal ?? "");
-    return { ...base, stages: items.map((i) => stageFor(i, "error", t("oasdiff_exit_error", { code: result.exitCode ?? "-", detail }), { interpreted: false })), findings: [] };
+    const error = t("oasdiff_exit_error", { code: result.exitCode ?? "-", detail });
+    const reason = reference.commit ? `${error} ${t("oasdiff_reference_tree_hint", { revision: reference.commit })}` : error;
+    return { ...base, stages: items.map((i) => stageFor(i, "error", reason, { interpreted: false })), findings: [] };
   }
   fs.writeFileSync(outFile, result.stdout, { mode: 0o600 });
-  const parsed = parseOasdiffOutput(result.stdout, { stageId: items[0]?.id as string, version, specPath, failOn: settings.failOn });
+  const parsed = parseOasdiffOutput(result.stdout, {
+    stageId: items[0]?.id as string,
+    version,
+    specPath,
+    failOn: settings.failOn,
+    baseLabel: reference.commit,
+    locate(file, side) {
+      const absolute = path.resolve(cwd, file);
+      if (side === "base" && baseTree) {
+        const relative = relToRun(baseTree, absolute);
+        if (safeRelative(relative)) return relative;
+      }
+      return relToRun(context.workspacePath, absolute);
+    },
+  });
   if (!parsed.ok || result.truncated) {
     const detail = result.truncated ? "output truncated" : (parsed.problem ?? "");
     return { ...base, stages: items.map((i) => stageFor(i, "completed", t("oasdiff_invalid_output", { detail }), { interpreted: false, nativeStatus: "exit 0" })), findings: [] };

@@ -3,12 +3,12 @@
 // confirmation). Workspace artifact deletion stays inside <data folder>/workspaces.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
-import { dirBytes, isRunActive, planRetention, readMarks, readRunsOf, removeWorkspaceArtifacts, workspaceArtifactFolders } from "../../core/artifacts/index.js";
+import path from "node:path";
+import { dirBytes, planRetention, removeWorkspaceArtifacts, unplannedRunOutcome, workspaceEvidence } from "../../core/artifacts/index.js";
 import { KEPT_CONFIG, applyCleanup, checkHome, effectiveRetention, engineContextFor, homeBytes, itemsJson, keyStoreFacts, planCleanup, removeHome, removeKeyStore, storageReport, type CleanScope } from "../../core/cleanup/index.js";
 import { engineCommand, engineRuntime } from "../../core/engine/index.js";
 import { invalidateEngineFacts, withEngineFacts } from "../../core/engine/facts.js";
 import { RelinkError, readRegistry, relinkWorkspace, workspaceDir, workspaceLineage, type WorkspaceEntry } from "../../core/home/index.js";
-import { readSemanticRunsOf } from "../../core/semantic/store.js";
 import { translator } from "../../i18n/index.js";
 import { HttpError } from "../http.js";
 import type { RouteDefinition, ServerContext } from "../types.js";
@@ -44,9 +44,7 @@ async function readImages(env: NodeJS.ProcessEnv = process.env): Promise<{ avail
 }
 
 function artifactInventory(home: string, ids: string[]) {
-  const { folders, skipped } = workspaceArtifactFolders(home, ids);
-  const runs = folders.flatMap(({ id }) => readRunsOf(home, id));
-  const reviews = folders.flatMap(({ id }) => readSemanticRunsOf(home, id)).map((review) => ({ ...review, marks: readMarks(review.dir) }));
+  const { folders, skipped, runs, reviews, evidence } = workspaceEvidence(home, ids);
   const marked = ({ marks }: { marks: { baseline: boolean; preserved: boolean } }) => marks.baseline || marks.preserved;
   const describe = (artifact: (typeof runs)[number] | (typeof reviews)[number]) => ({
     id: artifact.runId,
@@ -58,11 +56,11 @@ function artifactInventory(home: string, ids: string[]) {
     marked: runs.filter(marked).length,
     reviews: reviews.length,
     markedReviews: reviews.filter(marked).length,
-    bytes: folders.reduce((sum, { real }) => sum + dirBytes(real), 0),
+    bytes: evidence.reduce((sum, group) => sum + group.bytes, 0),
   };
-  const active = runs.some((run) => isRunActive(run)) || reviews.some((review) => review.live);
+  const active = evidence.some((group) => group.protected.some(({ reason }) => reason === "active"));
   return {
-    counts, folders: folders.map(({ target }) => target), active, skipped,
+    counts, folders: folders.map(({ target }) => target), active, skipped, evidence,
     qualityRuns: runs.map(describe), aiReviews: reviews.map(describe),
   };
 }
@@ -81,12 +79,15 @@ function missingTarget(server: ServerContext, id: string): WorkspaceEntry {
 const UNINSTALL_WORDS = new Set(["uninstall", "desinstalar"]);
 const CLEAN_WORD = "clean";
 const itemKey = (item: { resource: string; id: string }): string => `${item.resource}:${item.id}`;
+const runIdentity = (item: { startedAt?: string | null; directoryIdentity?: string }): string =>
+  createHash("sha256").update(JSON.stringify([item.startedAt, item.directoryIdentity])).digest("hex");
 
 interface CleanupBody {
   mode: "clean" | "uninstall";
   scope?: CleanScope;
   dryRun?: boolean;
   items?: string[];
+  runIdentities?: Record<string, string>;
   confirm?: string;
   keepConfigNotes?: boolean;
   includeKeyStore?: boolean;
@@ -119,6 +120,7 @@ export const routes: RouteDefinition[] = [
         },
         dryRun: { type: "boolean" },
         items: { type: "array", items: { type: "string", maxLength: 600 }, maxItems: 5000 },
+        runIdentities: { type: "object", maxProperties: 5000, additionalProperties: { type: "string", pattern: "^[a-f0-9]{64}$" } },
         confirm: { type: "string", maxLength: 64 },
         keepConfigNotes: { type: "boolean" },
         includeKeyStore: { type: "boolean" },
@@ -138,7 +140,10 @@ export const routes: RouteDefinition[] = [
       const preview = {
         mode: input.mode,
         engine: plan.engine,
-        items: itemsJson(plan.items).map((i) => ({ ...i, key: itemKey(i) })),
+        items: itemsJson(plan.items).map(({ directoryIdentity, ...i }) => ({
+          ...i, key: itemKey(i),
+          ...(i.resource === "run" && directoryIdentity ? { identity: runIdentity({ ...i, directoryIdentity }) } : {}),
+        })),
         unmanaged: plan.unmanaged,
         totals: plan.totals,
         ...(uninstall ? { home: { path: home, sizeBytes: homeBytes(home), removable: checkHome(home).ok, keeps: keep }, keyStore: { path: keyStore.path, exists: keyStore.exists } } : {}),
@@ -149,7 +154,15 @@ export const routes: RouteDefinition[] = [
       const confirmed = uninstall ? UNINSTALL_WORDS.has((input.confirm ?? "").trim().toLowerCase()) : input.confirm === CLEAN_WORD;
       if (!confirmed || (wanted.size === 0 && !uninstall)) throw new HttpError(400, "CONFIRMATION_REQUIRED", t("storage_confirm_required"), t("storage_confirm_required_fix"));
       // Only what the person saw and is still removable now; nothing else.
-      const items = plan.items.map((i) => wanted.has(itemKey(i)) ? i : { ...i, action: "skip" as const });
+      const currentRuns = new Map(plan.items.filter((i) => i.resource === "run").map((i) => [itemKey(i), i]));
+      const unavailableRuns = plan.retention ? [...wanted].filter((key) => {
+        if (!key.startsWith("run:")) return false;
+        const current = currentRuns.get(key);
+        const expected = input.runIdentities?.[key];
+        return !current || (expected !== undefined && expected !== runIdentity(current));
+      }) : [];
+      const unavailableKeys = new Set(unavailableRuns);
+      const items = plan.items.map((i) => wanted.has(itemKey(i)) && !unavailableKeys.has(itemKey(i)) ? i : { ...i, action: "skip" as const });
       let applied: Awaited<ReturnType<typeof applyCleanup>>;
       try {
         applied = await applyCleanup({ ...plan, items, retention: plan.retention ? { ...plan.retention, missingWorkspaces: [] } : null }, home, engineContextFor(process.env));
@@ -165,6 +178,12 @@ export const routes: RouteDefinition[] = [
         if (input.includeKeyStore === true && keyStore.exists) keyRemoved = removeKeyStore().removed;
         homeRemoved = removeHome(home, keep).removed;
       }
+      const noLongerEligible = unavailableRuns.map((key) => {
+        const id = key.slice("run:".length);
+        const reason = unplannedRunOutcome(home, id);
+        const item = { resource: "run", id, name: path.basename(id), freedBytes: 0 };
+        return reason === "absent" ? { ...item, outcome: "absent" } : { ...item, outcome: "refused", reason };
+      });
       return {
         status: 200,
         json: {
@@ -174,12 +193,17 @@ export const routes: RouteDefinition[] = [
           ...preview,
           applied: {
             removed: applied.removed,
+            absent: applied.absent + noLongerEligible.filter((l) => l.outcome === "absent").length,
+            refused: applied.refused + noLongerEligible.filter((l) => l.outcome === "refused").length,
             inUse: applied.inUse,
             failed: applied.failed,
             freedBytes: applied.freedBytes,
             homeRemoved,
             keyStoreRemoved: keyRemoved,
-            lines: applied.lines.map((l) => ({ resource: l.item.resource, id: l.item.id, name: l.item.name, outcome: l.outcome, freedBytes: l.freedBytes })),
+            lines: [
+              ...applied.lines.map((l) => ({ resource: l.item.resource, id: l.item.id, name: l.item.name, outcome: l.outcome, freedBytes: l.freedBytes, ...(l.reason ? { reason: l.reason } : {}) })),
+              ...noLongerEligible,
+            ],
           },
         },
       };
@@ -188,10 +212,11 @@ export const routes: RouteDefinition[] = [
   {
     method: "GET",
     path: "/api/storage",
-    async handler({ server }) {
+    query: { type: "object", properties: { fresh: { type: "string", enum: ["1"] } }, additionalProperties: false },
+    async handler({ query, server }) {
       const entries = readRegistry(server.home).workspaces.filter((w) => !w.relinkedTo);
       // The engine's listings and sizes come from the cached facts (a clean invalidates them); never a blocking call.
-      const { report, images } = await withEngineFacts(async () => ({ report: await storageReport(process.env, engineContextFor(process.env)), images: await readImages() }));
+      const { report, images } = await withEngineFacts(async () => ({ report: await storageReport(process.env, engineContextFor(process.env)), images: await readImages() }), { fresh: query?.fresh === "1" });
       const workspaces = entries
         .map((w) => {
           const lineage = workspaceLineage(server.home, w.id);
@@ -200,7 +225,7 @@ export const routes: RouteDefinition[] = [
           const volumes = report.workspaces.filter((v) => ids.has(v.workspace)).flatMap((v) => v.volumes);
           return {
             id: w.id, name: w.name, path: w.path, exists: isDirectory(w.path), current: ids.has(server.workspace.id),
-            lastAccess: w.lastAccess, folder: workspaceDir(server.home, w.id), ...inventory.counts,
+            lastAccess: w.lastAccess, folder: workspaceDir(server.home, w.id), ...inventory.counts, evidence: inventory.evidence,
             engine: { bytes: volumes.reduce((n, v) => n + v.sizeBytes, 0), volumes },
           };
         })

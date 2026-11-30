@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { yamlHref } from "../../forms/derived/api";
-import { api } from "../../api";
+import { SessionLostError, api } from "../../api";
 import { DiffView } from "../../components/DiffView";
 import { Dialog, ErrorNotice, Loading, Spinner, useAsync } from "../../components/common";
 import { Icon } from "../../components/icons";
@@ -32,6 +32,9 @@ interface Model {
 interface Preview {
   files: Array<{ file: string; created: boolean; diff: string }>;
   revisions: Record<string, string | null>;
+  tool: string;
+  evidence: { kind: string; runner: string | null };
+  credit: { capability: string; credited: boolean; reason: string | null };
 }
 
 /** A list of values chosen one at a time from a picker: the chosen ones as removable chips, the picker to add another. */
@@ -157,6 +160,7 @@ export function TemplateWizard({ folder, editing, onClose, onDone }: { folder: s
       }
       onDone(id);
     } catch (e) {
+      if (e instanceof SessionLostError) clear();
       setError(e);
     } finally {
       setBusy(null);
@@ -304,7 +308,18 @@ export function TemplateWizard({ folder, editing, onClose, onDone }: { folder: s
           <section className="stack" aria-labelledby="cft-w-review" data-testid="template-review">
             <h3 id="cft-w-review">{t("cft_w_review_title")}</h3>
             <p className="small muted">{t("cft_w_review_help")}</p>
-            {reviewed ? null : <p className="notice" role="status">{t("cft_w_review_again")}</p>}
+            {reviewed ? (
+              <div className="stack tight">
+                <p className="small">{t(reviewed.preview.credit.credited ? "cft_credit_eligible" : "cft_credit_ineligible", {
+                  tool: reviewed.preview.tool,
+                  capability: reviewed.preview.credit.capability,
+                  evidence: reviewed.preview.evidence.kind === "exit-code"
+                    ? t("cft_evidence_exit")
+                    : reviewed.preview.evidence.runner ?? reviewed.preview.evidence.kind,
+                })}</p>
+                {reviewed.preview.credit.reason ? <p className="small muted">{reviewed.preview.credit.reason}</p> : null}
+              </div>
+            ) : <p className="notice" role="status">{t("cft_w_review_again")}</p>}
             {(reviewed?.preview.files ?? []).map((f) => (
               <div key={f.file} className="stack tight" data-file={f.file}>
                 <p>
@@ -316,7 +331,7 @@ export function TemplateWizard({ folder, editing, onClose, onDone }: { folder: s
           </section>
         ) : null}
 
-        {error ? <ErrorNotice error={error} /> : null}
+        {error ? <ErrorNotice error={error} onRetry={error instanceof SessionLostError ? () => void go("review") : undefined} /> : null}
         <div className="row wrap">
           <button type="button" className="btn" disabled={index === 0 || busy !== null} onClick={() => void go(STEPS[index - 1] as Step)}>
             <Icon name="back" /> {t("back")}

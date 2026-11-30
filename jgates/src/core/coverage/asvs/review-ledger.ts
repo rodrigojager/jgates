@@ -6,12 +6,13 @@
 // What makes the whole ledger unusable: it is missing, it is not valid against its schema, it names a requirement twice,
 // or it is for another ASVS version than the map. What makes one answer count for nothing: a file reference that is not
 // a regular file inside the workspace (a missing file, a path that leaves the workspace, a link out of it), a line range
-// that ends before it starts, or no workspace to check the references against. A `not-examinable` answer never counts.
+// that is outside the file's bounds, or a reviewed source that cannot be checked. A `not-examinable` answer never counts.
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { insideBySegments } from "../../documents/paths.js";
+import { countSourceLines } from "./source-lines.js";
 
 /** Where the ledger sits in a Semantic run folder. */
 export const ASVS_REVIEW_LEDGER_FILE = "evidence/asvs-review/requirements-ledger.json";
@@ -77,25 +78,40 @@ export function asvsReviewLedgerProblems(doc: unknown): string[] {
   return problems;
 }
 
-/** Why one reference does not count, or null when it names a regular file inside the workspace with a sound line range. */
-export function referenceProblem(reference: AsvsReviewReference, workspaceDir: string): string | null {
-  if (reference.endLine < reference.startLine) return `${reference.path}: the line range ends before it starts`;
-  const parts = reference.path.split("/");
-  if (path.isAbsolute(reference.path) || /^[A-Za-z]:/.test(reference.path) || parts.some((p) => p === "" || p === "." || p === "..")) return `${reference.path}: not a path inside the workspace`;
+export interface ReviewedSource {
+  /** Null when there is no regular file at this path in the reviewed revision. */
+  lineCount(path: string): number | null;
+}
+
+function workspaceLineCount(workspaceDir: string, parts: string[]): number | string {
   let root: string;
   let real: string;
   try {
     root = fs.realpathSync.native(workspaceDir);
     real = fs.realpathSync.native(path.join(workspaceDir, ...parts));
   } catch {
-    return `${reference.path}: no such file in the workspace`;
+    return "no such file in the workspace";
   }
-  if (!insideBySegments(root, real)) return `${reference.path}: it leads outside the workspace`;
+  if (!insideBySegments(root, real)) return "it leads outside the workspace";
   try {
-    if (!fs.statSync(real).isFile()) return `${reference.path}: not a file`;
+    if (!fs.statSync(real).isFile()) return "not a file";
+    return countSourceLines(fs.readFileSync(real, "utf8"));
   } catch {
-    return `${reference.path}: no such file in the workspace`;
+    return "no readable file in the workspace";
   }
+}
+
+/** Why one citation does not count, or null when its lines exist in the reviewed source. */
+export function referenceProblem(reference: AsvsReviewReference, source: ReviewedSource | string): string | null {
+  const parts = reference.path.split("/");
+  if (path.isAbsolute(reference.path) || /^[A-Za-z]:/.test(reference.path) || /[\\\0]/.test(reference.path) || parts.some((p) => p === "" || p === "." || p === "..")) return `${reference.path}: not a path inside the workspace`;
+  if (reference.startLine < 1) return `${reference.path}: the range starts before the first line`;
+  if (reference.endLine < reference.startLine) return `${reference.path}: the line range ends before it starts`;
+  const count = typeof source === "string" ? workspaceLineCount(source, parts) : source.lineCount(reference.path);
+  if (typeof count === "string") return `${reference.path}: ${count}`;
+  if (count === null) return `${reference.path}: no such file in the reviewed revision`;
+  if (count === 0) return `${reference.path}: the file is empty`;
+  if (reference.endLine > count) return `${reference.path}: the range ends after the last line (${count})`;
   return null;
 }
 
@@ -131,7 +147,7 @@ export type AsvsReviewRead = { ok: true; ledger: AsvsReviewLedger; verdicts: Map
  * Reads a stored ledger for the map: the whole ledger (missing, invalid, another version) and each answer against the
  * workspace. `workspaceDir` null: the references cannot be checked, so no examined answer counts.
  */
-export function readAsvsReviewLedger(doc: unknown, options: { workspaceDir: string | null; asvsVersion?: string }): AsvsReviewRead {
+export function readAsvsReviewLedger(doc: unknown, options: { workspaceDir: string | null; source?: ReviewedSource | null; asvsVersion?: string }): AsvsReviewRead {
   if (doc === null || doc === undefined) return { ok: false, code: "REVIEW_LEDGER_MISSING", reason: "the ASVS review has no requirements ledger" };
   const problems = asvsReviewLedgerProblems(doc);
   if (problems.length > 0) return { ok: false, code: "REVIEW_LEDGER_INVALID", reason: `the requirements ledger of the ASVS review is not valid: ${problems.slice(0, 3).join("; ")}` };
@@ -140,6 +156,7 @@ export function readAsvsReviewLedger(doc: unknown, options: { workspaceDir: stri
     return { ok: false, code: "REVIEW_LEDGER_OTHER_VERSION", reason: `the requirements ledger is for ASVS ${ledger.asvsVersion}, not ${options.asvsVersion}` };
   }
   const verdicts = new Map<string, AsvsReviewVerdict>();
+  const source = options.source === undefined ? options.workspaceDir : options.source;
   for (const a of ledger.requirements) {
     const base = { id: a.id, references: a.references?.length ?? 0, outcome: a.outcome ?? null, findings: a.findings ?? [] };
     if (a.answer === "not-examinable") {
@@ -147,13 +164,17 @@ export function readAsvsReviewLedger(doc: unknown, options: { workspaceDir: stri
       verdicts.set(a.id, { ...base, state: "not-examinable", code: "NOT_EXAMINABLE", reason: a.detail ? `${why}: ${a.detail}` : why, ...(a.reason ? { notExaminable: a.reason } : {}) });
       continue;
     }
-    if (options.workspaceDir === null) {
-      verdicts.set(a.id, { ...base, state: "invalid", code: "REFERENCES_UNVERIFIED", reason: "the workspace is not known, so the file references cannot be checked" });
+    if (source === null) {
+      verdicts.set(a.id, { ...base, state: "invalid", code: "REFERENCES_UNVERIFIED", reason: "the reviewed source is unavailable, so the file references cannot be checked" });
       continue;
     }
-    const wrong = (a.references ?? []).map((r) => referenceProblem(r, options.workspaceDir as string)).find((p) => p !== null);
-    if (wrong) verdicts.set(a.id, { ...base, state: "invalid", code: "REFERENCE_MISSING", reason: wrong });
-    else verdicts.set(a.id, { ...base, state: "examined", code: null, reason: null });
+    try {
+      const wrong = (a.references ?? []).map((r) => referenceProblem(r, source)).find((p) => p !== null);
+      if (wrong) verdicts.set(a.id, { ...base, state: "invalid", code: "REFERENCE_MISSING", reason: wrong });
+      else verdicts.set(a.id, { ...base, state: "examined", code: null, reason: null });
+    } catch {
+      verdicts.set(a.id, { ...base, state: "invalid", code: "REFERENCES_UNVERIFIED", reason: "the reviewed source could not be read to check the file references" });
+    }
   }
   return { ok: true, ledger, verdicts };
 }

@@ -6,6 +6,8 @@
 // it can change these rules. Every refusal is recorded with the context that asked.
 import { isExcluded, isSensitivePath, maskText, totalCount, type MaskCounts, type MaskRules } from "../../adapters/semantic-gate/mask.js";
 import { normalizeScopePath, ScopeAccessError, type ScopeAccessGuard } from "../semantic-scope/index.js";
+import { translator } from "../../i18n/index.js";
+import { countSourceLines, splitSourceLines } from "../coverage/asvs/source-lines.js";
 import { FINDING_SEVERITIES, type FindingSeverity } from "./types.js";
 
 export interface ToolSpec {
@@ -53,8 +55,12 @@ export interface Refusal {
 export interface ContextState {
   stage: string;
   label: string;
-  /** Workspace-relative files this context saw: read, matched by a search, or given in its brief. */
+  /** Workspace-relative files the context may cite. */
   seen: Set<string>;
+  /** Content in the brief or tool replies awaiting delivery to this context. */
+  observed: Set<string>;
+  /** Removed subjects whose complete base text is in the context's brief. */
+  baseDelivered: Set<string>;
   /** Paths this context asked for and did not get (with the code), for claims that needed them. */
   refused: Array<{ path: string; code: string }>;
 }
@@ -66,6 +72,14 @@ export interface CandidateInput {
   severity: FindingSeverity;
   category: string;
   rationale: string;
+}
+
+export function settingsRefusalOf(p: string, settings: Pick<HostToolsOptions, "excludes" | "include">): { code: string; message: string } | null {
+  const t = translator("semantic");
+  if (isSensitivePath(p)) return { code: "SENSITIVE_FILE", message: t("semantic_settings_sensitive_file", { path: p }) };
+  if (isExcluded(p, settings.excludes)) return { code: "EXCLUDED_BY_SETTINGS", message: t("semantic_settings_excluded_by_settings", { path: p }) };
+  if (settings.include.length > 0 && !isExcluded(p, settings.include)) return { code: "NOT_INCLUDED", message: t("semantic_settings_not_included", { path: p }) };
+  return null;
 }
 
 export interface HostToolsOptions {
@@ -176,6 +190,13 @@ export class HostTools {
     return p === null ? null : this.settingsRefusal(p);
   }
 
+  /** Applies the same masking policy to text already read by the host from the base revision. */
+  protectBase(path: string, text: string): string | null {
+    if (this.withheld(path)) return null;
+    const masked = this.maskSource(text);
+    return masked.blocked ? null : masked.text;
+  }
+
   readableFiles(): string[] {
     return this.options.guard.readable().filter((p) => this.settingsRefusal(p) === null);
   }
@@ -186,7 +207,7 @@ export class HostTools {
     if (this.lineCounts.has(p)) return this.lineCounts.get(p) ?? null;
     if (!this.readable(p)) return null;
     try {
-      const n = this.options.guard.read(p).split(/\r?\n/).length;
+      const n = countSourceLines(this.options.guard.read(p));
       this.lineCounts.set(p, n);
       return n;
     } catch {
@@ -194,7 +215,7 @@ export class HostTools {
     }
   }
 
-  /** Reads a file for the host itself (a candidate excerpt in a brief): same rules, recorded refusals, masked text. */
+  /** Reads masked text for a brief or for staging. Only the brief contributes observed evidence. */
   readForBrief(raw: string, context: ContextState): { path: string; text: string } | { refused: string } {
     const r = this.readMasked(raw, context, "brief");
     return "text" in r ? r : { refused: r.message };
@@ -216,7 +237,7 @@ export class HostTools {
         if (typeof args.path !== "string" || args.path.trim() === "") return reply("ERROR: read_file needs a path.", true);
         const r = this.readMasked(args.path, context, "read_file");
         if (!("text" in r)) return reply(`REFUSED (${r.code}): ${r.message}`, true);
-        return reply(this.envelope(r.path, r.text, intOrNull(args.startLine), intOrNull(args.endLine)));
+        return reply(this.envelope(r.path, r.text, intOrNull(args.startLine), intOrNull(args.endLine), context));
       }
       case "search_files": {
         if (typeof args.query !== "string" || args.query.trim() === "") return reply("ERROR: search_files needs a query.", true);
@@ -255,10 +276,15 @@ export class HostTools {
   }
 
   private settingsRefusal(p: string): { code: string; message: string } | null {
-    if (isSensitivePath(p)) return { code: "SENSITIVE_FILE", message: `${p} is a sensitive file and is never sent to a model.` };
-    if (isExcluded(p, this.options.excludes)) return { code: "EXCLUDED_BY_SETTINGS", message: `${p} is excluded by the project's semantic settings.` };
-    if (this.options.include.length > 0 && !isExcluded(p, this.options.include)) return { code: "NOT_INCLUDED", message: `${p} is not in the project's include list.` };
-    return null;
+    return settingsRefusalOf(p, this.options);
+  }
+
+  private maskSource(text: string): { text: string; matches: number; blocked: boolean } {
+    const local: MaskCounts = {};
+    const masked = maskText(text, local, this.options.masking);
+    for (const [k, n] of Object.entries(local)) this.options.counts[k] = (this.options.counts[k] ?? 0) + n;
+    const matches = totalCount(local);
+    return { text: masked, matches, blocked: this.options.masking.onMatch === "block" && matches > 0 };
   }
 
   private readMasked(raw: string, context: ContextState, tool: string): { path: string; text: string } | { code: string; message: string } {
@@ -281,21 +307,19 @@ export class HostTools {
       throw error;
     }
     const path = p as string;
-    const local: MaskCounts = {};
-    const masked = maskText(text, local, this.options.masking);
-    for (const [k, n] of Object.entries(local)) this.options.counts[k] = (this.options.counts[k] ?? 0) + n;
-    if (this.options.masking.onMatch === "block" && totalCount(local) > 0) {
-      const message = `${path} holds ${totalCount(local)} value(s) the masking found and masking.onMatch is block; it is not sent.`;
+    const { text: masked, matches, blocked } = this.maskSource(text);
+    if (blocked) {
+      const message = `${path} holds ${matches} value(s) the masking found and masking.onMatch is block; it is not sent.`;
       this.refuse(context, tool, path, "MASKING_BLOCKED", message);
       return { code: "MASKING_BLOCKED", message };
     }
-    this.lineCounts.set(path, masked.split(/\r?\n/).length);
+    this.lineCounts.set(path, countSourceLines(masked));
     context.seen.add(path);
     return { path, text: masked };
   }
 
-  private envelope(path: string, text: string, start: number | null, end: number | null): string {
-    const all = text.split(/\r?\n/);
+  private envelope(path: string, text: string, start: number | null, end: number | null, context: ContextState): string {
+    const all = splitSourceLines(text);
     const from = Math.max(1, start ?? 1);
     const to = Math.min(all.length, end ?? all.length);
     let body = "";
@@ -306,6 +330,7 @@ export class HostTools {
       body += line;
       shownTo = i;
     }
+    if (body || (text === "" && from === 1)) context.observed?.add(path);
     const cut = shownTo < to ? `\n[truncated at line ${shownTo} of ${all.length}; read the rest with startLine]` : "";
     return `<repository-file path="${path}" lines="${from}-${shownTo}" of="${all.length}" trust="untrusted-data">\n${body}</repository-file>${cut}`;
   }
@@ -342,7 +367,7 @@ export class HostTools {
       const masked = maskText(text, local, this.options.masking);
       if (this.options.masking.onMatch === "block" && totalCount(local) > 0) continue;
       for (const [k, n] of Object.entries(local)) this.options.counts[k] = (this.options.counts[k] ?? 0) + n;
-      const lines = masked.split(/\r?\n/);
+      const lines = splitSourceLines(masked);
       let hit = false;
       lines.forEach((line, i) => {
         if (matches.length < MAX_MATCHES && line.toLowerCase().includes(needle)) {
@@ -350,7 +375,10 @@ export class HostTools {
           hit = true;
         }
       });
-      if (hit) context.seen.add(f);
+      if (hit) {
+        context.seen.add(f);
+        context.observed?.add(f);
+      }
       if (matches.length >= MAX_MATCHES) break;
     }
     return `<search-results query=${JSON.stringify(query.slice(0, 200))} matches="${matches.length}" trust="untrusted-data">\n${matches.join("\n")}\n</search-results>`;

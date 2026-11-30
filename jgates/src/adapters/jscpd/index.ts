@@ -21,6 +21,7 @@ const ADAPTER_ID = jscpdManifest.id;
 const RUN_DIR = "{runDir}";
 const WORKSPACE = "{workspace}";
 const NATIVE_CONFIG = ".jscpd.json";
+const EFFECTIVE_CONFIG = "effective-config.json";
 /** Never scanned, whatever the configuration says: dependencies, VCS data and the tools' own folders. */
 const ALWAYS_IGNORED = ["**/node_modules/**", "**/.git/**", "**/.quality/**", "**/.jgates/**"];
 
@@ -60,10 +61,16 @@ function chooseConfig(input: ExternalPlanInput): { file: string | null; source: 
 }
 
 /** The configuration as data, or why it is not usable (fail-closed: a config that does not parse is not run). */
-function readConfig(abs: string): { ok: true; value: Rec } | { ok: false; problem: string } {
+function readConfig(abs: string): { ok: true; value: Rec; ignore: string[] } | { ok: false; problem: string } {
+  const t = translator("jscpd");
   try {
     const doc = JSON.parse(fs.readFileSync(abs, "utf8")) as unknown;
-    return isRec(doc) ? { ok: true, value: doc } : { ok: false, problem: "not an object" };
+    if (!isRec(doc)) return { ok: false, problem: t("jscpd_config_not_object") };
+    const ignore: unknown = doc.ignore === undefined ? [] : doc.ignore;
+    if (!Array.isArray(ignore) || !ignore.every((entry): entry is string => typeof entry === "string")) {
+      return { ok: false, problem: t("jscpd_config_ignore_invalid") };
+    }
+    return { ok: true, value: doc, ignore };
   } catch (error) {
     return { ok: false, problem: (error as Error).message };
   }
@@ -76,13 +83,12 @@ function planJscpd(input: ExternalPlanInput): ExternalPlan {
   const out = `${RUN_DIR}/outputs/${ADAPTER_ID}/${input.tool}`;
   const args = [
     ...probe.prefix,
-    ...(config.file ? ["--config", `${WORKSPACE}/${config.file}`] : []),
+    "--config",
+    `${out}/${EFFECTIVE_CONFIG}`,
     "--no-gitignore",
     "--silent",
     "--reporters",
     "json",
-    "--ignore",
-    ALWAYS_IGNORED.join(","),
     "--output",
     out,
     ".",
@@ -96,7 +102,10 @@ function planJscpd(input: ExternalPlanInput): ExternalPlan {
   } else if (configRead && !configRead.ok) availability = { status: "unavailable", reason: t("jscpd_config_invalid", { file: config.file ?? "-", detail: configRead.problem }) };
   else availability = { status: "available", reason: null };
 
-  const conditions = [config.file ? t(config.source === "binding" ? "jscpd_condition_config_binding" : "jscpd_condition_config_native", { file: config.file }) : t("jscpd_condition_config_none")];
+  const conditions = [
+    config.file ? t(config.source === "binding" ? "jscpd_condition_config_binding" : "jscpd_condition_config_native", { file: config.file }) : t("jscpd_condition_config_none"),
+    t("jscpd_condition_exclusions"),
+  ];
   return {
     label: t("jscpd_label"),
     command: {
@@ -114,6 +123,7 @@ function planJscpd(input: ExternalPlanInput): ExternalPlan {
     network: false,
     limitations: [],
     conditions,
+    contract: { configFile: config.file },
     output: { format: "json", schema: null },
   };
 }
@@ -218,6 +228,18 @@ async function runJscpd(context: AdapterContext, plan: Plan, tool: string): Prom
 
   const unavailable = items.find((i) => i.availability.status !== "available");
   if (unavailable) return all("blocked", unavailable.availability.reason ?? t("jscpd_blocked", { detail: command.executable }));
+
+  const configFile = invocation.contract?.configFile;
+  const config = typeof configFile === "string" ? readConfig(path.join(context.workspacePath, configFile)) : null;
+  if (config && !config.ok) {
+    return all("blocked", t("jscpd_config_invalid", { file: String(configFile), detail: config.problem }));
+  }
+  try {
+    const effective = { ...config?.value, ignore: [...new Set([...ALWAYS_IGNORED, ...(config?.ignore ?? [])])] };
+    fs.writeFileSync(path.join(outDir, EFFECTIVE_CONFIG), JSON.stringify(effective), { mode: 0o600 });
+  } catch (error) {
+    return all("error", t("jscpd_config_write_failed", { detail: (error as Error).message }), { interpreted: false });
+  }
 
   const result = await runSpec(
     { executable: command.executable, args, cwd, env, stdin: null, timeoutMs: timeoutSeconds * 1000, stdoutFile: stdoutLog, stderrFile: stderrLog },

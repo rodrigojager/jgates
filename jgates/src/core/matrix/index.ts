@@ -9,6 +9,9 @@ import { translator, withLocale } from "../../i18n/index.js";
 import { builtinManifests } from "../../adapters/manifests.js";
 import { supportLevelFor } from "../tools/index.js";
 import { ADAPTER_EVIDENCE, OS_STATUS, type Bilingual, type TestRef } from "./evidence.js";
+import { rowKey, STACK_LIMITATIONS_PT_BR } from "./stack-limitations.pt-BR.js";
+
+export { rowKey };
 
 export type MatrixLang = "en" | "pt-BR";
 
@@ -139,8 +142,15 @@ export function buildMatrix(manifests: AdapterManifest[] = builtinManifests()): 
   return { schemaVersion: 1, adapters, rows, stacks: stacks(), notes: { macos: OS_STATUS.darwin } };
 }
 
-export function rowKey(adapter: string, capability: string, stack: string): string {
-  return `${adapter}#${capability}@${stack}`;
+export function stackLimitations(row: MatrixRow, lang: MatrixLang): string[] {
+  const localized = lang === "pt-BR" ? portugueseLimitations(row) : undefined;
+  return localized ? [...localized] : row.limitations;
+}
+
+function portugueseLimitations(row: MatrixRow): readonly string[] | undefined {
+  if (row.limitations.length === 0) return undefined;
+  const translated = STACK_LIMITATIONS_PT_BR[row.key];
+  return translated?.length === row.limitations.length && translated.every((text) => text.trim()) ? translated : undefined;
 }
 
 export const MATRIX_LANGS: readonly MatrixLang[] = ["pt-BR", "en"];
@@ -234,7 +244,7 @@ export function provedBy(title: string): string[] {
 /**
  * Problems that break the matrix: a capability without a real test, a cited test that does not say it exercises the
  * capability (its title carries no `[proves: <adapter>#<capability>]` marker), an adapter without a described
- * limitation, or a partial stack whose uncovered item is not written in both languages.
+ * limitation, or a stack limitation or uncovered item without a translation.
  */
 export function verifyMatrix(matrix: Matrix): string[] {
   const problems: string[] = [];
@@ -289,6 +299,7 @@ export function verifyMatrix(matrix: Matrix): string[] {
       const capability = `${r.adapter}#${r.capability}`;
       for (const ref of r.evidence.tests) checkRef(where, ref, [capability, where]);
     } else if (r.limitations.length === 0) problems.push(`${where}: state ${r.state} without a stated limitation`);
+    if (r.limitations.length > 0 && !portugueseLimitations(r)) problems.push(`${where}: no Portuguese limitation (or a different count)`);
     if (r.state === "customer-setup-required" && r.prerequisites.length === 0) problems.push(`${where}: customer-setup-required without prerequisites`);
   }
   // Without this, a new item in a template file would show its one text on the page of the other language.
@@ -389,7 +400,7 @@ export function renderStackMatrixMarkdown(matrix: Matrix, lang: MatrixLang): str
   const rows = [`| ${head.join(" | ")} |`, `| ${head.map(() => "---").join(" | ")} |`];
   for (const r of matrix.rows) {
     const evidence = r.evidence.tests.length > 0 ? [...new Set(r.evidence.tests.map((x) => x.file))].join(", ") : "-";
-    const cells = [r.adapter, r.capability, r.stack, t(`stack_state_${r.state}`), r.toolVersions || "-", evidence, r.prerequisites.join("; ") || "-", r.limitations.join("; ") || "-"];
+    const cells = [r.adapter, r.capability, r.stack, t(`stack_state_${r.state}`), r.toolVersions || "-", evidence, r.prerequisites.join("; ") || "-", stackLimitations(r, lang).join("; ") || "-"];
     rows.push(`| ${cells.map(esc).join(" | ")} |`);
   }
   return `${rows.join("\n")}\n`;

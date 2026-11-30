@@ -1,36 +1,12 @@
-import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { createRequire } from "node:module";
 import { SUPPORTED_LOCALES, getLocale, translator, withLocale } from "../../i18n/index.js";
 import { canonicalJson, canonicalPath } from "../ids/index.js";
 import { buildPlan, computePlanHash } from "./build.js";
 import { diffPlans } from "./diff.js";
+import { validatePlanDocument } from "./schema-check.js";
 import type { BuildPlanOptions, Plan, PlanChanges } from "./types.js";
 
-/** jgates/schemas/plan, found from dist/core/plan. */
-export function planSchemaFile(): string {
-  return path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "schemas", "plan", "plan.schema.json");
-}
-
-type Validator = ((doc: unknown) => boolean) & { errors?: Array<{ instancePath?: string; message?: string }> | null };
-let validator: Validator | null = null;
-
-function planValidator(): Validator {
-  if (validator) return validator;
-  const require = createRequire(import.meta.url);
-  const mod = require("ajv/dist/2020") as { default: new (opts: object) => { compile(schema: unknown): Validator } };
-  const ajv = new mod.default({ strict: true, allErrors: true, allowUnionTypes: true });
-  validator = ajv.compile(JSON.parse(fs.readFileSync(planSchemaFile(), "utf8")));
-  return validator;
-}
-
-/** Validates a plan document against schemas/plan/plan.schema.json; returns the problems (empty when valid). */
-export function validatePlanDocument(doc: unknown): string[] {
-  const validate = planValidator();
-  if (validate(doc)) return [];
-  return (validate.errors ?? []).map((e) => `${e.instancePath || "/"} ${e.message ?? "invalid"}`);
-}
+export { planSchemaFile, validatePlanDocument } from "./schema-check.js";
 
 /**
  * Rebuilds a received plan in the language it was made in. A plan carries human text (reasons, labels, messages) in
@@ -105,8 +81,8 @@ export function validatePlanAgainstWorkspace(plan: unknown, projectDir: string, 
   const r = doc.selection.request;
   const rebuilt = rebuildInPlanLocale(
     doc.planHash,
-    () =>
-      buildPlan(dir, {
+    () => {
+      const built = buildPlan(doc.workspace.path, {
         ...(r.profile !== null ? { profile: r.profile } : {}),
         scope: r.scope,
         paths: r.paths,
@@ -118,7 +94,14 @@ export function validatePlanAgainstWorkspace(plan: unknown, projectDir: string, 
         compare: false,
         ...(options.version !== undefined ? { version: options.version } : {}),
         ...(options.env !== undefined ? { env: options.env } : {}),
-      }),
+      }, true);
+      if (!built.ok) return built;
+      // The request pins the target. Its display provenance is historical and does not participate in rebuilding it.
+      const { origin: _origin, ...scope } = built.plan.scope;
+      built.plan.scope = doc.scope.origin ? { ...scope, origin: doc.scope.origin } : scope;
+      built.plan.planHash = computePlanHash(built.plan);
+      return built;
+    },
     (built) => (built.ok ? built.plan.planHash : null),
   );
   if (!rebuilt.ok) return fail("PLAN_STALE", "plan_check_stale", [rebuilt.error.message]);

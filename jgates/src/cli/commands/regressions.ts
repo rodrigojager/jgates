@@ -76,6 +76,7 @@ export const command: CommandModule = {
         candidate: p.proposal.origin.candidate,
         candidateStatus: p.proposal.origin.candidateStatus,
         executedByMethod: p.proposal.execution !== null,
+        evidenceKind: (p.proposal.execution?.evidence as { kind?: unknown } | undefined)?.kind,
         tampered: p.tampered,
         incorporated: incorporatedTool(p.ref),
       }));
@@ -84,7 +85,10 @@ export const command: CommandModule = {
         return 0;
       }
       if (proposals.length === 0) ctx.stdout(`${t("regressions_text_none")}\n`);
-      for (const p of proposals) ctx.stdout(`${p.ref}  ${p.method}  ${p.file}  [${p.incorporated ? t("regressions_text_state_incorporated", { tool: p.incorporated }) : t("regressions_text_state_proposed")}]  ${p.title}\n`);
+      for (const p of proposals) {
+        const evidence = p.evidenceKind === "source-only" ? ` [${t("regressions_text_source_only")}]` : "";
+        ctx.stdout(`${p.ref}  ${p.method}  ${p.file}  [${p.incorporated ? t("regressions_text_state_incorporated", { tool: p.incorporated }) : t("regressions_text_state_proposed")}]${evidence}  ${p.title}\n`);
+      }
       if (manifest.regressions.length > 0) ctx.stdout(`${t("regressions_text_incorporated_count", { count: manifest.regressions.length })}\n`);
       return 0;
     }

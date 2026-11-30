@@ -1,4 +1,5 @@
 {
+  "cfe_inherited_default": "Padrão herdado ({value})",
   "cfe_nav": "Execução",
   "cfe_title": "Execução",
   "cfe_lead": "Como o JGates executa as verificações neste repositório. São regras do projeto, valem para todos e ficam no jgates.yml. Ajuste o que precisar e salve tudo de uma vez, vendo antes o que muda no arquivo.",
@@ -26,9 +27,9 @@
   "cfe_h_extensionImage": "Proibir recusa qualquer imagem de extensão. Fixar exige que elas sejam nomeadas pelo digest sha256 e que a imagem de ferramentas seja a fixada por este JGates. Sem valor, as extensões não são examinadas.",
   "cfe_h_trustSelfReported": "Desligado: uma verificação cujo resultado o próprio projeto controla (seus testes, seu build) pode reprovar a validação, mas nunca aprova sozinha.",
   "cfe_h_budgets.totalSeconds": "Limite de tempo de uma validação inteira.",
-  "cfe_h_budgets.memoryMegabytes": "Limite de memória de cada processo de ferramenta.",
-  "cfe_h_budgets.processes": "Limite de processos de ferramenta ao mesmo tempo.",
-  "cfe_h_budgets.logMegabytes": "Limite do espaço que os logs de uma validação podem ocupar.",
+  "cfe_h_budgets.memoryMegabytes": "Teto de memória de cada contêiner que o JGates inicia para a validação.",
+  "cfe_h_budgets.processes": "Teto de processos em cada contêiner que o JGates inicia para a validação.",
+  "cfe_h_budgets.logMegabytes": "Volume máximo de saída dos processos gravada nos logs da validação.",
   "cfe_opt_network_explicit": "Explícita",
   "cfe_opt_network_allow": "Permitida",
   "cfe_opt_network_deny": "Negada",

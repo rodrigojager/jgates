@@ -41,7 +41,17 @@ export function resultSummary(r: RunResult, t: Translator = translator("run")): 
   // The verdict counts only the blocking findings; the ones that do not block are added as "and N informational".
   const informational = r.decision === "passed" || r.decision === "failed" ? informationalCount(r) : 0;
   const review = r.decision === "passed" || r.decision === "failed" ? reviewCount(r) : 0;
-  return decisionSummary(r, t) + (informational > 0 ? t("run_summary_informational", { count: informational }) : "") + (review > 0 ? t("run_summary_review", { count: review }) : "") + notes;
+  const budgetStopped = r.stopped?.cause === "budget" ? t("run_summary_budget_stopped", { seconds: r.budgets?.limits.totalSeconds ?? 0 }) : "";
+  const logBudget = r.budgets?.log?.reached ? t("run_summary_log_budget", { megabytes: r.budgets.limits.logMegabytes ?? 0 }) : "";
+  const unbounded = r.budgets?.unbounded.length ? t("run_summary_budget_unbounded", { subjects: r.budgets.unbounded.map((entry) => entry.subject).join(", ") }) : "";
+  return decisionSummary(r, t) + (informational > 0 ? t("run_summary_informational", { count: informational }) : "") + (review > 0 ? t("run_summary_review", { count: review }) : "") + againstBaseSummary(r, t) + notes + budgetStopped + logBudget + unbounded;
+}
+
+export function againstBaseSummary(r: RunResult, t: Translator = translator("run")): string {
+  if (!r.againstBase) return "";
+  const { newFindings, preExisting, tools } = r.againstBase;
+  const unavailable = tools.filter((tool) => tool.state === "unavailable").length;
+  return t("run_base_summary", { newFindings, preExisting }) + (unavailable ? t("run_base_summary_unavailable", { count: unavailable }) : "");
 }
 
 /** Digits of a fingerprint shown in the terminal (the first ones after `jgf1:`); any longer unique prefix works as well. */
@@ -77,14 +87,20 @@ export interface WaiverTextOptions {
 }
 
 /**
- * The waiver lines of a result: the unreadable-file warning, then what `--no-waivers` refused, then the waivers that
+ * The waiver lines of a result: the file warning, then what `--no-waivers` refused, then the waivers that
  * applied (rule, file and line, reason, date), then the ones that were stale, expired or unmatched. Empty for a result
  * with nothing to say about waivers.
  */
 export function waiverLines(result: Pick<RunResult, "waivers" | "decision" | "findings">, options: WaiverTextOptions = {}, t: Translator = translator("run")): string[] {
   const lines: string[] = [];
   const block = result.waivers;
-  if (block?.problem) lines.push(t("run_text_waivers_problem", { file: block.problem.file, detail: block.problem.message }));
+  if (block?.problem) {
+    // An unreadable project file contributes no entries. Date diagnostics retain the entries in the result.
+    const hasProjectEntries = [block.applied, block.stale, block.expired, block.unmatched, block.refused]
+      .some((entries) => entries.some((entry) => entry.source === "project"));
+    const key = hasProjectEntries ? "run_text_waivers_date_problem" : "run_text_waivers_problem";
+    lines.push(t(key, { file: block.problem.file, detail: block.problem.message }));
+  }
   if (block) {
     if (block.refused.length > 0 || options.noWaivers) {
       lines.push(t("waiver_text_refused", { count: block.refused.length }));
@@ -122,18 +138,22 @@ export function waiverLines(result: Pick<RunResult, "waivers" | "decision" | "fi
 export function findingLines(result: Pick<RunResult, "findings" | "runId">, t: Translator = translator("run")): string[] {
   const active = (result.findings ?? []).filter((f) => !f.waived);
   if (active.length === 0) return [];
-  const blocking = active.filter((f) => !isInformational(f) && !isReview(f));
-  const informational = active.filter(isInformational);
-  const review = active.filter(isReview);
+  const comparisonOnly = (f: ResultFinding): boolean => f.baseState === "pre-existing" || f.baseState === "unknown";
+  const blocking = active.filter((f) => !comparisonOnly(f) && !isInformational(f) && !isReview(f));
+  const informational = active.filter((f) => !comparisonOnly(f) && isInformational(f));
+  const review = active.filter((f) => !comparisonOnly(f) && isReview(f));
+  const comparison = active.filter(comparisonOnly);
   const lineOf = (f: ResultFinding): string => {
     const where = f.location?.path ? `${f.location.path}${f.location.line !== undefined ? `:${f.location.line}` : ""}` : "-";
     const asvs = f.asvsRequirements && f.asvsRequirements.length > 0 ? `  ${asvsLabel(f.asvsRequirements)}` : "";
-    return `  ${(shortFingerprint(f) ?? "-").padEnd(SHORT_FINGERPRINT_DIGITS)}  ${f.normalizedSeverity}${f.blocking ? "*" : ""}  ${f.ruleId}  ${where}${asvs}`;
+    const base = f.baseState ? `  [${t(`run_base_finding_${f.baseState}`)}]` : "";
+    return `  ${(shortFingerprint(f) ?? "-").padEnd(SHORT_FINGERPRINT_DIGITS)}  ${f.normalizedSeverity}${f.blocking ? "*" : ""}  ${f.ruleId}  ${where}${asvs}${base}`;
   };
   const lines: string[] = [];
   let room = MAX_TEXT_FINDINGS;
   // Keep at least one row visible for each category represented in the preview.
-  const reviewSlot = Number(review.length > 0);
+  const comparisonSlot = Number(comparison.length > 0);
+  const reviewSlot = Number(review.length > 0) + comparisonSlot;
   if (blocking.length > 0) {
     const shown = blocking.slice(0, room - Number(informational.length > 0) - reviewSlot);
     lines.push(t("run_text_findings_title", { count: blocking.length }));
@@ -148,7 +168,13 @@ export function findingLines(result: Pick<RunResult, "findings" | "runId">, t: T
   }
   if (review.length > 0) {
     lines.push(t("run_text_review_title", { count: review.length }));
-    for (const f of review.slice(0, room)) lines.push(lineOf(f));
+    const shown = review.slice(0, room - comparisonSlot);
+    for (const f of shown) lines.push(lineOf(f));
+    room -= shown.length;
+  }
+  if (comparison.length > 0) {
+    lines.push(t("run_base_findings_title", { count: comparison.length }));
+    for (const f of comparison.slice(0, room)) lines.push(lineOf(f));
   }
   if (active.length > MAX_TEXT_FINDINGS) lines.push(t("run_text_findings_more", { count: active.length - MAX_TEXT_FINDINGS, runId: result.runId }));
   if (blocking.length > 0) lines.push(t("run_text_findings_hint"));

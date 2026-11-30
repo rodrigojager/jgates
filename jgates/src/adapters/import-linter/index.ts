@@ -7,7 +7,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { translator } from "../../i18n/index.js";
-import { ARCHITECTURE_FILE, evaluateArchitecture, readArchitecture, type ArchitectureContract, type NormalizedGraph } from "../../core/architecture/index.js";
+import { ARCHITECTURE_FILE, assignOwners, evaluateArchitecture, ownerRootsOf, planArchitectureRules, readArchitecture, writeCoverageArtifact, type ArchitectureContract, type ArchitectureRulePlan, type DiscoveryCoverage, type NormalizedGraph } from "../../core/architecture/index.js";
 import { contentHash } from "../../core/ids/index.js";
 import type { ExternalAdapter, ExternalPlan, ExternalPlanInput } from "../../core/plan/adapters.js";
 import type { Plan, PlanItem } from "../../core/plan/types.js";
@@ -15,8 +15,9 @@ import { satisfiesRange } from "../../core/prepare/semver.js";
 import { runSpec, substituteTokens } from "../../core/runner/index.js";
 import { stepViewOfPaths } from "../../core/runner/container.js";
 import type { AdapterContext, AdapterOutput, ArchitectureCoverageRecord, ResultFinding, ResultStage } from "../../core/run/types.js";
-import { chooseNativeConfig, generateConfig, sha256File, translatableRules } from "./config.js";
-import { buildImportGraph, discoverPythonRoots, type PythonRoot } from "./graph.js";
+import { instanceBody } from "../schemathesis/target.js";
+import { chooseNativeConfig, generateConfig, sha256File, translatableRules, type GeneratedConfig } from "./config.js";
+import { buildImportGraph, discoverPythonRoots, MAX_PYTHON_DIRS, type PythonRoot } from "./graph.js";
 import { importLinterManifest } from "./manifest.js";
 import { parseImportLinterOutput, type ImportLinterReport } from "./parse.js";
 import { probeImportLinter, pythonBeside, pythonFor, toolPath } from "./probe.js";
@@ -24,7 +25,7 @@ import { probeImportLinter, pythonBeside, pythonFor, toolPath } from "./probe.js
 export { importLinterManifest } from "./manifest.js";
 export { parseImportLinterOutput } from "./parse.js";
 export { findImportLinter, probeImportLinter } from "./probe.js";
-export { discoverPythonRoots, GRAPH_HELPER } from "./graph.js";
+export { discoverPythonRoots, GRAPH_HELPER, MAX_PYTHON_DIRS } from "./graph.js";
 export { generateConfig, layerModules } from "./config.js";
 
 const ADAPTER_ID = importLinterManifest.id;
@@ -33,10 +34,13 @@ const WORKSPACE = "{workspace}";
 const GENERATED_NAME = "importlinter.ini";
 
 interface InvocationContract {
-  mode: "native" | "generated" | "none";
+  mode: "native" | "generated" | "graph" | "none";
+  graphOnly: boolean;
   nativeFile: string | null;
   architectureFile: string | null;
   roots: PythonRoot[];
+  discovery: DiscoveryCoverage;
+  rulePlan: ArchitectureRulePlan[];
   rules: Array<{ id: string; severity: string; blocking: boolean }>;
 }
 
@@ -49,9 +53,20 @@ function planImportLinter(input: ExternalPlanInput): ExternalPlan {
   const native = chooseNativeConfig(input.dir, input.tool, input.componentRoot);
   const root = input.componentRoot && input.componentRoot !== "." ? input.componentRoot : null;
   const base = path.resolve(input.dir, root ?? ".");
-  const { roots } = discoverPythonRoots(input.dir, base);
-  const rules = architecture.declaration ? translatableRules(architecture.declaration.contract) : [];
-  const mode: InvocationContract["mode"] = native.file ? "native" : rules.length > 0 ? "generated" : "none";
+  const { roots, truncated, visited } = discoverPythonRoots(input.dir, base);
+  const declared = architecture.declaration?.contract ?? {};
+  const rules = translatableRules(declared);
+  const nativeRules = new Set(rules);
+  const rulePlan = planArchitectureRules(declared, {
+    languages: importLinterManifest.languages ?? [],
+    nativeFile: native.file,
+    translatable: (rule) => nativeRules.has(rule),
+  });
+  const graphOnly = instanceBody(input.config, input.tool).graphOnly === true;
+  const hasEnabledRule = rulePlan.some(({ code }) => code !== "disabled");
+  const mode: InvocationContract["mode"] = native.file ? "native"
+    : rules.length > 0 ? "generated"
+    : hasEnabledRule || graphOnly ? "graph" : "none";
   const outDir = `${RUN_DIR}/outputs/${ADAPTER_ID}/${input.tool}`;
   const configArg = native.file ? `${WORKSPACE}/${native.file}` : `${outDir}/${GENERATED_NAME}`;
   const sourceRoots = [...new Set(roots.map((r) => r.sourceRoot))];
@@ -62,7 +77,7 @@ function planImportLinter(input: ExternalPlanInput): ExternalPlan {
   else if (probe.problem === "no_answer") availability = { status: "unavailable", reason: t("il_probe_failed", { path: probe.detail }) };
   else if (probe.version !== null && satisfiesRange(probe.version, importLinterManifest.toolVersionRange) !== true) {
     availability = { status: "unavailable", reason: t("il_incompatible", { version: probe.version, range: importLinterManifest.toolVersionRange }) };
-  } else if (mode === "none" && architecture.problems.length > 0) {
+  } else if ((mode === "none" || mode === "graph") && architecture.problems.length > 0) {
     const detail = architecture.problems.slice(0, 3).map((p) => `${p.path}: ${p.message}`).join("; ");
     availability = { status: "unavailable", reason: t("il_architecture_invalid", { tool: input.tool, detail }) };
   } else if (mode === "none") availability = { status: "unavailable", reason: t("il_no_contract", { tool: input.tool }) };
@@ -74,9 +89,12 @@ function planImportLinter(input: ExternalPlanInput): ExternalPlan {
 
   const contract: InvocationContract = {
     mode,
+    graphOnly,
     nativeFile: native.file,
     architectureFile: architecture.declaration ? ARCHITECTURE_FILE : null,
     roots,
+    discovery: { complete: !truncated, limit: MAX_PYTHON_DIRS, visited },
+    rulePlan,
     rules: rules.map((r) => ({ id: r.id, severity: r.severity ?? "high", blocking: r.blocking !== false })),
   };
   return {
@@ -95,25 +113,16 @@ function planImportLinter(input: ExternalPlanInput): ExternalPlan {
     blocksPlan: false,
     network: false,
     limitations: [t("il_limitation_python")],
-    conditions: [mode === "native" ? t("il_condition_native", { file: native.file ?? "-" }) : t("il_condition_generated")],
+    conditions: [
+      mode === "native" ? t("il_condition_native", { file: native.file ?? "-" }) : t(mode === "graph" ? "il_condition_graph" : "il_condition_generated"),
+      ...(graphOnly && mode !== "graph" ? [t("il_condition_graph_only")] : []),
+    ],
     output: { format: "text", schema: null },
     contract: contract as unknown as Record<string, unknown>,
   };
 }
 
 const relToRun = (runDir: string, p: string): string => path.relative(runDir, p).split(path.sep).join("/");
-
-/** Component of a node: the one whose root is the longest prefix of the node's path. */
-function assignComponents(graph: NormalizedGraph, components: Array<{ id: string; root: string }>): void {
-  const sorted = [...components].filter((c) => c.root && c.root !== ".").sort((a, b) => b.root.length - a.root.length);
-  for (const node of graph.nodes) {
-    if (!node.path) continue;
-    const hit = sorted.find((c) => node.path === c.root || node.path?.startsWith(`${c.root}/`));
-    const only = components.length === 1 && (components[0] as { root: string }).root === "." ? components[0] : undefined;
-    const found = hit ?? only;
-    if (found) node.component = found.id;
-  }
-}
 
 async function runImportLinter(context: AdapterContext, plan: Plan, tool: string): Promise<AdapterOutput> {
   const t = translator("import-linter");
@@ -177,22 +186,20 @@ async function runImportLinter(context: AdapterContext, plan: Plan, tool: string
     const built = await buildImportGraph({ python, workspace: view(context.workspacePath), roots, env: context.env, cwd: context.runDir, outFile: graphFile, errFile: graphLog, timeoutMs: timeoutSeconds * 1000, userSite });
     graph = built.graph;
   }
-  assignComponents(graph, (items[0]?.components ?? []).map((c) => ({ id: c.id, root: c.root })));
+  if (planned.discovery) graph.coverage.discovery = planned.discovery;
+  assignOwners(graph, ownerRootsOf(plan), importLinterManifest.languages ?? []);
   fs.writeFileSync(graphFile, JSON.stringify(graph, null, 2), { mode: 0o600 });
 
   // 2. The contracts: native as it is, or generated from the declared rules.
-  let handled = new Set<string>();
-  let skipped: Array<{ ruleId: string; reason: string }> = [];
-  let runTool = mode === "native" || graph.nodes.length > 0;
+  let generated: GeneratedConfig | undefined;
   if (mode === "generated") {
     const rules = translatableRules(contract);
-    const generated = generateConfig(contract, rules, graph, [...new Set(graph.nodes.map((n) => n.id.split(".")[0] as string))].sort());
+    generated = generateConfig(contract, rules, graph, [...new Set(graph.nodes.map((n) => n.id.split(".")[0] as string))].sort());
     const configPath = args[args.indexOf("--config") + 1];
     if (configPath) fs.writeFileSync(configPath, generated.text, { mode: 0o600 });
-    handled = new Set(generated.contracts.map((c) => c.ruleId));
-    skipped = generated.skipped;
-    if (generated.contracts.length === 0) runTool = false;
   }
+  const handled = new Set(generated?.contracts.map((c) => c.ruleId));
+  const runTool = mode === "native" || (mode === "generated" && handled.size > 0);
 
   // 3. Import Linter itself.
   let report: ImportLinterReport | null = null;
@@ -263,20 +270,20 @@ async function runImportLinter(context: AdapterContext, plan: Plan, tool: string
   }
 
   // 5. The evaluator reads the graph: rules Import Linter did not take (and the coverage of everything).
-  const evaluated: ArchitectureContract = mode === "generated" ? { ...contract, rules: (contract.rules ?? []).filter((r) => !handled.has(r.id)) } : { layers: [], rules: [] };
+  const evaluated: ArchitectureContract = mode === "native" ? {} : {
+    ...contract,
+    rules: [...(contract.rules ?? []).filter((r) => !handled.has(r.id)), ...(generated?.residual ?? [])],
+  };
   const evaluation = await evaluateArchitecture({
     graph,
     declaration: { file: mode === "native" ? (planned.nativeFile ?? ARCHITECTURE_FILE) : ARCHITECTURE_FILE, contract: evaluated },
     required,
+    nativePolicies: report?.contracts.map((c) => c.name) ?? [],
+    graphOnly: planned.graphOnly === true,
     cwd: context.runDir,
     env: context.env,
     ...(context.signal ? { signal: context.signal } : {}),
   });
-  fs.writeFileSync(
-    path.join(outDir, "coverage.json"),
-    JSON.stringify({ state: evaluation.state, verified: evaluation.verified, reason: evaluation.reason ?? null, coverage: evaluation.coverage, rules: evaluation.rules, skippedRules: skipped }, null, 2),
-    { mode: 0o600 },
-  );
   for (const f of evaluation.findings) {
     findings.push({
       stageId,
@@ -297,18 +304,38 @@ async function runImportLinter(context: AdapterContext, plan: Plan, tool: string
   }
 
   const blocking = findings.filter((f) => f.blocking).length;
+  const evaluationReason = blocking > 0 && evaluation.verified
+    ? translator("architecture")("architecture_failed", { count: blocking })
+    : evaluation.reason;
+  const record = coverageRecord(tool, { ...evaluation, ...(evaluationReason ? { reason: evaluationReason } : {}) });
+  writeCoverageArtifact(outDir, {
+    schemaVersion: 1,
+    tool: ADAPTER_ID,
+    instance: tool,
+    state: blocking > 0 ? "failed" : evaluation.state,
+    verified: evaluation.verified,
+    reason: evaluationReason ?? null,
+    coverage: evaluation.coverage,
+    rules: evaluation.rules,
+    policies: evaluation.policies,
+    skippedRules: generated?.skipped ?? [],
+    translation: generated?.translation ?? [],
+  });
   const counts = { version: version ?? "?", contracts: report?.contracts.length ?? 0, nodes: evaluation.coverage.nodes, edges: evaluation.coverage.edges, findings: findings.length, coverage: evaluation.coverage.status, unresolved: evaluation.coverage.unresolved };
-  if (blocking === 0 && evaluation.state === "incomplete") {
-    // Not proven: the graph is partial or empty, so the absence of findings is not the absence of violations.
+  if (evaluation.state === "incomplete" || (required && !evaluation.verified)) {
     const gaps = evaluation.coverage.unresolvedSample.slice(0, 3).map((u) => `${u.from} -> ${u.specifier}`).join("; ");
     const reason = t("il_reason_incomplete", { detail: evaluation.reason ?? "-", coverage: counts.coverage, unresolved: counts.unresolved, gaps: gaps || "-" });
-    return { ...base, stages: items.map((i) => stageFor(i, "completed", reason, { interpreted: false, nativeStatus, findings: findings.length })), findings, architecture: [coverageRecord("import-linter", evaluation)] };
+    const bridgeFailed = evaluation.coverage.reasons.some(({ code }) => code === "bridge-failed");
+    const knownBlockers = !bridgeFailed || blocking > 0 ? { blockingViolations: blocking } : {};
+    return { ...base, stages: items.map((i) => stageFor(i, "completed", reason, { ...knownBlockers, interpreted: false, nativeStatus, findings: findings.length })), findings, architecture: [record] };
   }
+  const completion = t("il_reason_completed", counts);
+  const reason = evaluation.policies.evaluated === 0 ? `${completion}. ${evaluation.reason ?? ""}` : completion;
   return {
     ...base,
-    stages: items.map((i) => stageFor(i, "completed", t("il_reason_completed", counts), { blockingViolations: blocking, findings: findings.length, nativeStatus })),
+    stages: items.map((i) => stageFor(i, "completed", reason, { blockingViolations: blocking, findings: findings.length, nativeStatus })),
     findings,
-    architecture: [coverageRecord("import-linter", evaluation)],
+    architecture: [record],
   };
 }
 
@@ -316,12 +343,14 @@ async function runImportLinter(context: AdapterContext, plan: Plan, tool: string
 function coverageRecord(tool: string, evaluation: Awaited<ReturnType<typeof evaluateArchitecture>>): ArchitectureCoverageRecord {
   const c = evaluation.coverage;
   return {
-    tool,
+    tool: ADAPTER_ID,
+    instance: tool,
     status: c.status,
     verified: evaluation.verified,
     nodes: c.nodes,
     edges: c.edges,
     unresolved: c.unresolved,
+    policies: evaluation.policies,
     unresolvedSample: c.unresolvedSample.slice(0, 20).map((u) => ({ from: u.from, specifier: u.specifier, ...(u.reason ? { reason: u.reason } : {}) })),
     ...(evaluation.reason ? { reason: evaluation.reason } : {}),
   };

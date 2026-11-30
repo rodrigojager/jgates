@@ -2,7 +2,7 @@
 // own: the repository is asked only when the person presses "Check for updates", and the install only installs the
 // commit that check found, after a second press. The install runs in the background; the screen follows its status.
 import { spawn } from "node:child_process";
-import { compare, describeInstallation, findPackageDir, installCommand, remoteCommit, UpdateError, type Installation } from "../../core/update/index.js";
+import { compare, describeInstallation, findPackageDir, installCommand, resolveRemoteRef, UpdateError, type Installation, type ResolvedRemoteRef } from "../../core/update/index.js";
 import { translator } from "../../i18n/index.js";
 import { HttpError } from "../http.js";
 import type { RouteDefinition } from "../types.js";
@@ -45,15 +45,16 @@ export const routes: RouteDefinition[] = [
     handler({ body }) {
       const ref = (body as { ref?: string } | undefined)?.ref ?? "main";
       const { installed, repository } = installation();
-      let latest: string;
+      let target: ResolvedRemoteRef;
       try {
-        latest = remoteCommit(repository, ref);
+        target = resolveRemoteRef(repository, ref);
       } catch (e) {
         if (!(e instanceof UpdateError)) throw e;
         if (e.code === "GIT_MISSING") throw new HttpError(503, e.code, t("update_git_missing"), t("update_git_missing_fix"));
         if (e.code === "REF_NOT_FOUND") throw new HttpError(404, e.code, t("update_ref_not_found", { ref }), t("update_ref_not_found_fix"));
         throw new HttpError(502, e.code, t("update_remote_failed", { repository, detail: e.message }), t("update_remote_failed_fix"));
       }
+      const { commit: latest, ref: resolvedRef, kind: refKind } = target;
       lastCheck = { installed, repository, latest };
       const command = installCommand(installed, repository, latest);
       return {
@@ -64,6 +65,8 @@ export const routes: RouteDefinition[] = [
           installation: { kind: installed.kind, version: installed.version, commit: installed.commit, dirty: installed.dirty, packageDir: installed.packageDir },
           repository,
           ref,
+          resolvedRef,
+          refKind,
           latest,
           state: compare(installed, latest),
           canInstall: command !== null,

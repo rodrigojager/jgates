@@ -1,5 +1,7 @@
+import { Pill } from "../../components/common";
 import { Icon } from "../../components/icons";
 import { t, tOr } from "../../i18n";
+import { notApplicableText } from "../semantic-results/reasons";
 import type { Rigor, RunChoices } from "../semantic-setup/choices";
 
 /** One selectable method of the catalog (core/semantic semanticMethodCatalog). */
@@ -13,10 +15,32 @@ export interface SemanticMethodInfo {
 
 /** The applicability preview of a planned method (the run checks it again before any context starts). */
 export interface MethodApplicability {
-  state: "applicable" | "not-applicable" | "always" | "unchecked" | "error";
+  state: "applicable" | "not-applicable" | "always" | "unchecked" | "error" | "unavailable";
+  unmet?: Array<{ code: string; reason: string }>;
+  withheld?: Array<{ path: string; code: string; reason: string }>;
   code?: string;
   missing?: string;
   reason?: string;
+}
+
+export function MethodApplicabilityDetails({ applicability }: { applicability: MethodApplicability }) {
+  const { state, unmet, withheld, reason, code } = applicability;
+  const tone = state === "always" || state === "applicable" ? "green" : state === "unchecked" ? "blue" : "gold";
+  return (
+    <>
+      <Pill tone={tone}>{t(`semsetup_applicability_${state}`)}</Pill>
+      {unmet && unmet.length > 0 ? (
+        <ul className="muted">
+          {unmet.map((item) => <li key={item.code}>{notApplicableText(item.code, item.reason)}</li>)}
+        </ul>
+      ) : reason ? <span className="muted"> · {notApplicableText(code, reason)}</span> : null}
+      {withheld && withheld.length > 0 ? (
+        <ul className="muted">
+          {withheld.map((item) => <li key={item.path}>{t("semsetup_applicability_withheld", { reason: item.reason })}</li>)}
+        </ul>
+      ) : null}
+    </>
+  );
 }
 
 /** The label of a method: the UI catalog's, or the title the server gave. */

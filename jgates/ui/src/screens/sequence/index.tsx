@@ -15,6 +15,15 @@ export const screen: ScreenMeta = { id: "sequence", path: "/sequence/:id", area:
 const RETRY_MS = 3000;
 const TONE: Record<string, "green" | "gold" | "red" | "blue" | undefined> = { passed: "green", failed: "red", invalid: "red", incomplete: "gold", cancelled: "gold", running: "blue", waiting: "blue", "not-started": undefined };
 
+function reasonText(reason: { code: string; message: string }, sequenceId: string, qualityRunId: string | null, semanticRunId: string | null): string {
+  const key = `seq_reason_${reason.code}`;
+  const template = tOr(key, "");
+  if (!template) return reason.message;
+  const runId = reason.code === "SEMANTIC_CANCELLED" ? semanticRunId : qualityRunId;
+  if (runId === null && template.includes("{runId}")) return reason.message;
+  return t(key, { runId: runId ?? "", id: sequenceId });
+}
+
 function GateCard({ gate, view, children }: { gate: "quality" | "semantic"; view: GateView; children?: React.ReactNode }) {
   const href = view.runId ? (gate === "quality" ? `#/validations/result/${view.runId}` : `#/semantic/results/${view.runId}`) : null;
   const followHref = view.runId ? (gate === "quality" ? `#/runs/${view.runId}` : `#/semantic/runs/${view.runId}`) : null;
@@ -164,6 +173,7 @@ export default function SequenceScreen({ params }: { params: Record<string, stri
   const record = sequence.record;
   const assessment = sequence.details?.assessment ?? null;
   const coverage = sequence.details?.coverage ?? null;
+  const localReason = (reason: { code: string; message: string }) => reasonText(reason, sequence.sequenceId, quality.runId, semantic.runId);
   const timeline = sequence.details?.timeline ?? [];
   const awaiting = record.status === "awaiting-advancement";
   const running = sequence.lifecycle === "running";
@@ -227,7 +237,7 @@ export default function SequenceScreen({ params }: { params: Record<string, stri
         <GateCard gate="semantic" view={semantic}>
           {semantic.state === "not-started" ? (
             <div className="stack" style={{ gap: 8 }} data-testid="semantic-not-started">
-              <p>{record.reason?.message ?? (running ? t("seq_semantic_waiting") : t("seq_semantic_not_started_note"))}</p>
+              <p>{record.reason ? localReason(record.reason) : t(running ? "seq_semantic_waiting" : "seq_semantic_not_started_note")}</p>
               {record.reason?.code ? <code className="small">{record.reason.code}</code> : null}
               <div className="row wrap">
                 {awaiting ? (
@@ -255,12 +265,12 @@ export default function SequenceScreen({ params }: { params: Record<string, stri
           <p>
             <Pill tone={assessment.approved ? "green" : "gold"}>{assessment.approved ? t("seq_transition_approved") : t("seq_transition_refused")}</Pill> <code>{assessment.code}</code>
           </p>
-          <p>{assessment.message}</p>
+          <p>{localReason(assessment)}</p>
           {assessment.reasons.length > 1 ? (
             <ul style={{ margin: 0, paddingLeft: 18 }}>
               {assessment.reasons.map((r) => (
                 <li key={r.code}>
-                  <code>{r.code}</code> · {r.message}
+                  <code>{r.code}</code> · {localReason(r)}
                 </li>
               ))}
             </ul>

@@ -189,7 +189,11 @@ export function SemanticRunBody({ id, embedded = false }: { id: string; embedded
 
   const running = run?.lifecycle === "running";
   const uiState = running ? "running" : run?.lifecycle === "interrupted" ? "interrupted" : report?.decision === "cancelled" ? "cancelled" : "finished";
-  const stages = mascots?.mascots.flatMap((m) => m.stages) ?? [];
+  const started = new Set(events
+    .filter((e) => e.type === "stage" && e.data.state === "running")
+    .map((e) => e.data.stageId));
+  const stages = (mascots?.mascots.flatMap((m) => m.stages) ?? [])
+    .filter((s) => s.state !== "skipped" && (s.state === "working" || started.has(s.id)));
   const closed = stages.filter((s) => s.state !== "waiting" && s.state !== "working").length;
   const current = stages.find((s) => s.state === "working");
 
@@ -233,7 +237,9 @@ export function SemanticRunBody({ id, embedded = false }: { id: string; embedded
             ) : null}
           </div>
           {running || uiState === "interrupted" ? <Heartbeat state={running && !connectionLost ? "alive" : "dead"} detail={connectionLost ? t("pulse_connection_lost") : running ? t("semrun_alive") : t("semrun_interrupted_detail")} /> : null}
-          {stages.length > 0 ? (
+          {mascots?.skipped ? (
+            <span className="small muted" data-testid="semantic-run-progress">{t("semrun_phases_skipped")}</span>
+          ) : stages.length > 0 ? (
             <div className="run-summary-progress">
               <span className="small muted" data-testid="semantic-run-progress">
                 {current ? t("semrun_current", { stage: stageLabel(current.id) }) : t("semrun_phases_done", { done: closed, total: stages.length })}

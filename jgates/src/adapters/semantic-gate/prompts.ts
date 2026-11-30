@@ -30,6 +30,39 @@ function inside(parent: string, child: string): boolean {
   return rel === "" ? false : !rel.startsWith("..") && !path.isAbsolute(rel);
 }
 
+interface PromptFileProblem {
+  segments: string[];
+  code: "PROMPT_FILE_MISSING" | "PROMPT_FILE_OUTSIDE";
+  file: string;
+}
+
+function resolvePromptFile(file: string, configDir: string): { path: string } | { code: PromptFileProblem["code"] } {
+  const root = path.resolve(configDir);
+  const absolute = path.resolve(root, file);
+  if (path.isAbsolute(file) || !inside(root, absolute)) return { code: "PROMPT_FILE_OUTSIDE" };
+  try {
+    const real = fs.realpathSync(absolute);
+    if (!fs.statSync(real).isFile()) return { code: "PROMPT_FILE_MISSING" };
+    return inside(fs.realpathSync(root), real) ? { path: real } : { code: "PROMPT_FILE_OUTSIDE" };
+  } catch {
+    return { code: "PROMPT_FILE_MISSING" };
+  }
+}
+
+/** Reference problems in a prompts block. The YAML editor validates the document structure separately. */
+export function promptFileProblems(value: unknown, configDir: string): PromptFileProblem[] {
+  if (!isRec(value)) return [];
+  const problems: PromptFileProblem[] = [];
+  for (const kind of PROMPT_KINDS) {
+    const entry = value[kind];
+    if (!isRec(entry) || typeof entry.file !== "string" || entry.file.trim() === "") continue;
+    const file = entry.file;
+    const resolved = resolvePromptFile(file, configDir);
+    if ("code" in resolved) problems.push({ segments: ["extensions", "semantic-gate", "prompts", kind, "file"], code: resolved.code, file });
+  }
+  return problems;
+}
+
 /** Reads and checks the `prompts` block; every problem goes to `problems` (the settings then become invalid). */
 export function parsePrompts(value: unknown, prefix: string, configDir: string, problems: string[]): PromptSettings {
   const out: PromptSettings = {};
@@ -59,25 +92,13 @@ export function parsePrompts(value: unknown, prefix: string, configDir: string, 
       problems.push(`${at}.${kind}.file must be a path relative to ${path.basename(configDir) || configDir}`);
       continue;
     }
-    const root = path.resolve(configDir);
-    const absolute = path.resolve(root, file);
-    if (path.isAbsolute(file) || !inside(root, absolute)) {
-      problems.push(`${at}.${kind}.file must stay inside the configuration folder: ${file}`);
+    const resolved = resolvePromptFile(file, configDir);
+    if ("code" in resolved) {
+      const detail = resolved.code === "PROMPT_FILE_OUTSIDE" ? "must stay inside the configuration folder" : "does not exist or is not a file";
+      problems.push(`${at}.${kind}.file ${detail}: ${file}`);
       continue;
     }
-    let real: string;
-    try {
-      real = fs.realpathSync(absolute);
-      if (!fs.statSync(real).isFile()) throw new Error("not a file");
-    } catch {
-      problems.push(`${at}.${kind}.file does not exist or is not a file: ${file}`);
-      continue;
-    }
-    if (!inside(fs.realpathSync(root), real)) {
-      problems.push(`${at}.${kind}.file must stay inside the configuration folder: ${file}`);
-      continue;
-    }
-    out[kind] = { mode, file: file.split(path.sep).join("/"), path: real };
+    out[kind] = { mode, file: file.split(path.sep).join("/"), path: resolved.path };
   }
   return out;
 }

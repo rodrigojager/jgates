@@ -1,0 +1,32 @@
+{
+  "nodes": [
+    {"id": "pkg.api", "path": "service/pkg/api.py", "language": "python", "component": "service"},
+    {"id": "shared.api", "path": "library/shared/api.py", "language": "python", "component": "library"},
+    {"id": "unknown.api", "path": "service/unknown/api.py", "component": "service"},
+    {"id": "web.api", "path": "service/web/api.ts", "language": "typescript", "component": "service"},
+    {"id": "loose.api", "path": "loose/api.py", "language": "python"},
+    {"id": "pkg.worker", "path": "service/pkg/worker.py", "language": "python", "component": "service"}
+  ],
+  "cases": [
+    {
+      "layer": {"id": "unrestricted", "modules": ["*.api"]},
+      "expected": ["loose.api", "pkg.api", "shared.api", "unknown.api", "web.api"]
+    },
+    {
+      "layer": {"id": "owned", "modules": ["*.api"], "component": "service"},
+      "expected": ["pkg.api", "unknown.api", "web.api"]
+    },
+    {
+      "layer": {"id": "python", "modules": ["*.api"], "language": "python"},
+      "expected": ["loose.api", "pkg.api", "shared.api"]
+    },
+    {
+      "layer": {"id": "owned-python", "paths": ["**/api.*"], "language": "python", "component": "service"},
+      "expected": ["pkg.api"]
+    },
+    {
+      "layer": {"id": "either-selector", "paths": ["service/**/worker.py"], "modules": ["*.api"], "language": "python", "component": "service"},
+      "expected": ["pkg.api", "pkg.worker"]
+    }
+  ]
+}

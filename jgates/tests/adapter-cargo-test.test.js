@@ -197,7 +197,7 @@ test("cargo-test: an ordinary failing #[test] is cargo-test.test-failed, not a p
   assert.equal(metric(result.doc, "tests.property.total").value, 1);
 });
 
-test("cargo-test: with cargo absent from the tools image the stage is blocked with the image's cause, never passed", () => {
+test("cargo-test: missing cargo in the tools image stops the explicitly required instances before execution", () => {
   const empty = tmp("jgates-ct-nopath-");
   const bad = setup("plain-bad", { env: { PATH: empty, Path: empty, JGATES_CARGO: "", JGATES_IMAGE_JSON: imageJsonWithout("cargo") }, lock: false });
   const planned = bad.plan();
@@ -207,11 +207,15 @@ test("cargo-test: with cargo absent from the tools image the stage is blocked wi
   assert.equal(item.availability.status, "unavailable");
   assert.match(item.availability.reason, /jgates setup/);
   const blocked = bad.run();
-  const stage = blocked.doc.stages.find((s) => s.id === "cargo-test#tests");
-  assert.equal(stage.state, "blocked");
-  assert.match(stage.reason, /jgates setup/);
-  assert.notEqual(blocked.doc.decision, "passed");
-  assert.equal(mine(blocked.doc).length, 0);
+  assert.notEqual(blocked.code, 0, blocked.out + blocked.err);
+  assert.equal(blocked.doc.error.code, "PLAN_NOT_APPROVABLE");
+  assert.equal(blocked.doc.executed, false);
+  assert.equal(blocked.doc.stages, undefined);
+  assert.deepEqual(blocked.doc.blockers.flatMap(({ items }) => items).sort(), ["cargo-test#properties", "cargo-test#tests"]);
+  for (const blocker of blocked.doc.blockers) {
+    assert.equal(blocker.code, "TOOL_UNAVAILABLE");
+    assert.match(blocker.message, /jgates setup/);
+  }
 });
 
 test("cargo-test recorded libtest output: failures, panic location and the proptest minimal input are read; anything else fails closed", () => {

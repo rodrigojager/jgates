@@ -223,9 +223,15 @@ test("a reviewer that finds no deterministic test says so: the finding stays nee
   const { ws: other } = await R.reproductionWorkspace("repro-no-test");
   try {
     const model = R.reproductionAnalyst({ tests: {} });
-    const { outcome } = await R.runReproduction(other, reproduction.confirmByReproductionModule(), { script: model.script });
-    assert.equal(outcome.state, "invalid");
-    assert.match(outcome.conclusion.reasons.join(" "), /not_reproducible/);
+    const { outcome, investigation } = await R.runReproduction(other, reproduction.confirmByReproductionModule(), { script: model.script });
+    assert.equal(outcome.state, "unavailable");
+    assert.match(outcome.reason, /claims nothing without execution/);
+    const contexts = investigation.stages.find((s) => s.id === "reproducer").contexts;
+    assert.ok(contexts.length > 0);
+    for (const context of contexts) {
+      assert.equal(context.artifact.valid, false);
+      assert.match(context.artifact.problems.join(" "), /not_reproducible/);
+    }
   } finally {
     other.cleanup();
   }
@@ -349,7 +355,8 @@ test("the reproducer check refuses a file that is not a test for a supported run
   try {
     const model = R.reproductionAnalyst({ tests: { "src/pricing.py": TESTS.outside } });
     const { outcome, investigation } = await R.runReproduction(ws, reproduction.confirmByReproductionModule({ findings: ["C1"] }), { script: model.script });
-    assert.equal(outcome.state, "invalid");
+    assert.equal(outcome.state, "unavailable");
+    assert.match(outcome.reason, /claims nothing without execution/);
     const ctx = investigation.stages.find((s) => s.id === "reproducer").contexts[0];
     assert.equal(ctx.artifact.valid, false);
     assert.ok(ctx.artifact.problems.some((p) => /outside the reserved regressions folder/.test(p)));

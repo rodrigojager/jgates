@@ -184,7 +184,8 @@ test("e2e typescript (Playwright Test): the failing e2e test is a located findin
   assert.deepEqual(invocation.contract.service, { name: "web", port: 8080, path: "" });
   const clean = await proveClean("e2e-ts");
   assert.equal(metric(clean.doc, "tests.e2e.passed", "playwright")?.value, 1);
-  assert.match(clean.st.reason, /Playwright Test 1\.65\.0 against http:\/\/web:8080: 1 test executed, 0 failed/);
+  assert.match(clean.st.reason, /Playwright Test 1\.65\.0 ran 1 test against http:\/\/web:8080\. 0 failed, 0 failed as expected/);
+  assert.match(clean.st.reason, /0 errors occurred outside the tests/);
 });
 
 test("e2e python (pytest-playwright): the failing e2e test is a finding and the clean twin passes [proves: playwright#e2e@python]", async () => {
@@ -323,7 +324,7 @@ test("services checks parsers: each report gives its tests, drift, benchmarks or
     stats: { expected: 0, unexpected: 1 },
   });
   const pw = playwright.parsePlaywrightReport(report, (abs) => (abs.startsWith("/w/") ? abs.slice(3) : null));
-  assert.deepEqual(pw.cases, [{ name: "[chromium] shows", file: "app/home.spec.ts", line: 4, status: "failed", message: "Error: boom" }]);
+  assert.deepEqual(pw.cases, [{ name: "[chromium] shows", file: "app/home.spec.ts", line: 4, status: "failed", expectedStatus: null, attemptStatuses: ["failed"], message: "Error: boom" }]);
   assert.equal(playwright.parsePlaywrightReport('{"suites":[]}', () => null).ok, false);
   assert.equal(playwright.parsePlaywrightReport(null, () => null).ok, false);
   // Migration outputs: drift, clean, and what the exit code does not explain.

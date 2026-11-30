@@ -9,8 +9,8 @@ import { loadProjectConfig, validateDocument } from "../../core/config/load/inde
 import { parseYamlText } from "../../core/config/load/yaml.js";
 import { encodePointer, resolveConfig, type CallOverride } from "../../core/config/resolve/index.js";
 import { projectInventory } from "../../core/cache/project.js";
-import { withEngineFacts } from "../../core/engine/facts.js";
-import { buildPlan, readLastPlan, saveLastPlan, PLAN_SCOPES, type Plan, type PlanScopeKind } from "../../core/plan/index.js";
+import { ClientGone, withEngineFacts } from "../../core/engine/facts.js";
+import { buildPlan, readLastPlan, savedTargetDefault, saveLastPlan, PLAN_SCOPES, type Plan, type PlanScopeKind } from "../../core/plan/index.js";
 import { createProfile, listProfiles, ProfileError, PROFILES_FILE } from "../../core/profiles/index.js";
 import { createCoreCatalog } from "../../core/catalog/index.js";
 import { parseSkipList, resolveSelection, skipOverrides, type SelectionResult } from "../../core/selection/index.js";
@@ -18,6 +18,7 @@ import { readSemanticState } from "../../adapters/semantic-gate/index.js";
 import { ROOT_FILE } from "../../core/config/load/index.js";
 import { translator } from "../../i18n/index.js";
 import { assertWritable, patchConfigFile } from "./templates.js";
+import { assertReviewedRevisions } from "./reviewed-save.js";
 import { reviewItemsOf, type EnvironmentFacts, type ReviewItems } from "../../core/plan/review-items.js";
 import { HttpError, refuse, refuseMsg, routeText } from "../http.js";
 import type { RouteDefinition, ServerContext } from "../types.js";
@@ -196,6 +197,7 @@ export const routes: RouteDefinition[] = [
     },
     timeoutMs: 120_000,
     async handler({ body, server, signal }) {
+      if (signal?.aborted) throw new ClientGone();
       const b = body as PlanBody;
       let result;
       try {
@@ -217,11 +219,15 @@ export const routes: RouteDefinition[] = [
             inventory,
           });
         // A plan of another commit (head) writes its snapshot: it runs once, outside the facts' repeated rounds, as before.
+        if (signal?.aborted) throw new ClientGone();
         result = b.head === undefined ? await withEngineFacts(compute, { prime: { version: server.version, gitDir: server.projectDir }, ...(signal ? { signal } : {}) }) : compute();
+        // Let the server observe a disconnect that occurred during synchronous snapshot planning.
+        if (b.head !== undefined && signal) await new Promise<void>((resolve) => setImmediate(resolve));
       } catch (error) {
         if (error instanceof BuiltinError) throw new HttpError(500, "BUILTIN_INVALID", error.message);
         throw error;
       }
+      if (signal?.aborted) throw new ClientGone();
       if (!result.ok) {
         const { code, message, fix } = result.error;
         throw new HttpError(422, code, message, fix ?? null, { errors: result.errors, diagnostics: result.diagnostics });
@@ -230,7 +236,9 @@ export const routes: RouteDefinition[] = [
       if (b.preview !== true) saveLastPlan(plan, server.home);
       server.plans.set(plan.planHash, plan);
       while (server.plans.size > 20) server.plans.delete(server.plans.keys().next().value as string);
+      if (signal?.aborted) throw new ClientGone();
       const items = await itemsOf(server, plan, b.preview === true);
+      if (signal?.aborted) throw new ClientGone();
       return { status: 201, json: { schemaVersion: 1, status: plan.blocked ? "BLOCKED" : "OK", planHash: plan.planHash, approvable: plan.approvable, blocked: plan.blocked, plan, mascots: projectMascots({ plan }), review: { ...selectionReview(server.projectDir, b), estimate: estimateMs(server), waivers: waiverListing(server), ...items } } };
     },
   },
@@ -239,6 +247,7 @@ export const routes: RouteDefinition[] = [
     method: "GET",
     path: "/api/validations/choose",
     handler({ server }) {
+      const revision = readRevision(path.join(server.projectDir, ROOT_FILE)).hash;
       let list;
       try {
         list = listProfiles(server.projectDir);
@@ -262,6 +271,7 @@ export const routes: RouteDefinition[] = [
       })();
       const saved = (key: string): unknown => (resolved && resolved.ok ? resolved.fields[encodePointer(["selection", key])]?.value : undefined);
       const savedGates = Array.isArray(saved("gates")) ? (saved("gates") as unknown[]).filter((g) => g === "quality" || g === "semantic") : [];
+      const target = resolved ? savedTargetDefault(server.projectDir, {}, resolved) : null;
       return {
         status: 200,
         json: {
@@ -279,8 +289,10 @@ export const routes: RouteDefinition[] = [
           // What the project saved as its default choice (jgates.yml > selection), or null where it saved nothing.
           saved: {
             gates: savedGates.length > 0 ? savedGates : null,
-            scope: saved("scope") === "changed" || saved("scope") === "full" || saved("scope") === "paths" ? saved("scope") : null,
-            paths: Array.isArray(saved("paths")) ? (saved("paths") as unknown[]).filter((p): p is string => typeof p === "string") : [],
+            scope: target?.scope ?? null,
+            paths: target?.paths ?? [],
+            base: target?.base ?? null,
+            revision,
           },
           default: list.default,
           profiles: list.profiles.map((p) => ({ id: p.id, ref: p.ref, origin: p.origin, label: p.label, description: p.description, extends: p.extends, isDefault: p.isDefault, checks: p.checks })),
@@ -295,7 +307,7 @@ export const routes: RouteDefinition[] = [
     },
   },
   {
-    // "Usar como padrão do projeto": the chosen gate and target saved in jgates.yml > selection (gates, scope, paths).
+    // The "use as project default" control: the chosen gates and target are saved in jgates.yml > selection.
     // An explicit click only. A target that names commits (last commit, comparison, pull request) is not a default.
     method: "PUT",
     path: "/api/validations/selection",
@@ -304,6 +316,8 @@ export const routes: RouteDefinition[] = [
       properties: {
         gates: { type: "array", minItems: 1, maxItems: 2, uniqueItems: true, items: { enum: ["quality", "semantic"] } },
         scope: { enum: ["changed", "full", "paths"] },
+        base: text,
+        expectedRevision: { type: "string", pattern: "^[0-9a-f]{64}$" },
         paths: { type: "array", items: { type: "string", minLength: 1, maxLength: 500, pattern: "^[^\\u0000-\\u001f\\u007f]+$" }, maxItems: 200 },
       },
       required: ["gates", "scope"],
@@ -311,15 +325,17 @@ export const routes: RouteDefinition[] = [
     },
     handler({ body, server }) {
       assertWritable();
-      const b = body as { gates: string[]; scope: PlanScopeKind; paths?: string[] };
+      const b = body as { gates: string[]; scope: PlanScopeKind; paths?: string[]; base?: string; expectedRevision?: string };
       const paths = b.scope === "paths" ? (b.paths ?? []) : [];
       const tp = translator("plan");
       if (b.scope === "paths" && paths.length === 0) throw new HttpError(422, "PATHS_REQUIRED", tp("plan_paths_required"), tp("plan_paths_required_fix"));
+      if (b.scope !== "changed" && b.base !== undefined) throw new HttpError(422, "REFS_NOT_ALLOWED", tp("plan_refs_not_allowed", { scope: b.scope }), tp("plan_refs_not_allowed_fix"));
       const gates = b.gates.includes("quality") ? (b.gates.includes("semantic") ? ["quality", "semantic"] : ["quality"]) : ["semantic"];
       const file = path.join(server.projectDir, ROOT_FILE);
+      if (b.expectedRevision !== undefined) assertReviewedRevisions({ [ROOT_FILE]: b.expectedRevision }, { [ROOT_FILE]: file });
       const rev = readRevision(file);
       if (!rev.exists) throw refuseMsg(404, "FILE_MISSING", "route_file_missing", { file: ROOT_FILE }, { file: ROOT_FILE });
-      const current = parseYamlText(rev.text.charCodeAt(0) === 0xfeff ? rev.text.slice(1) : rev.text, ROOT_FILE).value as { selection?: { paths?: unknown } } | undefined;
+      const current = parseYamlText(rev.text.charCodeAt(0) === 0xfeff ? rev.text.slice(1) : rev.text, ROOT_FILE).value as { selection?: { paths?: unknown; base?: unknown } } | undefined;
       const edits: YamlEdit[] = [
         { op: "set", path: ["selection", "gates"], value: gates },
         { op: "set", path: ["selection", "scope"], value: b.scope },
@@ -327,9 +343,11 @@ export const routes: RouteDefinition[] = [
       // The folders replace the old ones; a scope that is not "paths" leaves none behind (and a key that is not there is nothing to delete).
       if (paths.length > 0) edits.push({ op: "set", path: ["selection", "paths"], value: paths });
       else if (current?.selection?.paths !== undefined) edits.push({ op: "delete", path: ["selection", "paths"] });
-      patchConfigFile(server, ROOT_FILE, "root", edits, rev.hash);
+      if (b.base !== undefined) edits.push({ op: "set", path: ["selection", "base"], value: b.base });
+      else if (current?.selection?.base !== undefined) edits.push({ op: "delete", path: ["selection", "base"] });
+      const { revision } = patchConfigFile(server, ROOT_FILE, "root", edits, b.expectedRevision ?? rev.hash);
       server.log(`validation selection saved: ${gates.join("+")} ${b.scope}`);
-      return { status: 200, json: { schemaVersion: 1, status: "OK", saved: { gates, scope: b.scope, paths } } };
+      return { status: 200, json: { schemaVersion: 1, status: "OK", saved: { gates, scope: b.scope, paths, base: b.base ?? null, revision } } };
     },
   },
   {

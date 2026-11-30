@@ -55,6 +55,13 @@ export interface CapabilityCatalog {
 const capKey = (cap: string) => `vrev_cap_${cap.replace(/[^a-z0-9]+/gi, "_")}`;
 const isBuiltin = (file: string | null | undefined) => typeof file === "string" && file.startsWith("builtin:");
 
+export function enableAffectsHint(affects: string[] = [], selector: string, tools: string): string | null {
+  const ownCapability = selector.startsWith("capability:") ? selector.slice("capability:".length) : null;
+  const others = affects.filter((capability) => capability !== ownCapability);
+  if (others.length === 0) return null;
+  return t("capst_enable_affects", { capabilities: others.map((id) => tOr(capKey(id), id)).join(", "), tools });
+}
+
 function offOf(cap: CatalogCapability | undefined, runOff: boolean): CapState["off"] {
   const d = cap?.decision ?? null;
   if (runOff || d?.layer === "call") return { by: "run", file: null, source: d?.source ?? null };
@@ -430,6 +437,7 @@ export function PrepareAction({ label, tools, toolName, docs, ctx, image = false
 export function NaAction({ state, ctx }: { state: CapState; ctx: StateContext }) {
   const { busy, error, run } = useRunner(ctx);
   const lock = useCapabilityLock();
+  const disclosureId = useId();
   // The control of this row writes the project (profile or template): the governed mode disables it and says why.
   let writes = false;
   const na = state.na;
@@ -453,13 +461,17 @@ export function NaAction({ state, ctx }: { state: CapState; ctx: StateContext })
     );
   } else if (action.kind === "enable-check" || na.reasonCode === "CHECKS_DISABLED") {
     const selectors = tools.length > 0 ? tools.map((x) => `tool:${x}`) : [state.selector];
+    const disclosure = lock.locked ? null : enableAffectsHint(action.affects, state.selector, tools.join(", "));
     writes = true;
     // Governed: the locked button and its reason, also for a starter profile (creating a project profile is refused too).
     control = ctx.profile || lock.locked ? (
-      <button type="button" className="btn capst-btn" {...named(t("capst_enable_checks"))} disabled={busy} {...lockedButton(lock)} onClick={() => run(async () => (await enableInProfile(ctx.profile as string, selectors.map((selector) => ({ selector, enabled: true }))), t("capst_enabled_checks", { profile: ctx.profile as string })))}>
-        {busy ? <Spinner /> : null}
-        {t("capst_enable_checks")}
-      </button>
+      <>
+        {disclosure ? <span id={disclosureId} className="small muted">{disclosure}</span> : null}
+        <button type="button" className="btn capst-btn" {...named(t("capst_enable_checks"))} aria-describedby={disclosure ? disclosureId : undefined} disabled={busy} {...lockedButton(lock)} onClick={() => run(async () => (await enableInProfile(ctx.profile as string, selectors.map((selector) => ({ selector, enabled: true }))), t("capst_enabled_checks", { profile: ctx.profile as string })))}>
+          {busy ? <Spinner /> : null}
+          {t("capst_enable_checks")}
+        </button>
+      </>
     ) : (
       <ProfileOnly ctx={ctx} />
     );

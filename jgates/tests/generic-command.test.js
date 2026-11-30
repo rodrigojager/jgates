@@ -334,10 +334,10 @@ test("an empty report passes only when the exit code agrees", () => {
   }
 });
 
-test("junit report: a failure or an error fails the run, with file and line, and failOn error ignores plain failures", () => {
+test("junit report: an assertion failure blocks at both thresholds and retains file and line", () => {
   const xml = '<testsuites><testsuite name="s"><testcase classname="m.C" name="ok"/><testcase classname="m.C" name="bad" file="tests/c.js" line="12"><failure message="nope">trace</failure></testcase></testsuite></testsuites>';
   const p = reportProject({ kind: "junit", file: "out.xml", content: xml, code: 1 });
-  const lenient = reportProject({ kind: "junit", file: "out.xml", content: xml, code: 1, failOn: "error" });
+  const errorThreshold = reportProject({ kind: "junit", file: "out.xml", content: xml, code: 1, failOn: "error" });
   try {
     const r = p.run("--only", "tool:gen-check");
     assert.equal(r.doc.decision, "failed");
@@ -345,12 +345,12 @@ test("junit report: a failure or an error fails the run, with file and line, and
     assert.equal(f.ruleId, "test-failed");
     assert.equal(f.origin, "own-tool");
     assert.deepEqual(f.location, { path: "tests/c.js", line: 12 });
-    const l = lenient.run("--only", "tool:gen-check");
-    assert.equal(l.doc.decision, "passed", l.out);
-    assert.equal(l.doc.findings.find((x) => x.tool === "gen-check").blocking, false);
+    const atError = errorThreshold.run("--only", "tool:gen-check");
+    assert.equal(atError.doc.decision, "failed", atError.out);
+    assert.equal(atError.doc.findings.find((x) => x.tool === "gen-check").blocking, true);
   } finally {
     p.cleanup();
-    lenient.cleanup();
+    errorThreshold.cleanup();
   }
 });
 

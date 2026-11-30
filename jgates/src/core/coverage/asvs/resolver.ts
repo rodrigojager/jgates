@@ -1,6 +1,6 @@
 // The ASVS coverage map: for one ASVS version and level, every requirement in exactly one of five states, built each
 // time from the stored runs of a workspace, the reviewed mapping and the project's decisions (ADR-0013). It is never
-// stored in a run and never rewrites one, and it calls neither the engine nor git (ADR-0010): the CLI (`jgates coverage
+// stored in a run and never rewrites one. Clean Semantic revisions are read through a read-only Git view: the CLI (`jgates coverage
 // asvs`) and the server route call `buildAsvsMap` with the same request and get the same map.
 //
 // Order of the decision for a requirement (PLAN-asvs.md section 5):
@@ -22,11 +22,15 @@ import { listRuns } from "../../artifacts/index.js";
 import { buildMatrix, type MatrixRow } from "../../matrix/index.js";
 import { SECURITY_AUDIT_METHOD } from "../../semantic-modules/cloudflare/index.js";
 import { findSemanticRun, listSemanticRuns } from "../../semantic/store.js";
+import { commitView } from "../../semantic-scope/views.js";
+import { gitContext, resolveCommit } from "../../snapshot/git.js";
 import { translator, type Params } from "../../../i18n/index.js";
 import { labelOf } from "../../discovery/vocabulary.js";
 import { asvsTree, loadAsvs, ASVS_LEVELS, AsvsDataError, type AsvsData, type AsvsLevel, type AsvsRequirement, type AsvsSource } from "./index.js";
 import { ASVS_REVIEW_METHOD, asvsMapDir, countedApplies, countedChecks, countedNotes, loadMapping, AsvsMappingError, MAPPING_SUBDIMENSIONS, type AsvsMapping, type MappingCheck, type MappingEntry, type MappingNote, type MappingStatus } from "./mapping.js";
 import { sameSuggestion, suggestionFor, type AsvsSuggestion } from "./suggestions.js";
+import type { ReviewedSource } from "./review-ledger.js";
+import { countSourceLines } from "./source-lines.js";
 import {
   collectCheckUnits,
   readQualityRunRecord,
@@ -206,10 +210,14 @@ function readJson(file: string): unknown {
   }
 }
 
+function recordedSource(dir: string | null): Obj | null {
+  const identity = dir ? readJson(path.join(dir, "run.json")) : null;
+  return isObj(identity) && isObj(identity.source) ? identity.source : null;
+}
+
 /** The revision a stored run analyzed: the commit of its source identity (run.json), else of its analysis record. */
 export function runRevision(dir: string | null, result: unknown): string | null {
-  const identity = dir ? readJson(path.join(dir, "run.json")) : null;
-  const source = isObj(identity) && isObj(identity.source) ? identity.source : null;
+  const source = recordedSource(dir);
   if (source && str(source.commit)) {
     const dirtyHash = str(source.dirtyContentHash);
     return `${str(source.commit)}${dirtyHash ? `+${dirtyHash.replace(/^sha256:/, "").slice(0, 12)}` : source.dirty === true ? "+dirty" : ""}`;
@@ -222,6 +230,31 @@ export function runRevision(dir: string | null, result: unknown): string | null 
     if (commit) return `${commit}${analyzed.dirty === true ? "+dirty" : ""}`;
   }
   return null;
+}
+
+function reviewedSource(projectDir: string, source: Obj | null): ReviewedSource | null | undefined {
+  const commit = str(source?.commit);
+  if (!commit || source?.dirty === true || str(source?.dirtyContentHash)) return undefined;
+  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(commit)) return null;
+  try {
+    const git = gitContext(projectDir);
+    if (!git.repository) return null;
+    const resolved = resolveCommit(git, projectDir, commit);
+    if (resolved !== commit.toLowerCase()) return null;
+    const view = commitView(projectDir, git, resolved, process.env, { regularFilesOnly: true });
+    return {
+      lineCount(file) {
+        if (!view.has(file)) return null;
+        // The commit reader takes one path per line in its Git batch.
+        if (/[\r\n]/.test(file)) throw new Error("Cannot read this path from the reviewed commit");
+        const contents = view.read(file);
+        if (contents === null) throw new Error("Cannot read a file from the reviewed commit");
+        return countSourceLines(contents.toString("utf8"));
+      },
+    };
+  } catch {
+    return null;
+  }
 }
 
 // ---- which runs the map reads -----------------------------------------------------------------------------------
@@ -588,7 +621,7 @@ export interface ResolveAsvsInput {
   rulesDir?: string | null;
   /** The matrix rows to judge capabilities by; defaults to the matrix of this installation. */
   matrixRows?: readonly MatrixRow[];
-  /** The project folder the file references of an ASVS review must exist in; absent or null: no AI review answer counts. */
+  /** Working-tree fallback for ASVS reviews without a clean recorded revision. */
   workspaceDir?: string | null;
 }
 
@@ -598,7 +631,8 @@ export function resolveAsvsMap(input: ResolveAsvsInput): AsvsMapAnswer {
   const decisions = input.decisions;
   const usableDecisions = decisions && !decisions.problem && decisions.version === data.version ? decisions : null;
   const level: AsvsLevel = input.level ?? usableDecisions?.level ?? DEFAULT_ASVS_LEVEL;
-  const levelSource: AsvsMapAnswer["levelSource"] = input.level !== undefined ? "option" : usableDecisions?.level ? "project" : "default";
+  const levelSource: AsvsMapAnswer["levelSource"] =
+    input.level !== undefined && input.level !== usableDecisions?.level ? "option" : usableDecisions?.level ? "project" : "default";
   const deterministicOnly = input.deterministicOnly === true;
 
   const rulesDir = input.rulesDir === undefined ? bundledPackRulesDir("jgates") : input.rulesDir;
@@ -793,7 +827,13 @@ export function buildAsvsMap(request: AsvsMapRequest): AsvsMapAnswer | AsvsMapRe
   const semantic = selection.semantic.map((s) => ({ s, record: readSemanticRunRecord(s.dir) })).filter((x): x is { s: (typeof selection.semantic)[number]; record: SemanticRunRecord } => x.record !== null);
   const revisions: Record<string, string | null> = {};
   if (quality && selection.quality) revisions[quality.runId] = runRevision(selection.quality.dir, quality.result);
-  for (const { s, record } of semantic) revisions[record.runId] = runRevision(s.dir, record.result);
+  for (const { s, record } of semantic) {
+    revisions[record.runId] = runRevision(s.dir, record.result);
+    if (record.asvsReview) {
+      const source = reviewedSource(request.projectDir, recordedSource(s.dir));
+      if (source !== undefined) record.source = source;
+    }
+  }
   return resolveAsvsMap({
     data,
     mapping,

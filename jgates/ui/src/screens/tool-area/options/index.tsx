@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { formatDateTime } from "../../../components/format";
 import { yamlHref } from "../../../forms/derived/api";
 import { formatLocale } from "../../../i18n/locale";
-import { ApiError, api } from "../../../api";
+import { ApiError, SessionLostError, api } from "../../../api";
 import { Dialog, ErrorNotice, Pill, Spinner } from "../../../components/common";
 import { DiffView } from "../../../components/DiffView";
 import { Icon } from "../../../components/icons";
@@ -321,7 +321,7 @@ function NativeOptions({ instance, active, openFile, onKind }: ToolTabProps & { 
             <p>{notice}</p>
           </div>
         ) : null}
-        {saveError ? <ErrorNotice error={saveError} /> : null}
+        {saveError ? <ErrorNotice error={saveError} onRetry={saveError instanceof SessionLostError ? startReview : undefined} /> : null}
 
         {view.available ? (
           <div className="edit-bar" role="region" aria-label={ft("review")}>

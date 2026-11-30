@@ -248,7 +248,7 @@ test("a bundle whose checksum differs from the release's checksum file installs 
   assert.equal(item?.reasonCode, "CUSTOMER_SUPPLIED");
 });
 
-test("the codeql step mounts jgates-codeql read-only with no network; an unprepared volume blocks the step and starts no container", async () => {
+test("required CodeQL refuses startup without preparation and mounts the prepared volume read-only with no network", async () => {
   const served = await release();
   const e = engine({ JGATES_CODEQL_RELEASE_BASE: served.base });
   const dir = project(REQUIRED);
@@ -259,11 +259,14 @@ test("the codeql step mounts jgates-codeql read-only with no network; an unprepa
     return { r, result, steps: e.dockerCalls().filter((c) => c[0] === "run" && c.includes("org.jgates.kind=step")) };
   };
 
-  // Not prepared: the stage is blocked (never passed) and no step container starts.
+  // A required unavailable tool makes the plan ineligible before any step container starts.
   const blocked = await run();
-  assert.notEqual(blocked.result.decision, "passed");
-  const stage = blocked.result.stages.find((s) => s.id === "codeql#dataflow");
-  assert.equal(stage.state, "blocked", JSON.stringify(stage));
+  assert.equal(blocked.r.status, 3, blocked.r.stdout + blocked.r.stderr);
+  assert.equal(blocked.result.code, "PLAN_NOT_APPROVABLE");
+  assert.equal(blocked.result.executed, false);
+  assert.equal(blocked.result.stages, undefined);
+  const blocker = blocked.result.blockers.find(({ items }) => items?.includes("codeql#dataflow"));
+  assert.equal(blocker?.code, "TOOL_UNAVAILABLE");
   assert.equal(blocked.steps.length, 0);
 
   // Prepared: both CodeQL processes (database create, analyze) run in step containers with the volume read-only.

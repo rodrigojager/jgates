@@ -62,3 +62,9 @@ Opening or editing a file **does not execute project code**:
 - inspections that would need to run the tool (such as printing ESLint's effective configuration) are the runner's job, with declared effects, never a side effect of typing.
 
 A rule is never turned off because the form did not recognize the value: when in doubt, the field becomes text.
+
+## Preserving files and session recovery
+
+Structured YAML edits preserve CRLF and the BOM when present. JSON and JSONC with duplicate keys report both positions and refuse structured changes. TOML insertion preserves existing types and exact values, including dates, large integers and non-finite numbers.
+
+When an editing session expires, the interface keeps the draft. Renew the session and get a fresh preview before confirming a reviewed save. If renewal is unavailable, the interface offers to reload.

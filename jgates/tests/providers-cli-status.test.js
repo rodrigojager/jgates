@@ -314,20 +314,23 @@ test("saving the project's provider patches jgates.yml > extensions.semantic-gat
     server, body: { expectedRevision: bumped.json.semantic.form.revision, provider: "codex-cli", model: "gpt-6.2-sol", variant: "custom-fast" },
   }), (e) => e.code === "FORM_VALUE_INVALID");
 
-  // An alias becomes the provider id; model null removes the project's model; enabled: false is turned on.
+  // Resolve the alias and clear the model while leaving the AI review off.
   fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("    provider: codex-cli\n", "    enabled: false\n    provider: codex-cli\n"));
   const rev2 = (await view.handler({ server })).json.form.revision;
   const second = await save.handler({ server, body: { expectedRevision: rev2, provider: "claude", model: null } });
   const text2 = fs.readFileSync(file, "utf8");
   assert.match(text2, /provider: anthropic/);
   assert.doesNotMatch(text2, /model:/);
-  assert.match(text2, /enabled: true/);
+  assert.match(text2, /enabled: false/);
   assert.equal(second.json.semantic.provider, "anthropic");
+  assert.equal(second.json.semantic.enabled, false);
 
   const openCode = await save.handler({ server, body: {
-    expectedRevision: second.json.semantic.form.revision, provider: "opencode", model: "my-provider/model", variant: "custom-fast",
+    expectedRevision: second.json.semantic.form.revision, provider: "opencode", model: "my-provider/model", variant: "custom-fast", enable: true,
   } });
   assert.equal(openCode.json.semantic.state, "configured");
+  assert.equal(openCode.json.semantic.enabled, true);
+  assert.match(fs.readFileSync(file, "utf8"), /enabled: true/);
   assert.match(fs.readFileSync(file, "utf8"), /variant: custom-fast/);
   assert.equal((await view.handler({ server })).json.variant, "custom-fast");
   const defaults = await save.handler({ server, body: {

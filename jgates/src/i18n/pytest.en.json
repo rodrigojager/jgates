@@ -18,7 +18,7 @@
   "pytest_limitation_cov_missing": "Coverage will not be measured: the pytest-cov plugin is not active in this environment.",
   "pytest_cov_missing": "Coverage was not measured: the pytest-cov plugin is not active in Python {python}. Install it in the project's environment; JGates installs nothing during a run.",
   "pytest_cov_unreadable": "The coverage report was not generated or could not be read ({detail}): coverage was not measured.",
-  "pytest_cov_empty": "The coverage report has no measured executable line: coverage was not measured (and it is not 0%).",
+  "pytest_cov_empty": "Line coverage was not measured because the report contains no measurable executable lines.",
   "pytest_cov_reason": "Line coverage {percent}% ({covered} of {statements}), minimum {minimum}%",
   "pytest_cov_reason_nomin": "Line coverage {percent}% ({covered} of {statements}); the policy defines no minimum",
   "pytest_cov_below": "The line coverage of the component {component} is {percent}% ({covered} of {statements} lines), below the policy minimum of {minimum}% ({source}).",

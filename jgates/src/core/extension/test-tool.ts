@@ -2,7 +2,7 @@
 // synced copy of the project (a normal run limited to that tool) and says what the report gave: findings with file and
 // line, or the reason it could not be read. Saving a tool never depends on this.
 import { ADAPTER_ID } from "../../adapters/quality-bridge/index.js";
-import { buildPlan, type Plan, type PlanBlocker } from "../plan/index.js";
+import { buildPlan, planStops, type Plan, type PlanBlocker } from "../plan/index.js";
 import { executeRun, isLegacyPlan, legacySteps, type RunResult } from "../run/index.js";
 import { planDisabled, planSteps } from "../run/plan-run.js";
 import { workspaceId } from "../ids/index.js";
@@ -28,7 +28,7 @@ export interface ToolTestFinding {
   blocking: boolean;
 }
 
-export type ToolTestState = "ok" | "findings" | "unreadable" | "blocked" | "build-failed" | "not-found";
+export type ToolTestState = "ok" | "findings" | "failed" | "unreadable" | "blocked" | "build-failed" | "not-found";
 
 export interface ToolTestResult {
   state: ToolTestState;
@@ -83,7 +83,10 @@ export async function testTool(options: ToolTestOptions): Promise<ToolTestResult
   if (!current.groups.willRun.some((item) => item.tool === options.instance)) {
     return empty("not-found", { build, blockers: current.blockers, reason: current.blocked?.message ?? null });
   }
-  if (current.blocked || !current.approvable) return empty("blocked", { build, blockers: current.blocked ? [current.blocked, ...current.blockers] : current.blockers });
+  const blockers = planStops(current);
+  if (blockers.length > 0) {
+    return empty("blocked", { build, blockers, reason: blockers.map(({ message }) => message).join(" ") });
+  }
 
   const planned = current;
   const result: RunResult = await executeRun({
@@ -120,7 +123,7 @@ export async function testTool(options: ToolTestOptions): Promise<ToolTestResult
   }));
   const blockingCount = mine.filter((f) => f.blocking).length;
   return {
-    state: !read ? "unreadable" : mine.length > 0 ? "findings" : "ok",
+    state: !read ? "unreadable" : mine.length > 0 ? "findings" : (stage.blockingViolations ?? 0) > 0 ? "failed" : "ok",
     instance: options.instance,
     build,
     blockers: [],

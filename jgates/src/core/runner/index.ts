@@ -35,6 +35,7 @@ export {
   type ContainerSpec,
 } from "./container.js";
 export { BoundedCapture, BoundedLog, TRUNCATION_MARKER, containerHeader, processHeader, shellQuote } from "./log-sink.js";
+export { RunLogBudget, startRunDeadline, RUN_BUDGET_CODE, type ExecutionBudgets, type RunDeadline } from "./budgets.js";
 export { cancelRunInEngine, forgetRunServices, registerRunServices, runServices, type EngineCancelInput, type EngineCancelResult, type ServicesProject } from "./cancel.js";
 export { preflight, resolveExecutable, type PreflightCode, type PreflightProblem, type PreflightSpec } from "./preflight.js";
 export { currentScope, runInScope, type ExecutionScope, type ProcessRecord, type StepLauncherHook, type StepLaunchFacts } from "./scope.js";

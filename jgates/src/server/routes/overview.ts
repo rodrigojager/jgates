@@ -4,7 +4,7 @@ import { localizeStage } from "../../core/results/localize.js";
 import { projectMascots } from "../../core/mascots/index.js";
 import fs from "node:fs";
 import path from "node:path";
-import { listRuns } from "../../core/artifacts/index.js";
+import { listRunHeads, listRuns } from "../../core/artifacts/index.js";
 import { projectInventory } from "../../core/cache/project.js";
 import { withEngineFacts } from "../../core/engine/facts.js";
 import { workspaceDir } from "../../core/home/index.js";
@@ -12,6 +12,7 @@ import { buildPlan, type Plan } from "../../core/plan/index.js";
 import { approvalWording, approvalWordingParams } from "../../core/results/index.js";
 import { newChecks, toolsOfStages } from "../../core/results/new-checks.js";
 import { RESULT_FILE } from "../../core/run/index.js";
+import type { RunResult } from "../../core/run/types.js";
 import { runMascots } from "../mascots.js";
 import { readGitContext } from "../git.js";
 import type { RouteDefinition, ServerContext } from "../types.js";
@@ -119,14 +120,14 @@ function readLastRun(server: ServerContext): Record<string, unknown> | null {
     findings: Array.isArray(result.findings) ? result.findings.length : 0,
     stages,
     // The six categories of a settled run, for the card's summary (the same snapshot the result screen shows).
-    mascots: last.alive ? null : lastRunMascots(server, String(result.runId ?? last.runId), result),
+    mascots: last.alive ? null : lastRunMascots(server, String(result.runId ?? last.runId), result, last.dir),
   };
 }
 
 /** The mascot snapshot of the last run; null when its record cannot give one (the card then shows no summary). */
-function lastRunMascots(server: ServerContext, runId: string, result: any): ReturnType<typeof runMascots> | null {
+function lastRunMascots(server: ServerContext, runId: string, result: any, runDir: string): ReturnType<typeof runMascots> | null {
   try {
-    return runMascots(server, runId, result, { orphan: result.partial === true });
+    return runMascots(server, runId, result, { orphan: result.partial === true, runDir });
   } catch {
     return null;
   }
@@ -134,10 +135,10 @@ function lastRunMascots(server: ServerContext, runId: string, result: any): Retu
 
 /** The tools the last finished validation ran (null: there is none to compare with). */
 function lastFinishedTools(server: ServerContext): Set<string> | null {
-  const last = listRuns(server.home, server.workspace.id).find((r) => !r.partial && !r.alive);
+  const last = listRunHeads(server.home, server.workspace.id).find((r) => !r.partial && !r.alive);
   if (!last) return null;
   try {
-    const result = JSON.parse(fs.readFileSync(path.join(last.dir, RESULT_FILE), "utf8")) as { stages?: any[] };
+    const result = JSON.parse(fs.readFileSync(path.join(last.dir, RESULT_FILE), "utf8")) as Pick<RunResult, "stages">;
     return toolsOfStages(result.stages);
   } catch {
     return null;

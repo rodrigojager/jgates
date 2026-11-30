@@ -16,7 +16,7 @@ aparece como favorável.
 
 Vários métodos formam uma fila: rodam um depois do outro, cada um como a sua própria execução, com ID e resultado
 próprios. Na interface, o início leva a uma tela única para a fila inteira. O cartão **Fila de revisões**, à direita,
-lista cada método com o seu estado (na fila, rodando, aprovada, reprovada, incompleta, inválida, cancelada, não se
+lista cada método com o seu estado (na fila, rodando, aprovada, ajustes necessários, incompleta, inválida, cancelada, não se
 aplica, não rodou) e o progresso geral; o painel ao lado é a tela de execução de uma revisão e acompanha a que está
 rodando até você escolher outra linha (**Voltar para a que está rodando** retorna). Recolher o cartão deixa um bloco
 compacto com o progresso geral acima do painel. **Cancelar a fila** para a revisão que está rodando e encerra a fila;
@@ -24,7 +24,7 @@ as revisões que já terminaram ficam como estão. O endereço de qualquer execu
 revisão escolhida.
 
 Quando a fila termina, ela abre no **Relatório final**, a primeira linha da fila: o veredito em uma frase, quantas
-revisões foram aprovadas, reprovadas, não concluíram ou não se aplicam, e os achados de todos os métodos em uma lista,
+revisões foram aprovadas, pedem ajustes, não concluíram ou não se aplicam, e os achados de todos os métodos em uma lista,
 por gravidade ou por método. O mesmo problema encontrado por mais de um método (mesma categoria e mesmo título)
 aparece uma vez, com todos os arquivos e todos os métodos que o encontraram. **Revisões que não concluíram** lista cada
 uma com o motivo no idioma da interface. **Copiar para o agente** dá um texto seguro para um agente de código: a regra
@@ -79,7 +79,7 @@ jgates semantic run --method asvs-review
 
 - Antes de qualquer coisa começar, o plano diz quantos requisitos serão revisados (por capítulo do ASVS, um contexto novo cada), qual execução Quality o mapa usou para decidir isso e o máximo de chamadas ao modelo que ele pode gastar. A tela pede que você confirme esse custo antes de habilitar **Iniciar**.
 - Ele precisa de uma execução Quality concluída. Sem ela, não se aplica, com o motivo `ASVS_REVIEW_NO_QUALITY_RUN` e sem chamada ao modelo: valide o projeto primeiro. Também não se aplica, com um motivo, quando não sobra nada a revisar ou o mapa de cobertura não pode ser lido.
-- Para cada requisito o modelo responde **examinado** (os arquivos e linhas que leu, e se achou uma violação) ou **não examinável** com o motivo: diz respeito ao sistema em execução, a uma pessoa ou processo, ou está fora do escopo. O host recusa uma resposta "examinado" que cita um arquivo que o contexto não leu ou uma linha que o arquivo não tem; essa resposta não conta e o motivo fica nas lacunas da execução.
+- Para cada requisito o modelo responde **examinado** (os arquivos e linhas que leu, e se achou uma violação) ou **não examinável** com o motivo: diz respeito ao sistema em execução, a uma pessoa ou processo, ou está fora do escopo. O host recusa uma resposta "examinado" que cita um arquivo sem evidência de exame ou uma linha fora do código-fonte registrado. A execução registra o motivo como lacuna.
 - O resultado lista os requisitos examinados e os não examináveis, com os motivos, e diz que se trata de uma revisão do código por IA. Uma violação candidata é uma pista que continua `needs-validation` até uma pessoa validar.
 - O mapa ASVS conta uma resposta "examinado" à parte das verificações determinísticas, como revisão do código por IA, e só onde uma entrada de mapeamento revisada permite; "não examinável" não dá nada. Nunca é uma declaração de que um requisito está atendido.
 
@@ -155,3 +155,13 @@ jgates tools distribution
   ele, um requisito só é examinado quando unidades do seu bloco de classe de ataque foram examinadas naquela execução,
   sempre com a base "revisão do código por IA", contada à parte das verificações determinísticas. Uma unidade que um
   modelo propôs como não aplicável nunca torna um requisito não aplicável.
+
+## Evidências, pré-requisitos e conclusões
+
+Um método com pré-requisito ausente explica o motivo na Prévia, na fila, no terminal e no relatório. Fases que nunca iniciam ficam puladas. Uma fase iniciada que falha mantém seu erro. O resumo mostra separadamente a cobertura do código-fonte e o progresso dos candidatos. A decisão em JSON e o código de saída da CLI refletem o mesmo resultado da fila.
+
+O registro de escopo indica se um assunto estava disponível, se os artefatos da revisão declararam que ele foi examinado ou se o exame foi observado na execução. Assuntos selecionados sem evidência continuam pendentes, mesmo com zero chamadas. O relatório agrupa motivos de omissão por caminho. A revisão diferencial examina arquivos removidos pelo conteúdo da base. Conteúdo da base ausente ou acima do limite deixa a cobertura obrigatória incompleta. Uma revisão anterior elegível pode fornecer cobertura para assuntos sem alterações. Um assunto alterado precisa de novo exame e mostra o motivo.
+
+Uma resposta inválida recebe um reparo vinculado ao próprio candidato dentro do orçamento existente. Se o reparo falhar, o diagnóstico do candidato e as demais decisões válidas são preservados. Citações ASVS precisam corresponder a linhas reais da revisão registrada. A revisão distingue alterações no código e nas configurações que tornaram o Quality desatualizado e exibe a execução vinculada antes do consentimento.
+
+A validação pós-correção confirma um reparo quando o mesmo caso identificado falha antes da alteração e passa depois, com um executor compatível. Casos pulados, marcados só como TODO, ausentes ou sem relação com a proposta ficam inconclusivos. Uma proposta que só lê o código aparece como evidência de só leitura do código.

@@ -8,12 +8,12 @@ import { t, tOr } from "../../i18n";
 // The test builds the extension image when it is out of date and runs the one tool once on the synced copy.
 
 interface TestResult {
-  state: "ok" | "findings" | "unreadable" | "blocked" | "build-failed" | "not-found";
+  state: "ok" | "findings" | "failed" | "unreadable" | "blocked" | "build-failed" | "not-found";
   reason: string | null;
   findingCount: number;
 }
 
-/** The button and, once it ran, the answer in words; `onTested` runs when the test could read the report. */
+/** The button and, once it ran, the answer in words; `onTested` runs when the test returns a readable report or a successful check. */
 export function OwnTest({ id, onTested }: { id: string; onTested?: () => void }) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<TestResult | null>(null);

@@ -29,7 +29,7 @@ import { workspaceId } from "../../core/ids/index.js";
 import { CATEGORY_ORDER, categoryRank, projectMascots } from "../../core/mascots/index.js";
 import { createProfile, listProfiles, setDefaultProfile, setProfileChecks } from "../../core/profiles/index.js";
 import { collectStatus, diskRequirement, engineContextOf, engineReason, type LifecycleReason } from "../../core/lifecycle/index.js";
-import { buildPlan, type Plan } from "../../core/plan/index.js";
+import { buildPlan, planStops, type Plan } from "../../core/plan/index.js";
 import { cachedProject, invalidateProjectCache, projectInventory } from "../../core/cache/project.js";
 import { withEngineFacts } from "../../core/engine/facts.js";
 import { stepMode } from "../../core/runner/in-image.js";
@@ -249,7 +249,11 @@ function requirements(detection: EngineDetection | null, locale?: string): Requi
     value: facts.serverVersion,
     need: null,
     unit: null,
-    message: facts.running ? (engineState === "ok" ? t("setup_req_engine_ok", { version: facts.serverVersion ?? "?" }) : t("setup_req_engine_unsupported", { platform: `${facts.os ?? "?"}/${facts.arch ?? "?"}` })) : facts.installed ? t("setup_req_engine_stopped") : t("setup_req_engine_missing"),
+    message: facts.running
+      ? engineState === "ok"
+        ? t("setup_req_engine_ok", { version: facts.serverVersion ?? "?" })
+        : t("setup_req_engine_unsupported", { platform: `${facts.os ?? "?"}/${facts.arch ?? "?"}` })
+      : facts.installed ? unavailableEngineMessage(t, facts.endpoint) : t("setup_req_engine_missing"),
   };
   if (!facts.running) return [engine];
   const memoryState: RequirementState = facts.memoryMb === null ? "unknown" : facts.memoryMb >= MACHINE_NEEDS.memoryMb * MEMORY_MARGIN ? "ok" : "warn";
@@ -310,7 +314,7 @@ async function engineCheck(home: string, locale?: string): Promise<Record<string
   // every 3 s while the engine is missing, and it must never start anything).
   const detection = await detectEngine({ requiredDiskMb: 1 }, engineContextOf(process.env));
   const reason = engineReason(detection, locale);
-  const state = reason === null ? "ready" : reason.code === "ENGINE_NOT_INSTALLED" ? "not-installed" : reason.code === "ENGINE_STOPPED" ? "stopped" : reason.code === "ENGINE_LOW_MEMORY" ? "low-memory" : "unsupported";
+  const state = reason === null ? "ready" : reason.code === "ENGINE_NOT_INSTALLED" ? "not-installed" : detection.code === "ENGINE_STOPPED" ? "stopped" : reason.code === "ENGINE_LOW_MEMORY" ? "low-memory" : "unsupported";
   const { serverVersion, os: engineOs, arch, memoryMb, cpus, diskFreeMb } = detection.facts;
   // Too little memory does not stop the first steps: the plan says which checks need more.
   const ready = reason === null || reason.code === "ENGINE_LOW_MEMORY";
@@ -326,6 +330,10 @@ async function engineCheck(home: string, locale?: string): Promise<Record<string
   };
 }
 
+function unavailableEngineMessage(t: ReturnType<typeof translator>, endpoint: string | null): string {
+  return endpoint ? t("setup_req_engine_unreachable", { endpoint }) : t("setup_req_engine_stopped");
+}
+
 /** "Testar" of another executable: asks that executable for the engine's info, without saving anything. */
 async function testRuntime(executable: string, locale?: string): Promise<Record<string, unknown>> {
   const t = translator("setup", locale);
@@ -337,7 +345,7 @@ async function testRuntime(executable: string, locale?: string): Promise<Record<
     : facts.running
       ? t("setup_req_engine_unsupported", { platform: `${facts.os ?? "?"}/${facts.arch ?? "?"}` })
       : facts.installed
-        ? t("setup_req_engine_stopped")
+        ? unavailableEngineMessage(t, facts.endpoint)
         : t("setup_runtime_test_missing", { path: executable });
   return { ok, version: facts.serverVersion, message, details: detection.details || null };
 }
@@ -1091,8 +1099,8 @@ export const routes: RouteDefinition[] = [
           if (!b.planHash) throw new HttpError(422, "PLAN_REQUIRED", t("setup_plan_required"), null);
           const plan: Plan | null = findPlan(server, b.planHash);
           if (!plan) throw refuse(404, "PLAN_NOT_FOUND");
-          if (plan.blocked || !plan.approvable) {
-            const blockers = plan.blocked ? [plan.blocked, ...plan.blockers] : plan.blockers;
+          const blockers = planStops(plan);
+          if (blockers.length > 0) {
             throw refuse(422, "PLAN_NOT_APPROVABLE", { detail: blockers.map((x) => x.message).join(" ") }, { blockers });
           }
           const active = server.runs.active;

@@ -23,9 +23,8 @@ export function readJestResults(text: string | null, workspaceView: string): { o
   const report = parseVitestReport(text, workspaceView);
   if (!report.ok) return { ok: false, problem: report.problem ?? "unreadable Jest results", cases: [] };
   const cases: TestCase[] = report.tests.map((r) => {
-    const failure = r.status === "failed" ? report.failures.find((f) => !f.suite && f.file === r.file && f.name.endsWith(r.title)) : undefined;
     const status: TestCase["status"] = r.status === "passed" ? "passed" : r.status === "failed" ? "failed" : "skipped";
-    return { name: failure?.name ?? r.title, title: r.title, file: r.file, line: failure?.line ?? null, status, message: failure?.message ?? "" };
+    return { name: r.fullName, title: r.title, file: r.file, line: r.line, column: r.column, status, message: r.message };
   });
   for (const f of report.failures.filter((x) => x.suite)) cases.push({ name: f.name, file: f.file, line: null, status: "failed", message: f.message, suite: true });
   return { ok: true, cases };

@@ -13,16 +13,20 @@ import path from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { emptyCounts, maskText, strictMaskRules, totalCount, type MaskCounts } from "../../adapters/semantic-gate/mask.js";
 import { readSemanticState, type SemanticProgress, type SemanticState } from "../../adapters/semantic-gate/index.js";
-import { publicResolution, userPreferencesBlocked, type ProviderResolution } from "../providers/index.js";
-import { translator } from "../../i18n/index.js";
+import { investigationBackendOf, publicResolution, userPreferencesBlocked, type ProviderResolution } from "../providers/index.js";
+import { normalizeLocale, translator } from "../../i18n/index.js";
 import { vaultBlocked } from "../secrets/index.js";
 import { normalizeScopePath, toRepositoryPath, type ScopeRunPreparation, type SemanticRigor } from "../semantic-scope/index.js";
 import type { ResultSemantic } from "../run/types.js";
-import { artifactShape, parseArtifactText, settleArtifact, validateArtifact, type ExplorationArtifact, type VerdictArtifact } from "./artifacts.js";
-import { agentCliBackend, agentCliStart, providerToolBackend, type AgentCliGate, type CallTurn, type ContextRunResult, type InvestigationBackend, type TranscriptEntry } from "./backends.js";
+import { decideApplicability, type UnmetPrerequisite } from "./applicability.js";
+import { artifactShape, type ExplorationArtifact, type VerdictArtifact } from "./artifacts.js";
+import { agentCliBackend, agentCliStart, providerToolBackend, type AgentCliGate, type CallTurn, type ContextRunResult, type ContextRunSpec, type InvestigationBackend, type TranscriptEntry } from "./backends.js";
 import { BudgetMeter, budgetLimits, DEFAULT_TURNS, reserveFor, type UsageSnapshot } from "./budget.js";
+import { examinationEvidence } from "./coverage.js";
 import { HostTools, LIMITING_REFUSALS, type CandidateInput, type ContextState } from "./host-tools.js";
-import type { ArtifactCandidate, ArtifactCheck, ArtifactVerdict, BudgetDimension, Candidate, Confirmation, InvestigationModule, InvestigationStageSpec, Limitation, ModuleApplicability, ReviewUnit } from "./types.js";
+import { recoverArtifact } from "./recovery.js";
+import type { ArtifactCandidate, ArtifactCheck, ArtifactVerdict, BudgetDimension, Candidate, Confirmation, InvestigationModule, InvestigationStageSpec, Limitation, ReviewUnit } from "./types.js";
+import { credits } from "./types.js";
 import { renameWithRetry } from "../fs-retry/index.js";
 
 export const INVESTIGATION_RECORD = "evidence/investigation.json";
@@ -48,8 +52,6 @@ interface CoveragePass {
 export interface ExecutorGate extends AgentCliGate {
   defaultConfig: Record<string, unknown>;
   callProviderTurn: CallTurn;
-  supportsToolCalling(provider: string | undefined, connection?: string): boolean;
-  isAgentCliBackend(provider: string | undefined): boolean;
 }
 
 export interface InvestigationDeps {
@@ -101,8 +103,6 @@ export async function loadExecutorGate(env: NodeJS.ProcessEnv = process.env): Pr
     return {
       defaultConfig: config.defaultConfig,
       callProviderTurn: providers.callProviderTurn,
-      supportsToolCalling: providers.supportsToolCalling,
-      isAgentCliBackend: providers.isAgentCliBackend,
       agentCliInvocation: providers.agentCliInvocation,
       parseAgentCliOutput: providers.parseAgentCliOutput,
       CLI_REQUIREMENTS: providers.CLI_REQUIREMENTS,
@@ -192,6 +192,7 @@ interface ResumeState {
   claimed: string[];
   declaredGaps: Array<{ path?: string; reason: string; stage: string }>;
   contextsSeen: string[][];
+  contextsObserved?: string[][];
   transcripts: string[];
   refusals: unknown[];
   expansions: Array<{ path: string; reason: string; bytes: number }>;
@@ -228,23 +229,6 @@ export function readResumeState(runDir: string): { identity: ResumeIdentity; com
   }
 }
 
-/** How much of a rejected answer goes back to the model in a repair request. */
-const REPAIR_ANSWER_CHARS = 200_000;
-
-/** The brief of a repair request: what the parser met, the answer as it was sent, and what to return. */
-function repairBrief(parserError: string, answer: string): string {
-  return [
-    "Your final answer for this stage was not valid JSON, so the host could not read it.",
-    parserError ? `What the JSON parser reported: ${parserError}` : "",
-    "Return the same answer again as ONE valid JSON object and nothing else. Keep every field and every value. Change only what is needed for the JSON to be valid: a missing or extra brace, bracket or comma, an unescaped quote, text before or after the object. Do not read or examine anything again.",
-    "",
-    "The answer you sent:",
-    answer.slice(0, REPAIR_ANSWER_CHARS),
-  ]
-    .filter((line, i) => line !== "" || i === 3)
-    .join("\n");
-}
-
 /** The canonical ID of a context: lowercase, safe as an agent ID ("refute:C1" -> "refute-c1"). */
 export function contextAgentId(label: string): string {
   const id = label.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^[^a-z0-9]+/, "").slice(0, 64);
@@ -265,6 +249,7 @@ interface ContextRecord {
   notes: string[];
   error?: string;
   budget?: { dimension: string; message: string };
+  tokens?: ContextRunResult["tokens"];
   transcript: string | null;
   /** The accepted value of a custom artifact. */
   accepted?: Record<string, unknown>;
@@ -276,6 +261,7 @@ interface ContextRecord {
 export async function runInvestigation(options: InvestigationOptions): Promise<ResultSemantic> {
   const started = Date.now();
   const env = options.env ?? process.env;
+  const repairMessage = translator("semantic", normalizeLocale(env.JGATES_LOCALE) ?? undefined);
   const now = options.now ?? (() => new Date());
   const emit = (type: InvestigationEventType, data: Record<string, unknown>): void => {
     try {
@@ -315,19 +301,12 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
   if (s.masking.tools.length > 0) {
     return base({ state: "unavailable", code: "MASKING_TOOLS_UNSUPPORTED", reason: "The project masks with external tools (.jgates/pii.yml); a tool-enabled investigation cannot apply them to each read, so nothing was sent." });
   }
-  let gate: ExecutorGate | null = null;
-  try {
-    gate = await (options.deps?.loadGate ?? (() => loadExecutorGate(env)))();
-  } catch (error) {
-    if (!options.deps?.callTurn) return base({ state: "unavailable", reason: brief(error instanceof Error ? error.message : String(error)) });
-  }
   const eff = state.effective as ProviderResolution;
   const provider = s.provider;
-  const useCli = !options.deps?.callTurn && gate !== null && gate.isAgentCliBackend(provider);
-  const useLoop = !useCli && (options.deps?.callTurn !== undefined || (gate !== null && gate.supportsToolCalling(provider, eff.kind === "connection" ? provider : undefined)));
-  if (!useCli && !useLoop) {
-    return base({ state: "unavailable", code: "NO_TOOL_BACKEND", reason: `The ${provider} provider has no tool-enabled backend (Anthropic, OpenAI-compatible, a connection, claude-code or codex-cli); nothing was sent.` });
-  }
+  const backendKind = options.deps?.callTurn ? "provider-tools" : investigationBackendOf(provider, eff.kind === "connection");
+  const t = translator("semantic");
+  // Gap reasons join English diagnostics (budget stops, coverage-pass notes) in the run's own record, so they stay English.
+  const recordText = translator("semantic", "en");
 
   // ---- budget, record, tools ----
   const validates = module.stages.some((st) => st.role === "validate" && st.required);
@@ -337,6 +316,7 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
   const counts: MaskCounts = emptyCounts(s.masking);
   const candidates: Candidate[] = [];
   const contextsSeen: Array<Set<string>> = [];
+  const contextsObserved: Array<Set<string>> = [];
   const claimed = new Set<string>();
   const declaredGaps: Array<{ path?: string; reason: string; stage: string }> = [];
   let exhausted: { dimension: BudgetDimension | string; stage: string; message: string } | null = null;
@@ -383,41 +363,40 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
 
   const stages: StageRecord[] = module.stages.map((st) => ({ id: st.id, label: st.label, role: st.role, required: st.required, state: "pending", contexts: [], limitations: [] }));
   const transcripts: string[] = [];
-  const configForProvider = gate ? providerConfig(gate, state) : { provider };
   let backend: InvestigationBackend;
-  if (useCli) {
-    const cliProvider = provider as "claude-code" | "codex-cli";
-    backend = agentCliBackend({
-      provider: cliProvider,
-      gate: gate as ExecutorGate,
-      command: agentCliStart(options.agentCli?.command ?? s.command ?? (gate as ExecutorGate).agentCliInvocation(cliProvider, { workdir: "." }).command, env),
-      prefixArgs: options.agentCli?.prefixArgs ?? [],
-      model: eff.model.value,
-      ...(s.reasoningEffort ? { reasoningEffort: s.reasoningEffort } : {}),
-      workdir: path.join(options.runDir, "work", "scope"),
-      logsDir: path.join(options.runDir, "logs", "agent-cli"),
-      env,
-      extraEnv: ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", ...(s.apiKeyEnv ? [s.apiKeyEnv] : [])],
-      tools,
-      emit: (type, data) => emit(type, data),
-    });
-  } else {
-    const call: CallTurn = options.deps?.callTurn ?? ((req) => (gate as ExecutorGate).callProviderTurn(req));
-    backend = providerToolBackend({ callTurn: call, config: configForProvider, ...(options.deps?.script !== undefined ? { script: options.deps.script } : env.SEMANTIC_GATE_MOCK_TOOL_SCRIPT ? { script: env.SEMANTIC_GATE_MOCK_TOOL_SCRIPT } : {}), provider, model: eff.model.value });
-  }
+  const applicabilityInput = {
+    scope: prep, rigor: options.rigor, runDir: options.runDir, workspacePath: options.workspacePath, env,
+    readableFiles: () => tools.readableFiles(), readable: (p: string) => tools.readable(p), readFile: hostRead,
+    protectBase: (p: string, text: string) => tools.protectBase(p, text),
+  };
+  const decision = decideApplicability(module, applicabilityInput, backendKind);
+  const inFocus = new Set(decision.subjectsInFocus ?? []);
+  const removed = new Set(module.examinesRemoved ? prep.removed : []);
+  const subjects = [...prep.toExamine, ...removed];
 
   const usageOf = (): UsageSnapshot => meter.snapshot();
+  const observedPaths = (): Set<string> => {
+    const observed = new Set<string>();
+    for (const context of contextsObserved) for (const p of context) observed.add(p);
+    return observed;
+  };
+  const evidenceOf = (subjects: string[], observed = observedPaths()) => {
+    const unavailable = new Set<string>();
+    for (const refusal of tools.refusals()) {
+      if (refusal.path && (refusal.code === "MASKING_BLOCKED" || refusal.code === "NOT_FOUND")) unavailable.add(refusal.path);
+    }
+    const available = backend?.stagedFiles ?? new Set(subjects.filter((p) => !unavailable.has(p) && tools.readable(p)));
+    return examinationEvidence({ subjects, removed, available, declared: claimed, observed });
+  };
   const readPaths = (): string[] => {
-    const all = new Set<string>();
-    if (backend.kind === "provider-tools") for (const seen of contextsSeen) for (const p of seen) all.add(p);
-    else for (const p of claimed) all.add(p);
-    return [...all].sort();
+    const observed = observedPaths();
+    return [...evidenceOf([...new Set([...claimed, ...observed])], observed)].filter(([, evidence]) => credits(evidence)).map(([p]) => p).sort();
   };
   const recordDoc = (): Record<string, unknown> => ({
     schemaVersion: 1,
     kind: "semantic-investigation",
     module: { id: module.id, version: module.version, title: module.title, promptSha256: sha256(module.stages.map((st) => systemPrompt(module, st)).join("\u0000")), ...(module.provenance ? { provenance: module.provenance } : {}) },
-    backend: backend.describe,
+    backend: backend?.describe ?? { kind: backendKind, provider },
     rigor: options.rigor,
     ...(applicability ? { applicability } : {}),
     stages,
@@ -433,10 +412,13 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
   });
   const coverageOf = (): Record<string, unknown> => {
     const read = new Set(readPaths());
+    const files = [...evidenceOf(subjects)].map(([path, evidence]) => ({ path, evidence }));
+    const evidence = { observed: 0, declared: 0, available: 0 };
+    for (const file of files) if (file.evidence !== null) evidence[file.evidence]++;
     const { withheld, due, outside } = subjectsOf();
     const mustRead = new Set(due);
     const sendable = new Set([...due, ...outside]);
-    const notExamined = prep.toExamine.filter((p) => sendable.has(p) && !read.has(p));
+    const notExamined = subjects.filter((p) => sendable.has(p) && !read.has(p));
     const refused = new Map<string, string>();
     for (const r of tools.refusals()) if (r.path) refused.set(r.path, r.code);
     const gaps: Array<Record<string, unknown>> = [
@@ -448,7 +430,7 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
         .slice(0, 500)
         .map((p) =>
           mustRead.has(p)
-            ? { code: "NOT_EXAMINED", path: p, reason: passReasons.get(p) ?? "no context of the investigation read this subject" }
+            ? { code: "NOT_EXAMINED", path: p, reason: removed.has(p) ? t("semantic_deleted_not_examined") : passReasons.get(p) ?? recordText("semantic_subject_not_read") }
             : { code: "OUT_OF_METHOD_FOCUS", path: p, reason: `outside what this method examines (${module.focus})` },
         ),
       ...candidates.filter((c) => c.status === "unresolved" || c.status === "open").map((c) => ({ code: "NOT_VALIDATED", candidate: c.id, path: c.path, reason: c.reason ?? "the candidate was not validated" })),
@@ -458,34 +440,18 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
       ...moduleGaps.map((g) => ({ ...g, source: "module" })),
     ];
     return {
-      basis: backend.kind === "provider-tools" ? "host-observed-reads" : "agent-cli-validated-claims",
-      subjects: prep.toExamine.length,
-      examined: prep.toExamine.filter((p) => read.has(p)).length,
+      basis: (backend?.kind ?? backendKind) === "agent-cli" ? "agent-cli-validated-claims" : "host-observed-reads",
+      subjects: subjects.length,
+      examined: evidence.observed + evidence.declared,
       notExamined: notExamined.length,
       withheld: withheld.length,
       ...(module.focus ? { focus: module.focus } : {}),
       read: read.size,
+      evidence,
+      files: files.slice(0, 500),
       ...(coveragePass ? { pass: coveragePass } : {}),
       gaps,
     };
-  };
-  // Whether the method must read a subject. Without a focus: every subject. With a focus and no rule: none (a targeted
-  // method is measured against its own plan). With a rule: the subjects the rule keeps, decided once per file (the
-  // files do not change during a run); a rule that fails keeps the file, so nothing is left out by mistake.
-  const focusAnswers = new Map<string, boolean>();
-  const inFocus = (p: string): boolean => {
-    if (!module.focus) return true;
-    if (!module.inFocus) return false;
-    let answer = focusAnswers.get(p);
-    if (answer === undefined) {
-      try {
-        answer = module.inFocus({ path: p, readFile: () => hostRead(p) }) !== false;
-      } catch {
-        answer = true;
-      }
-      focusAnswers.set(p, answer);
-    }
-    return answer;
   };
   /**
    * The subjects of the scope: the ones the host never sends (by its own rule), the ones the method must read (due)
@@ -493,12 +459,12 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
    */
   function subjectsOf(): { withheld: Array<{ path: string; refusal: { code: string; message: string } }>; due: string[]; outside: string[] } {
     const withheld: Array<{ path: string; refusal: { code: string; message: string } }> = [];
-    const due: string[] = [];
+    const due: string[] = [...removed];
     const outside: string[] = [];
     for (const p of prep.toExamine) {
       const refusal = tools.withheld(p);
       if (refusal) withheld.push({ path: p, refusal });
-      else if (inFocus(p)) due.push(p);
+      else if (inFocus.has(p)) due.push(p);
       else outside.push(p);
     }
     return { withheld, due, outside };
@@ -532,7 +498,7 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
   /** Written after a stage while every stage so far completed: a later run restores it and runs what follows. */
   const writeResumeState = (upTo: number): void => {
     const done = stages.slice(0, upTo + 1);
-    if (!done.every((st) => st.state === "completed")) return;
+    if (!done.every((st) => st.state === "completed" && !st.limitations.some((item) => item.code === "CONTEXT_ARTIFACT_INVALID"))) return;
     const doc: ResumeState = {
       schemaVersion: 1,
       kind: "semantic-resume-state",
@@ -544,6 +510,7 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
       claimed: [...claimed].sort(),
       declaredGaps,
       contextsSeen: contextsSeen.map((seen) => [...seen].sort()),
+      contextsObserved: contextsObserved.map((observed) => [...observed].sort()),
       transcripts,
       refusals: tools.refusals(),
       expansions: prep.guard.expansions(),
@@ -595,6 +562,7 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
     for (const p of doc.claimed ?? []) claimed.add(p);
     declaredGaps.push(...(doc.declaredGaps ?? []));
     for (const seen of doc.contextsSeen ?? []) contextsSeen.push(new Set(seen));
+    for (const observed of doc.contextsObserved ?? []) contextsObserved.push(new Set(observed));
     tools.restoreRefusals(doc.refusals ?? []);
     for (const [entity, n] of Object.entries(doc.masked ?? {})) if (typeof n === "number") counts[entity] = (counts[entity] ?? 0) + n;
     if (doc.coveragePass && typeof doc.coveragePass.stage === "string") coveragePass = doc.coveragePass;
@@ -610,69 +578,95 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
     return null;
   };
 
-  // The module's applicability check: a method whose required input is missing never starts a context.
-  if (module.applicability) {
-    let answer: ModuleApplicability;
-    const applicabilityInput = { scope: prep, rigor: options.rigor, runDir: options.runDir, workspacePath: options.workspacePath, env, readableFiles: () => tools.readableFiles(), readable: (p: string) => tools.readable(p), readFile: hostRead };
+  const refuseApplicability = (unmet: UnmetPrerequisite[]): ResultSemantic => {
+    const first = unmet[0]!;
+    const unavailable = first.kind === "backend";
+    const { code, missing, reason } = first;
+    applicability = { state: unavailable ? "unavailable" : "not-applicable", code, missing, reason, unmet };
+    for (const rec of stages) {
+      rec.state = "not-run";
+      rec.reason = reason;
+      emit("stage", { step: REVIEW_STEP, stageId: `${module.id}/${rec.id}`, state: rec.state, role: rec.role, contexts: 0, reason });
+    }
+    const record = recordDoc();
+    record.complete = false;
+    record.artifacts = { record: INVESTIGATION_RECORD, contexts: [] };
     try {
-      answer = module.applicability(applicabilityInput);
+      writeAtomic(path.join(options.runDir, INVESTIGATION_RECORD), `${JSON.stringify(record, null, 2)}\n`);
+    } catch {
+      // The outcome below still carries the record.
+    }
+    const reasons = unmet.map((item) => item.reason).join(" ");
+    return base({ state: "unavailable", code: unavailable ? code : "METHOD_NOT_APPLICABLE", reason: unavailable ? reasons : t("semantic_applicability_refused", { method: module.title, reason: reasons }), investigation: record });
+  };
+
+  if (!decision.applicable) return refuseApplicability(decision.unmet);
+  // The service handles the fallback without starting an investigation.
+  if (!backendKind) return base({ state: "unavailable", code: "NO_TOOL_BACKEND", reason: t("semantic_applicability_no_backend") });
+
+  let gate: ExecutorGate | null = null;
+  try {
+    gate = await (options.deps?.loadGate ?? (() => loadExecutorGate(env)))();
+  } catch (error) {
+    if (!options.deps?.callTurn) return base({ state: "unavailable", reason: brief(error instanceof Error ? error.message : String(error)) });
+  }
+
+  applied = decision.inputs ?? {};
+  let applicabilityRecord = decision.record ?? {};
+  // Machine prerequisites are checked only at execution time, after the shared decision.
+  if (module.prerequisites) {
+    try {
+      const missing = await module.prerequisites({ ...applicabilityInput, inputs: applied, signal: options.signal });
+      if (missing && "code" in missing) return refuseApplicability([{ kind: "method-input", ...missing }]);
+      if (missing && "inputs" in missing) {
+        applied = missing.inputs;
+        applicabilityRecord = { ...applicabilityRecord, ...missing.record };
+      }
     } catch (error) {
-      answer = { applicable: false, code: "APPLICABILITY_CHECK_FAILED", missing: "applicability", reason: `the applicability check failed: ${error instanceof Error ? error.message : String(error)}` };
+      return refuseApplicability([{ kind: "method-input", code: "APPLICABILITY_CHECK_FAILED", missing: "prerequisites", reason: t("semantic_applicability_prerequisites_failed", { detail: brief(String(error)) }) }]);
     }
-    // What the run needs from the machine (an engine, the tools image), asked only when the method's inputs are there.
-    if (answer.applicable && module.prerequisites) {
-      try {
-        const missing = await module.prerequisites({ ...applicabilityInput, inputs: answer.inputs ?? {}, signal: options.signal });
-        if (missing && "code" in missing) answer = { applicable: false, ...missing };
-        // The machine serves only part of the inputs: the run goes on with those.
-        else if (missing && "inputs" in missing) answer = { applicable: true, inputs: missing.inputs, record: { ...(answer.record ?? {}), ...(missing.record ?? {}) } };
-      } catch (error) {
-        answer = { applicable: false, code: "APPLICABILITY_CHECK_FAILED", missing: "prerequisites", reason: `the prerequisites check failed: ${error instanceof Error ? error.message : String(error)}` };
-      }
+  }
+
+  let seeded: ArtifactCandidate[];
+  try {
+    seeded = module.seedCandidates?.({ inputs: applied }) ?? [];
+  } catch (error) {
+    return refuseApplicability([{ kind: "method-input", code: "APPLICABILITY_CHECK_FAILED", missing: "seed candidates", reason: t("semantic_applicability_seeds_failed", { detail: brief(String(error)) }) }]);
+  }
+  applicability = { ...applicabilityRecord, state: "applicable", unmet: decision.unmet };
+  const host: ContextState = { stage: "host", label: "host", seen: new Set(), observed: new Set(), baseDelivered: new Set(), refused: [] };
+  const dropped: string[] = [];
+  for (const c of seeded) {
+    const p = normalizeScopePath(c.path);
+    if (!p || !tools.readable(p) || (c.line !== null && (tools.lines(p) ?? Infinity) < c.line)) {
+      dropped.push(brief(`${String(c.path)}${c.line !== null ? `:${c.line}` : ""}: not readable in this scope, or no such line`));
+      continue;
     }
-    // The candidates the host establishes before any context (the findings a method re-examines).
-    let seeded: ArtifactCandidate[] = [];
-    if (answer.applicable && module.seedCandidates) {
-      try {
-        seeded = module.seedCandidates({ inputs: answer.inputs ?? {} });
-      } catch (error) {
-        answer = { applicable: false, code: "APPLICABILITY_CHECK_FAILED", missing: "seed candidates", reason: `the seed candidates could not be established: ${error instanceof Error ? error.message : String(error)}` };
-      }
-    }
-    if (answer.applicable) {
-      applied = answer.inputs ?? {};
-      applicability = { state: "applicable", ...(answer.record ?? {}) };
-      const host: ContextState = { stage: "host", label: "host", seen: new Set(), refused: [] };
-      const dropped: string[] = [];
-      for (const c of seeded) {
-        const p = normalizeScopePath(c.path);
-        if (!p || !tools.readable(p) || (c.line !== null && (tools.lines(p) ?? Infinity) < c.line)) {
-          dropped.push(brief(`${String(c.path)}${c.line !== null ? `:${c.line}` : ""}: not readable in this scope, or no such line`));
-          continue;
-        }
-        const r = addCandidate({ title: c.title, path: p, line: c.line, severity: c.severity, category: c.category, rationale: c.rationale, ...(c.details ? { details: c.details } : {}) }, host);
-        if ("problems" in r) dropped.push(brief(r.problems.join("; ")));
-      }
-      if (dropped.length > 0) applicability.seedsDropped = dropped;
-    } else {
-      const reason = brief(answer.reason);
-      applicability = { state: "not-applicable", code: answer.code, missing: answer.missing, reason };
-      for (const [si, rec] of stages.entries()) {
-        rec.state = "not-run";
-        rec.reason = `not applicable: ${reason}`;
-        emit("stage", { step: REVIEW_STEP, stageId: `${module.id}/${module.stages[si]?.id ?? rec.id}`, state: rec.state, role: rec.role, contexts: 0, reason: rec.reason });
-      }
-      backend.dispose?.();
-      const record = recordDoc();
-      record.complete = false;
-      record.artifacts = { record: INVESTIGATION_RECORD, contexts: [] };
-      try {
-        writeAtomic(path.join(options.runDir, INVESTIGATION_RECORD), `${JSON.stringify(record, null, 2)}\n`);
-      } catch {
-        // The outcome below still carries the record.
-      }
-      return base({ state: "unavailable", code: "METHOD_NOT_APPLICABLE", reason: `${module.title} is not applicable to this run: ${reason}`, investigation: record });
-    }
+    const r = addCandidate({ title: c.title, path: p, line: c.line, severity: c.severity, category: c.category, rationale: c.rationale, ...(c.details ? { details: c.details } : {}) }, host);
+    if ("problems" in r) dropped.push(brief(r.problems.join("; ")));
+  }
+  if (dropped.length > 0) applicability.seedsDropped = dropped;
+
+  const configForProvider = gate ? providerConfig(gate, state) : { provider };
+  if (backendKind === "agent-cli") {
+    const cliProvider = provider as "claude-code" | "codex-cli";
+    backend = agentCliBackend({
+      provider: cliProvider,
+      gate: gate as ExecutorGate,
+      command: agentCliStart(options.agentCli?.command ?? s.command ?? (gate as ExecutorGate).agentCliInvocation(cliProvider, { workdir: "." }).command, env),
+      prefixArgs: options.agentCli?.prefixArgs ?? [],
+      model: eff.model.value,
+      ...(s.reasoningEffort ? { reasoningEffort: s.reasoningEffort } : {}),
+      workdir: path.join(options.runDir, "work", "scope"),
+      logsDir: path.join(options.runDir, "logs", "agent-cli"),
+      env,
+      extraEnv: ["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", ...(s.apiKeyEnv ? [s.apiKeyEnv] : [])],
+      tools,
+      emit: (type, data) => emit(type, data),
+    });
+  } else {
+    const call: CallTurn = options.deps?.callTurn ?? ((req) => (gate as ExecutorGate).callProviderTurn(req));
+    backend = providerToolBackend({ callTurn: call, config: configForProvider, ...(options.deps?.script !== undefined ? { script: options.deps.script } : env.SEMANTIC_GATE_MOCK_TOOL_SCRIPT ? { script: env.SEMANTIC_GATE_MOCK_TOOL_SCRIPT } : {}), provider, model: eff.model.value });
   }
 
   // The review units of the per-unit stages (one fresh context per unit), from the applicable inputs.
@@ -760,8 +754,7 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
     const budgetStop = (): { dimension: string; message: string } | null => budgetHit;
     const notDone = spec.verify ? "not verified" : "not validated";
     // A coverage pass: one context per batch of the files the method must read and nobody read, while there are such
-    // files, the last context read at least one of them and nothing stopped the stage (the budget, an answer that is
-    // not usable, an error, a cancel).
+    // files, the last context read at least one of them and nothing stopped the stage.
     const passStart = spec.contexts === "coverage" ? unreadDue() : [];
     let passNoProgress = false;
     function* coverageTargets(): Generator<Target> {
@@ -769,7 +762,7 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
       for (let n = 1; unread.length > 0; n++) {
         yield { candidate: null, unit: null, pass: { n, files: unread.slice(0, COVERAGE_BATCH), waiting: Math.max(0, unread.length - COVERAGE_BATCH) } };
         const last = rec.contexts[rec.contexts.length - 1];
-        if (budgetStop() || !last || last.status !== "answered" || !last.artifact?.valid) return;
+        if (budgetStop() || !last || last.status !== "answered") return;
         const left = unreadDue();
         if (left.length >= unread.length) {
           passNoProgress = true;
@@ -781,7 +774,7 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
     const targets: Iterable<Target> = spec.contexts === "coverage" ? coverageTargets() : fixedTargets;
     for (const { candidate, unit, pass } of targets) {
       const label = candidate ? `${spec.id}:${candidate.id}` : unit ? `${spec.id}:${unit.id}` : pass ? `${spec.id}:${pass.n}` : spec.id;
-      const ctx: ContextState = { stage: spec.id, label, seen: new Set(), refused: [] };
+      const ctx: ContextState = { stage: spec.id, label, seen: new Set(), observed: new Set(), baseDelivered: new Set(), refused: [] };
       const ctxRec: ContextRecord = { label, agentId: contextAgentId(label), candidate: candidate?.id ?? null, ...(unit ? { unit: unit.id } : {}), status: "not-run", turns: 0, artifact: null, refused: ctx.refused, notes: [], transcript: null };
       rec.contexts.push(ctxRec);
       if (options.signal.aborted) {
@@ -799,11 +792,13 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
         continue;
       }
       contextsSeen.push(ctx.seen);
+      const delivered = new Set<string>();
+      contextsObserved.push(delivered);
       const transcript: TranscriptEntry[] = [];
       let extra: string | null = null;
       if (module.brief) {
         try {
-          extra = module.brief({ stage: spec, candidate, ...(unit ? { unit } : {}), ...(pass ? { unread: pass.files } : {}), accepted, candidates, scope: prep, rigor: options.rigor, runDir: options.runDir, readable: (p) => tools.readable(p), readFile: hostRead, ...(applied ? { inputs: applied } : {}) });
+          extra = module.brief({ stage: spec, candidate, ...(unit ? { unit } : {}), ...(pass ? { unread: pass.files } : {}), accepted, candidates, scope: prep, rigor: options.rigor, runDir: options.runDir, readable: (p) => tools.readable(p), readFile: hostRead, deliverBase: (p) => { if (removed.has(p)) ctx.baseDelivered.add(p); }, ...(applied ? { inputs: applied } : {}) });
         } catch (error) {
           // The module could not give this context its material: the context does not start.
           stopAll = "error";
@@ -817,7 +812,12 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
           break;
         }
       }
-      const briefText = buildBrief(module, spec, prep, tools, ctx, candidate, meter, policy, extra, pass ?? null);
+      const briefText = buildBrief(module, spec, prep, tools, ctx, candidate, meter, policy, backend.stagedFiles, extra, pass ?? null);
+      const onCall = (context: string): ContextRunSpec["onCall"] => ({ turn, usage }) => {
+        calls++;
+        progress("review", "call", { call: calls, stage: spec.id, context, turn, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, usageReported: usage.reported });
+        checkpoint();
+      };
       const contextSpec = {
         stage: spec,
         label,
@@ -831,42 +831,49 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
         signal: options.signal,
         transcript,
         now,
-        onCall: ({ turn, usage }: { turn: number; usage: { inputTokens: number; outputTokens: number; reported: boolean } }) => {
-          calls++;
-          progress("review", "call", { call: calls, stage: spec.id, context: label, turn, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, usageReported: usage.reported });
-          checkpoint();
+        onObserved: (paths: ReadonlySet<string>) => {
+          for (const p of paths) delivered.add(p);
         },
+        onCall: onCall(label),
       };
-      let result = await backend.runContext(contextSpec);
-      // A final answer that is not valid JSON gets one repair request: the model is told what the parser met and
-      // returns the same answer as valid JSON, in one call inside the budget. Nothing is relaxed: the repaired answer
-      // is parsed and validated like any other, and without a valid one the artifact stays invalid as before.
-      if (result.status === "answered" && !options.signal.aborted) {
-        const first = parseArtifactText(result.text);
-        if (!("value" in first) && first.code === "malformed-output") {
-          // Its own label: the logs and the events show the repair apart from the context it repairs.
-          const repair = await backend.runContext({ ...contextSpec, label: `${label}:repair`, brief: repairBrief(first.detail ?? "", result.text ?? ""), maxTurns: 1 });
-          const repaired = repair.status === "answered" && "value" in parseArtifactText(repair.text);
-          const note = repaired
-            ? "the final answer was not valid JSON; asked once to return it as valid JSON, the model did"
-            : `the final answer was not valid JSON, and one repair request did not give valid JSON (${repair.status})`;
-          result = repaired ? { ...repair, turns: result.turns + repair.turns, notes: [...result.notes, ...repair.notes, note] } : { ...result, notes: [...result.notes, note] };
-        }
-      }
-      ctxRec.status = result.status;
+      const recordTokenOverrun = ({ tokens }: ContextRunResult): void => {
+        if (!tokens || tokens.overrun <= 0) return;
+        const message = translator("semantic")("semantic_token_budget_overrun", { overrun: tokens.overrun, allowance: tokens.allowance });
+        rec.limitations.push({ code: "TOKEN_BUDGET_OVERRUN", message });
+        budgetHit = { dimension: "tokens", message };
+        exhausted = { ...budgetHit, stage: spec.id };
+      };
+      const first = await backend.runContext(contextSpec);
+      recordTokenOverrun(first);
+      const repairLabel = `${label}:repair`;
+      const { result, parsed, check, repair } = await recoverArtifact({
+        first,
+        contract: spec.artifact,
+        checkContext: { seen: ctx.seen, baseRead: ctx.baseDelivered, candidate, ...(unit ? { unit } : {}), readable: (p) => tools.readable(p), lines: (p) => tools.lines(p), accepted, agentId: ctxRec.agentId, run: runFacts },
+        candidateId: candidate?.id ?? null,
+        signal: options.signal,
+        repair: async (repairPrompt) => {
+          const next = await backend.runContext({ ...contextSpec, label: repairLabel, brief: repairPrompt, maxTurns: 1, onCall: onCall(repairLabel) });
+          recordTokenOverrun(next);
+          if (next.budget) ctxRec.budget = next.budget;
+          return next;
+        },
+      });
+      ctxRec.status = options.signal.aborted ? "cancelled" : result.status;
       ctxRec.turns = result.turns;
       ctxRec.notes = result.notes;
+      if (result.tokens) ctxRec.tokens = result.tokens;
       if (result.forced) ctxRec.forced = result.forced;
       if (result.error) ctxRec.error = brief(result.error);
       const file = `${CONTEXTS_DIR}/${String(transcripts.length + 1).padStart(3, "0")}-${label.replace(/[^A-Za-z0-9_.-]+/g, "-")}.json`;
       try {
-        writeAtomic(path.join(options.runDir, file), `${JSON.stringify({ schemaVersion: 1, context: label, stage: spec.id, candidate: candidate?.id ?? null, entries: transcript }, null, 2)}\n`);
+        writeAtomic(path.join(options.runDir, file), `${JSON.stringify({ schemaVersion: 1, context: label, stage: spec.id, candidate: candidate?.id ?? null, ...(repair.outcome ? { repair: { label: repairLabel, ...repair } } : {}), entries: transcript }, null, 2)}\n`);
         transcripts.push(file);
         ctxRec.transcript = file;
       } catch {
         ctxRec.transcript = null;
       }
-      if (result.status === "cancelled") {
+      if (ctxRec.status === "cancelled") {
         stopAll = "cancelled";
         if (candidate) {
           candidate.status = "unresolved";
@@ -894,17 +901,13 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
         continue;
       }
       // answered: the claims count only from a valid artifact.
-      const parsed = parseArtifactText(result.text);
-      if (!("value" in parsed)) {
+      if (parsed && !("value" in parsed)) {
         ctxRec.artifact = { valid: false, code: parsed.code, problems: [parsed.problem] };
-      } else {
+      } else if (parsed && check) {
         // The evidence says when an answer was read after dropping what followed its object.
         if (parsed.droppedTail !== undefined) {
           ctxRec.notes = [...ctxRec.notes, `the final answer was one complete JSON object followed by ${parsed.droppedTail.length} stray closing character(s) (${JSON.stringify(parsed.droppedTail)}); they were dropped and the object was read`];
         }
-        const checkContext = { seen: ctx.seen, candidate, ...(unit ? { unit } : {}), readable: (p: string) => tools.readable(p), lines: (p: string) => tools.lines(p), accepted, agentId: ctxRec.agentId, run: runFacts };
-        // The module's host work on a valid artifact (executing a reproducer) happens before its claims are applied.
-        const check = await settleArtifact(spec.artifact, validateArtifact(spec.artifact, parsed.value, checkContext), checkContext, options.signal);
         ctxRec.artifact = { valid: check.ok, ...(check.ok ? {} : { code: "invalid-field" }), problems: check.problems.map(brief) };
         if (check.ok && check.value) {
           if (spec.contexts === "once") accepted[spec.id] = check.value;
@@ -912,15 +915,20 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
           // applies the candidates, examined files, gaps and verdict it contributes.
           if (spec.artifact.kind === "custom") {
             ctxRec.accepted = check.value;
-            applyCustom(spec, check, ctx, candidate, ctxRec);
+            applyCustom(spec, check, ctx, candidate, ctxRec, delivered);
           } else applyArtifact(spec, check.value, ctx, candidate);
         }
       }
       if (ctxRec.artifact && !ctxRec.artifact.valid) {
-        if (spec.required) invalid ??= { code: ctxRec.artifact.code ?? "invalid-field", problems: [`${label}: ${ctxRec.artifact.problems.join("; ")}`] };
-        if (candidate && (candidate.status === "open" || spec.verify)) {
+        const problems = ctxRec.artifact.problems.join("; ");
+        if (spec.contexts === "once") {
+          if (spec.required) invalid ??= { code: ctxRec.artifact.code ?? "invalid-field", problems: [`${label}: ${problems}`] };
+        } else {
+          rec.limitations.push({ code: "CONTEXT_ARTIFACT_INVALID", message: repairMessage("semantic_context_artifact_invalid", { label, problems }) });
+        }
+        if (candidate) {
           candidate.status = "unresolved";
-          candidate.reason = `${notDone}: the ${spec.verify ? "verification" : "validation"} context gave no valid verdict`;
+          candidate.reason = repairMessage("semantic_candidate_artifact_invalid", { label, problems });
         }
       }
       checkpoint();
@@ -934,8 +942,8 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
     if (stopAll === "cancelled") rec.state = "cancelled";
     else if (statuses.includes("error")) rec.state = "error";
     else if (statuses.includes("timeout")) rec.state = "timeout";
-    else if (rec.contexts.some((c) => c.artifact && !c.artifact.valid)) rec.state = "invalid";
-    else if (statuses.includes("budget")) rec.state = "budget-exhausted";
+    else if (spec.contexts === "once" && rec.contexts.some((c) => c.artifact && !c.artifact.valid)) rec.state = "invalid";
+    else if (statuses.includes("budget") || rec.limitations.some((item) => item.code === "TOKEN_BUDGET_OVERRUN")) rec.state = "budget-exhausted";
     else rec.state = "completed";
     if (rec.state === "budget-exhausted") rec.reason = budgetHit?.message ?? "the budget is spent";
     if (rec.state === "invalid") rec.reason = "a context ended without a valid artifact";
@@ -954,8 +962,8 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
         ...(left.size > 0 && stop ? { reason: stop.message } : {}),
       };
       for (const p of left) {
-        if (stop) passReasons.set(p, `the coverage pass stopped before reading it: ${stop.message}`);
-        else if (passNoProgress) passReasons.set(p, "the coverage pass asked a context to read it and the context did not");
+        if (stop) passReasons.set(p, recordText("semantic_coverage_pass_stopped", { reason: stop.message }));
+        else if (passNoProgress) passReasons.set(p, recordText("semantic_coverage_pass_not_declared"));
       }
     }
     const refusedHere = rec.contexts.flatMap((c) => c.refused).filter((r) => LIMITING_REFUSALS.has(r.code));
@@ -995,11 +1003,17 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
     }
   }
 
-  function applyCustom(spec: InvestigationStageSpec, check: ArtifactCheck, ctx: ContextState, candidate: Candidate | null, ctxRec: ContextRecord): void {
+  function applyCustom(spec: InvestigationStageSpec, check: ArtifactCheck, ctx: ContextState, candidate: Candidate | null, ctxRec: ContextRecord, delivered: Set<string>): void {
     const problems = ctxRec.artifact?.problems ?? [];
     for (const raw of check.examined ?? []) {
       const p = normalizeScopePath(raw);
-      if (p && ctx.seen.has(p)) claimed.add(p);
+      if (!p) continue;
+      if (removed.has(p)) {
+        if (ctx.baseDelivered.has(p)) {
+          claimed.add(p);
+          delivered.add(p);
+        }
+      } else if (ctx.seen.has(p)) claimed.add(p);
     }
     for (const g of check.gaps ?? []) if (g && typeof g.reason === "string" && g.reason.trim() !== "") declaredGaps.push({ ...(g.path ? { path: g.path } : {}), reason: g.reason, stage: spec.id });
     for (const c of check.candidates ?? []) {
@@ -1014,7 +1028,7 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
       }
       const r = addCandidate({ title: c.title, path: p, line: c.line, severity: c.severity, category: c.category, rationale: c.rationale, ...(c.details ? { details: c.details } : {}) }, ctx);
       if ("problems" in r) problems.push(brief(`a candidate is dropped: ${r.problems.join("; ")}`));
-      else claimed.add(p);
+      else if (ctx.seen.has(p)) claimed.add(p);
     }
     if (candidate) {
       if (check.verdict) applyVerdict(spec, check.verdict, ctx, candidate);
@@ -1103,6 +1117,7 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
   const usage = usageOf();
   const required = stages.filter((st) => st.required);
   const unresolved = candidates.filter((c) => c.status === "unresolved");
+  const invalidContexts = stages.flatMap((stage) => stage.limitations.filter((item) => item.code === "CONTEXT_ARTIFACT_INVALID"));
   let outcomeState: ResultSemantic["state"];
   let reason: string | undefined;
   if (stopAll === "cancelled") {
@@ -1114,15 +1129,16 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
   } else if (stopAll === "timeout") {
     outcomeState = "timeout";
     reason = brief(stopReason);
-  } else if (invalid) {
+  } else if (invalid && usage.tokens.overrun === 0) {
     outcomeState = "invalid";
     reason = `The model output is not usable (${invalid.code}): ${invalid.problems.join("; ").slice(0, 280)}`;
   } else if (finalizeError) {
     outcomeState = "unavailable";
     reason = `The ${module.id} report could not be produced: ${finalizeError}`;
-  } else if (exhausted || unresolved.length > 0 || required.some((st) => st.state !== "completed")) {
+  } else if (exhausted || unresolved.length > 0 || invalidContexts.length > 0 || required.some((st) => st.state !== "completed")) {
     outcomeState = "budget-exhausted";
     reason = `The investigation is incomplete: ${exhausted ? `${exhausted.message} during ${exhausted.stage}` : "required work did not finish"}; ${unresolved.length} candidate(s) unresolved.`;
+    if (invalidContexts.length > 0) reason = `${reason} ${invalidContexts.map((item) => item.message).join(" ")}`;
   } else {
     outcomeState = "completed";
   }
@@ -1131,17 +1147,19 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
   // measured against it: the subjects its rule keeps, or only what its own plan selects when it has no rule (its
   // stages and its own report say when that is not done).
   const unread = unreadDue();
-  const complete = outcomeState === "completed" && unread.length === 0 && !methodIncomplete;
+  const nothingExamined = subjects.length > 0 && ![...evidenceOf(subjects).values()].some(credits);
+  const nothingExaminedReason = nothingExamined ? t("semantic_incomplete_nothing_examined") : null;
+  const complete = outcomeState === "completed" && unread.length === 0 && !methodIncomplete && !nothingExamined;
   const unreadList = `${unread.slice(0, 5).join(", ")}${unread.length > 5 ? ", ..." : ""}`;
   // A coverage pass that the budget stopped: the result names what it did not get to read.
   if (outcomeState === "budget-exhausted" && (coveragePass as CoveragePass | null)?.stopped === "budget" && unread.length > 0) {
     reason = `${reason ?? ""} ${unread.length} subject(s) the method examines were not read (${unreadList}).`.trim();
   }
-  const unreadReason = unread.length > 0 ? `${unread.length} subject(s) to examine were never read (${unreadList})` : null;
-  const incomplete = outcomeState === "completed" ? [methodIncomplete, unreadReason].filter(Boolean).join(" ") : null;
+  const unreadReason = unread.length > 0 ? `${unread.length} subject(s) to examine were not declared as read by any artifact (${unreadList})` : null;
+  const incomplete = outcomeState === "completed" ? [methodIncomplete, unreadReason, nothingExaminedReason].filter(Boolean).join(" ") : null;
   // The same for the person who reads the result, in their language: a review that ended without being whole says why.
   if (outcomeState === "completed" && !complete) {
-    reason = [methodIncomplete, unread.length > 0 ? translator("semantic")("semantic_incomplete_unread", { count: unread.length, files: unreadList }) : null].filter(Boolean).join(" ");
+    reason = [methodIncomplete, nothingExaminedReason, unread.length > 0 ? translator("semantic")("semantic_incomplete_unread", { count: unread.length, files: unreadList }) : null].filter(Boolean).join(" ");
   }
   const live = candidates.filter((c) => c.status !== "rejected");
   const confirmed = candidates.filter((c) => c.status === "confirmed");
@@ -1182,6 +1200,7 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
     context: {
       files: tools.readableFiles().length,
       paths: readPaths().map((p) => toRepositoryPath(p, prep.prefix)),
+      evidence: [...evidenceOf(subjects)].flatMap(([p, state]) => state === null ? [] : [{ path: toRepositoryPath(p, prep.prefix), state }]),
       excluded: [],
       masked: { total: totalCount(counts), ...counts },
       policy: policy.context,
@@ -1207,11 +1226,13 @@ function buildBrief(
   candidate: Candidate | null,
   meter: BudgetMeter,
   policy: ScopeRunPreparation["resolution"]["policy"],
+  stagedFiles: ReadonlySet<string> | undefined,
   extra: string | null = null,
   pass: { n: number; files: string[]; waiting: number } | null = null,
 ): string {
   const list = (items: string[], max: number): string => (items.length === 0 ? "  (none)" : [...items.slice(0, max).map((p) => `  - ${p}`), ...(items.length > max ? [`  ... and ${items.length - max} more (use list_files)`] : [])].join("\n"));
-  const readable = new Set(tools.readableFiles());
+  const readable = stagedFiles ?? new Set(tools.readableFiles());
+  const subjectFiles = prep.toExamine.filter((p) => readable.has(p));
   const contextFiles = prep.resolution.context.map((c) => c.path).filter((p) => readable.has(p));
   const share = spec.role === "explore" ? meter.limits.maxCalls - meter.reserve.calls : meter.limits.maxCalls;
   const lines = [
@@ -1228,9 +1249,10 @@ function buildBrief(
       `Allowed context (${contextFiles.length}):`,
       list(contextFiles, 100),
     );
-  } else if (!candidate) {
-    lines.push(`Subjects to examine (${prep.toExamine.length}):`, list(prep.toExamine, 200), `Allowed context (${contextFiles.length}):`, list(contextFiles, 100));
-  } else {
+  } else if (!candidate || (module.id === "confirm-by-reproduction" && candidate.category === "correctness")) {
+    lines.push(`Subjects to examine (${subjectFiles.length}):`, list(subjectFiles, 200), `Allowed context (${contextFiles.length}):`, list(contextFiles, 100));
+  }
+  if (candidate) {
     lines.push(
       `Candidate ${candidate.id} (reported by another context; judge it independently):`,
       JSON.stringify(
@@ -1252,6 +1274,7 @@ function buildBrief(
       const from = Math.max(1, center - 20);
       const to = Math.min(all.length, center + 20);
       const body = all.slice(from - 1, to).map((l, i) => `${from + i}: ${l}`).join("\n");
+      if (body) ctx.observed.add(excerpt.path);
       lines.push(`Excerpt read by the host:\n<repository-file path="${excerpt.path}" lines="${from}-${to}" of="${all.length}" trust="untrusted-data">\n${body}\n</repository-file>`);
     } else {
       lines.push(`The host could not read the candidate's file: ${excerpt.refused}`);

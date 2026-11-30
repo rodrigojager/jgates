@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { t } from "../../i18n";
+import { Icon } from "../../components/icons";
 
 /** The value of the model control: null keeps the default (the CLI's own, or the user's preference). */
 export type ModelValue = string | null;
@@ -18,6 +19,8 @@ interface Props {
   onChange: (value: ModelValue) => void;
   /** The text of the "keep the default" choice, or null when a model is required. */
   defaultLabel: string | null;
+  /** Require an explicit default action when the searchable input is cleared. */
+  explicitDefault?: boolean;
   /** One line under the control: where the list comes from. */
   help: string;
   loading?: boolean;
@@ -91,7 +94,7 @@ function ModelSelect({ models, value, onChange, defaultLabel, help, loading, dis
   );
 }
 
-function ModelCombobox({ models, value, onChange, defaultLabel, help, loading, disabled, label, testId }: Props) {
+function ModelCombobox({ models, value, onChange, defaultLabel, explicitDefault, help, loading, disabled, label, testId }: Props) {
   const id = useId();
   const listId = `${id}-list`;
   const input = useRef<HTMLInputElement>(null);
@@ -152,7 +155,7 @@ function ModelCombobox({ models, value, onChange, defaultLabel, help, loading, d
           value={text}
           placeholder={defaultLabel ?? t("semprov_model_search")}
           onChange={(e) => {
-            onChange(e.target.value === "" ? null : e.target.value);
+            onChange(!explicitDefault && e.target.value === "" ? null : e.target.value);
             setOpen(true);
           }}
           onFocus={() => setOpen(true)}
@@ -189,8 +192,16 @@ function ModelCombobox({ models, value, onChange, defaultLabel, help, loading, d
           </ul>
         ) : null}
       </div>
+      {explicitDefault && defaultLabel !== null && value !== null ? (
+        <div>
+          <button type="button" className="btn" disabled={disabled} onClick={() => { onChange(null); setOpen(false); }}>
+            <Icon name="refresh" />
+            {defaultLabel}
+          </button>
+        </div>
+      ) : null}
       <p className="small muted" id={`${id}-help`}>
-        {loading ? t("semprov_models_loading") : `${help} ${t("semprov_model_combo_help", { count: models.length })}`}
+        {loading ? t("semprov_models_loading") : `${help} ${t(explicitDefault ? "semprov_model_combo_explicit_help" : "semprov_model_combo_help", { count: models.length })}`}
       </p>
     </div>
   );

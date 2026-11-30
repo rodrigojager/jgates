@@ -73,11 +73,15 @@ export const command: CommandModule = {
     const home = resolveHome();
     const plan = await planCleanup({ version: ctx.version, home, mode: "clean", scope });
     const legacy = ctx.options["legacy-sidecar"] === true;
+    const workspaceCount = plan.retention?.missingWorkspaces.filter((w) => w.removable).length ?? 0;
+    const removeCount = plan.totals.remove + workspaceCount;
+    const runBytes = plan.retention?.runs.reduce((sum, run) => sum + run.bytes, 0) ?? 0;
+    const removeBytes = plan.totals.removeBytes + (plan.retention ? plan.retention.freedBytes - runBytes : 0);
 
     // A dry run is explicit (--dry-run) or implied: no --yes and nobody to ask.
     let go = yes && !dry;
     let asked = false;
-    if (!go && !dry && interactive(ctx) && (plan.totals.remove > 0 || (legacy && plan.unmanaged.length > 0))) {
+    if (!go && !dry && interactive(ctx) && (removeCount > 0 || (legacy && plan.unmanaged.length > 0))) {
       for (const line of renderPlanLines(plan)) ctx.stdout(line + "\n");
       asked = true;
       go = await confirmOnTerminal(t("cleanup_confirm"));
@@ -118,10 +122,12 @@ export const command: CommandModule = {
           ? {
               applied: {
                 removed: applied.removed,
+                absent: applied.absent,
+                refused: applied.refused,
                 inUse: applied.inUse,
                 failed: applied.failed,
                 freedBytes: applied.freedBytes,
-                lines: applied.lines.map((l) => ({ resource: l.item.resource, id: l.item.id, name: l.item.name, outcome: l.outcome, freedBytes: l.freedBytes, ...(l.details ? { details: l.details } : {}) })),
+                lines: applied.lines.map((l) => ({ resource: l.item.resource, id: l.item.id, name: l.item.name, outcome: l.outcome, freedBytes: l.freedBytes, ...(l.reason ? { reason: l.reason } : {}), ...(l.kept?.length ? { kept: l.kept } : {}), ...(l.details ? { details: l.details } : {}) })),
                 legacySidecar: legacyResults.map((r) => ({ name: r.image.name, id: r.image.id, removed: r.removed, ...(r.removed ? {} : { details: r.details }) })),
               },
             }
@@ -134,15 +140,17 @@ export const command: CommandModule = {
     if (!asked) for (const line of renderPlanLines(plan)) ctx.stdout(line + "\n");
     if (applied) {
       ctx.stdout(t("cleanup_summary_done", { count: applied.removed, size: formatBytes(applied.freedBytes) }) + "\n");
+      if (applied.absent > 0) ctx.stdout(t("cleanup_summary_done_absent", { count: applied.absent }) + "\n");
+      if (applied.refused > 0) ctx.stdout(t("cleanup_summary_done_refused", { count: applied.refused }) + "\n");
       if (applied.inUse + plan.totals.skipped > 0) ctx.stdout(t("cleanup_summary_done_in_use", { count: applied.inUse + plan.totals.skipped }) + "\n");
       if (applied.failed > 0) ctx.stdout(t("cleanup_summary_done_failed", { count: applied.failed }) + "\n");
       for (const r of legacyResults) ctx.stdout(t(r.removed ? "cleanup_legacy_removed" : "cleanup_legacy_kept", { name: r.image.name, reason: r.details.split(/\r?\n/)[0] ?? "" }) + "\n");
-    } else if (plan.totals.remove === 0 && plan.totals.skipped === 0) {
+    } else if (removeCount === 0 && plan.totals.skipped === 0) {
       ctx.stdout(t("cleanup_nothing") + "\n");
     } else if (!asked || !go) {
-      if (plan.totals.remove > 0) ctx.stdout(t("cleanup_summary_dry", { count: plan.totals.remove, size: formatBytes(plan.totals.removeBytes) }) + "\n");
+      if (removeCount > 0) ctx.stdout(t("cleanup_summary_dry", { count: removeCount, size: formatBytes(removeBytes) }) + "\n");
       if (plan.totals.skipped > 0) ctx.stdout(t("cleanup_summary_skipped", { count: plan.totals.skipped }) + "\n");
-      if (!asked && plan.totals.remove > 0) ctx.stdout(t("cleanup_summary_hint") + "\n");
+      if (!asked && removeCount > 0) ctx.stdout(t("cleanup_summary_hint") + "\n");
     }
     return exit;
   },

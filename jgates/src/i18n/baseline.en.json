@@ -19,5 +19,14 @@
   "baseline_compare_line": "new {new}, resolved {resolved}, kept {kept}",
   "baseline_compare_review": "to review (they do not block): new {new}, resolved {resolved}, kept {kept}",
   "baseline_compare_informational": "informational (they do not block): new {new}, resolved {resolved}, kept {kept}",
+  "baseline_warning_BASELINE_PARTIAL": "the baseline run did not finish",
+  "baseline_warning_HEAD_PARTIAL": "the current run did not finish",
+  "baseline_warning_BASELINE_INCOMPLETE": "the baseline run is incomplete",
+  "baseline_warning_HEAD_INCOMPLETE": "the current run is incomplete",
+  "baseline_warning_REDUCED_RUN": "a run with checks switched off for that run is a partial round",
+  "baseline_warning_POLICY_CHANGED": "the policy differs between the baseline and this run",
+  "baseline_warning_RULES_CHANGED": "the rules, tools or configuration differ between the baseline and this run",
+  "baseline_warning_SCOPE_CHANGED": "the scope differs between the baseline and this run",
+  "baseline_unverified": "Findings not verified: {count}",
   "baseline_not_comparable": "Warning: the comparison is not like for like ({codes})."
 }

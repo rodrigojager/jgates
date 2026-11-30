@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import { spawn } from "node:child_process";
 import { BoundedCapture, BoundedLog, processHeader } from "./log-sink.js";
-import { currentScope, type ProcessRecord } from "./scope.js";
+import { combineSignals, currentScope, type ProcessRecord } from "./scope.js";
 import { treeStopper, type TreeStopper } from "./tree.js";
 
 export interface ExecutionSpec {
@@ -132,6 +132,7 @@ function notify(callback: ((chunk: string) => void) | undefined, chunk: Buffer):
 
 export function runSpec(spec: ExecutionSpec, options: RunnerOptions = {}): Promise<ExecutionResult> {
   const scope = currentScope();
+  scope?.deadline?.expired();
   // Container-first: a process of a step never starts on the host; the launcher runs it in a step container.
   if (scope?.launcher?.handles(spec)) return scope.launcher.run(spec, options);
   const started = Date.now();
@@ -139,7 +140,7 @@ export function runSpec(spec: ExecutionSpec, options: RunnerOptions = {}): Promi
   const captureLimit = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
   const logLimit = options.maxLogBytes ?? scope?.maxLogBytes ?? DEFAULT_MAX_LOG_BYTES;
   const graceMs = options.killGraceMs ?? scope?.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
-  const abort = spec.signal ?? scope?.signal;
+  const abort = combineSignals(spec.signal, scope?.signal);
   const group = process.platform !== "win32";
 
   return new Promise((resolve) => {
@@ -223,8 +224,8 @@ export function runSpec(spec: ExecutionSpec, options: RunnerOptions = {}): Promi
     }
 
     try {
-      if (spec.stdoutFile) outLog = new BoundedLog(spec.stdoutFile, logLimit);
-      if (spec.stderrFile) errLog = new BoundedLog(spec.stderrFile, logLimit, header(spec));
+      if (spec.stdoutFile) outLog = new BoundedLog(spec.stdoutFile, logLimit, undefined, scope?.logBudget);
+      if (spec.stderrFile) errLog = new BoundedLog(spec.stderrFile, logLimit, header(spec), scope?.logBudget);
     } catch (error) {
       const e = error as NodeJS.ErrnoException;
       finish({ exitCode: null, signal: null, spawnError: { code: e.code ?? "LOG_UNWRITABLE", message: e.message } });

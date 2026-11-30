@@ -201,7 +201,7 @@ function applyWhen(entries: Entry[], result: ResolveResult): void {
   }
 }
 
-/** Where the entries of the selection come from: /checks/<selector>/{enabled,intensity} and the per-kind files. */
+/** Selection entries from /checks, /policy/rules and the per-kind files. */
 function collectEntries(result: ResolveResult): Entry[] {
   const out: Entry[] = [];
   for (const [pointer, f] of Object.entries(result.fields)) {
@@ -211,6 +211,7 @@ function collectEntries(result: ResolveResult): Entry[] {
     if (last !== "enabled" && last !== "intensity") continue;
     let selector: string | undefined;
     if (seg.length === 3 && seg[0] === "checks") selector = seg[1];
+    else if (seg.length === 4 && seg[0] === "policy" && seg[1] === "rules" && last === "enabled" && seg[2] && parseSelector(seg[2])) selector = seg[2];
     else if (seg.length === 3 && seg[0] === "tools" && last === "enabled") selector = `tool:${seg[1]}`;
     else if (seg.length === 4 && seg[0] === "pii" && seg[1] === "entities" && last === "enabled") selector = `pii:${seg[2]}`;
     else if (seg.length === 4 && seg[0] === "architecture" && seg[1] === "rules" && last === "enabled") selector = `architecture:${seg[2]}`;
@@ -282,10 +283,18 @@ export function resolveSelection(result: ResolveResult, options: SelectionOption
   const enabledBy = new Map<string, Entry>();
   const intensityBy = new Map<string, Entry>();
   for (const e of entries) {
-    // The same selector may be written in two places (checks: and a tool's own enabled): the stronger layer counts.
+    // At the same layer a selector entry wins over an instance switch. Conflicting selector entries favour enabled.
     const map = e.field === "enabled" ? enabledBy : intensityBy;
     const known = map.get(e.selector);
-    if (!known || e.rank - known.rank > 0 || (e.rank === known.rank && e.decision.pointer.startsWith("/checks/"))) map.set(e.selector, e);
+    if (!known || e.rank > known.rank) {
+      map.set(e.selector, e);
+    } else if (e.rank === known.rank) {
+      const policy = e.decision.pointer.startsWith("/policy/rules/");
+      const knownPolicy = known.decision.pointer.startsWith("/policy/rules/");
+      const check = e.decision.pointer.startsWith("/checks/");
+      const knownCheck = known.decision.pointer.startsWith("/checks/");
+      if ((policy && (!knownCheck || e.value === true)) || (check && (!knownPolicy || (e.value === true && known.value === false)))) map.set(e.selector, e);
+    }
   }
   const locks = collectLocks(result);
   const errors: SelectionIssue[] = [];
@@ -317,7 +326,7 @@ export function resolveSelection(result: ResolveResult, options: SelectionOption
   };
   for (const e of entries) {
     if (e.decision.layer === "defaults") continue;
-    if (!e.decision.pointer.startsWith("/checks/")) continue;
+    if (!e.decision.pointer.startsWith("/checks/") && !e.decision.pointer.startsWith("/policy/rules/")) continue;
     verify(e.selector, e.decision);
   }
   for (const lock of locks) verify(lock.selector, { file: lock.file, path: lock.path, source: "policy" });

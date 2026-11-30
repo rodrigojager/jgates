@@ -113,6 +113,8 @@
   "cft_w_arg_add": "Add argument",
   "cft_w_review_title": "Review",
   "cft_w_review_help": "These are the files that change. Nothing is written before you confirm.",
+  "cft_credit_eligible": "{tool} can cover {capability} with this evidence: {evidence}.",
+  "cft_credit_ineligible": "{tool} cannot cover {capability} with this evidence: {evidence}.",
   "cft_w_new_file": "(new file)",
   "cft_w_to_review": "Review",
   "cft_w_next": "Next",

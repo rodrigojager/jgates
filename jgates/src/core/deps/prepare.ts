@@ -14,7 +14,7 @@ import {
   listManaged,
   removeVolume,
   runInEngine,
-  sourceVolumeName,
+  sourceMount,
   type EngineContext,
   type EngineMount,
 } from "../engine/index.js";
@@ -132,10 +132,14 @@ export function planUnit(unit: InstallUnit, input: UnitPlanInput): UnitPlan {
   // A pinned language version (or Playwright) comes from the toolchain volume; a version that cannot be obtained blocks the unit.
   const resolution = resolveToolchain(unit, { env: input.env });
   if (resolution.kind === "invalid") return { unit, recipe: null, key: null, volume: null, blocked: { reasonKey: resolution.reasonKey, params: resolution.params }, actions: resolution.actions, registry };
-  const pins: ToolchainPin[] = [...(resolution.kind === "pinned" ? [resolution.pin] : []), ...(declaresPlaywright(unit, input.projectDir) ? [playwrightPin(unit.installRoot, result.recipe.target, unit.info.ecosystem === "python" ? "python" : "node")] : [])];
+  const { target } = result.recipe;
+  const pins: ToolchainPin[] = resolution.kind === "pinned" ? [resolution.pin] : [];
+  if (target !== null && declaresPlaywright(unit, input.projectDir)) {
+    pins.push(playwrightPin(unit.installRoot, target, unit.info.ecosystem === "python" ? "python" : "node"));
+  }
   const recipe = withToolchains(result.recipe, pins);
   const key = dependencyKey({ projectDir: input.projectDir, unit, recipe, imageId: input.imageId, governed: input.governed, registryUrl: settingsRegistry?.url ?? null });
-  const volume = `${dependencyVolumeName(input.workspace, unit.id)}-${shortKey(key)}`;
+  const volume = target === null ? null : `${dependencyVolumeName(input.workspace, unit.id)}-${shortKey(key)}`;
   if (!resolved.ok) return { unit, recipe, key, volume, blocked: { reasonKey: "deps_not_ready_secret", params: { unit: unit.id, secret: resolved.secret } }, registry: null };
   return { unit, recipe, key, volume, blocked: null, registry };
 }
@@ -143,7 +147,7 @@ export function planUnit(unit: InstallUnit, input: UnitPlanInput): UnitPlan {
 const quote = (text: string): string => `'${text.replace(/'/g, `'\\''`)}'`;
 
 /** The shell of the deps container: reuse when the marker holds the key, otherwise empty the volume, install, then write the marker. */
-export function installScript(unit: InstallUnit, recipe: InstallRecipe, registry: ResolvedRegistry | null): string {
+export function installScript(unit: InstallUnit, recipe: InstallRecipe & { target: string }, registry: ResolvedRegistry | null): string {
   const cwd = path.posix.join("/workspace", unit.installRoot === "." ? "" : unit.installRoot);
   return [
     "set -eu",
@@ -244,7 +248,7 @@ function writeLog(input: PrepareInput, unit: InstallUnit, text: string): string 
 export async function prepareUnit(unit: InstallUnit, input: PrepareInput): Promise<UnitOutcome> {
   const t = translator("deps");
   const plan = planUnit(unit, input);
-  if (plan.blocked || !plan.recipe || !plan.key || !plan.volume) return notReadyOutcome(plan);
+  if (plan.blocked || !plan.recipe || !plan.key) return notReadyOutcome(plan);
   const pins = plan.recipe.toolchains ?? [];
   if (pins.length === 0) return installPlanned(unit, input, plan);
   const volume = input.toolchainsVolume ?? TOOLCHAINS_VOLUME;
@@ -276,9 +280,11 @@ export async function prepareUnit(unit: InstallUnit, input: PrepareInput): Promi
   }
   const outcome = await installPlanned(unit, input, plan, volume);
   if (outcome.status !== "installed" && outcome.status !== "reused") return { ...outcome, toolchains: fetched, toolchainsVolume: volume };
+  const { target } = plan.recipe;
+  if (target === null || !plan.volume) return { ...outcome, toolchains: fetched, toolchainsVolume: volume };
   for (const pin of pins.filter((p) => p.phase === "after-install")) {
     try {
-      fetched.push(await ensureToolchain(pin, ctx, { recordKey: `${pin.id}:${plan.key}`, mounts: playwrightMounts(input.workspace, plan.volume, plan.recipe.target), workdir: "/workspace" }));
+      fetched.push(await ensureToolchain(pin, ctx, { recordKey: `${pin.id}:${plan.key}`, mounts: playwrightMounts(input.workspace, plan.volume, target), workdir: "/workspace" }));
     } catch (error) {
       const cause = error instanceof ToolchainError ? error : new ToolchainError(error instanceof Error ? error.message : String(error), "", pin);
       const failure = t("toolchain_playwright_failed", { browsers: pin.request, message: cause.message });
@@ -301,19 +307,26 @@ async function installPlanned(unit: InstallUnit, input: PrepareInput, plan: Unit
   const t = translator("deps");
   const started = Date.now();
   const now = input.now ?? (() => new Date());
-  if (plan.blocked || !plan.recipe || !plan.key || !plan.volume) return notReadyOutcome(plan);
+  if (plan.blocked || !plan.recipe || !plan.key) return notReadyOutcome(plan);
   const { recipe, key, volume, registry } = plan;
+  const { target } = recipe;
   const secrets = [registry?.token];
   const base = {
     ...outcomeBase(unit),
     key,
     volume,
-    target: recipe.target,
+    target,
     mode: recipe.mode,
     manager: recipe.manager,
     recipe,
     registry: registry ? { url: registry.url, tokenSecret: registry.tokenSecret, source: registry.source } : null,
   };
+  if (target === null) {
+    const message = t("deps_nothing_to_install");
+    const log = writeLog(input, unit, `${message}\n`);
+    return { ...base, status: "installed", code: null, message, log, durationMs: Date.now() - started };
+  }
+  if (!volume) return notReadyOutcome(plan);
   const context = input.engine;
   const extra = input.extraLabels ?? {};
   // Containers carry the run label (a cancel kills them); volumes outlive the run that created them, so they do not.
@@ -329,7 +342,7 @@ async function installPlanned(unit: InstallUnit, input: PrepareInput, plan: Unit
   const record = state.units[unit.id];
   const header = [
     t("deps_log_title", { unit: unit.id, components: unit.components.join(", ") }),
-    t("deps_log_recipe", { manager: recipe.manager, mode: recipe.mode, root: unit.installRoot, target: recipe.target }),
+    t("deps_log_recipe", { manager: recipe.manager, mode: recipe.mode, root: unit.installRoot, target }),
     t("deps_log_key", { key, volume }),
     ...(registry ? [t("deps_log_registry", { url: registry.url, secret: registry.tokenSecret ?? "-" })] : []),
     ...recipe.commands.map((c) => `$ ${c.join(" ")}`),
@@ -346,21 +359,21 @@ async function installPlanned(unit: InstallUnit, input: PrepareInput, plan: Unit
     const cacheVolume = input.cacheVolume ?? DEFAULT_CACHE_VOLUME;
     await ensureVolume(cacheVolume, { labels: labels("deps", false, false, false), helperLabels: labels("helper", true, false), image: input.imageId }, context);
     const mounts: EngineMount[] = [
-      { type: "volume", source: sourceVolumeName(input.workspace), target: "/workspace" },
-      { type: "volume", source: volume, target: recipe.target },
+      sourceMount(input.workspace),
+      { type: "volume", source: volume, target },
       { type: "volume", source: cacheVolume, target: CACHE_TARGET },
       ...(toolchainsVolume && recipe.toolchains?.some((p) => p.phase === "before-install") ? [toolchainMount(toolchainsVolume)] : []),
     ];
     const result = await runInEngine(
       {
         image: input.imageId,
-        command: ["sh", "-c", installScript(unit, recipe, registry)],
+        command: ["sh", "-c", installScript(unit, { ...recipe, target }, registry)],
         labels: labels("deps"),
         user: IMAGE_USER,
         network: "bridge",
         mounts,
         workdir: "/workspace",
-        env: { ...recipe.installEnv, JGATES_DEPS_KEY: key, JGATES_DEPS_MARKER: `${recipe.target}/${MARKER_FILE}` },
+        env: { ...recipe.installEnv, JGATES_DEPS_KEY: key, JGATES_DEPS_MARKER: `${target}/${MARKER_FILE}` },
         resources: { memoryMb: 4096, cpus: 2, pids: 4096, tmpfsMb: 1024 },
         tmpExec: true,
         // The token goes through standard input only (never an argument or a --env of docker run).

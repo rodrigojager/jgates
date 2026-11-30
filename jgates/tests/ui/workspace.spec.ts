@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
-import { startServer, type Fixture } from "./support";
+import { IN_IMAGE, startServer, type Fixture } from "./support";
 
 // The Workspace area on the main fixture (three components). Components and why they were detected, the
 // discovery mode and the scope written by patch into .jgates/workspace.yml (comments stay), the preview of what an
@@ -49,6 +49,8 @@ function mainFixture(): Fixture {
 
 test("Workspace shows the components, the scope preview, the mode by patch and the Ambiente tab", async ({ page }) => {
   const fixture = mainFixture();
+  // Keep the navigation check independent of the host engine's readiness probe.
+  Object.assign(fixture.env, IN_IMAGE);
   const file = path.join(fixture.dir, ".jgates", "workspace.yml");
   let server: Awaited<ReturnType<typeof startServer>> | null = null;
   try {

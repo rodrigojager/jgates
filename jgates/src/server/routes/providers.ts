@@ -164,16 +164,20 @@ async function catalogOf(entry: ProviderEntry, refresh: boolean): Promise<Models
   } catch {
     return listModelsOf(entry);
   }
-  const active = catalogRequests.get(identity);
+  const active = refresh ? undefined : catalogRequests.get(identity);
   if (active) return active;
   const cached = catalogs.get(entry.name);
   if (!refresh && cached?.identity === identity && cached.expires > Date.now()) return cached.answer;
   if (refresh) catalogs.delete(entry.name);
-  const request = listModelsOf(entry).then((answer) => {
-    if (catalogs.size >= 128) catalogs.delete(catalogs.keys().next().value!);
-    catalogs.set(entry.name, { identity, expires: Date.now() + PROVIDER_CATALOG_TTL_MS, answer });
+  const request: Promise<ModelsAnswer> = listModelsOf(entry).then((answer) => {
+    if (catalogRequests.get(identity) === request) {
+      if (catalogs.size >= 128) catalogs.delete(catalogs.keys().next().value!);
+      catalogs.set(entry.name, { identity, expires: Date.now() + PROVIDER_CATALOG_TTL_MS, answer });
+    }
     return answer;
-  }).finally(() => catalogRequests.delete(identity));
+  }).finally(() => {
+    if (catalogRequests.get(identity) === request) catalogRequests.delete(identity);
+  });
   catalogRequests.set(identity, request);
   return request;
 }

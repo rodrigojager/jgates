@@ -136,6 +136,10 @@ export function engineReason(detection: EngineDetection, locale?: string, requir
   if (code === null || code === "DISK_LOW" || code === "IMAGE_PULL_FAILED") return null;
   // The text names the engine that was checked (the configured one: Podman, a custom executable), not always Docker.
   const engine = engineLabel(runtime);
+  const endpoint = detection.facts.endpoint;
+  if (code === "ENGINE_STOPPED" && endpoint) {
+    return { ...resolveReason("ENGINE_UNREACHABLE", { engine, endpoint }, locale), ...(detection.details ? { details: detection.details } : {}) };
+  }
   const params =
     code === "UNSUPPORTED_PLATFORM"
       ? { engine, platform: `${detection.facts.os ?? "?"}/${detection.facts.arch ?? "?"}` }

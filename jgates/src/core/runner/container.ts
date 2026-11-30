@@ -15,7 +15,7 @@ import {
   IMAGE_USER,
   inspectImageSync,
   runInEngine,
-  sourceVolumeName,
+  sourceMount,
   type EngineContext,
   type EngineMount,
 } from "../engine/index.js";
@@ -423,7 +423,7 @@ export function createStepLauncher(input: StepLauncherInput): StepLauncherHook |
       };
       const workdir = pairs.some((p) => inside(p.host)) ? mapHostPaths(cwd, pairs) : CONTAINER_WORKSPACE;
       const mounts: EngineMount[] = [
-        { type: "volume", source: sourceVolumeName(input.workspaceId), target: CONTAINER_WORKSPACE },
+        sourceMount(input.workspaceId),
         { type: "bind", source: path.resolve(input.runDir), target: CONTAINER_OUTPUT },
       ];
       const env: Record<string, string> = {};

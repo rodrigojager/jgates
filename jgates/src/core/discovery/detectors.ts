@@ -1,9 +1,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
-import { matchesExactly, normalizePattern } from "./glob.js";
+import { compileWorkspacePattern, matchesExactly, normalizePattern } from "./glob.js";
 import { compareStrings } from "./walk.js";
-import type { ClassificationStatus } from "./types.js";
+import type { ClassificationStatus, WorkspaceProblem } from "./types.js";
 
 /** A component found by one detector, before explicit declarations and filters are applied. */
 export interface Candidate {
@@ -24,6 +24,7 @@ export interface DetectContext {
   byDir: Map<string, string[]>;
   read(rel: string): string | undefined;
   caseInsensitive: boolean;
+  problems: WorkspaceProblem[];
 }
 
 export function joinPath(dir: string, name: string): string {
@@ -68,7 +69,7 @@ export function buildContext(files: string[], root: string, maxBytes: number, ca
       return undefined;
     }
   };
-  return { files, byDir, read, caseInsensitive };
+  return { files, byDir, read, caseInsensitive, problems: [] };
 }
 
 function dirsWith(ctx: DetectContext, test: (name: string) => boolean): string[] {
@@ -78,13 +79,34 @@ function dirsWith(ctx: DetectContext, test: (name: string) => boolean): string[]
 }
 
 /** Members of a workspace container among `candidates` (directories), by positive and negated patterns. */
-function resolveMembers(container: string, candidates: string[], patterns: string[], ci: boolean): string[] {
-  const pos = patterns.filter((p) => !p.startsWith("!")).map(normalizePattern);
-  const neg = patterns.filter((p) => p.startsWith("!")).map((p) => normalizePattern(p.slice(1)));
+function resolveMembers(
+  ctx: DetectContext,
+  container: string,
+  candidates: string[],
+  patterns: Array<string | WorkspaceDeclaration>,
+  syntax: "npm" | "basic",
+): string[] {
+  const include: Array<(rel: string) => boolean> = [];
+  const exclude: Array<(rel: string) => boolean> = [];
+  const options = { caseInsensitive: ctx.caseInsensitive };
+  for (const declaration of patterns) {
+    const { pattern, manifest } = typeof declaration === "string" ? { pattern: declaration, manifest: "" } : declaration;
+    const negated = pattern.startsWith("!") && (syntax === "basic" || !pattern.startsWith("!("));
+    const body = negated ? pattern.slice(1) : pattern;
+    const selection = negated ? exclude : include;
+    if (syntax === "basic") {
+      const normalized = normalizePattern(body);
+      selection.push((rel) => matchesExactly(normalized, rel, options));
+      continue;
+    }
+    const matcher = compileWorkspacePattern(body, options);
+    if (matcher.error !== null) ctx.problems.push({ code: "WORKSPACE_PATTERN_UNSUPPORTED", manifest, pattern, detail: matcher.error });
+    else selection.push(matcher.match);
+  }
   return candidates.filter((d) => {
     if (!isUnder(d, container)) return false;
     const rel = relativeTo(d, container);
-    return pos.some((p) => matchesExactly(p, rel, { caseInsensitive: ci })) && !neg.some((p) => matchesExactly(p, rel, { caseInsensitive: ci }));
+    return include.some((match) => match(rel)) && !exclude.some((match) => match(rel));
   });
 }
 
@@ -154,20 +176,29 @@ export const NODE_FRAMEWORKS: FrameworkTable = [
 interface NodeManifest {
   dir: string;
   pkg: Record<string, unknown> | null;
-  patterns: string[];
+  patterns: WorkspaceDeclaration[];
 }
 
-function workspacePatterns(pkg: Record<string, unknown> | null, pnpmText: string | undefined): string[] {
-  const out: string[] = [];
+interface WorkspaceDeclaration {
+  pattern: string;
+  manifest: string;
+}
+
+function workspacePatterns(dir: string, pkg: Record<string, unknown> | null, pnpmText: string | undefined): WorkspaceDeclaration[] {
+  const out: WorkspaceDeclaration[] = [];
+  const add = (values: unknown[], name: string): void => {
+    const manifest = joinPath(dir, name);
+    for (const pattern of values) if (typeof pattern === "string") out.push({ pattern, manifest });
+  };
   const ws = pkg?.workspaces;
-  if (Array.isArray(ws)) out.push(...ws.filter((x): x is string => typeof x === "string"));
+  if (Array.isArray(ws)) add(ws, "package.json");
   else if (ws && typeof ws === "object" && Array.isArray((ws as { packages?: unknown }).packages)) {
-    out.push(...((ws as { packages: unknown[] }).packages.filter((x): x is string => typeof x === "string")));
+    add((ws as { packages: unknown[] }).packages, "package.json");
   }
   if (pnpmText !== undefined) {
     try {
       const doc = parseYaml(pnpmText, { maxAliasCount: 50 }) as { packages?: unknown } | null;
-      if (doc && Array.isArray(doc.packages)) out.push(...doc.packages.filter((x): x is string => typeof x === "string"));
+      if (doc && Array.isArray(doc.packages)) add(doc.packages, "pnpm-workspace.yaml");
     } catch {
       /* an unreadable pnpm-workspace.yaml adds no members */
     }
@@ -188,14 +219,14 @@ export function detectNode(ctx: DetectContext): Candidate[] {
       pkg = null;
     }
     const pnpmText = namesIn(ctx, dir).includes("pnpm-workspace.yaml") ? ctx.read(joinPath(dir, "pnpm-workspace.yaml")) : undefined;
-    manifests.set(dir, { dir, pkg, patterns: workspacePatterns(pkg, pnpmText) });
+    manifests.set(dir, { dir, pkg, patterns: workspacePatterns(dir, pkg, pnpmText) });
   }
 
   const memberOf = new Map<string, string>();
   const containers = new Set<string>();
   for (const m of manifests.values()) {
     if (m.patterns.length === 0) continue;
-    const members = resolveMembers(m.dir, dirs, m.patterns, ctx.caseInsensitive);
+    const members = resolveMembers(ctx, m.dir, dirs, m.patterns, "npm");
     if (members.length === 0) continue;
     containers.add(m.dir);
     for (const member of members) {
@@ -277,7 +308,7 @@ export function detectPython(ctx: DetectContext): Candidate[] {
   const memberOf = new Map<string, string>();
   for (const [dir, i] of info) {
     if (i.members.length === 0) continue;
-    const members = resolveMembers(dir, pyprojectDirs, i.members, ctx.caseInsensitive);
+    const members = resolveMembers(ctx, dir, pyprojectDirs, i.members, "basic");
     if (members.length === 0) continue;
     if (tableBody(i.text, "project") === undefined && tableBody(i.text, "tool.poetry") === undefined) i.container = true;
     for (const member of members) memberOf.set(member, dir);
@@ -366,8 +397,12 @@ export const GO_FRAMEWORKS: FrameworkTable = [
   ["github.com/gofiber/fiber", "fiber"],
 ];
 
-export function detectGo(ctx: DetectContext): Candidate[] {
-  const modDirs = dirsWith(ctx, (n) => n === "go.mod");
+const goWorkByContext = new WeakMap<DetectContext, Map<string, string>>();
+
+/** Map each listed Go module to the directory of its go.work declaration. */
+export function goWorkOf(ctx: DetectContext): Map<string, string> {
+  const cached = goWorkByContext.get(ctx);
+  if (cached) return cached;
   const workDirs = dirsWith(ctx, (n) => n === "go.work");
   const workOf = new Map<string, string>();
   for (const wd of workDirs) {
@@ -383,9 +418,16 @@ export function detectGo(ctx: DetectContext): Candidate[] {
     for (const u of uses) {
       const target = normalizePattern(wd === "." ? u : `${wd}/${u}`);
       const rel = path.posix.normalize(target || ".");
-      if (modDirs.includes(rel)) workOf.set(rel, wd);
+      if (namesIn(ctx, rel).includes("go.mod")) workOf.set(rel, wd);
     }
   }
+  goWorkByContext.set(ctx, workOf);
+  return workOf;
+}
+
+export function detectGo(ctx: DetectContext): Candidate[] {
+  const modDirs = dirsWith(ctx, (n) => n === "go.mod");
+  const workOf = goWorkOf(ctx);
   return modDirs.map((dir) => {
     const text = ctx.read(joinPath(dir, "go.mod")) ?? "";
     const evidence = [joinPath(dir, "go.mod"), ...namesIn(ctx, dir).filter((n) => n === "go.sum").map((n) => joinPath(dir, n))];
@@ -424,7 +466,7 @@ export function detectCargo(ctx: DetectContext): Candidate[] {
   const containers = new Set<string>();
   for (const [dir, i] of info) {
     if (i.members.length === 0) continue;
-    const members = resolveMembers(dir, dirs, i.members, ctx.caseInsensitive);
+    const members = resolveMembers(ctx, dir, dirs, i.members, "basic");
     if (members.length === 0) continue;
     if (!i.hasPackage) containers.add(dir);
     for (const member of members) memberOf.set(member, dir);

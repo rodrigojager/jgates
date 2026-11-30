@@ -1,13 +1,17 @@
 // What a tool instance would run, rendered from the same adapter code the plan uses (the adapter's plan() builds the
 // command), so the area of the tool shows the command of the plan and not a second description of it. Nothing runs.
 import { externalAdapter } from "../plan/adapters.js";
+import { DEFAULT_TIMEOUT_SECONDS } from "../plan/build.js";
 import { resolveReadable } from "../config/resolve/index.js";
 import { builtinManifests } from "../../adapters/manifests.js";
 import { localizedAdapterName } from "../catalog/index.js";
 import { discoverWorkspace } from "../discovery/index.js";
+import { extensionRepository, hasExtension } from "../extension/key.js";
+import { imageSettingOf, type ImageSetting } from "../extension/pins.js";
+import { workspaceId } from "../ids/index.js";
+import { imageToolCatalogue, normalizeToolVersion, toolsImageTarget } from "../tools-image/index.js";
 import { resolveToolBindings, type ToolInstance } from "./index.js";
 
-const DEFAULT_TIMEOUT_SECONDS = 30 * 60;
 // The defaults of the step container (core/engine DEFAULT_RESOURCES).
 const DEFAULT_MEMORY_MB = 4096;
 const DEFAULT_CPUS = 2;
@@ -39,7 +43,9 @@ export interface ExecutionView {
   reason: string | null;
   command: RenderedCommand | null;
   runtime: { name: string; interpreter: string | null; available: boolean } | null;
+  target: { image: ImageSetting; where: "tools-image" | "extension-image" | "ready-image" | "host"; reference: string | null };
   toolVersion: string | null;
+  versionOrigin: "adapter" | "image-inventory" | "not-reported";
   availability: { status: string; reason: string | null } | null;
   /** The limits the step of this instance runs with and where each value comes from; null without a process of its own. */
   limits: ExecutionLimits | null;
@@ -86,6 +92,16 @@ function declaredByTemplate(dir: string, config: Record<string, unknown>, id: st
   return { id, adapter: entry.adapter, component, componentRoot, runner: "container" };
 }
 
+function executionTarget(dir: string, runner: string, image: ImageSetting, env: NodeJS.ProcessEnv): ExecutionView["target"] {
+  if (image === "extension") {
+    // The repository identifies the workspace's extension without inspecting the engine for a built tag.
+    return { image, where: "extension-image", reference: hasExtension(dir) ? extensionRepository(workspaceId(dir)) : null };
+  }
+  if (image !== "tools") return { image, where: "ready-image", reference: image };
+  if (runner !== "container") return { image, where: "host", reference: null };
+  return { image, where: "tools-image", reference: toolsImageTarget(env).reference };
+}
+
 export function renderExecution(dir: string, instanceId: string, env: NodeJS.ProcessEnv = process.env): ExecutionView | null {
   // What the files hold, also while a key written by hand makes the configuration invalid.
   const resolved = resolveReadable(dir);
@@ -93,6 +109,9 @@ export function renderExecution(dir: string, instanceId: string, env: NodeJS.Pro
   const bound = resolveToolBindings(dir).instances.find((i) => i.id === instanceId) ?? declaredByTemplate(dir, config, instanceId);
   if (!bound) return null;
   const manifest = builtinManifests().find((m) => m.id === bound.adapter);
+  const tools = typeof config.tools === "object" && config.tools !== null ? (config.tools as Record<string, unknown>) : {};
+  const body = tools[bound.id];
+  const toolBody = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
   const base = {
     instance: bound.id,
     adapter: bound.adapter,
@@ -101,16 +120,15 @@ export function renderExecution(dir: string, instanceId: string, env: NodeJS.Pro
     context: { granularity: manifest?.granularity ?? [], minimumContext: manifest?.minimumContext ?? [], componentRoot: bound.componentRoot },
     limitations: manifest?.limitations ?? [],
     runner: bound.runner,
+    target: executionTarget(dir, bound.runner, imageSettingOf(toolBody), env),
   };
-  const none = (reason: string): ExecutionView => ({ ...base, planned: false, reason, command: null, runtime: null, toolVersion: null, availability: null, limits: null, network: false, output: null, configFiles: [], conditions: [] });
+  const none = (reason: string): ExecutionView => ({ ...base, planned: false, reason, command: null, runtime: null, toolVersion: null, versionOrigin: "not-reported", availability: null, limits: null, network: false, output: null, configFiles: [], conditions: [] });
   const adapter = externalAdapter(bound.adapter);
   if (!adapter || !manifest) return none("NO_OWN_PROCESS");
 
   const execution = typeof config.execution === "object" && config.execution !== null ? (config.execution as Record<string, unknown>) : {};
   // The same order the plan uses (core/plan/build.ts): the tool's own limit, then the global one, then JGates' default.
-  const tools = typeof config.tools === "object" && config.tools !== null ? (config.tools as Record<string, unknown>) : {};
-  const toolBody = tools[bound.id];
-  const toolTimeout = typeof toolBody === "object" && toolBody !== null ? (toolBody as Record<string, unknown>).timeoutSeconds : undefined;
+  const toolTimeout = toolBody.timeoutSeconds;
   const hasToolTimeout = typeof toolTimeout === "number" && Number.isFinite(toolTimeout) && toolTimeout >= 1;
   const timeoutSeconds = hasToolTimeout ? (toolTimeout as number) : typeof execution.timeoutSeconds === "number" ? execution.timeoutSeconds : DEFAULT_TIMEOUT_SECONDS;
   const own = manifest.resources;
@@ -126,6 +144,11 @@ export function renderExecution(dir: string, instanceId: string, env: NodeJS.Pro
   };
   const planned = adapter.plan({ dir, env, tool: bound.id, capability: manifest.capabilities[0] ?? "", componentRoot: bound.componentRoot, timeoutSeconds, config });
   const container = planned.command.container;
+  const inventoryVersion = base.target.where === "tools-image" && planned.toolVersion !== null
+    ? imageToolCatalogue(env)?.tools[planned.imageTool ?? manifest.toolName]
+    : undefined;
+  const versionOrigin = planned.toolVersion === null ? "not-reported"
+    : inventoryVersion !== undefined && normalizeToolVersion(inventoryVersion) === planned.toolVersion ? "image-inventory" : "adapter";
   return {
     ...base,
     planned: true,
@@ -140,6 +163,7 @@ export function renderExecution(dir: string, instanceId: string, env: NodeJS.Pro
     },
     runtime: planned.runtime,
     toolVersion: planned.toolVersion,
+    versionOrigin,
     availability: planned.availability,
     limits,
     network: planned.network,

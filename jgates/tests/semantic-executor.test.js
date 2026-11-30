@@ -76,7 +76,7 @@ test("host tools: reads go through the scope guard, sensitive and excluded files
     const run = (name, args) => tools.execute({ id: "1", name, arguments: args }, ctx);
     const read = run("read_file", { path: "src/app.js" });
     assert.equal(read.isError, false);
-    assert.match(read.content, /^<repository-file path="src\/app\.js" lines="1-3" of="3" trust="untrusted-data">/);
+    assert.match(read.content, /^<repository-file path="src\/app\.js" lines="1-2" of="2" trust="untrusted-data">/);
     assert.equal(read.content.includes("ops@example.com"), false, "the e-mail is masked before it leaves");
     assert.match(run("read_file", { path: ".env" }).content, /^REFUSED \(SENSITIVE_FILE\)/);
     assert.match(run("read_file", { path: "vendor/lib.js" }).content, /^REFUSED \(EXCLUDED_BY_SETTINGS\)/);
@@ -247,8 +247,8 @@ test("a Semantic run with an OpenAI-compatible provider runs the tool loop over 
     { choices: [{ message: { content: "", tool_calls: [{ id: "a1", type: "function", function: { name: "read_file", arguments: '{"path":"src/app.js"}' } }] } }], usage: { prompt_tokens: 300, completion_tokens: 20 } },
     { choices: [{ message: { content: JSON.stringify({ summary: "Nothing wrong in src/app.js.", examined: ["src/app.js"] }) } }], usage: { prompt_tokens: 500, completion_tokens: 40 } },
   ]);
-  const ws = setupWorkspace("jg-exec-http", { "src/app.js": "exports.answer = () => 42;\n" }, { provider: "openai-compatible", extra: [`    baseUrl: ${server.url}/v1`, "    apiKeyEnv: JG_EXEC_HTTP_KEY", "    reasoningEffort: medium"] });
   process.env.JG_EXEC_HTTP_KEY = "test-key-not-real";
+  const ws = setupWorkspace("jg-exec-http", { "src/app.js": "exports.answer = () => 42;\n" }, { provider: "openai-compatible", extra: [`    baseUrl: ${server.url}/v1`, "    apiKeyEnv: JG_EXEC_HTTP_KEY", "    reasoningEffort: medium"] });
   try {
     const { result, outcome, investigation } = await runInvestigation(ws, { scope: { mode: "selected", subjects: [{ kind: "path", value: "src" }] } });
     assert.equal(outcome.state, "completed", JSON.stringify(outcome.reason));
@@ -310,11 +310,11 @@ test("agent CLI wrapper: restricted read-only arguments, a staged scope, claims 
     for (const e of events) assert.equal(validEvent(e), true, `${JSON.stringify(e)} ${JSON.stringify(validEvent.errors)}`);
     assert.equal(fs.existsSync(path.join(result.runDir, "work", "scope")), false);
 
-    // The same CLI answering "confirmed" without valid evidence for another candidate ID: the artifact is invalid.
+    // A malformed candidate verdict leaves the review incomplete after the bounded repair.
     const bad = await runInvestigation(ws, { scope: { mode: "selected", subjects: [{ kind: "path", value: "src" }] }, agentCli: { command: process.execPath, prefixArgs: [FAKE_CLI, "--fake-mode=answer", "--fake-verdict=probably"] } });
-    assert.equal(bad.outcome.state, "invalid");
-    assert.equal(bad.result.decision, "invalid");
-    assert.equal(bad.result.exitCode, 3);
+    assert.equal(bad.outcome.state, "budget-exhausted");
+    assert.equal(bad.result.decision, "incomplete");
+    assert.equal(bad.result.exitCode, 2);
     assert.equal(bad.investigation.candidates[0].status, "unresolved");
   } finally {
     ws.cleanup();
@@ -584,7 +584,7 @@ test("a targeted method is complete when its own work is done; the files it did 
   const ws = setupWorkspace("jg-exec-focus", { "src/app.js": "exports.answer = () => 42;\n", "docs/guide.md": "# Guide\n" });
   try {
     const turns = () => recordingScript({ hunt: [{ toolCalls: [{ name: "read_file", arguments: { path: "src/app.js" } }], usage: usage(10, 5) }, { text: JSON.stringify({ summary: "Clean.", examined: ["src/app.js"] }), usage: usage(10, 5) }] }).script;
-    // The whole-scope method: a subject nobody read leaves it incomplete, and the result says which, in words.
+    // The whole-scope method identifies the subject with no declared read evidence.
     const { setLocale, getLocale } = await load("i18n/index.js");
     const before = getLocale();
     setLocale("en");
@@ -592,7 +592,7 @@ test("a targeted method is complete when its own work is done; the files it did 
       const whole = await runInvestigation(ws, { script: turns() });
       assert.equal(whole.investigation.complete, false);
       assert.equal(whole.result.decision, "incomplete");
-      assert.match(whole.outcome.reason, /The review finished, but \d+ files? of the scope (was|were) never read \(.*docs\/guide\.md.*\), so it is not complete\./);
+      assert.match(whole.outcome.reason, /The review finished, but no artifact declared \d+ files? of the scope as read \(.*docs\/guide\.md.*\), so it is not complete\./);
       assert.match(whole.result.summary, /Semantic run incomplete \(it finished without examining everything it had to\)/);
       assert.ok(whole.investigation.coverage.gaps.some((g) => g.code === "NOT_EXAMINED" && g.path === "docs/guide.md"));
 

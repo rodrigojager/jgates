@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { formatSize } from "../../components/format";
 import { api } from "../../api";
-import { Dialog, ErrorNotice, Loading, Pill, useAsync } from "../../components/common";
+import { Dialog, ErrorNotice, Loading, Pill, Updating, useAsync } from "../../components/common";
 import { Icon, type IconName } from "../../components/icons";
 import { PageHeader } from "../../components/page";
 import { useToast } from "../../components/Toast";
@@ -203,7 +203,13 @@ function DeleteDialog({ workspace, onClose, onDone }: { workspace: WorkspaceRow;
 }
 
 export default function StorageScreen() {
-  const storage = useAsync(() => api<StorageData>("GET", "/api/storage"), "storage");
+  const freshEngineFacts = useRef(false);
+  const storage = useAsync(async (signal) => {
+    const fresh = freshEngineFacts.current;
+    const data = await api<StorageData>("GET", fresh ? "/api/storage?fresh=1" : "/api/storage", undefined, signal);
+    if (!signal.aborted && fresh) freshEngineFacts.current = false;
+    return data;
+  }, "storage");
   const [relink, setRelink] = useState<WorkspaceRow | null>(null);
   const [removing, setRemoving] = useState<WorkspaceRow | null>(null);
   const [cleanup, setCleanup] = useState<CleanupRequest | null>(null);
@@ -211,6 +217,7 @@ export default function StorageScreen() {
   if (storage.error) return <ErrorNotice error={storage.error} onRetry={storage.reload} />;
   const d = storage.data as StorageData;
   const finished = () => {
+    if (cleanup) freshEngineFacts.current = true;
     setRelink(null);
     setRemoving(null);
     setCleanup(null);
@@ -320,7 +327,8 @@ export default function StorageScreen() {
       <section className="stack" aria-labelledby="storage-workspaces">
         <h2 id="storage-workspaces">{t("storage_workspaces")}</h2>
         <div className="card flat table-wrap">
-          <table className="stack-table" aria-label={t("storage_workspaces")}>
+          <Updating active={storage.reloading} />
+          <table className="stack-table" aria-label={t("storage_workspaces")} aria-busy={storage.reloading}>
             <thead>
               <tr>
                 <th scope="col">{t("storage_col_workspace")}</th>

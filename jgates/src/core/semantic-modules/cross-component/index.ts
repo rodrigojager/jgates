@@ -19,7 +19,7 @@
 //                 consumers assume, nor requires every chain step to be evidenced and re-established in a fresh context.
 //                 This module adds that structure and states no attack-class checklist of its own.
 import path from "node:path";
-import type { ArtifactCheck, ArtifactCheckContext, InvestigationModule, ModuleApplicability, ModuleApplicabilityInput, ModuleBriefInput, ModuleFinalizeInput, ModuleFinalizeOutput } from "../../semantic-executor/index.js";
+import { SEVERITY_SHAPE, type ArtifactCheck, type ArtifactCheckContext, type InvestigationModule, type ModuleApplicability, type ModuleApplicabilityInput, type ModuleBriefInput, type ModuleFinalizeInput, type ModuleFinalizeOutput } from "../../semantic-executor/index.js";
 import { briefJson, checkCandidates, checkVerdict, isCodePath, isObj, isTestPath, list, seenRef, str } from "../complementary/shared.js";
 
 export const CROSS_COMPONENT_METHOD = "cross-component";
@@ -63,8 +63,8 @@ export function componentFacts(input: Pick<ModuleApplicabilityInput, "readableFi
 const factsOf = (inputs: Readonly<Record<string, unknown>> | undefined): ComponentFacts => (inputs?.facts as ComponentFacts | undefined) ?? { components: [], edges: [] };
 
 const MAP_SHAPE = `{"summary": "...", "components": [{"id": "<component id>", "guarantees": [{"statement": "what it guarantees to its callers", "path": "...", "line": 12}], "assumptions": [{"statement": "what it assumes about its inputs or callers", "path": "...", "line": 12, "relies_on": "<component id>"}]}], "flows": [{"id": "F1", "principal": "who starts it", "steps": [{"component": "<component id>", "path": "...", "line": 12, "action": "..."}]}]}`;
-const HUNT_SHAPE = `{"summary": "...", "flows": [{"id": "F1", "state": "examined|pending", "reason": "required when pending"}], "candidates": [{"title": "...", "path": "the step where the violation lands", "line": 12, "severity": "blocking|important|suggestion|nit", "rationale": "...", "flow": "F1", "violated": "${VIOLATIONS.join("|")}", "gap": "the guarantee one component gives versus what the next assumes", "steps": [{"path": "...", "line": 12, "action": "what the principal does here", "output": "what it obtains for the next step"}]}]}`;
-const CHALLENGE_SHAPE = `{"candidateId": "C1", "confirmation": "confirmed|rejected|needs-validation", "reason": "...", "evidence": [{"path": "...", "line": 12, "note": "..."}], "severity": "optional correction", "steps": [{"index": 1, "established": true, "note": "..."}]}`;
+const HUNT_SHAPE = `{"summary": "...", "flows": [{"id": "F1", "state": "examined|pending", "reason": "required when pending"}], "candidates": [{"title": "...", "path": "the step where the violation lands", "line": 12, "severity": "${SEVERITY_SHAPE}", "rationale": "...", "flow": "F1", "violated": "${VIOLATIONS.join("|")}", "gap": "the guarantee one component gives versus what the next assumes", "steps": [{"path": "...", "line": 12, "action": "what the principal does here", "output": "what it obtains for the next step"}]}]}`;
+const CHALLENGE_SHAPE = `{"candidateId": "C1", "confirmation": "confirmed|rejected|needs-validation", "reason": "...", "evidence": [{"path": "...", "line": 12, "note": "..."}], "severity": "${SEVERITY_SHAPE} (optional correction)", "steps": [{"index": 1, "established": true, "note": "..."}]}`;
 
 type Ref = { path: string; line: number | null };
 

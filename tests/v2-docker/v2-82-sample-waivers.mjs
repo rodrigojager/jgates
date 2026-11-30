@@ -22,7 +22,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 //   4. `jgates run --no-waivers` counts them again: the same findings as the first run, none waived, both waivers listed
 //      under `waivers.refused`.
 // The runs change nothing in the clone, the sample's tree hash is the same before and after, no container of the clone's
-// workspace and no new JGates temporary file (os.tmpdir()/jgates-*) is left. The clone and the engine objects of its
+// workspace and no new JGates temporary file (jgates-*) is left in the CLI's temporary folder. The clone and the engine objects of its
 // workspace (by label) are removed by the test's own cleanup.
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -81,8 +81,8 @@ function changedPaths(before, after) {
   return [...paths].filter((p) => before.get(p) !== after.get(p)).sort();
 }
 
-/** The JGates temporary entries of the system temporary folder. */
-const jgatesTemp = () => new Set(fs.readdirSync(os.tmpdir()).filter((name) => /^jgates-/i.test(name)));
+/** The JGates temporary entries of this scenario's isolated CLI. */
+const jgatesTemp = (dir) => fs.readdirSync(dir).filter((name) => /^jgates-/i.test(name));
 
 /** A local date (YYYY-MM-DD) some days from today, as the dialog's ready dates give it. */
 function localDate(days) {
@@ -125,11 +125,12 @@ test("V2-82 (real engine): on a clone of the sample, two findings dismissed unti
 
   // The clone, in a fresh scratch folder; the sample is only read (cloned and hashed).
   const sourceBefore = treeHash(source);
-  const tempBefore = jgatesTemp();
   fs.mkdirSync(scratchBase(), { recursive: true });
   scratch = fs.realpathSync(fs.mkdtempSync(path.join(scratchBase(), "v2-82-waivers-")));
   const project = path.join(scratch, "projeto-teste-jgates");
   const home = path.join(scratch, "home");
+  const temp = path.join(scratch, "tmp");
+  fs.mkdirSync(temp);
   git(scratch, ["clone", "--quiet", "--no-hardlinks", source, project]);
   git(project, ["checkout", "--quiet", "master"]);
   fs.mkdirSync(home);
@@ -137,7 +138,7 @@ test("V2-82 (real engine): on a clone of the sample, two findings dismissed unti
   const waiverFile = path.join(project, ".jgates", "waivers.json");
   assert.equal(fs.existsSync(waiverFile), false, "the sample commits no waiver file");
 
-  const baseEnv = { ...process.env, JGATES_HOME: home, JGATES_IMAGE_JSON: "", JGATES_TOOLS_IMAGE: IMAGE, JGATES_NO_CACHE: "1", JGATES_LOCALE: "en", NO_COLOR: "1", JGATES_POLICY_DIR: "", JGATES_POLICY_SHA256: "" };
+  const baseEnv = { ...process.env, TEMP: temp, TMP: temp, TMPDIR: temp, JGATES_HOME: home, JGATES_IMAGE_JSON: "", JGATES_TOOLS_IMAGE: IMAGE, JGATES_NO_CACHE: "1", JGATES_LOCALE: "en", NO_COLOR: "1", JGATES_POLICY_DIR: "", JGATES_POLICY_SHA256: "" };
   // The real engine (the node test runs name a missing engine client by default, tests/setup/in-image.mjs).
   if (baseEnv.JGATES_CONTAINER_RUNTIME === "jgates-test-no-engine") delete baseEnv.JGATES_CONTAINER_RUNTIME;
   const cli = (args, { locale = "en", timeout = 1_500_000 } = {}) => spawnSync(process.execPath, [MAIN, ...args], { cwd: project, encoding: "utf8", env: { ...baseEnv, JGATES_LOCALE: locale }, input: "", timeout, maxBuffer: 256 * 1024 * 1024 });
@@ -265,6 +266,5 @@ test("V2-82 (real engine): on a clone of the sample, two findings dismissed unti
   // The sample was only read; no container of the workspace and no JGates temporary file is left.
   assert.equal(treeHash(source), sourceBefore, "the sample project is byte-identical (tree hash) before and after");
   assert.deepEqual(lines(docker(["ps", "-aq", "--filter", `label=org.jgates.workspace=${workspace}`]).out), [], "no container of the clone's workspace is left");
-  const leftover = [...jgatesTemp()].filter((name) => !tempBefore.has(name));
-  assert.deepEqual(leftover, [], `no JGates temporary file is left in ${os.tmpdir()}`);
+  assert.deepEqual(jgatesTemp(temp), [], `no JGates temporary file is left in ${temp}`);
 });

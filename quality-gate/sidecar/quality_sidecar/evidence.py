@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import json
 import xml.etree.ElementTree as ET
-from collections import defaultdict
+from collections import defaultdict, deque
 from pathlib import Path
-from typing import Any, Iterable, Mapping
+from typing import Any, Callable, Iterable, Mapping
 
 from .detectors import relative_path
 from .findings import Finding
+from .i18n import translate
 from .provenance import json_provenance, junit_provenance, validate_provenance
 from .tools import ToolResult
 
@@ -142,6 +143,58 @@ def _cycles(nodes: Iterable[str], edges: list[tuple[str, str]]) -> list[list[str
     return result
 
 
+def _cycle_path(members: list[str], edges: list[tuple[str, str]]) -> list[str]:
+    """Shortest directed cycle through the smallest member, with a stable tie-break."""
+    start = min(members)
+    group = set(members)
+    adjacency: dict[str, set[str]] = defaultdict(set)
+    for source, target in edges:
+        if source in group and target in group:
+            adjacency[source].add(target)
+
+    parent: dict[str, str | None] = {start: None}
+    pending = deque([start])
+    while pending:
+        node = pending.popleft()
+        for target in sorted(adjacency[node]):
+            if target == start:
+                path = [start]
+                step: str | None = node
+                while step is not None:
+                    path.append(step)
+                    step = parent[step]
+                return list(reversed(path))
+            if target not in parent:
+                parent[target] = node
+                pending.append(target)
+    return []
+
+
+def _cycle_messages(
+    groups: list[list[str]],
+    edges: list[tuple[str, str]],
+    label: Callable[[str], str],
+    locale: str | None,
+) -> Iterable[tuple[list[str], str]]:
+    if not groups:
+        return
+    group_of = {node: index for index, group in enumerate(groups) for node in group}
+    group_edges: dict[int, list[tuple[str, str]]] = defaultdict(list)
+    for source, target in edges:
+        index = group_of.get(source)
+        if index is not None and index == group_of.get(target):
+            group_edges[index].append((source, target))
+    for index, group in enumerate(groups):
+        cycle = _cycle_path(group, group_edges[index])
+        if cycle:
+            route = " -> ".join(map(label, cycle))
+            key = "dependency_cycle_group" if len(group) > len(cycle) - 1 else "dependency_cycle"
+        else:
+            route = ", ".join(map(label, group))
+            key = "dependency_cycle_members"
+        yield group, translate(locale, key, route=route, count=len(group))
+
+
 def analyze_dependency_graphs(
     root: Path,
     cli_paths: list[str],
@@ -154,6 +207,7 @@ def analyze_dependency_graphs(
     require_provenance: bool = False,
     expected_source_commit: str | None = None,
     max_age_seconds: int | None = None,
+    locale: str | None = "en",
 ) -> tuple[list[ToolResult], list[Finding], list[dict[str, Any]]]:
     section = policy.get("dependencyGraph") or {}
     if not isinstance(section, dict):
@@ -214,16 +268,19 @@ def analyze_dependency_graphs(
                     inbound[target].add(source)
                 cycle_items = _cycles(nodes, edges)
                 if not cycles_allowed:
-                    for cycle in cycle_items:
-                        report_findings.append(Finding(
+                    for cycle, message in _cycle_messages(cycle_items, edges, str, locale):
+                        # The existing fingerprint includes the original English membership message.
+                        finding = Finding(
                             tool="dependency-graph",
                             rule="dependency.cycle",
                             severity="high",
                             category="architecture-policy",
                             path=cycle[0],
-                            message=f"Dependency cycle detected: {' -> '.join(cycle)}.",
+                            message=translate("en", "dependency_cycle", route=" -> ".join(cycle)),
                             metadata={"nodes": cycle, "graph": graph.get("name") or graph_index},
-                        ))
+                        )
+                        finding.message = message
+                        report_findings.append(finding)
                 for node in sorted(nodes):
                     fan_in, fan_out = len(inbound[node]), len(outbound[node])
                     if fan_in_limit and fan_in > fan_in_limit:

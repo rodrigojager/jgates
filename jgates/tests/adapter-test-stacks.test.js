@@ -410,8 +410,8 @@ test("test runner parsers: go test -json, coverprofile, TRX, Cobertura, llvm-cov
   assert.deepEqual(trx.cases.map((c) => [c.name, c.status, c.file, c.line]), [["A.B.Fails", "failed", "T.cs", 12], ["A.B.Ok", "passed", null, null]]);
   assert.equal(dotnetTest.parseTrx([], () => null).ok, false, "no TRX is no report");
   assert.equal(dotnetTest.parseTrx(["<html/>"], () => null).ok, false);
-  const cob = dotnetTest.parseCobertura(['<coverage line-rate="0.5" lines-covered="3" lines-valid="6">']);
-  assert.deepEqual([cob.covered, cob.total], [3, 6]);
+  const summaryOnly = dotnetTest.parseCobertura(['<coverage line-rate="0.5" lines-covered="3" lines-valid="6"/>']);
+  assert.equal(summaryOnly.ok, false, "positive coverage totals without line identities are unmeasured");
   assert.equal(dotnetTest.parseCobertura(["<coverage>"]).ok, false);
   assert.deepEqual(dotnetTest.fsCheckProperties("using FsCheck.Xunit;\nclass T {\n  [Property]\n  public bool P(int a) => true;\n  [Fact]\n  public void F() {}\n  public void Q() { Prop.ForAll<int>(x => true).QuickCheckThrowOnFailure(); }\n}\n").names, ["P", "Q"]);
 

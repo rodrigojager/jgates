@@ -10,8 +10,8 @@ import { docker, dockerAvailable } from "./dev-docker.mjs";
 
 // Format-check adapter with the real engine (npm run test:docker; never part of npm test): ruff format, prettier,
 // gofmt, cargo fmt and dotnet format run through `jgates run` in step containers of the local development image
-// jgates-tools:dev. Each stack has an unformatted fixture (the files the formatter would change are blocking findings)
-// and a formatted twin (it passes). Nothing runs as a host process: every step is a `docker run` of the image, and the
+// jgates-tools:dev. Each stack has an unformatted fixture with blocking findings and a formatted twin.
+// The required .NET check needs restore evidence to pass. Every step is a `docker run` of the image, and the
 // project folder is byte for byte the same afterwards. The image is selected with JGATES_TOOLS_IMAGE; the host-side
 // probes read the package's mirror of the image's image.json, so there is no stand-in for any tool on the host.
 
@@ -141,7 +141,7 @@ function assertRanInContainers(doc, ws) {
  * The bad project fails its check (a finding of the tool, or a failed decision) and the clean one passes, both through
  * the real engine and both leaving the project folder untouched.
  */
-function scenario(name, { bad, clean, tool, rule, badStage = "completed", blocking = true, check = () => {} }) {
+function scenario(name, { bad, clean, tool, rule, badStage = "completed", blocking = true, cleanDecision = "passed", check = () => {} }) {
   test(name, () => {
     for (const kind of ["bad", "clean"]) {
       const p = makeProject(kind === "bad" ? bad : clean);
@@ -163,7 +163,7 @@ function scenario(name, { bad, clean, tool, rule, badStage = "completed", blocki
       } else {
         assert.equal(stage.state, "completed", `clean: ${summary(doc)}\n${logsOf(doc).slice(-2500)}`);
         assert.equal(found(doc, rule.tool ?? tool).length, 0, `clean: no finding: ${summary(doc)}`);
-        assert.equal(doc.decision, "passed", `clean: ${summary(doc)}\n${logsOf(doc).slice(-2500)}`);
+        assert.equal(doc.decision, cleanDecision, `clean: ${summary(doc)}\n${logsOf(doc).slice(-2500)}`);
         check(doc, p, "clean");
       }
     }
@@ -202,9 +202,14 @@ scenario("format-check rust: cargo fmt --check flags the unformatted crate and t
   clean: { copy: path.join(FORMAT_FIXTURES, "rust", "clean"), tools: formatTools("cargo-fmt", "rustfmt") },
 });
 
-scenario("format-check csharp: dotnet format whitespace flags the unformatted file and the formatted twin passes", {
+scenario("format-check csharp: dotnet format whitespace flags the unformatted file and the unrestored clean twin stays incomplete", {
   tool: "dotnet-format",
   rule: { tool: "dotnet-format", id: "format-check.unformatted", path: "Program.cs" },
   bad: { copy: path.join(FORMAT_FIXTURES, "csharp", "bad"), tools: formatTools("dotnet-format", "dotnet") },
   clean: { copy: path.join(FORMAT_FIXTURES, "csharp", "clean"), tools: formatTools("dotnet-format", "dotnet") },
+  cleanDecision: "incomplete",
+  check(doc) {
+    const stage = doc.stages.find((item) => item.id === "dotnet-format#format-check");
+    assert.match(stage.reason, /verified whitespace only.*Projects without restore evidence: FormatFixture\.csproj/);
+  },
 });

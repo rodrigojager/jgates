@@ -7,11 +7,9 @@ import { PassThrough } from "node:stream";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-// A run that ends with a tool missing (container-first, ADR-0004): the tool comes from the JGates tools image, so the
-// run never offers to install it on the host. On a terminal it lists what is missing with the image as the way to get
-// it and asks nothing to install; with --json, --ci or without a terminal it asks nothing, the exit code is the same as
-// before and the message points to `jgates doctor`. JGates runs in in-image mode here with an image.json that lacks
-// Ruff (tests/setup/image-json.mjs); nothing touches the network.
+// A required tool missing from the JGates tools image refuses the plan at startup (ADR-0004, finding 13).
+// Interactive and non-interactive callers get the same reason and setup guidance without a host install prompt.
+// The in-image metadata lacks Ruff (tests/setup/image-json.mjs), so the checks do not use the network.
 
 process.env.JGATES_LOCALE = "en";
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -94,35 +92,45 @@ async function interactiveRun(p, answers) {
   }
 }
 
-test("a run blocked by a tool the tools image lacks lists it with the image's cause and asks nothing to install", async () => {
+test("a required tool missing from the image refuses the interactive run without an installation offer", async () => {
   const p = project();
   try {
     const r = await interactiveRun(p, "y\ny\n");
     assert.doesNotMatch(r.asked, /Install the essential items now/);
     assert.doesNotMatch(r.asked, /Run again now/);
     assert.equal(r.calls.length, 0, "nothing ran through the executor: " + JSON.stringify(r.calls));
-    assert.equal(r.out.match(/Decision: /g).length, 1, "the run happened once:\n" + r.out);
-    assert.equal(r.code, 2);
+    assert.equal(r.code, 3, r.out + r.err);
+    assert.equal(r.out, "");
+    assert.match(r.err, /ERROR PLAN_NOT_APPROVABLE/);
+    assert.match(r.err, /TOOL_UNAVAILABLE/);
+    assert.match(r.err, /not in the JGates tools image/);
+    assert.match(r.err, /jgates setup/);
   } finally {
     p.cleanup();
   }
 });
 
-test("with --json, --ci and without a terminal nothing is asked, the exit code is the one of today and the message cites jgates doctor; the stage names the image", () => {
+test("JSON, CI and non-interactive callers get the same refusal and image setup guidance without an installation offer", () => {
   const p = project();
   try {
     for (const extra of [["--json"], ["--ci", "--json"], ["--no-interactive"], []]) {
       const r = p.cli(["run", "--cwd", p.dir, "--only", "tool:ruff", ...extra]);
-      assert.equal(r.code, 2, extra.join(" ") + "\n" + r.out + r.err);
-      assert.doesNotMatch(r.out + r.err, /\[y\/N\]/);
-      assert.match(r.err, /jgates doctor/, extra.join(" "));
-      assert.doesNotMatch(r.err, /doctor --fix|pip install/, extra.join(" "));
+      const output = r.out + r.err;
+      assert.equal(r.code, 3, extra.join(" ") + "\n" + output);
+      assert.doesNotMatch(output, /\[y\/N\]|doctor --fix|pip install/);
+      assert.match(output, /PLAN_NOT_APPROVABLE/);
+      assert.match(output, /TOOL_UNAVAILABLE/);
+      assert.match(output, /not in the JGates tools image/);
+      assert.match(output, /jgates setup/);
+      if (extra.includes("--json")) {
+        assert.equal(r.doc.code, "PLAN_NOT_APPROVABLE");
+        assert.equal(r.doc.executed, false);
+        assert.equal(r.doc.stages, undefined);
+        const blocker = r.doc.blockers.find(({ items }) => items?.includes("ruff#lint"));
+        assert.equal(blocker?.code, "TOOL_UNAVAILABLE");
+      }
       assert.equal(fs.existsSync(path.join(p.home, "tools", "python")), false, "nothing was installed");
     }
-    const json = p.cli(["run", "--cwd", p.dir, "--only", "tool:ruff", "--json"]);
-    const stage = json.doc.stages.find((s) => s.id === "ruff#lint");
-    assert.equal(stage.state, "blocked");
-    assert.match(stage.reason, /jgates setup/);
   } finally {
     p.cleanup();
   }

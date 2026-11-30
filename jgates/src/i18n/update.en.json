@@ -2,7 +2,7 @@
   "update_description": "Checks the JGates repository for a newer version and, after you confirm, installs it the same way as this one. Uses the network only when you run it.",
   "update_option_check": "Only checks; installs nothing.",
   "update_option_yes": "Installs the update without asking.",
-  "update_option_ref": "Branch or tag to compare with (default main).",
+  "update_option_ref": "Branch or tag to compare with (default main). Accepts fully qualified refs such as refs/heads/main and refs/tags/main. A bare name selects the branch first.",
   "update_unexpected_argument": "Unexpected argument: {name}",
   "update_usage": "Use: jgates update [--check] [--yes] [--ref <branch|tag>] [--json]",
   "update_not_found": "Could not find the JGates package folder of this installation.",

@@ -53,7 +53,8 @@ export const fileSizeManifest: AdapterManifest = {
   license: "MIT",
   kind: "tool",
   limitations: [
-    "counts the lines of text files; binary files are skipped and listed, never counted as small",
+    "counts UTF-8 and BOM-marked UTF-16 lines and lists skipped binary files",
+    "unsupported encodings, unreadable files or directories, and a truncated walk leave the check incomplete",
     "does not enter generated or third-party folders (.git, node_modules, virtual environments, target, vendor, dist, build, obj)",
     "the limit is one number for every file type; there is no per-folder or per-extension limit",
   ],

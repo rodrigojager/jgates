@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { formatDateTime } from "../../components/format";
 import { formatLocale } from "../../i18n/locale";
-import { ApiError, api, documentPath, entryQuery } from "../../api";
+import { ApiError, SessionLostError, api, documentPath, entryQuery } from "../../api";
 import { useShell } from "../../app/shell-context";
 import { Dialog, ErrorNotice, Loading, Pill, Updating, useAsync, Spinner } from "../../components/common";
 import { DiffView } from "../../components/DiffView";
@@ -21,6 +21,11 @@ import { discardDraft, fetchDraft, useDraftSync, type DraftView } from "../tool-
 import { eb } from "../tool-area/editbar/messages";
 import { ExecutionPanel, type ExecutionData } from "../tool-area/execution";
 import OptionsTab from "../tool-area/options";
+
+interface ToolExecutionData extends ExecutionData {
+  target: { where: "tools-image" | "extension-image" | "ready-image" | "host"; reference: string | null };
+  versionOrigin: "adapter" | "image-inventory" | "not-reported";
+}
 
 // Extra tabs of the tool area: each screens/tool-area/<tab>/index.tsx that exports `tab` and a default component
 // (contract in forms/tab.ts). Files is built in (order 20).
@@ -67,9 +72,9 @@ function ValidationLine({ validation }: { validation: any }) {
 }
 
 /** A refusal of the tools routes in the catalog language; any other failure keeps the generic notice. */
-function Failure({ error }: { error: unknown }) {
+function Failure({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
   if (error instanceof ApiError && tOr("tools_err_" + error.code, "") !== "") return <Refusal error={error} />;
-  return <ErrorNotice error={error} />;
+  return <ErrorNotice error={error} onRetry={onRetry} />;
 }
 
 const SUPPORT_TONE: Record<string, "green" | "gold" | "red" | "blue"> = { full: "green", assisted: "blue", "editable-file": "blue", unavailable: "gold", incompatible: "red" };
@@ -157,7 +162,7 @@ function FilesTab({ instance, target, onChanged }: { instance: any; target: (Fil
   const [conflict, setConflict] = useState<Conflict | null>(null);
   const [busy, setBusy] = useState(false);
   const [working, setWorking] = useState<"validate" | "diff" | "save" | null>(null);
-  const [saveError, setSaveError] = useState<unknown>(null);
+  const [saveError, setSaveError] = useState<{ error: unknown; mode?: "save" | "diff" } | null>(null);
   const [rulesKey, setRulesKey] = useState(0);
 
   const dirty = doc !== null && text !== (doc.text ?? "");
@@ -259,7 +264,7 @@ function FilesTab({ instance, target, onChanged }: { instance: any; target: (Fil
       const r = await api("POST", documentPath(instance.id, selection.binding, "/validate"), { text, ...(selection.entry ? { entry: selection.entry } : {}) });
       setChecked(r.validation);
     } catch (e) {
-      setSaveError(e);
+      setSaveError({ error: e });
     } finally {
       setBusy(false);
       setWorking(null);
@@ -287,7 +292,7 @@ function FilesTab({ instance, target, onChanged }: { instance: any; target: (Fil
       }
       setReview({ allowInvalid: false, mode });
     } catch (e) {
-      setSaveError(e);
+      setSaveError({ error: e, mode });
     } finally {
       setBusy(false);
       setWorking(null);
@@ -317,7 +322,7 @@ function FilesTab({ instance, target, onChanged }: { instance: any; target: (Fil
     } catch (e) {
       closeReview();
       if (e instanceof ApiError && e.code === "REVISION_CONFLICT") setConflict({ ...(e.body.conflict as Omit<Conflict, "diff">), diff: String(e.body.diff ?? "") });
-      else setSaveError(e);
+      else setSaveError({ error: e, mode: review.mode });
     } finally {
       setBusy(false);
     }
@@ -350,7 +355,7 @@ function FilesTab({ instance, target, onChanged }: { instance: any; target: (Fil
       setText(r.template.text);
       setTemplateReview(true);
     } catch (e) {
-      setSaveError(e);
+      setSaveError({ error: e });
       setBusy(false);
     }
   }
@@ -374,7 +379,7 @@ function FilesTab({ instance, target, onChanged }: { instance: any; target: (Fil
       setOverrideNote(t("tool_override_done", { path: r.override.path }));
       onChanged();
     } catch (e) {
-      setSaveError(e);
+      setSaveError({ error: e });
     } finally {
       setBusy(false);
     }
@@ -592,7 +597,7 @@ function FilesTab({ instance, target, onChanged }: { instance: any; target: (Fil
               </>
             ) : null}
             {saved ? <div className="notice ok" role="status"><Icon name="check" /><p>{saved}</p></div> : null}
-            {saveError ? <Failure error={saveError} /> : null}
+            {saveError ? <Failure error={saveError.error} onRetry={saveError.error instanceof SessionLostError && saveError.mode ? () => void startReview(saveError.mode) : undefined} /> : null}
           </>
         ) : null}
       </section>
@@ -679,7 +684,7 @@ function FilesTab({ instance, target, onChanged }: { instance: any; target: (Fil
 export default function ToolScreen({ params }: { params: Record<string, string> }) {
   const id = params.instance as string;
   const tools = useAsync(() => api("GET", "/api/tools/" + encodeURIComponent(id)), "tool:" + id);
-  const execution = useAsync(() => api<{ execution: ExecutionData }>("GET", "/api/tools/" + encodeURIComponent(id) + "/execution"), "tool-exec:" + id);
+  const execution = useAsync(() => api<{ execution: ToolExecutionData }>("GET", "/api/tools/" + encodeURIComponent(id) + "/execution"), "tool-exec:" + id);
   // A tool the project does not know at all answers 404 here too (the page already says so); any other failure is shown.
   const executionFailed = execution.error !== null && !(execution.error instanceof ApiError && execution.error.status === 404);
   const origins = useAsync(() => api<{ tested: Record<string, string> }>("GET", "/api/tool-origins").catch(() => null), "tool-origins");
@@ -769,11 +774,34 @@ function DeclaredInstance({ id }: { id: string }) {
   );
 }
 
+function runtimeLabel(target: ToolExecutionData["target"]): string {
+  switch (target.where) {
+    case "extension-image":
+      return target.reference ? t("tool_header_runtime_extension", { image: target.reference }) : t("tool_header_runtime_extension_missing");
+    case "ready-image":
+      return t("tool_header_runtime_ready", { image: target.reference ?? "" });
+    case "tools-image":
+      return t("tool_header_runtime_tools");
+    case "host":
+      return t("tool_header_runtime_native");
+  }
+}
+
 /** Name, component, runtime, version, availability and support level of the instance. */
-function ToolHeader({ instance, execution, loading }: { instance: any; execution: ExecutionData | null; loading: boolean }) {
+function ToolHeader({ instance, execution, loading }: { instance: any; execution: ToolExecutionData | null; loading: boolean }) {
   const availability = execution?.availability;
   const version = execution?.toolVersion ?? null;
-  const runtime = execution?.runtime?.name ?? null;
+  const runtime = execution?.target ? runtimeLabel(execution.target)
+    : t(instance.runner === "container" ? "tools_card_runner_container" : "tools_card_runner_local");
+  const toolsImageReference = execution?.target?.where === "tools-image" ? execution.target.reference : null;
+  let versionLabel = t("tool_header_version_unknown");
+  if (execution?.versionOrigin === "not-reported") versionLabel = t("tool_header_version_not_reported");
+  else if (version !== null) {
+    if (execution?.versionOrigin === "image-inventory") versionLabel = t("tool_header_version_inventory", { version });
+    else if (execution?.versionOrigin === "adapter") {
+      versionLabel = t(execution.target?.where === "host" ? "tool_header_version_host" : "tool_header_version_adapter", { version });
+    } else versionLabel = version;
+  }
   return (
     <section className="card flat stack" aria-label={t("tool_header_label")} data-testid="tool-header">
       <div className="row wrap">
@@ -800,9 +828,17 @@ function ToolHeader({ instance, execution, loading }: { instance: any; execution
         <dt>{t("tool_header_component")}</dt>
         <dd>{instance.component ?? t("tools_workspace_wide")}</dd>
         <dt>{t("tool_header_runtime")}</dt>
-        <dd>{runtime ? (runtime === "container" ? t("tools_card_runner_container") : t("tool_header_runtime_native")) : instance.runner === "container" ? t("tools_card_runner_container") : t("tools_card_runner_local")}</dd>
+        <dd>
+          {runtime}
+          {toolsImageReference ? (
+            <details>
+              <summary>{t("tool_header_image_reference")}</summary>
+              <code>{toolsImageReference}</code>
+            </details>
+          ) : null}
+        </dd>
         <dt>{t("tool_header_version")}</dt>
-        <dd data-testid="tool-version">{version ?? t("tool_header_version_unknown")}</dd>
+        <dd data-testid="tool-version">{versionLabel}</dd>
       </dl>
       {availability?.reason ? <p className="small">{availability.reason}</p> : null}
     </section>

@@ -2,18 +2,18 @@
 // to the architecture evaluator, which applies .jgates/architecture.yml (forbidden dependencies, component boundaries,
 // cycles). The command is the executable of the project or of JGates (never npx; nothing is downloaded in a run). The
 // configuration is generated in the run folder, or the user's own is imported through the `config` binding.
-import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { translator } from "../../i18n/index.js";
-import { ARCHITECTURE_FILE, evaluateArchitecture, readArchitecture, type ArchitectureEvaluation } from "../../core/architecture/index.js";
-import { contentHash } from "../../core/ids/index.js";
+import { ARCHITECTURE_FILE, evaluateArchitecture, ownerRootsOf, planArchitectureRules, readArchitecture, writeCoverageArtifact, type ArchitectureEvaluation } from "../../core/architecture/index.js";
+import { contentHash, sha256Digest } from "../../core/ids/index.js";
 import type { ExternalAdapter, ExternalPlan, ExternalPlanInput } from "../../core/plan/adapters.js";
 import type { Plan, PlanItem } from "../../core/plan/types.js";
 import { satisfiesRange } from "../../core/prepare/semver.js";
 import { runSpec, substituteTokens } from "../../core/runner/index.js";
 import type { AdapterContext, AdapterOutput, ArchitectureCoverageRecord, ResultFinding, ResultStage } from "../../core/run/types.js";
 import { resolveToolBindings } from "../../core/tools/index.js";
+import { instanceBody } from "../schemathesis/target.js";
 import { GENERATED_CONFIG_NAME, generatedConfig } from "./config.js";
 import { parseDepcruiseOutput } from "./graph.js";
 import { dependencyCruiserManifest } from "./manifest.js";
@@ -44,7 +44,7 @@ export const IMAGE_TYPESCRIPT_ENV: Readonly<Record<string, string>> = {
 
 const sha256 = (abs: string): string | null => {
   try {
-    return crypto.createHash("sha256").update(fs.readFileSync(abs)).digest("hex");
+    return sha256Digest(fs.readFileSync(abs));
   } catch {
     return null;
   }
@@ -72,6 +72,7 @@ function planDepcruise(input: ExternalPlanInput): ExternalPlan {
   const t = translator("dependency-cruiser");
   const probe = probeDepcruise(input.dir, input.env);
   const architecture = readArchitecture(input.dir);
+  const graphOnly = instanceBody(input.config, input.tool).graphOnly === true;
   const bound = boundConfig(input.dir, input.tool);
   const root = input.componentRoot && input.componentRoot !== "." ? input.componentRoot : null;
   const outDir = `${RUN_DIR}/outputs/${ADAPTER_ID}/${input.tool}`;
@@ -94,11 +95,11 @@ function planDepcruise(input: ExternalPlanInput): ExternalPlan {
   else if (probe.problem === "no_answer") availability = { status: "unavailable", reason: t("dependency_cruiser_probe_failed", { path: probe.detail }) };
   else if (probe.version !== null && satisfiesRange(probe.version, dependencyCruiserManifest.toolVersionRange) !== true) {
     availability = { status: "unavailable", reason: t("dependency_cruiser_incompatible", { version: probe.version, range: dependencyCruiserManifest.toolVersionRange }) };
-  } else if (!architecture.declaration && architecture.problems.length === 0) availability = { status: "unavailable", reason: t("dependency_cruiser_no_architecture", { tool: input.tool }) };
-  else if (!architecture.declaration) {
+  } else if (!architecture.declaration && architecture.problems.length > 0) {
     const detail = architecture.problems.slice(0, 3).map((p) => `${p.path}: ${p.message}`).join("; ");
     availability = { status: "unavailable", reason: t("dependency_cruiser_architecture_invalid", { tool: input.tool, detail }) };
-  } else availability = { status: "available", reason: null };
+  } else if (!architecture.declaration && !graphOnly) availability = { status: "unavailable", reason: t("dependency_cruiser_no_architecture", { tool: input.tool }) };
+  else availability = { status: "available", reason: null };
 
   const configFiles: ExternalPlan["configFiles"] = [];
   if (architecture.declaration) configFiles.push({ file: ARCHITECTURE_FILE, sha256: sha256(path.join(input.dir, ARCHITECTURE_FILE)) });
@@ -123,7 +124,8 @@ function planDepcruise(input: ExternalPlanInput): ExternalPlan {
     network: false,
     limitations: [],
     conditions: [
-      bound ? t("dependency_cruiser_condition_binding", { file: bound }) : t("dependency_cruiser_condition_generated"),
+      bound ? t("dependency_cruiser_condition_binding", { file: bound }) : t(architecture.declaration || !graphOnly ? "dependency_cruiser_condition_generated" : "dependency_cruiser_condition_extract"),
+      ...(graphOnly ? [t("dependency_cruiser_condition_graph_only")] : []),
       ...(probe.tool ? [t("dependency_cruiser_condition_binary", { tool: probe.tool, source: probe.source ?? "-" })] : []),
     ],
     output: { format: "json", schema: null },
@@ -135,7 +137,13 @@ function planDepcruise(input: ExternalPlanInput): ExternalPlan {
       configFile: bound,
       architectureFile: ARCHITECTURE_FILE,
       ruleIds,
+      rulePlan: planArchitectureRules(architecture.declaration?.contract ?? {}, {
+        languages: dependencyCruiserManifest.languages ?? [],
+        nativeFile: null,
+        translatable: () => false,
+      }),
       tsconfig,
+      graphOnly,
     },
   };
 }
@@ -178,7 +186,9 @@ async function runDepcruise(context: AdapterContext, plan: Plan, tool: string): 
   const timeoutSeconds = Math.min(...items.map((i) => i.limits.timeoutSeconds));
   const version = items[0]?.versions.toolVersion ?? null;
   const required = items.some((i) => i.requirement === "required");
-  const generated = (invocation.contract as { configSource?: string } | undefined)?.configSource !== "binding";
+  const planned = invocation.contract;
+  const generated = planned?.configSource !== "binding";
+  const graphOnly = planned?.graphOnly === true;
 
   const outDir = path.join(context.outputsDir, ADAPTER_ID, tool);
   fs.mkdirSync(outDir, { recursive: true, mode: 0o700 });
@@ -210,8 +220,13 @@ async function runDepcruise(context: AdapterContext, plan: Plan, tool: string): 
 
   const unavailable = items.find((i) => i.availability.status !== "available");
   if (unavailable) return blockedAll(unavailable.availability.reason ?? t("dependency_cruiser_blocked", { detail: command.executable }));
-  const declaration = readArchitecture(context.workspacePath).declaration;
-  if (!declaration) return blockedAll(t("dependency_cruiser_no_architecture", { tool }));
+  const architecture = readArchitecture(context.workspacePath);
+  if (!architecture.declaration && architecture.problems.length > 0) {
+    const detail = architecture.problems.slice(0, 3).map((p) => `${p.path}: ${p.message}`).join("; ");
+    return blockedAll(t("dependency_cruiser_architecture_invalid", { tool, detail }));
+  }
+  if (!architecture.declaration && !graphOnly) return blockedAll(t("dependency_cruiser_no_architecture", { tool }));
+  const declaration = architecture.declaration ?? { file: ARCHITECTURE_FILE, contract: {} };
 
   if (generated) {
     const configPath = args[args.indexOf("--config") + 1];
@@ -236,31 +251,44 @@ async function runDepcruise(context: AdapterContext, plan: Plan, tool: string): 
   } catch (error) {
     return uninterpreted((error as Error).message);
   }
-  const components = (items[0]?.components ?? []).map((c) => ({ id: c.id, root: c.root }));
+  const components = ownerRootsOf(plan);
   const parsed = parseDepcruiseOutput(text, { version, components });
   if (!parsed.ok || result.truncated) return uninterpreted(result.truncated ? "output truncated" : (parsed.problem ?? ""));
 
-  const evaluation = await evaluateArchitecture({ graph: parsed.graph, declaration, required, cwd: context.runDir, env: context.env, ...(context.signal ? { signal: context.signal } : {}) });
+  const evaluation = await evaluateArchitecture({ graph: parsed.graph, declaration, required, nativePolicies: [], graphOnly, cwd: context.runDir, env: context.env, ...(context.signal ? { signal: context.signal } : {}) });
   fs.writeFileSync(path.join(outDir, "normalized-graph.json"), JSON.stringify(parsed.graph, null, 2), { mode: 0o600 });
-  fs.writeFileSync(path.join(outDir, "coverage.json"), JSON.stringify({ state: evaluation.state, verified: evaluation.verified, reason: evaluation.reason ?? null, coverage: evaluation.coverage, rules: evaluation.rules }, null, 2), { mode: 0o600 });
+  writeCoverageArtifact(outDir, {
+    schemaVersion: 1,
+    tool: ADAPTER_ID,
+    instance: tool,
+    state: evaluation.state,
+    verified: evaluation.verified,
+    reason: evaluation.reason ?? null,
+    coverage: evaluation.coverage,
+    rules: evaluation.rules,
+    policies: evaluation.policies,
+  });
 
   const findings = evaluation.findings.map((f) => toFinding(f, items[0]?.id as string, version));
   const blocking = findings.filter((f) => f.blocking).length;
   const counts = { version: version ?? "?", nodes: evaluation.coverage.nodes, edges: evaluation.coverage.edges, findings: findings.length, coverage: evaluation.coverage.status, unresolved: evaluation.coverage.unresolved };
-  if (evaluation.state === "incomplete") {
-    // Not proven: the stage proves nothing, so the required architecture check ends incomplete (never passed).
+  if (evaluation.state === "incomplete" || (required && !evaluation.verified)) {
+    const bridgeFailed = evaluation.coverage.reasons.some(({ code }) => code === "bridge-failed");
+    const knownBlockers = !bridgeFailed || blocking > 0 ? { blockingViolations: blocking } : {};
     return {
       ...base,
-      stages: items.map((i) => stageFor(i, "completed", t("dependency_cruiser_reason_incomplete", { detail: evaluation.reason ?? "-", coverage: counts.coverage, unresolved: counts.unresolved }), { interpreted: false, nativeStatus: "exit 0", findings: findings.length })),
+      stages: items.map((i) => stageFor(i, "completed", t("dependency_cruiser_reason_incomplete", { detail: evaluation.reason ?? "-", coverage: counts.coverage, unresolved: counts.unresolved }), { ...knownBlockers, interpreted: false, nativeStatus: "exit 0", findings: findings.length })),
       findings,
-      architecture: [coverageRecord("dependency-cruiser", evaluation)],
+      architecture: [coverageRecord(tool, evaluation)],
     };
   }
+  const completion = t("dependency_cruiser_reason_completed", counts);
+  const reason = evaluation.policies.evaluated === 0 ? `${completion} ${evaluation.reason ?? ""}` : completion;
   return {
     ...base,
-    stages: items.map((i) => stageFor(i, "completed", t("dependency_cruiser_reason_completed", counts), { blockingViolations: blocking, findings: findings.length, nativeStatus: "exit 0" })),
+    stages: items.map((i) => stageFor(i, "completed", reason, { blockingViolations: blocking, findings: findings.length, nativeStatus: "exit 0" })),
     findings,
-    architecture: [coverageRecord("dependency-cruiser", evaluation)],
+    architecture: [coverageRecord(tool, evaluation)],
   };
 }
 
@@ -268,12 +296,14 @@ async function runDepcruise(context: AdapterContext, plan: Plan, tool: string): 
 function coverageRecord(tool: string, evaluation: Awaited<ReturnType<typeof evaluateArchitecture>>): ArchitectureCoverageRecord {
   const c = evaluation.coverage;
   return {
-    tool,
+    tool: ADAPTER_ID,
+    instance: tool,
     status: c.status,
     verified: evaluation.verified,
     nodes: c.nodes,
     edges: c.edges,
     unresolved: c.unresolved,
+    policies: evaluation.policies,
     unresolvedSample: c.unresolvedSample.slice(0, 20).map((u) => ({ from: u.from, specifier: u.specifier, ...(u.reason ? { reason: u.reason } : {}) })),
     ...(evaluation.reason ? { reason: evaluation.reason } : {}),
   };

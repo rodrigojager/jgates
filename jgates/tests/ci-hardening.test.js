@@ -532,7 +532,7 @@ test("ci hardening: the quality gate gets an allowlisted environment (no CI toke
   assert.deepEqual(env, { PATH: "/bin", JGATES_PYTHON: "/py", HTTP_PROXY: "http://p" });
 });
 
-test("ci hardening: the analysis is the whole commit whatever --base or the CI variables say; an unknown base fails closed; tracked outputs, logs and databases are analyzed", () => {
+test("ci hardening: changed scope reads the whole commit and decides against the base; an unknown base fails closed", () => {
   const big = Array.from({ length: 60 }, (_, i) => `line ${i}`).join("\n") + "\n";
   const p = setup({ "README.md": "# project\n", "dist/bundle.js": big, "build/generated.cs": big, "coverage/raw.txt": big, "runtime.log": big, "state.db": big }, smallPolicy());
   try {
@@ -541,6 +541,7 @@ test("ci hardening: the analysis is the whole commit whatever --base or the CI v
     const expected = ["build/generated.cs", "coverage/raw.txt", "dist/bundle.js", "runtime.log", "state.db"];
     const full = one(p.ci());
     assert.deepEqual(paths(full), expected);
+    assert.equal(full.decision, "failed");
 
     // A base equal to the head (an empty change set) and spoofed CI variables do not shrink or move the analysis.
     const spoofed = p.cli(
@@ -557,7 +558,12 @@ test("ci hardening: the analysis is the whole commit whatever --base or the CI v
     const doc = one(spoofed);
     assert.equal(doc.analyzed.snapshot.commit, head);
     assert.deepEqual(paths(doc), expected);
-    assert.equal(spoofed.code, 1, spoofed.out + spoofed.err);
+    assert.deepEqual(doc.againstBase.base, { kind: "commit", commit: head });
+    assert.equal(doc.againstBase.newFindings, 0);
+    assert.equal(doc.againstBase.preExisting, expected.length);
+    assert.ok(doc.findings.filter((finding) => finding.ruleId === "budget.file-lines")
+      .every((finding) => finding.baseState === "pre-existing" && !finding.blocking));
+    assert.equal(spoofed.code, 0, spoofed.out + spoofed.err);
 
     // A base that names no commit: refused before anything runs.
     const before = p.runs().length;

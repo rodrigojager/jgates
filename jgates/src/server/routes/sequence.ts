@@ -15,8 +15,9 @@ import { findSemanticRun } from "../../core/semantic/index.js";
 import { fileURLToPath } from "node:url";
 import { newSequenceId } from "../../core/gates/ids.js";
 import { PLAN_SCOPES, type PlanScopeKind } from "../../core/plan/types.js";
+import { requestFlags } from "../../core/plan/request-args.js";
 import { semanticChoiceArgs, SEMANTIC_PURPOSES, SEMANTIC_RIGORS, type SemanticPurpose, type SemanticRigor } from "../../core/semantic-scope/index.js";
-import { SEQUENCE_ID_PATTERN, buildGatePlan, listSequences, readSequence, requestSequenceCancel, type GatePlan, type SequenceView } from "../../core/sequence/index.js";
+import { SEQUENCE_ID_PATTERN, buildGatePlan, listSequences, readSequence, requestSequenceCancel, settleCancelledSequence, type GatePlan, type SequenceView } from "../../core/sequence/index.js";
 import type { GateKind } from "../../core/gates/types.js";
 import { getLocale, translator } from "../../i18n/index.js";
 import { HttpError } from "../http.js";
@@ -29,7 +30,8 @@ const CANCEL_GRACE_MS = 15_000;
 const fail = (status: number, code: string, params: Record<string, string> = {}, details: Record<string, unknown> = {}): HttpError => {
   const key = `sequence_api_${code.toLowerCase()}`;
   const fix = t(`${key}_fix`, params);
-  return new HttpError(status, code, t(key, params), fix === `${key}_fix` ? null : fix, details);
+  const messageKey = code === "PLAN_CHANGED" && details.changed === "semantic" ? "sequence_api_semantic_plan_changed" : key;
+  return new HttpError(status, code, t(messageKey, params), fix === `${key}_fix` ? null : fix, details);
 };
 
 const text = { type: "string", minLength: 1, maxLength: 4096 };
@@ -52,7 +54,7 @@ const selectionProperties = {
   quality: { type: "string", pattern: "^(latest|run_[0-9]{8}T[0-9]{6}Z_[0-9a-f]{8})$" },
 };
 
-/** The hash of a Quality plan (core/plan), as POST /api/plans returns it. */
+/** The format shared by Quality plan hashes and AI review settings hashes. */
 const PLAN_HASH = "^sha256:[0-9a-f]{64}$";
 
 interface SelectionBody {
@@ -72,6 +74,8 @@ interface SelectionBody {
   reuseQuality?: boolean;
   /** POST /api/sequences only: the hash of the Quality plan the person reviewed (see the start route). */
   planHash?: string;
+  /** POST /api/sequences only: the reviewed AI settings, independent of the attached Quality report. */
+  semanticSettingsHash?: string;
 }
 
 const idParams = {
@@ -168,14 +172,11 @@ function selectionArgs(body: SelectionBody, planFile?: string): string[] {
   if (body.gates) flag("gates", body.gates.join(","));
   if (planFile !== undefined) flag("plan", planFile);
   else {
-    if (body.profile !== undefined) flag("profile", body.profile);
-    if (body.scope !== undefined) flag("scope", body.scope);
-    for (const p of body.paths ?? []) flag("path", p);
-    if (body.base !== undefined) flag("base", body.base);
-    if (body.head !== undefined) flag("head", body.head);
-    for (const s of body.skip ?? []) flag("skip", s);
-    for (const o of body.only ?? []) flag("only", o);
-    for (const tpl of body.templates ?? []) flag("template", tpl);
+    const tokens = requestFlags(body);
+    for (let i = 0; i < tokens.length; i++) {
+      const option = tokens[i]!;
+      args.push(option.includes("=") ? option : `${option}=${tokens[++i]}`);
+    }
   }
   args.push(...semanticChoiceArgs({ ...(body.purpose ? { purpose: body.purpose } : {}), ...(body.rigor ? { rigor: body.rigor } : {}) }));
   if (body.manualAdvance === true) args.push("--manual-advance");
@@ -243,7 +244,12 @@ export const routes: RouteDefinition[] = [
     query: { type: "object", properties: { limit: { type: "string", pattern: "^[1-9][0-9]{0,3}$" } }, additionalProperties: false },
     handler({ query, server }) {
       const limit = Number(query.limit ?? "50");
-      const sequences = listSequences(server.home, server.workspace.id).slice(0, limit).map((v) => publicView(v, server));
+      const sequences = listSequences(server.home, server.workspace.id).slice(0, limit).map((view) => {
+        const reconciled = view.cancelRequested && (view.lifecycle === "interrupted" || view.lifecycle === "waiting")
+          ? settleCancelledSequence(server.home, view.workspaceId, view.sequenceId)
+          : view;
+        return publicView(reconciled ?? view, server);
+      });
       return { status: 200, json: { schemaVersion: 1, status: "OK", sequences } };
     },
   },
@@ -254,12 +260,13 @@ export const routes: RouteDefinition[] = [
     // is built again from the request and, when its hash differs (the configuration, the files, Git or the tools changed
     // since the review), the start is refused with PLAN_CHANGED so that the person reviews again. When it matches, the
     // child receives that plan file (`--plan`) instead of the plan flags, and checks it against the workspace once more
-    // before Quality starts. Without `planHash` (an API client that reviewed nothing) the sequence plans at start, as
+    // before Quality starts. The AI settings hash is also checked here, then passed to the child for its own preflight
+    // and transition checks. A client can omit the reviewed identities and plan at start, as
     // `jgates run --gates quality,semantic` does in a terminal.
     method: "POST",
     path: "/api/sequences",
     headless: "persistent",
-    body: { type: "object", properties: { ...selectionProperties, manualAdvance: { type: "boolean" }, reuseQuality: { type: "boolean" }, planHash: { type: "string", pattern: PLAN_HASH } }, additionalProperties: false },
+    body: { type: "object", properties: { ...selectionProperties, manualAdvance: { type: "boolean" }, reuseQuality: { type: "boolean" }, planHash: { type: "string", pattern: PLAN_HASH }, semanticSettingsHash: { type: "string", pattern: PLAN_HASH } }, additionalProperties: false },
     timeoutMs: 120_000,
     handler({ body, server }) {
       const b = { ...((body ?? {}) as SelectionBody), gates: ((body as SelectionBody | undefined)?.gates ?? ["quality", "semantic"]) as GateKind[] };
@@ -269,14 +276,20 @@ export const routes: RouteDefinition[] = [
       const plan = gatePlanOf(server, b);
       const current = plan.quality?.planHash ?? null;
       if (b.planHash !== undefined && current !== b.planHash) {
-        throw fail(409, "PLAN_CHANGED", { reviewed: b.planHash, current: current ?? "-" }, { reviewedPlanHash: b.planHash, currentPlanHash: current, plan });
+        throw fail(409, "PLAN_CHANGED", { reviewed: b.planHash, current: current ?? "-" }, { changed: "quality", reviewedPlanHash: b.planHash, currentPlanHash: current, plan });
+      }
+      const currentSettingsHash = plan.semanticSettingsHash;
+      if (b.semanticSettingsHash !== undefined && currentSettingsHash !== b.semanticSettingsHash) {
+        throw fail(409, "PLAN_CHANGED", {}, { changed: "semantic", reviewedSemanticSettingsHash: b.semanticSettingsHash, currentSemanticSettingsHash: currentSettingsHash, plan });
       }
       if (plan.advancement.condition !== "quality-approved" || !plan.ready) {
         throw fail(422, "NOT_READY", { detail: plan.blockers.map((x) => x.message).join(" ") || plan.selection.gates.join(",") }, { blockers: plan.blockers, plan });
       }
       const planFile = b.planHash !== undefined && plan.quality ? server.runs.writePlanFile(plan.quality) : undefined;
       const sequenceId = newSequenceId();
-      spawnCli(server, sequenceId, [...selectionArgs(b, planFile), `--sequence-id=${sequenceId}`]);
+      const args = [...selectionArgs(b, planFile), `--sequence-id=${sequenceId}`];
+      if (b.semanticSettingsHash !== undefined) args.push(`--semantic-settings-hash=${b.semanticSettingsHash}`);
+      spawnCli(server, sequenceId, args);
       server.log(`sequence ${sequenceId} started`);
       return { status: 202, json: { schemaVersion: 1, status: "OK", sequence: { sequenceId, lifecycle: "running", qualityPlanHash: plan.quality?.planHash ?? null, semanticPlanHash: plan.semantic?.planHash ?? null } } };
     },
@@ -287,7 +300,7 @@ export const routes: RouteDefinition[] = [
     params: idParams,
     handler({ params, server }) {
       const id = params.id as string;
-      const view = readSequence(server.home, server.workspace.id, id);
+      const view = settleCancelledSequence(server.home, server.workspace.id, id);
       if (!view) {
         if (childrenOf(server).has(id)) return { status: 200, json: { schemaVersion: 1, status: "OK", sequence: { sequenceId: id, lifecycle: "running", live: true, record: null, details: null } } };
         throw fail(404, "SEQUENCE_NOT_FOUND", { id });

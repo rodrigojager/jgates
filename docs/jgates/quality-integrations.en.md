@@ -155,3 +155,13 @@ limit that applies and where it comes from: the tool, `jgates.yml` or the JGates
 - macOS was not tested on real hardware.
 - Official Semgrep registry rules are under a license that does not allow redistribution, so they are never shipped.
 - The offline OSV data covers npm, PyPI, Go, crates.io and NuGet only; Trivy uses its embedded checks; Playwright e2e runs Chromium only (see [limitations](limitations.en.md)).
+
+## What counts as execution evidence
+
+A required stage must demonstrate executed work, reliable measurement or a completed comparison. JGates reconciles reports with process exits. A known failure can block even if its detail is missing. A suite with only skips shows that nothing was executed. Coverage and mutation compare the original counts before rounding for display. A ratio with no denominator is not measured. Findings are classified and matched against waivers before display or handoff limits are applied.
+
+In `policy.rules`, set `threshold` on `tests.<capability>.executed.minimum`, `tests.<capability>.skipped.maximum` or `tests.<capability>.skipped.maximumPercent`. Use the applicable capability (`unit`, `tests`, `integration` or `e2e`) and append `.<component>` to override it for that component. The skipped percentage uses executed plus skipped tests. Playwright and pytest report executed cases, expected failures and unexpected passes separately from suite errors. A reported strict flaky policy makes flaky Playwright cases block. An unexplained failure exit is an execution error.
+
+Jest retains each failed assertion and its location. Vitest links failures to the owning test and identifies benchmark files by workspace-relative path. Cargo reports failures per binary and retains known failures even without case names. The .NET adapter recognizes components with no test suite and combines Coverlet line hits by assembly and source line. .NET format reports restore coverage per member and preserves reported whitespace failures when coverage is incomplete.
+
+Line budgets count LF, CRLF and CR in UTF-8 and BOM-marked UTF-16. Unreadable inputs or unsupported encodings leave coverage incomplete. A required performance baseline needs comparable measurements and reports both inventories. Migration checks reconcile findings with process exit and Squawk accepts SQL paths with internal spaces. jscpd combines exclusions with the effective configuration. OpenAPI comparison stages the base tree so relative references resolve at the base and reports locations from both sides. Go library builds send their output to the null device before vet. The Trivy bridge recognizes the official empty filesystem report.

@@ -43,7 +43,7 @@ export function sequenceDir(home: string, workspaceId: string, sequenceId: strin
 export interface SequenceRequest {
   /** The Quality side as the plan was asked for (the flags, or the plan file). */
   quality: { source: "built" | "file"; profile: string | null; scope: string | null; paths: string[]; base: string | null; head: string | null; skip: string[]; only: string[]; templates: string[] };
-  semantic: { purpose: SemanticPurpose | null; rigor: SemanticRigor | null; scope: ScopeRequest | null };
+  semantic: { purpose: SemanticPurpose | null; rigor: SemanticRigor | null; scope: ScopeRequest | null; settingsHash?: string };
   /** Stop after the Quality approval and wait for an explicit advance. */
   manualAdvance: boolean;
   /** Use an equivalent finished Quality run instead of running Quality again, when every input matches. */
@@ -83,7 +83,7 @@ export interface SequenceDetails {
   quality: (SequenceRunSummary & { reuse: ReuseOutcome | null }) | null;
   /** Why the sequence advanced or not, from the Quality run's own decision fields, its source and the policy. */
   assessment: QualityAssessment | null;
-  semantic: (SequenceRunSummary & { planHash: string; qualityEvidence: { freshness: string; currentApproval: boolean } | null }) | null;
+  semantic: (SequenceRunSummary & { planHash: string; scopeHash?: string; qualityEvidence: { freshness: string; currentApproval: boolean } | null }) | null;
   coverage: SequenceCoverage | null;
   /** Problems found before any run started (an invalid Quality configuration, a Semantic plan that is not ready). */
   preflight: Array<{ gate: "quality" | "semantic"; code: string; message: string; details?: unknown }>;

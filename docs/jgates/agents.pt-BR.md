@@ -42,6 +42,10 @@ Para integrar a um fluxo de revisão de código, o mesmo resultado sai em SARIF:
 jgates report <runId> --format sarif --out result.sarif
 ```
 
+O resumo prioriza bloqueios ativos e etapas que exigem atenção e informa quantas etapas e quantos achados ficaram de fora. Leia `result.json` para consultar toda a evidência quando o recorte atingir o limite.
+
+Quando a exportação de um relatório grava um arquivo, a confirmação em JSON distingue o tipo de relatório (`kind`) da sua serialização (`serialization`).
+
 ## O que o agente não deve fazer
 
 Corrigir o gate em vez do código. Por isso o resultado mostra quando a política mudou:

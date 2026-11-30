@@ -126,3 +126,21 @@ jgates profiles save --run <runId> --as rapido
 ```
 
 O `save` recusa um run que não existe (`RUN_NOT_FOUND`) e um run que usou `--only` (`RUN_USED_ONLY`: uma restrição não vira perfil; rode de novo com `--skip` nos itens a desligar). Na interface o mesmo é o botão "Salvar como perfil".
+
+## Seletores efetivos e crédito de capacidade
+
+A revisão do template mostra quais capacidades o plano pode creditar e de onde vieram suas configurações. Uma capacidade pode ser obrigatória, opcional ou desativada. Bloqueios estruturais de verificações obrigatórias impedem o plano mesmo quando outras ferramentas podem rodar. Ao habilitar uma ferramenta a partir de uma capacidade desativada, a interface mostra as demais capacidades que o mesmo seletor ativará antes de salvar.
+
+Seletores habilitados na política têm efeito no plano e na execução. Aumentos de severidade configurados afetam a decisão. O alvo e os caminhos selecionados do projeto são salvos com a solicitação de execução, e opções explícitas da execução têm precedência.
+
+O alvo salvo fica em `selection` do `jgates.yml`: `selection.scope` (`changed`, `full` ou `paths`), `selection.paths` (com `paths`) e `selection.base` (a base de comparação, usada apenas com `changed`). `jgates run`, `jgates plan` e a interface seguem esses valores quando a chamada não traz `--scope`, `--path` nem `--base`; qualquer uma dessas opções vence o alvo salvo.
+
+## O que o arquivo de política pode definir
+
+Uma política só deixa o gate mais rigoroso. Em `policy.rules` (`.jgates/policy.yml`), cada chave tem este efeito:
+
+- `severity: error` ou `severity: blocking` em uma chave `rule:`, `tool:` ou `category:` eleva os achados correspondentes a bloqueantes. O achado mostra o motivo de bloqueio `policy-severity` e a chave que o elevou. Achados informativos, dispensados ou que já bloqueiam não mudam.
+- `security.block-from` com um `severity` bloqueia todo achado de segurança nesse nível ou acima.
+- `enabled` em uma chave de seletor segue as regras de seleção acima.
+
+Aceitos, mas não aplicados: reduzir uma severidade (`info` ou `warning`), desligar uma regra de achado, `missing-check.block: false` e `exceptions` fora do `jgates ci` (veja [CI](ci.pt-BR.md)). O plano informa cada chave configurada como aviso: `POLICY_RULE_APPLIED` quando teve efeito e `POLICY_RULE_NOT_APPLIED`, com o motivo, quando não teve.

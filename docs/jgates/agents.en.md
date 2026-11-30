@@ -42,6 +42,10 @@ To plug into a code review flow, the same result comes out as SARIF:
 jgates report <runId> --format sarif --out result.sarif
 ```
 
+The summary places active blockers and stages that require attention ahead of other entries and reports how many stages and findings were omitted. Read `result.json` for the full evidence when the excerpt reaches its limit.
+
+When a report export is written to a file, the JSON acknowledgement separates the report kind (`kind`) from its serialization (`serialization`).
+
 ## What the agent must not do
 
 Fix the gate instead of the code. That is why the result shows when the policy changed:

@@ -76,7 +76,7 @@ The `evidence.kind` of the entry says how:
 | `evidence.kind` | JGates reads | The check fails when |
 | --- | --- | --- |
 | `sarif` | SARIF 2.1.0: rule, message, file, line, severity, fingerprints | there are findings at or above `failOn` (`error`, `warning` or `note`; default `error`) |
-| `junit` | JUnit XML: cases with status, duration and failure text | any case failed or errored (`failOn: failure` or `error`) |
+| `junit` | JUnit XML: cases with status, duration and failure text | assertion failures and execution errors both block, with either `failOn: failure` or `failOn: error` |
 | `checkstyle` | Checkstyle XML: file, line and severity | there are findings at or above `failOn` (default `error`) |
 | `exit-code` | only the exit code | the code is not in `successExitCodes` |
 
@@ -91,3 +91,11 @@ The build is a preparation, never part of a run, and it may use the network. The
 ## In CI
 
 `jgates ci` follows the policy of the pipeline owner. With `execution.extensionImage: forbid`, any extension image (the project's `.jgates/image` and any tool on an image other than the tools image) is refused. With `pinned`, only ready images named by digest (`name@sha256:...`) are accepted, an image built from the project's Dockerfile has no fixed digest and is refused, and the tools image of the job must be the one this JGates pins. See [CI](ci.en.md#images-and-extensions).
+
+## Execution target and smoke evidence
+
+Tool details show the configured target (extension image, declared image or host), the version source and saved smoke-test output when available. A tool smoke test reports a non-success exit code as a failed check. If the tool needs network access and the policy denies it, the test explains the affected check and policy. The built-in catalog lists path and content activation conditions in both languages.
+
+Imported reports must have usable structure and consistent counts. An empty or malformed report that cannot establish execution leaves a required stage incomplete. Valid SARIF findings can still be read after a nonzero process exit. JGates retains known blockers when other evidence is incomplete.
+
+Saving a reviewed custom-tool draft checks each file against its reviewed revision. The save is refused when a file changes between preview and save. If the editing session expired, renew the session, review the refreshed preview and confirm the draft again.

@@ -29,7 +29,7 @@ def build_parser() -> argparse.ArgumentParser:
     bridge = subparsers.add_parser("bridge", help="Local-only JSON bridge for the JGates core (request in, one JSON out).")
     bridge.add_argument("--request", default="-", help="Request JSON file; '-' reads stdin.")
 
-    check = subparsers.add_parser("check", help="Run the quality gate against a workspace.")
+    check = subparsers.add_parser("check", help="Run the quality gate against a workspace.", allow_abbrev=False)
     check.add_argument("target", nargs="?", default="/workspace")
     check.add_argument("--threshold", type=int, default=None)
     check.add_argument("--profile", choices=["relaxed", "standard", "strict"], default="standard")
@@ -170,6 +170,7 @@ def run_check(args: argparse.Namespace) -> int:
             max_fan_in=args.max_dependency_fan_in,
             max_fan_out=args.max_dependency_fan_out,
             allow_cycles=args.allow_dependency_cycles,
+            locale=locale,
             require_provenance=require_provenance,
             expected_source_commit=args.expected_source_commit,
             max_age_seconds=max_evidence_age,

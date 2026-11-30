@@ -6,15 +6,20 @@
 // and after the steps, the hashes and the identity go to `analyzed` and `provenance` (analysis.ts).
 import fs from "node:fs";
 import path from "node:path";
+import { translator } from "../../i18n/index.js";
 import { RunCache } from "../cache/index.js";
 import { computeDecision } from "../contract/index.js";
 import { EVENTS_FILE, EventLog, type RunEvent } from "../events/index.js";
 import { createRunDir, resolveHome, touchWorkspace } from "../home/index.js";
 import { newRunId } from "../ids/index.js";
-import { listRuns } from "../artifacts/index.js";
-import { compareWithBaseline, createLineReader, findingMetrics, finalizeFindings, loadWaiverFile, markBaselineState, WAIVERS_FILE, waiversHash, type Waiver } from "../results/index.js";
+import { applyPolicySeverity } from "../policy/rules.js";
+import { listRunHeads } from "../artifacts/index.js";
+import { coverageOf, readComparableResult } from "../results/baseline.js";
+import { classifyAgainstBase, compareWithBaseline, componentsOfPlan, createComponentResolver, createLineReader, findingMetrics, finalizeFindings, loadWaiverFile, markBaselineState, WAIVERS_FILE, waiversHash, type Waiver } from "../results/index.js";
 import { engineRuntime, type EngineMount } from "../engine/index.js";
 import { cancelRunInEngine, createStepLauncher, executeSteps, mergeOutputs, type EngineCancelResult, type RunPhase, type RunStep } from "../runner/index.js";
+import { BYTES_PER_MEGABYTE, containerCeiling, prepareRunDeadline, RUN_BUDGET_CODE, RunLogBudget, type RunDeadline } from "../runner/budgets.js";
+import { combineSignals } from "../runner/scope.js";
 import { toolsImageGateEnabled } from "../tools-image/index.js";
 import { createSyncPhase } from "../sync/phase.js";
 import { createDepsRun, type DepsRun } from "../deps/run.js";
@@ -23,7 +28,8 @@ import { createCodeqlRun, type CodeqlRun } from "../codeql-prepare/index.js";
 import { createServicesRun, type ServicesRun } from "../services/run.js";
 import type { Plan } from "../plan/types.js";
 import { stepImageResolver } from "../extension/pins.js";
-import { describeAnalysis, planOutputs, prepareAnalysis, verifyInputs, type PreparedAnalysis } from "./analysis.js";
+import { describeAnalysis, planOutputs, prepareAnalysis, verifyInputs, type AnalysisRequest, type PreparedAnalysis } from "./analysis.js";
+import { inputsTraceable, manifestComplete, sourceUnreadable } from "../snapshot/manifest.js";
 import type { AdapterContext, AdapterOutput, CacheableStep, ResultDisabled, ResultPolicy, RunResult, SemanticHook } from "./types.js";
 import { ChangeAttribution, compareGitStatus, diffManifests, takeGitStatus, takeManifest } from "./workspace-state.js";
 import { startHeartbeat } from "./heartbeat.js";
@@ -33,6 +39,7 @@ import { sourceIdentityOf } from "../gates/source.js";
 import type { SourceIdentity } from "../gates/types.js";
 import { renameWithRetry } from "../fs-retry/index.js";
 import { runConcurrency } from "./concurrency.js";
+import { captureBaseOverlay, evaluateAgainstBase, unavailableBaseEvaluation, withTargetComparisonStages, type BaseEvaluation } from "./against-base.js";
 
 export * from "./types.js";
 export { compareGitStatus, diffManifests, takeGitStatus, takeManifest } from "./workspace-state.js";
@@ -78,10 +85,16 @@ export interface RunOptions {
    * outputs (never inputs), and a plan with scope.head analyzes that commit in a snapshot of the data folder.
    */
   plan?: Plan;
+  role?: "base";
+  /** The base analysis is part of the same Quality validation and shares its allowance. */
+  runBudget?: { deadline?: RunDeadline; logBudget?: RunLogBudget };
+  runDir?: string;
+  revision?: NonNullable<AnalysisRequest["revision"]>;
+  overlay?: NonNullable<AnalysisRequest["overlay"]>;
   /** One adapter that produces every stage (one step named after the adapter). */
   execute?: (context: AdapterContext) => Promise<AdapterOutput>;
   /** The steps of the run (one per invocation of a plan); takes the place of `execute`. */
-  steps?: (context: AdapterContext) => RunStep[];
+  steps?: (context: AdapterContext, plan?: Plan) => RunStep[];
   /** Disabled entries known before anything runs (items the plan left off). */
   disabled?: ResultDisabled[];
   /** Human summary of the result (the caller owns the wording). */
@@ -98,7 +111,7 @@ export interface RunOptions {
   /** Stop at the first failure; the rest is recorded as not run because of it. */
   failFast?: boolean;
   /** Phases that run before the steps; by default a plan run synchronizes the project when container-first checks are on. */
-  phases?: (context: AdapterContext) => RunPhase[];
+  phases?: (context: AdapterContext, plan?: Plan) => RunPhase[];
   /** Another file that receives a copy of the event stream (--events-jsonl). */
   eventsFile?: string;
   /** Called with every event, after it is on disk. */
@@ -156,7 +169,9 @@ export async function executeRun(opts: RunOptions): Promise<RunResult> {
   const home = opts.home ?? resolveHome({ env });
   const workspace = touchWorkspace(opts.workspacePath, { home, now: startedAt });
   const runId = newRunId(startedAt);
-  const runDir = createRunDir(home, workspace.id, runId);
+  const baseRun = opts.role === "base";
+  const runDir = opts.runDir ?? createRunDir(home, workspace.id, runId);
+  const comparisonPlan = !baseRun && opts.plan?.scope.againstBase ? opts.plan : null;
   let prep: PreparedAnalysis;
   try {
     prep = prepareAnalysis({
@@ -166,6 +181,8 @@ export async function executeRun(opts: RunOptions): Promise<RunResult> {
       runId,
       env,
       head: opts.plan?.scope.head ?? null,
+      ...(opts.revision ? { revision: opts.revision } : {}),
+      ...(opts.overlay ? { overlay: opts.overlay } : {}),
       base: opts.plan?.scope.base ?? null,
       outputs: planOutputs(opts.plan),
     });
@@ -194,14 +211,23 @@ export async function executeRun(opts: RunOptions): Promise<RunResult> {
 
   const events = new EventLog({
     runId,
-    files: [path.join(runDir, EVENTS_FILE), ...(opts.eventsFile ? [opts.eventsFile] : [])],
+    files: [path.join(runDir, EVENTS_FILE), ...(!baseRun && opts.eventsFile ? [opts.eventsFile] : [])],
     now,
-    ...(opts.onEvent ? { listener: opts.onEvent } : {}),
+    ...(!baseRun && opts.onEvent ? { listener: opts.onEvent } : {}),
   });
   // Cancellation: the caller's signal (Ctrl+C, SIGTERM) or the request another process left in the run folder,
   // whichever comes first. Everything below follows this one signal; the folder is watched while the run beats.
   const cancel = runCancellation(runDir, opts.signal);
   const signal = cancel.signal;
+  const budgets = opts.plan?.budgets;
+  const ownDeadline = !opts.runBudget && budgets?.totalSeconds != null ? prepareRunDeadline(budgets.totalSeconds) : undefined;
+  const deadline = opts.runBudget?.deadline ?? ownDeadline;
+  const executionSignal = combineSignals(signal, deadline?.signal) ?? signal;
+  const ceiling = budgets ? containerCeiling(budgets) : undefined;
+  const logBudget = opts.runBudget?.logBudget ?? (budgets?.logMegabytes != null ? new RunLogBudget(budgets.logMegabytes * BYTES_PER_MEGABYTE) : undefined);
+  const runBudget = { ...(deadline ? { deadline } : {}), ...(logBudget ? { logBudget } : {}) };
+  const totalExceeded = (): boolean => !signal.aborted && deadline?.expired() === true;
+  const budgetStopDetail = (): string => translator("runner")("runner_budget_stopped", { seconds: deadline!.totalSeconds });
   const onAbort = (): void => {
     const reason = signal?.reason;
     events.emit("cancel-requested", { reason: typeof reason === "string" ? reason : reason instanceof Error ? reason.message : "cancel" });
@@ -219,7 +245,7 @@ export async function executeRun(opts: RunOptions): Promise<RunResult> {
   });
 
   // The steps read the analyzed folder: the workspace itself, or the snapshot of the commit.
-  const context: AdapterContext = { workspacePath: prep.path, runDir, logsDir, outputsDir, env, ...(signal ? { signal } : {}) };
+  const context: AdapterContext = { workspacePath: prep.path, runDir, logsDir, outputsDir, env, signal: executionSignal };
   const before = takeManifest(workspace.path);
   const gitBefore = takeGitStatus(workspace.path, env);
   const attribution = new ChangeAttribution(before, workspace.path);
@@ -227,25 +253,55 @@ export async function executeRun(opts: RunOptions): Promise<RunResult> {
   // The waivers in force and their source. A governed run has only the policy's (the project's file is never read); a
   // local run has the project's file, then every --waiver (the caller's list, in that order). A file that cannot be read
   // contributes no waiver and is reported in waivers.problem, so the findings stay active and it is never silent.
-  const projectFile = opts.policy ? null : loadWaiverFile(path.join(workspace.path, WAIVERS_FILE));
+  const projectFile = opts.policy || baseRun ? null : loadWaiverFile(path.join(workspace.path, WAIVERS_FILE));
   const waivers: Waiver[] = (opts.waivers ?? projectFile?.waivers ?? []).map((w) => ({ ...w, source: w.source ?? (opts.policy ? "policy" : "project") }));
   const waiverProblem = projectFile?.problem;
   // With --no-waivers none is in force, so the provenance records an empty list (a run with and without waivers differ).
   const waiversProvenance = opts.noWaivers ? { sha256: waiversHash([]), count: 0 } : { sha256: waiversHash(waivers), count: waivers.length };
   // The flagged lines are read from the analyzed tree (the workspace, or the snapshot of the commit) for the anchors.
   const lineOf = createLineReader(prep.path);
+  const finalize = (output: AdapterOutput) => finalizeFindings(applyPolicySeverity(output, opts.plan?.policyRules), waivers, now(), {
+    lineOf, ...(waiverProblem ? { problem: waiverProblem } : {}), ...(opts.noWaivers ? { refuse: true } : {}),
+  });
+  const overlay = comparisonPlan ? captureBaseOverlay(comparisonPlan, prep.path, opts.policy !== undefined) : null;
+  let evaluation: BaseEvaluation | null = null;
+  // Only a base that was actually run can have let the live target change meanwhile.
+  let baseRan = false;
+  const compareBase = async (): Promise<void> => {
+    if (!comparisonPlan || !overlay || signal.aborted) return;
+    // ADR-0024: a base the budget left no time to analyse is unavailable, so findings it might have cleared stay
+    // undecided (incomplete) instead of all counting as new blockers.
+    if (totalExceeded()) {
+      evaluation = unavailableBaseEvaluation(comparisonPlan, translator("run")("run_base_budget_unavailable"));
+      return;
+    }
+    baseRan = true;
+    ownDeadline?.start();
+    const started = Date.now();
+    events.emit("phase-started", { phase: "base", label: translator("run")("run_base_phase") });
+    evaluation = await evaluateAgainstBase({
+      plan: comparisonPlan, opts: { ...opts, runBudget }, home, workspaceId: workspace.id,
+      targetRunId: runId, targetRunDir: runDir, env, overlay, signal,
+    });
+    events.emit("phase-finished", {
+      phase: "base",
+      status: signal.aborted ? "cancelled" : !totalExceeded() && evaluation.tools.every((tool) => tool.state === "compared") ? "succeeded" : "failed",
+      durationMs: Date.now() - started,
+      details: { tools: evaluation.tools, reusedFrom: evaluation.reusedFrom },
+      ...(totalExceeded() ? { code: RUN_BUDGET_CODE, reason: budgetStopDetail() } : {}),
+    });
+  };
+  const componentOf = createComponentResolver(opts.plan?.components ?? componentsOfPlan(runDir) ?? []);
   const metricsOf = (findings: RunResult["findings"], adapterMetrics: RunResult["metrics"] = []) => [...findingMetrics(findings, selection.scope ?? "workspace"), ...adapterMetrics, ...(opts.metrics ?? [])];
   // The run marked as baseline (never this one), when it finished.
   const loadBaseline = (): RunResult | null => {
-    const marked = listRuns(home, workspace.id).find((r) => r.marks.baseline && r.runId !== runId);
-    if (!marked) return null;
-    try {
-      return JSON.parse(fs.readFileSync(path.join(marked.dir, RESULT_FILE), "utf8")) as RunResult;
-    } catch {
-      return null;
-    }
+    const marked = listRunHeads(home, workspace.id).find((r) => r.marks.baseline && r.runId !== runId);
+    if (!marked || marked.partial) return null;
+    const result = readComparableResult(marked.dir);
+    return result && coverageOf(result) !== "unfinished" ? result : null;
   };
 
+  let servicesCleanup: RunResult["servicesCleanup"];
   // The document as it stands; `partial` copies never claim passed (the rest of the run is still missing).
   const assemble = (
     output: AdapterOutput,
@@ -256,16 +312,27 @@ export async function executeRun(opts: RunOptions): Promise<RunResult> {
     verified: ReturnType<typeof verifyInputs> | null = null,
     gitState: RunResult["workspaceGit"] | null = null,
   ): RunResult => {
-    // Fingerprints and waivers first: a waiver lowers the blocking count of a completed stage and nothing else.
-    const finalized = finalizeFindings(output, waivers, now(), { lineOf, ...(waiverProblem ? { problem: waiverProblem } : {}), ...(opts.noWaivers ? { refuse: true } : {}) });
-    let findings = finalized.findings;
-    const base = partial ? null : loadBaseline();
+    // Apply policy severity before waivers so a waiver can release a policy blocker from its completed stage.
+    const finalized = finalize(output);
+    let findings = finalized.findings.map((finding) => {
+      const component = componentOf(finding, prep.path);
+      return component && component !== finding.component ? { ...finding, component } : finding;
+    });
+    const base = partial || baseRun ? null : loadBaseline();
     if (base) findings = markBaselineState(findings, base);
+    const comparison = evaluation && !partial ? withTargetComparisonStages(evaluation, finalized.stages) : null;
+    const compared = comparison ? classifyAgainstBase(findings, finalized.stages, comparison) : null;
+    if (compared) findings = compared.findings;
+    const stages = compared?.stages ?? finalized.stages;
+    const blockedComparisons = new Set(stages.filter((stage, index) =>
+      stage.state === "blocked" && finalized.stages[index]?.state === "completed").map((stage) => stage.requirementId ?? stage.id));
+    const requirements = output.requirements.map((requirement) =>
+      blockedComparisons.has(requirement.id) ? { ...requirement, required: true } : requirement);
     const outcome = computeDecision({
       resolved: true,
       cancelled,
-      requirements: output.requirements.map(({ id, required }) => ({ id, required })),
-      stages: finalized.stages,
+      requirements: requirements.map(({ id, required }) => ({ id, required })),
+      stages,
       disabled: output.disabled.map(({ id, origin }) => ({ id, origin })),
       ...(opts.selfReportedSatisfies === false ? { selfReportedSatisfies: false } : {}),
     });
@@ -275,14 +342,22 @@ export async function executeRun(opts: RunOptions): Promise<RunResult> {
       exitCode = 2;
     }
     if (partial) complete = false;
+    if (stopped?.cause === "budget") {
+      complete = false;
+      if (decision === "passed") {
+        decision = "incomplete";
+        exitCode = 2;
+      }
+    }
     // A governed run whose selection was reduced proves less than its policy asks for: it never passes.
     if (opts.neverPassReduced && outcome.reduced && decision === "passed") {
       decision = "incomplete";
       exitCode = 2;
       complete = false;
     }
-    // An analyzed file changed during the run: what was checked is no longer what is there, so nothing passes.
-    if (verified?.changes.changed && decision === "passed") {
+    // A pass needs stable, readable source inputs throughout the run.
+    const missingSource = [prep.before, verified?.after].some((manifest) => manifest !== undefined && sourceUnreadable(manifest));
+    if (decision === "passed" && (verified?.changes.changed || missingSource)) {
       decision = "incomplete";
       exitCode = 2;
       complete = false;
@@ -311,21 +386,35 @@ export async function executeRun(opts: RunOptions): Promise<RunResult> {
       complete,
       reduced: outcome.reduced,
       exitCode,
-      requirements: output.requirements,
-      stages: finalized.stages,
+      requirements,
+      stages,
       findings,
       waivers: finalized.waivers,
+      ...(compared && comparison ? { againstBase: {
+        base: comparison.base, tree: comparison.tree, reusedFrom: comparison.reusedFrom,
+        runDir: comparison.runDir, tools: comparison.tools, ...compared.summary,
+      } } : {}),
       ...(metricsOf(findings, output.metrics).length > 0 ? { metrics: metricsOf(findings, output.metrics) } : {}),
       ...(output.architecture?.length ? { architecture: output.architecture } : {}),
       unsatisfied: outcome.unsatisfied,
       warnings: outcome.warnings,
       blockingViolations: outcome.blockingViolations,
       disabled: output.disabled,
+      ...(servicesCleanup ? { servicesCleanup } : {}),
       workspaceChanges: changes,
       ...(gitState ? { workspaceGit: gitState } : {}),
       artifacts: { result: RESULT_FILE, logs: output.logs, outputs: output.outputs, events: EVENTS_FILE, ...artifactFiles },
       ...(partial ? { partial: true } : {}),
       ...(stopped ? { stopped } : {}),
+      ...(budgets ? { budgets: {
+        limits: {
+          totalSeconds: budgets.totalSeconds, memoryMegabytes: budgets.memoryMegabytes,
+          processes: budgets.processes, logMegabytes: budgets.logMegabytes,
+        },
+        totalExceeded: stopped?.cause === "budget",
+        log: logBudget ? { keptBytes: logBudget.keptBytes, droppedBytes: logBudget.droppedBytes, reached: logBudget.reached } : null,
+        unbounded: budgets.unbounded,
+      } } : {}),
       analyzed,
       provenance,
       ...(opts.policy ? { policy: opts.policy } : {}),
@@ -341,7 +430,7 @@ export async function executeRun(opts: RunOptions): Promise<RunResult> {
     merged.disabled.push(...extraDisabled);
     const partialResult = assemble(merged, true, null, false, pending);
     writePrivateFileAtomic(path.join(runDir, RESULT_FILE), JSON.stringify(partialResult, null, 2) + "\n");
-    writeRunIdentity(runDir, partialResult, source);
+    if (!baseRun) writeRunIdentity(runDir, partialResult, source);
   };
   checkpoint([]);
   // While the steps run, heartbeat.json tells a working run from one whose process died (both are `partial`).
@@ -357,13 +446,18 @@ export async function executeRun(opts: RunOptions): Promise<RunResult> {
     runDir,
     root: prep.path,
     inputsHash: prep.before.hash,
-    inputsTraceable: !prep.before.truncated,
+    inputsTraceable: inputsTraceable(prep.before),
+    ...(!prep.before.truncated && (prep.before.unreadable.length > 0 || prep.before.unenumerated.length > 0)
+      ? { inputsUntraceableCode: "INPUTS_UNREADABLE" as const }
+      : !prep.before.truncated && prep.before.lfsPointers.length > 0
+        ? { inputsUntraceableCode: "INPUTS_NOT_MATERIALIZED" as const }
+        : {}),
     version: opts.version,
     now,
     enabled: opts.cache !== false && env.JGATES_NO_CACHE !== "1",
   });
   const rawSteps: RunStep[] = opts.steps
-    ? opts.steps(context)
+    ? opts.steps(context, opts.plan)
     : [
         {
           id: opts.adapter,
@@ -418,7 +512,7 @@ export async function executeRun(opts: RunOptions): Promise<RunResult> {
           home,
           env,
           governed: opts.policy !== undefined,
-          ...(signal ? { signal } : {}),
+          signal: executionSignal,
         })
       : null;
   // The project's compose services (after the dependencies): only when a planned check uses them, in containers.
@@ -434,11 +528,11 @@ export async function executeRun(opts: RunOptions): Promise<RunResult> {
           version: opts.version,
           env,
           governed: opts.policy !== undefined,
-          ...(signal ? { signal } : {}),
+          signal: executionSignal,
         })
       : null;
   const phases = opts.phases
-    ? opts.phases(context)
+    ? opts.phases(context, opts.plan)
     : opts.plan && toolsImageGateEnabled(env)
       ? [createSyncPhase({ projectDir: prep.path, workspace: workspace.id, runId, runDir, version: opts.version, home, env }), ...(deps ? [deps.phase] : []), ...(services ? [services.phase] : [])]
       : [];
@@ -469,6 +563,8 @@ export async function executeRun(opts: RunOptions): Promise<RunResult> {
     else signal?.addEventListener("abort", onEngineAbort, { once: true });
   }
   try {
+    // Fail-fast needs the same comparison before it can decide whether a step should stop the run.
+    if (opts.failFast) await compareBase();
     // A check that needs dependencies does not start without them (DEPENDENCIES_FAILED / DEPENDENCIES_NOT_READY).
     const depsGated = deps ? deps.gate(cachedSteps) : cachedSteps;
     const dataGated = data ? data.gate(depsGated) : depsGated;
@@ -483,12 +579,22 @@ export async function executeRun(opts: RunOptions): Promise<RunResult> {
         : opts.plan && steps.filter((s) => s.readOnly === true).length >= 2
           ? runConcurrency({ projectDir: opts.workspacePath, ...(opts.policy ? { configDir: opts.policy.source.dir } : {}), env, engine: engineContext }).value
           : 1;
+    ownDeadline?.start();
     executed = await executeSteps(steps, {
       phases,
       concurrency,
+      ...runBudget,
+      ...(ceiling ? { ceiling } : {}),
       ...(launcher ? { launcher } : {}),
       ...(signal ? { signal } : {}),
       failFast: opts.failFast === true,
+      ...(opts.failFast && (evaluation || opts.plan?.policyRules) ? { failFastEvidence: (output: AdapterOutput) => {
+        if (!evaluation) return { ...output, ...applyPolicySeverity(output, opts.plan?.policyRules) };
+        const finalized = finalize(output);
+        const compared = withTargetComparisonStages(evaluation, finalized.stages);
+        const classified = classifyAgainstBase(finalized.findings, finalized.stages, compared);
+        return { ...output, stages: classified.stages };
+      } } : {}),
       ...(maxLogBytes !== undefined ? { maxLogBytes } : {}),
       ...(killGraceMs !== undefined ? { killGraceMs } : {}),
       sweepDescendants: opts.ownsProcess === true,
@@ -499,46 +605,73 @@ export async function executeRun(opts: RunOptions): Promise<RunResult> {
         checkpoint(done);
       },
     });
+    if (opts.failFast || !comparisonPlan || !overlay || totalExceeded()) ownDeadline?.stop();
     // The lines of every flagged file are read now, before verifyInputs removes the snapshot of a commit.
     lineOf.prime(executed.reports.flatMap((r) => r.output.findings));
-    if (signal?.aborted) {
+    if (signal.aborted || executed.budget.exceeded) {
       onEngineAbort();
       await engineCancel;
       // A container started in the instant of the cancellation is caught by a last sweep (it finds nothing otherwise).
-      await cancelRunInEngine({ runId, context: engineContext }).catch(() => undefined);
+      if (signal.aborted || launcher) await cancelRunInEngine({ runId, context: engineContext }).catch(() => undefined);
     }
-    verified = verifyInputs(prep);
-    // Results enter the cache only when what was analyzed did not change while the steps ran.
-    if (executed.cancelled || signal?.aborted || verified.changes.changed) cache.discard();
-    else cache.commit();
   } finally {
     // The run's compose project is always taken down when the steps end (also after a failure, a cancellation or a
     // step that threw); `down` touches only this run's project.
     if (services) {
       const started = Date.now();
-      await services.teardown().catch(() => undefined);
-      events.emit("phase-finished", { phase: "services-down", status: "succeeded", durationMs: Date.now() - started, details: { project: services.project, status: services.status() } });
+      let down = await services.teardown();
+      if (!down.ok) down = await services.teardown();
+      if (!down.ok) servicesCleanup = { project: services.project, files: services.files, error: down.error };
+      events.emit("phase-finished", {
+        phase: "services-down",
+        status: down.ok ? "succeeded" : "failed",
+        durationMs: Date.now() - started,
+        details: { project: services.project, status: services.status(), ...(!down.ok ? { error: down.error } : {}) },
+      });
     }
-    signal?.removeEventListener("abort", onAbort);
     signal?.removeEventListener("abort", onEngineAbort);
     // A step threw: the run stops here, and it must not look alive.
     if (!executed) {
+      signal.removeEventListener("abort", onAbort);
       heartbeat.stop();
       cancel.stop();
     }
-    // A snapshot never outlives its run, even when a step threw (JGATES_KEEP_SNAPSHOTS=1 keeps it for diagnosis).
-    if (!verified && prep.snapshot && env.JGATES_KEEP_SNAPSHOTS !== "1") fs.rmSync(prep.snapshot.path, { recursive: true, force: true });
+    // Keep the Compose files available for a later cleanup attempt if down still failed.
+    try {
+      if (executed) {
+        verified = verifyInputs(prep, servicesCleanup !== undefined);
+        // Results enter the cache only after a complete, unchanged input verification.
+        if (executed.cancelled || signal.aborted || executed.budget.exceeded || verified.changes.changed || !manifestComplete(verified.after)) cache.discard();
+        else cache.commit();
+      }
+    } finally {
+      if (!executed || !verified) ownDeadline?.stop();
+      if (!verified && !servicesCleanup && prep.snapshot && env.JGATES_KEEP_SNAPSHOTS !== "1") fs.rmSync(prep.snapshot.path, { recursive: true, force: true });
+    }
   }
 
   const output = mergeOutputs(executed.reports.map((r) => r.output));
   output.disabled.push(...extraDisabled);
   // The log blocks of the phases (the sync) come before those of the steps.
   output.logs.unshift(...executed.phases.flatMap((p) => p.outcome.logs ?? []));
+  try {
+    if (!opts.failFast && !executed.cancelled) await compareBase();
+  } finally {
+    ownDeadline?.expired();
+    ownDeadline?.stop();
+  }
+  // The live target may have changed while the base was running.
+  if (baseRan && !opts.failFast && !prep.snapshot && verified && !verified.changes.changed &&
+      inputsTraceable(verified.after)) verified = verifyInputs(prep);
+  const cancelled = executed.cancelled || signal.aborted;
   const after = takeManifest(workspace.path);
   let stopped: RunResult["stopped"] | null = null;
-  if (executed.cancelled) {
+  if (cancelled) {
     const at = executed.reports.find((r) => r.cause === "cancelled");
     stopped = { cause: "cancelled", ...(at ? { stepId: at.step.id } : {}), detail: "cancelled" };
+  } else if (totalExceeded()) {
+    const stepId = executed.budget.stepId;
+    stopped = { cause: "budget", ...(stepId === null ? {} : { stepId }), detail: budgetStopDetail() };
   } else if (executed.failFast) {
     stopped = { cause: "fail-fast", stepId: executed.failFast.stepId, detail: executed.failFast.detail };
   }
@@ -547,9 +680,9 @@ export async function executeRun(opts: RunOptions): Promise<RunResult> {
   const entries = finalChanges.truncated ? [] : attribution.entries(finalChanges);
   if (entries.length > 0) finalChanges.entries = entries;
   const gitState = compareGitStatus(gitBefore, takeGitStatus(workspace.path, env));
-  const result = assemble(output, false, stopped, executed.cancelled, finalChanges, verified, gitState);
+  const result = assemble(output, false, stopped, cancelled, finalChanges, verified, gitState);
   // The semantic review comes after the decision and cannot change it: whatever it does is only recorded.
-  if (opts.semantic && !executed.cancelled) {
+  if (!baseRun && opts.semantic && !cancelled && stopped?.cause !== "budget") {
     try {
       result.semantic = await opts.semantic({ workspacePath: prep.path, runDir, env, ...(signal ? { signal } : {}) });
       // The provenance says with which prompts the semantic review was made (never part of the identity).
@@ -570,7 +703,8 @@ export async function executeRun(opts: RunOptions): Promise<RunResult> {
     }
   }
   writePrivateFileAtomic(path.join(runDir, RESULT_FILE), JSON.stringify(result, null, 2) + "\n");
-  writeRunIdentity(runDir, result, source);
+  if (!baseRun) writeRunIdentity(runDir, result, source);
+  signal.removeEventListener("abort", onAbort);
   heartbeat.stop();
   cancel.stop();
   events.emit("run-finished", { decision: result.decision, exitCode: result.exitCode, complete: result.complete, reduced: result.reduced, ...(stopped ? { stopped } : {}) });

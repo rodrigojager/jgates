@@ -9,11 +9,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { translator } from "../../i18n/index.js";
-import { composeDown, engineCommand, engineLabels, engineRuntime, inspectImageSync, runInEngine, type EngineContext, type EngineMount } from "../engine/index.js";
+import { composeDown, engineCommand, EngineError, engineLabels, engineRuntime, inspectImageSync, runInEngine, type EngineContext, type EngineMount } from "../engine/index.js";
 import type { Plan } from "../plan/types.js";
 import { resolveReason } from "../reasons/index.js";
-import { forgetRunServices, registerRunServices, type ServicesProject } from "../runner/cancel.js";
+import { forgetRunService, registerRunServices, type ServicesProject, type TeardownOutcome } from "../runner/cancel.js";
 import type { PhaseOutcome, PreflightCode, PreflightProblem, RunPhase, RunStep } from "../runner/index.js";
+import type { ExecutionResult } from "../runner/process.js";
 import { toolsImageTarget } from "../tools-image/index.js";
 import { servicesNetworkName, servicesProjectName } from "./config.js";
 import { servicesOverride } from "./override.js";
@@ -41,7 +42,7 @@ export interface ServicesRunInput {
   signal?: AbortSignal;
 }
 
-export type ServicesStatus = "pending" | "ready" | "not-ready" | "refused" | "not-configured" | "cancelled";
+export type ServicesStatus = "pending" | "ready" | "not-ready" | "refused" | "not-configured" | "cancelled" | "teardown-failed";
 
 export interface ServicesRun {
   phase: RunPhase;
@@ -49,11 +50,12 @@ export interface ServicesRun {
   gate(steps: RunStep[]): RunStep[];
   /** The network of a step that uses the services (null for the others, or when the services are not ready). */
   stepEnvironment(stepId: string): { mounts: EngineMount[]; env: Record<string, string>; network: string } | null;
-  /** Takes the run's compose project down (idempotent); always called when the steps end. */
-  teardown(): Promise<void>;
+  /** Takes the project down once startup settles. A failed teardown can be retried. */
+  teardown(): Promise<TeardownOutcome>;
   status(): ServicesStatus;
   /** Compose project name of the run. */
   project: string;
+  files: string[];
   selection: ServicesSelection;
 }
 
@@ -114,8 +116,10 @@ export function createServicesRun(input: ServicesRunInput): ServicesRun | null {
   const base = ["compose", "--project-name", project, ...registered.files.flatMap((f) => ["-f", f]), ...(config?.profiles ?? []).flatMap((p) => ["--profile", p])];
   let status: ServicesStatus = config && selection.start.length > 0 ? "pending" : "not-configured";
   let notReady: { service: string; message: string } | null = null;
-  let started = false;
-  let down: Promise<void> | null = null;
+  let starting: Promise<ExecutionResult> | null = null;
+  let down: Promise<TeardownOutcome> | null = null;
+  let teardownFailed = false;
+  const currentStatus = (): ServicesStatus => teardownFailed ? "teardown-failed" : status;
 
   const log = (text: string): void => {
     fs.mkdirSync(path.dirname(logFile), { recursive: true });
@@ -124,18 +128,36 @@ export function createServicesRun(input: ServicesRunInput): ServicesRun | null {
   const logCommand = (args: string[], result: { stdout: string; stderr: string; exitCode: number | null }): void =>
     log(`$ docker ${args.join(" ")}\n${result.stdout}${result.stderr}[exit ${result.exitCode ?? "-"}]\n`);
 
-  const teardown = (): Promise<void> =>
-    (down ??= (async () => {
-      if (!started) return;
+  const logTeardown = (text: string): void => {
+    try {
+      log(text);
+    } catch {
+      // A log write must not change the recorded outcome of compose down.
+    }
+  };
+  const teardown = (): Promise<TeardownOutcome> => {
+    const startup = starting;
+    if (!startup) return Promise.resolve({ ok: true });
+    return (down ??= (async () => {
+      await startup.catch(() => undefined);
       try {
         const args = await composeDown(registered, engine);
-        log(`$ docker ${args.join(" ")}\n[exit 0]\n`);
+        forgetRunService(input.runId, project);
+        teardownFailed = false;
+        logTeardown(`$ docker ${args.join(" ")}\n[exit 0]\n`);
+        return { ok: true };
       } catch (error) {
-        log(`compose down failed: ${error instanceof Error ? `${error.message} ${"details" in error ? String((error as { details: unknown }).details) : ""}` : String(error)}`);
-      } finally {
-        forgetRunServices(input.runId);
+        const detail = error instanceof EngineError && error.details
+          ? `${error.message}. ${error.details}`
+          : error instanceof Error ? error.message : String(error);
+        const message = t("services_teardown_failed", { detail });
+        teardownFailed = true;
+        down = null;
+        logTeardown(message);
+        return { ok: false, error: message };
       }
     })());
+  };
 
   const fail = async (service: string, detail: string): Promise<void> => {
     status = "not-ready";
@@ -152,7 +174,7 @@ export function createServicesRun(input: ServicesRunInput): ServicesRun | null {
     label: t("services_phase_label"),
     async run(): Promise<PhaseOutcome> {
       const details = (): Record<string, unknown> => ({
-        status,
+        status: currentStatus(),
         project,
         network,
         services: selection.start,
@@ -172,10 +194,10 @@ export function createServicesRun(input: ServicesRunInput): ServicesRun | null {
       fs.mkdirSync(path.dirname(overrideFile), { recursive: true });
       fs.writeFileSync(overrideFile, servicesOverride({ discovery: selection.discovery as NonNullable<ServicesSelection["discovery"]>, services: selection.start, labels, writable: selection.writable }), { mode: 0o600 });
       // Registered before anything starts, so a cancellation in the middle of `up` takes the project down too.
-      registerRunServices(input.runId, registered);
-      started = true;
+      registerRunServices(input.runId, registered, teardown);
       const upArgs = [...base, "up", "--detach", "--wait", "--wait-timeout", String(timeout), "--pull", "missing", "--quiet-pull", ...(config?.build === "allow" ? [] : ["--no-build"]), ...selection.start];
-      const up = await engineCommand(upArgs, engine, timeout * 1000 + 600_000);
+      starting = engineCommand(upArgs, engine, timeout * 1000 + 600_000, input.signal ? { signal: input.signal } : undefined);
+      const up = await starting;
       logCommand(upArgs, up);
       if (input.signal?.aborted) {
         status = "cancelled";
@@ -187,7 +209,9 @@ export function createServicesRun(input: ServicesRunInput): ServicesRun | null {
         await fail(failedService(text, project, selection.start) ?? selection.start.join(", "), up.spawnError ? up.spawnError.message : "");
         return { ok: true, details: details(), logs: [SERVICES_LOG] };
       }
-      const health = config?.target?.health && selection.start.includes(config.target.service) ? `http://${config.target.service}:${config.target.port}${config.target.health}` : null;
+      const unsupportedTarget = selection.unreachable.find((entry) => entry.service === config?.target?.service);
+      if (unsupportedTarget) log(t("services_network_unsupported", unsupportedTarget));
+      const health = !unsupportedTarget && config?.target?.health && selection.start.includes(config.target.service) ? `http://${config.target.service}:${config.target.port}${config.target.health}` : null;
       if (health && config?.target) {
         const reference = input.env.JGATES_TOOLS_IMAGE?.trim() || toolsImageTarget(input.env).reference;
         const image = inspectImageSync(reference, engine);
@@ -226,11 +250,15 @@ export function createServicesRun(input: ServicesRunInput): ServicesRun | null {
       const detail = t(key, { service: need.required.service ?? "-" });
       return [{ code: SERVICES_REQUIRED as PreflightCode, message: `${resolveReason(SERVICES_REQUIRED).message} ${detail}` }];
     }
-    if (status === "ready") return [];
     if (status === "refused") {
       const effects = selection.refused.map((e) => `${e.service}: ${e.detail}`).join("; ");
       return [{ code: SERVICES_NOT_READY as PreflightCode, message: t("services_refused", { effects }) }];
     }
+    const unsupported = selection.unreachable.filter((entry) => need.named.includes(entry.service));
+    if (unsupported.length > 0) {
+      return unsupported.map((entry) => ({ code: SERVICES_NOT_READY as PreflightCode, message: t("services_network_unsupported", entry) }));
+    }
+    if (status === "ready") return [];
     const failed = notReady as { service: string; message: string } | null;
     if (failed) return [{ code: SERVICES_NOT_READY as PreflightCode, message: failed.message }];
     return [{ code: SERVICES_NOT_READY as PreflightCode, message: resolveReason(SERVICES_NOT_READY, { service: selection.start.join(", ") || "-", seconds: timeout }).message }];
@@ -242,13 +270,13 @@ export function createServicesRun(input: ServicesRunInput): ServicesRun | null {
       return steps.map((step) => (selection.steps.has(step.id) ? { ...step, preflight: () => [...(step.preflight?.() ?? []), ...problemsOf(step.id)] } : step));
     },
     stepEnvironment(stepId) {
-      const need = selection.steps.get(stepId);
-      if (!need || need.required || status !== "ready") return null;
+      if (!selection.steps.has(stepId) || status !== "ready" || problemsOf(stepId).length > 0) return null;
       return { mounts: [], env: {}, network };
     },
     teardown,
-    status: () => status,
+    status: currentStatus,
     project,
+    files: registered.files,
     selection,
   };
 }

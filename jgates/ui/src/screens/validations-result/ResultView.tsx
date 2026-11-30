@@ -2,6 +2,7 @@ import { QualityMascotStrip } from "../../components/QualityMascotStrip";
 import { NewChecks } from "../../components/NewChecks";
 import { formatDateTime } from "../../components/format";
 import type { MascotDomain, MascotSnapshot } from "../../../../src/core/mascots/index";
+import type { AgainstBaseResult, RunResult } from "../../../../src/core/run/types";
 import { useId, useMemo, useState, type ReactNode } from "react";
 import { formatLocale } from "../../i18n/locale";
 import { api } from "../../api";
@@ -10,6 +11,7 @@ import { Icon, type IconName } from "../../components/icons";
 import { IconButton } from "../../components/page";
 import { useToast } from "../../components/Toast";
 import { t, tOr } from "../../i18n";
+import { AttachedReview } from "./attached-review";
 import { WaiveBlock, WaiveButton, WaiveProvider, WaiveSummary, useReviewedFindings } from "./waive";
 import { validateAgain } from "../validations-review/request";
 import "./result-cards.css";
@@ -65,7 +67,7 @@ export const isInformationalFinding = (f: any): boolean => f.informational === t
 export const isReviewFinding = (f: any): boolean => f.review === true && f.blocking !== true && f.waived !== true;
 
 /** A finding that counts in the verdict line and on the category cards: not waived, not informational, not to review. */
-const isActiveFinding = (f: any): boolean => f.waived !== true && !isInformationalFinding(f) && !isReviewFinding(f);
+const isActiveFinding = (f: any): boolean => f.waived !== true && f.baseState !== "pre-existing" && f.baseState !== "unknown" && !isInformationalFinding(f) && !isReviewFinding(f);
 
 /** The active findings of each category of the strip, matched by the ids of the checks the category holds. */
 export function countsByDomain(snapshot: MascotSnapshot | null | undefined, findings: any[]): Partial<Record<MascotDomain, number>> | undefined {
@@ -160,9 +162,15 @@ function Banner({ result, crashed, onShowWaived, actions, counts }: { result: an
               ? result.stopped.stepId
                 ? t("vres_stopped_cancelled", { step: result.stopped.stepId })
                 : t("vres_stopped_cancelled_nostep")
-              : t("vres_stopped_fail_fast", { step: result.stopped.stepId ?? "" })}
+              : result.stopped.cause === "budget"
+                ? t("vres_stopped_budget", { detail: result.stopped.detail })
+                : t("vres_stopped_fail_fast", { step: result.stopped.stepId ?? "" })}
           </p>
         ) : null}
+        {result.budgets?.log?.reached ? <p className="small">{t("vres_log_budget", { megabytes: result.budgets.limits.logMegabytes })}</p> : null}
+        {(result.budgets?.unbounded as NonNullable<RunResult["budgets"]>["unbounded"] | undefined)?.map(({ subject, reason }) => (
+          <p className="small" key={subject}>{t("vres_budget_unbounded", { subject, reason })}</p>
+        ))}
         {result.decision === "passed" && result.reduced && runDisabled.length > 0 ? (
           <ul data-testid="reduced-list">
             {runDisabled.map((d) => (
@@ -374,6 +382,7 @@ function FindingCard({ f, workspacePath }: { f: any; workspacePath: string | und
           {isReviewFinding(f) ? <Pill tone="blue">{t("vres_review_pill")}</Pill> : null}
           {f.waived ? <Pill tone="blue">{t(f.review === true ? "vres_reviewed" : "vres_waived")}</Pill> : null}
           {f.baselineState ? <Pill>{f.baselineState === "new" ? t("vres_baseline_new") : t("vres_baseline_unchanged")}</Pill> : null}
+          {f.baseState ? <Pill>{t(`vres_base_finding_${f.baseState}`)}</Pill> : null}
         </div>
         {hasDetails || !informational ? (
           // The actions of a finding as icons with their names as tooltips: its details, and dismissing it.
@@ -513,7 +522,9 @@ function Findings({ result, domainFilter, onClear, waivedOnly, onWaivedOnly }: {
       // The search box: the rule or the file of the finding.
       (needle === "" || String(f.ruleId ?? "").toLowerCase().includes(needle) || String(f.location?.path ?? "").toLowerCase().includes(needle)),
   );
-  const blockingShown = shown.filter((f) => !isInformationalFinding(f) && !isReviewFinding(f));
+  const ordinaryShown = shown.filter((f) => !isInformationalFinding(f) && !isReviewFinding(f));
+  const blockingShown = ordinaryShown.filter((f) => f.blocking || f.waived);
+  const warningShown = ordinaryShown.filter((f) => !f.blocking && !f.waived);
   const informationalShown = shown.filter(isInformationalFinding);
   const reviewShown = shown.filter(isReviewFinding);
   return (
@@ -616,6 +627,17 @@ function Findings({ result, domainFilter, onClear, waivedOnly, onWaivedOnly }: {
             </ul>
             </section>
           ) : null}
+          {warningShown.length > 0 ? (
+            <section className="stack" aria-labelledby="vres-warnings" data-testid="warning-findings">
+              <h4 id="vres-warnings">{t("vres_warnings_title", { count: warningShown.length })}</h4>
+              <FindingColumns />
+              <ul className="res-cards res-findings" aria-labelledby="vres-warnings">
+                {warningShown.map((f, i) => (
+                  <FindingCard key={`${f.fingerprint ?? f.ruleId}:${i}`} f={f} workspacePath={result.workspace?.path} />
+                ))}
+              </ul>
+            </section>
+          ) : null}
           {informationalShown.length > 0 ? (
             <section className="stack" aria-labelledby="vres-informational" data-testid="informational-findings">
               <h4 id="vres-informational">{t("vres_informational_title", { count: informationalShown.length })}</h4>
@@ -695,6 +717,7 @@ function WorkspaceFiles({ result }: { result: any }) {
 
 function Policy({ previous, result }: { previous: any; result: any }) {
   const baseline = result.baseline;
+  const blocking = baseline?.classes?.blocking;
   let text: string;
   if (!previous) text = t("vres_policy_first");
   else if (!previous.comparable) text = t("vres_policy_not_comparable", { runId: previous.runId });
@@ -708,7 +731,14 @@ function Policy({ previous, result }: { previous: any; result: any }) {
       {baseline ? (
         <div>
           <strong>{t("vres_baseline")}</strong>
-          <p>{baseline.comparable ? t("vres_baseline_summary", { newCount: baseline.new, kept: baseline.kept, resolved: baseline.resolved?.length ?? 0, runId: baseline.runId }) : t("vres_baseline_not_comparable")}</p>
+          {!baseline.comparable ? <p>{t("vres_baseline_not_comparable")}</p> : null}
+          {blocking ? <p>{t("vres_baseline_summary", { newCount: blocking.new, kept: blocking.kept, resolved: blocking.resolved, runId: baseline.runId })}</p> : null}
+          {(["informational", "review"] as const).map((kind) => {
+            const counts = baseline.classes?.[kind];
+            if (!counts || counts.new + counts.kept + counts.resolved === 0) return null;
+            return <p key={kind}>{t(`vres_baseline_summary_${kind}`, { newCount: counts.new, kept: counts.kept, resolved: counts.resolved })}</p>;
+          })}
+          {baseline.unverifiedCount ? <p>{t("vres_baseline_unverified", { count: baseline.unverifiedCount })}</p> : null}
           {(baseline.warnings ?? []).map((w: any) => (
             <p className="small" key={w.code}>
               {tOr(`vres_baseline_warning_${w.code}`, w.message)}
@@ -717,6 +747,20 @@ function Policy({ previous, result }: { previous: any; result: any }) {
         </div>
       ) : null}
     </section>
+  );
+}
+
+function BaseComparison({ comparison }: { comparison: AgainstBaseResult }) {
+  const revision = comparison.base.kind === "commit" ? comparison.base.commit.slice(0, 12) : t("vres_base_empty_tree");
+  const unavailable = comparison.tools.filter((tool) => tool.state === "unavailable");
+  return (
+    <div data-testid="result-base-comparison">
+      <p>{t("vres_base_summary", { revision, newFindings: comparison.newFindings, preExisting: comparison.preExisting })}</p>
+      {comparison.reusedFrom ? <p className="small muted">{t("vres_base_reused")}</p> : null}
+      {unavailable.map(({ stageId, reason }) => (
+        <p className="small" key={stageId}>{t("vres_base_stage_unavailable", { stage: stageName({ id: stageId }), reason: reason ?? t("vres_base_finding_unknown") })}</p>
+      ))}
+    </div>
   );
 }
 
@@ -961,6 +1005,9 @@ export function ResultView({ result, previous, crashed = false, compact = false,
   const finished = Date.parse(result.finishedAt ?? "");
   const duration = Number.isFinite(started) && Number.isFinite(finished) ? finished - started : undefined;
   const git = result.analyzed?.git;
+  const commit = result.provenance?.sourceCommit ?? result.analyzed?.snapshot?.commit;
+  const attribution = result.analyzed?.approval;
+  const localChanges = (git?.changes?.tracked?.length ?? 0) + (git?.changes?.untracked?.length ?? 0);
   const counts = useMemo(() => countsByDomain(mascots, result.findings ?? []), [mascots, result]);
   // On the run page the big strip above is the categories and the run's header holds the main action.
   const actions = useResultActions(result, !compact);
@@ -1010,11 +1057,21 @@ export function ResultView({ result, previous, crashed = false, compact = false,
               <dd>{git.branch}</dd>
             </>
           ) : null}
-          {result.provenance?.sourceCommit ? (
+          {commit ? (
             <>
               <dt>{t("vres_commit")}</dt>
               <dd>
-                <code>{String(result.provenance.sourceCommit).slice(0, 12)}</code>
+                <code>{String(commit).slice(0, 12)}</code>
+                {attribution?.approved === false ? (
+                  <div className="small muted">
+                    <Pill tone="gold">
+                      {localChanges > 0 || attribution.code === "DIRTY_WORKING_TREE"
+                        ? t("vres_commit_local_changes", { count: localChanges })
+                        : t("vres_commit_approval_withheld")}
+                    </Pill>
+                    <div>{attribution.message}</div>
+                  </div>
+                ) : null}
               </dd>
             </>
           ) : null}
@@ -1029,10 +1086,13 @@ export function ResultView({ result, previous, crashed = false, compact = false,
         {t("vres_title")}
       </h2>
       <Banner result={result} crashed={crashed} onShowWaived={showWaived} actions={actions.buttons} counts={counts} />
+      {result.semantic ? <AttachedReview review={result.semantic} /> : null}
+      {result.againstBase ? <BaseComparison comparison={result.againstBase} /> : null}
       {actions.after}
       <WaiveSummary result={result} />
       {compact ? null : <Categories snapshot={mascots} counts={counts} selected={domainFilter?.domain ?? null} onSelect={chooseDomain} />}
       <NewChecks checks={previous?.newChecks} where="result" />
+      {previous?.newChecksBasis === "unavailable" ? <p className="small muted">{t("vres_new_checks_unavailable")}</p> : null}
       <Findings result={result} waivedOnly={waivedOnly} onWaivedOnly={setWaivedOnly} domainFilter={domainFilter} onClear={() => { setDomainFilter(null); onClearDomain?.(); }} />
       {compact ? null : <Stages result={result} domainFilter={domainFilter} />}
       {summary}

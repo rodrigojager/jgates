@@ -136,7 +136,8 @@ test("oasdiff parser: fail-closed on a document that is not the list of changes;
 
 test("oasdiff reference: a missing reference revision or file is a structured blocked stage, never passed", async (t) => {
   if (!REAL) {
-    t.diagnostic(`oasdiff is not installed (${probe.detail}): the run-time reference checks need the tool to reach the reference step; only the plan is checked`);
+    t.skip(`oasdiff is not installed (${probe.detail}): these native checks require it to reach the reference step`);
+    return;
   }
   const cases = [
     // The reasons are localized; the names they carry are not.
@@ -155,10 +156,8 @@ test("oasdiff reference: a missing reference revision or file is a structured bl
       assert.equal(stage.state, "blocked", c.name);
       assert.notEqual(result.doc.decision, "passed", c.name);
       assert.equal(result.doc.findings.filter((f) => f.tool === "oasdiff").length, 0);
-      if (REAL) {
-        assert.equal(stage.nativeStatus, "no-reference", c.name);
-        assert.match(stage.reason, c.reason, c.name);
-      }
+      assert.equal(stage.nativeStatus, "no-reference", c.name);
+      assert.match(stage.reason, c.reason, c.name);
     } finally {
       ws.cleanup();
     }
@@ -199,9 +198,13 @@ test("oasdiff prerequisites: a tool the tools image lacks is unavailable with th
     assert.equal(item.availability.status, "unavailable");
     assert.match(item.availability.reason, /jgates setup/);
     const run = ws.run();
-    const stage = run.doc.stages.find((s) => s.id === "oasdiff#api-compatibility");
-    assert.equal(stage.state, "blocked");
-    assert.notEqual(run.doc.decision, "passed");
+    assert.notEqual(run.code, 0, run.out + run.err);
+    assert.equal(run.doc.error.code, "PLAN_NOT_APPROVABLE");
+    assert.equal(run.doc.executed, false);
+    assert.equal(run.doc.stages, undefined);
+    const blocker = run.doc.blockers.find(({ items }) => items.includes("oasdiff#api-compatibility"));
+    assert.equal(blocker?.code, "TOOL_UNAVAILABLE");
+    assert.match(blocker.message, /jgates setup/);
     assert.equal(fs.existsSync(path.join(ws.home, "tools", "bin")), false, "the run installed nothing");
   } finally {
     ws.cleanup();

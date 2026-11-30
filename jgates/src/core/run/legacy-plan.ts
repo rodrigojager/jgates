@@ -82,6 +82,7 @@ export function legacyPlan(workspacePath: string, selection: BridgeSelection, op
   const approvable = inventory.classifications.filter((c) => c.approvable);
   const refs = approvable.map((c) => ({ id: c.id, root: c.componentRoot, language: c.language }));
   const workspaceWrites = [...(qualityBridgeManifest.redirection?.unavoidableWorkspaceWrites ?? [])];
+  const workspaceWriteNotes = qualityBridgeManifest.redirection?.workspaceWriteNotes;
 
   const willRun: PlanItem[] = [];
   const off: PlanItem[] = [];
@@ -127,7 +128,12 @@ export function legacyPlan(workspacePath: string, selection: BridgeSelection, op
         versions: { adapter: qualityBridgeManifest.adapterVersion, tool: qualityBridgeManifest.toolName, toolVersion, rules: null },
         configFiles: [],
         network: limitations.some((l) => /network/i.test(l)),
-        effects: { readsCode: true, writesOutputs: true, mayChangeCode: false, executesProjectCode: limitations.some((l) => /executes project code/i.test(l)), workspaceWrites: [...workspaceWrites] },
+        effects: {
+          readsCode: true, writesOutputs: true, mayChangeCode: false,
+          executesProjectCode: limitations.some((l) => /executes project code/i.test(l)),
+          workspaceWrites: [...workspaceWrites],
+          ...(workspaceWriteNotes ? { workspaceWriteNotes: { ...workspaceWriteNotes } } : {}),
+        },
         limits: { timeoutSeconds: TIMEOUT_SECONDS },
         output: { format: "json", schema: "bridge-response.schema.json" },
         dependsOn: [],

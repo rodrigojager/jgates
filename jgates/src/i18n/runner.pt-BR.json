@@ -1,4 +1,7 @@
 {
+  "runner_budget_stopped": "A execução parou porque atingiu o limite de {seconds} segundos.",
+  "runner_not_run_budget": "Etapa bloqueada porque a execução atingiu o limite de {seconds} segundos.",
+  "runner_log_budget_marker": "[jgates] saída truncada: os logs da execução atingiram o limite de {megabytes} MB",
   "runner_runtime_missing": "O runtime {name} não foi encontrado ({detail}).",
   "runner_binary_not_found": "O executável {executable} não foi encontrado.",
   "runner_binary_not_executable": "O arquivo {executable} existe, mas não tem permissão de execução.",
@@ -13,6 +16,7 @@
   "runner_cancelled_running": "Cancelada durante a execução: os processos da etapa foram encerrados e o que ela produziu não conta.",
   "runner_not_run_fail_fast": "Não executada: --fail-fast parou o run depois da falha em {step} ({detail}).",
   "runner_blocked_dependency": "Bloqueada: depende de {steps}, que não terminou bem ({states}).",
+  "runner_blocked_by_cycle": "Bloqueada: depende de {steps}, que faz parte de uma dependência circular ({cycle}).",
   "runner_unknown_dependency": "Bloqueada: depende de {steps}, que não está no plano.",
   "runner_dependency_cycle": "Bloqueada: dependência circular entre {steps}.",
   "runner_blocked_preflight": "Bloqueada antes de iniciar: {detail}",

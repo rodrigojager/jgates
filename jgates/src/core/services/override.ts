@@ -3,6 +3,7 @@
 //   - adds the JGates labels (cleanup selects by them);
 //   - removes the published ports (`!reset []`): steps reach the services on the project network, so a run never
 //     collides with a developer's running stack;
+//   - adds the default network alongside the service's own networks, when it does not have a fixed network mode;
 //   - redefines every bind mount of a path inside the project with the same target and `read_only: true`, so no service
 //     writes to the user's folder (ADR-0006), unless services.writableBinds names the service.
 // The default network gets the labels and is internal (no internet); the project's named volumes get the labels too.
@@ -29,6 +30,7 @@ export function servicesOverride(input: OverrideInput): string {
     if (!SERVICE_NAME.test(name)) throw new EngineSpecError("BAD_NAME", `invalid service name: ${name}`);
     const service = input.discovery.services.find((s) => s.name === name);
     lines.push(`  ${q(name)}:`, "    labels:", ...labelLines("      "), "    ports: !reset []");
+    if (service?.networkMode === null) lines.push("    networks:", '      "default": {}');
     const binds = (service?.binds ?? []).filter((b) => b.insideProject && b.resolved !== null && !(input.writable ?? []).includes(name));
     if (binds.length > 0) {
       lines.push("    volumes:");

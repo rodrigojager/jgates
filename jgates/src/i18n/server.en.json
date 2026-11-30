@@ -192,6 +192,8 @@
   "route_file_exists_plain": "The file {file} already exists.",
   "route_file_outside_project": "The file {file} points outside the project.",
   "route_file_too_large": "The file is over the 1 MiB limit.",
+  "route_ref_prompt_missing": "The AI review prompt file {file} is missing or is not a file.",
+  "route_ref_prompt_outside": "Use a relative path inside the configuration folder for the AI review prompt {file}.",
   "route_model_check_failed": "The model of {file} did not pass the check.",
   "route_yaml_not_saved": "{file} was not saved: {detail}",
   "route_yaml_not_saved_fix": "Fix the text (the draft is kept) or save it anyway, knowing the plan will no longer be approvable.",

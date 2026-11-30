@@ -42,19 +42,15 @@ export function rememberLocale(next: Locale): void {
 }
 
 /**
- * Reads the stored preference once at start-up. When it differs from the cached language (first visit, or the
- * preference was changed from another window), the page reloads once in the right language.
+ * Reads the stored preference before the first render. A first visit can use the stored language without a reload.
  */
 export async function syncLocaleWithPreferences(): Promise<void> {
   document.documentElement.lang = current;
   try {
-    const response = await fetch("/api/preferences", { credentials: "same-origin", headers: { Accept: "application/json" } });
+    const response = await fetch("/api/preferences", { credentials: "same-origin", headers: { Accept: "application/json" }, signal: AbortSignal.timeout(2_000) });
     if (!response.ok) return;
     const stored = normalize(((await response.json()) as { language?: unknown }).language);
-    if (stored && stored !== current) {
-      rememberLocale(stored);
-      window.location.reload();
-    }
+    if (stored && stored !== current) rememberLocale(stored);
   } catch {
     // Preferences are optional for rendering: keep the cached language.
   }

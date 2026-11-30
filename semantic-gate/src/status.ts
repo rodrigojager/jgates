@@ -25,6 +25,7 @@ export interface StatusSummary {
   outputDir: string;
   maxContextChars: number;
   maxFileChars: number;
+  maxFileBytes: number;
   maxDiffChars: number;
   timeoutMs: number;
   temperature: number | null;
@@ -63,6 +64,7 @@ export function buildStatusSummary(cwd: string, config: SemanticGateConfig): Sta
     outputDir: config.outputDir,
     maxContextChars: config.maxContextChars,
     maxFileChars: config.maxFileChars,
+    maxFileBytes: config.maxFileBytes,
     maxDiffChars: config.maxDiffChars,
     timeoutMs: config.timeoutMs,
     temperature: config.temperature ?? null,
@@ -104,6 +106,7 @@ export function renderStatus(summary: StatusSummary): string {
     `Reports dir: ${summary.outputDir}`,
     `Max context chars: ${summary.maxContextChars}`,
     `Max file chars: ${summary.maxFileChars}`,
+    "Max file bytes: " + summary.maxFileBytes,
     `Max diff chars: ${summary.maxDiffChars}`,
     `Timeout ms: ${summary.timeoutMs}`,
     `Temperature: ${summary.temperature ?? "(provider default)"}`,

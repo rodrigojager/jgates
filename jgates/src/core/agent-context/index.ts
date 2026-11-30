@@ -6,7 +6,9 @@
 // What never enters it: the masked evidence of a finding, the message of a finding about sensitive data (secrets,
 // personal data) and anything in a message that looks like a secret or a personal value.
 import { translator } from "../../i18n/index.js";
-import type { ResultFinding, ResultMetric, RunResult } from "../run/types.js";
+import { commandLine, LEGACY_REQUEST_FIELDS, requestFlags } from "../plan/request-args.js";
+import { PLAN_SCOPES, type PlanRequest } from "../plan/types.js";
+import type { ResultFinding, ResultMetric, ResultStage, RunResult } from "../run/types.js";
 import { approvalWording, approvalWordingParams } from "../results/wording.js";
 
 const t = translator("agent-context");
@@ -67,14 +69,51 @@ function metricValue(m: ResultMetric): string {
   return `${m.value}${unit}${fraction}`;
 }
 
-/** The command that repeats the run, from what the result says about its selection. */
-export function reproductionCommand(result: RunResult): string {
-  const parts = ["jgates", "run"];
-  const sel = result.selection;
-  if (sel.profile) parts.push("--profile", sel.profile);
-  if (sel.scope) parts.push("--scope", sel.scope);
-  parts.push("--json");
-  return parts.join(" ");
+interface ReproductionNote {
+  code: "CURRENT_FILES" | "FIELDS_MISSING" | "REFS_PINNED";
+  fields?: string[];
+}
+
+/** Replay the stored selectors and pin the Git revisions that were actually analyzed. */
+export function reproductionCommand(result: RunResult): { command: string; notes: ReproductionNote[] } {
+  const { selection, analyzed } = result;
+  const recorded = selection.request as PlanRequest | undefined;
+  const scope = recorded?.scope ?? PLAN_SCOPES.find((scope) => scope === selection.scope);
+  const pinnedBase = scope === "changed" ? analyzed?.git?.base : null;
+  const pinnedHead = analyzed?.snapshot?.kind === "git-commit" ? analyzed.snapshot.commit : null;
+  const base = pinnedBase ?? recorded?.base ?? null;
+  const head = pinnedHead ?? recorded?.head ?? null;
+  const flags = requestFlags({
+    ...recorded,
+    profile: recorded ? recorded.profile : selection.profile ?? null,
+    ...(scope !== undefined ? { scope } : {}),
+    base,
+    head,
+  });
+  const notes: ReproductionNote[] = [];
+  if (!recorded) notes.push({ code: "FIELDS_MISSING", fields: [...LEGACY_REQUEST_FIELDS] });
+  if (!head || analyzed?.snapshot?.kind === "in-place") notes.push({ code: "CURRENT_FILES" });
+  if (pinnedBase || pinnedHead) notes.push({ code: "REFS_PINNED" });
+  return { command: commandLine(["jgates", "run", "--gates", "quality", ...flags, "--json"], process.platform === "win32"), notes };
+}
+
+function stagePriority(stage: ResultStage, unsatisfied: ReadonlySet<string>): number {
+  if (unsatisfied.has(stage.requirementId ?? stage.id)) return 0;
+  if ((stage.blockingViolations ?? 0) > 0 || (stage.state !== "completed" && stage.state !== "not_applicable")) return 1;
+  return 2;
+}
+
+function orderStages(result: RunResult): ResultStage[] {
+  const unsatisfied = new Set(result.unsatisfied?.map(({ requirementId }) => requirementId));
+  return [...result.stages].sort((a, b) => stagePriority(a, unsatisfied) - stagePriority(b, unsatisfied));
+}
+
+function isActiveBlocker(finding: ResultFinding): boolean {
+  return finding.blocking && !finding.waived;
+}
+
+function orderFindings(findings: ResultFinding[]): ResultFinding[] {
+  return [...findings].sort((a, b) => Number(isActiveBlocker(b)) - Number(isActiveBlocker(a)));
 }
 
 export function buildAgentContext(result: RunResult): AgentContext {
@@ -112,10 +151,17 @@ export function buildAgentContext(result: RunResult): AgentContext {
     push();
   }
   push(`## ${t("agent_context_stages_title")}`);
-  for (const s of result.stages.slice(0, MAX_STAGES)) push(t("agent_context_stage_item", { id: oneLine(s.id, 120), state: s.state, reason: s.reason ? ` (${oneLine(s.reason, 200)})` : "" }));
+  const stages = orderStages(result);
+  for (const s of stages.slice(0, MAX_STAGES)) push(t("agent_context_stage_item", { id: oneLine(s.id, 120), state: s.state, reason: s.reason ? ` (${oneLine(s.reason, 200)})` : "" }));
+  if (stages.length > MAX_STAGES) {
+    const unsatisfied = new Set(result.unsatisfied?.map(({ requirementId }) => requirementId));
+    const omitted = stages.slice(MAX_STAGES);
+    const blocking = omitted.filter((s) => stagePriority(s, unsatisfied) < 2).length;
+    push(t("agent_context_omitted_stages", { blocking, other: omitted.length - blocking }));
+  }
   push();
 
-  const findings = result.findings.filter((f) => !f.waived || f.blocking);
+  const findings = orderFindings(result.findings.filter((f) => !f.waived || f.blocking));
   const shown = findings.slice(0, MAX_FINDINGS);
   push(`## ${t("agent_context_findings_title", { shown: shown.length, total: findings.length })}`);
   if (shown.length === 0) push(t("agent_context_findings_none"));
@@ -133,7 +179,11 @@ export function buildAgentContext(result: RunResult): AgentContext {
     );
     if (f.remediation && !masked) push(t("agent_context_finding_fix", { text: oneLine(f.remediation, 300) }));
   }
-  if (findings.length > shown.length) push(t("agent_context_truncated", { max: MAX_FINDINGS, command: t("agent_context_report_command", { runId: result.runId }) }));
+  if (findings.length > MAX_FINDINGS) {
+    const omitted = findings.slice(MAX_FINDINGS);
+    const blocking = omitted.filter(isActiveBlocker).length;
+    push(t("agent_context_omitted_findings", { blocking, other: omitted.length - blocking }));
+  }
   push();
 
   // The findings the approval dismissed, named so the agent knows what was accepted (and does not "fix" it with a waiver).
@@ -170,7 +220,11 @@ export function buildAgentContext(result: RunResult): AgentContext {
   push(DATA_END);
   push();
   push(`## ${t("agent_context_reproduce_title")}`);
-  push(reproductionCommand(result));
+  const replay = reproductionCommand(result);
+  push(replay.command);
+  for (const note of replay.notes) {
+    push(t(`agent_context_note_${note.code.toLowerCase()}`, { fields: note.fields?.join(", ") ?? "" }));
+  }
   push(t("agent_context_report_command", { runId: result.runId }));
 
   return { schemaVersion: AGENT_CONTEXT_SCHEMA_VERSION, runId: result.runId, decision: result.decision, complete: result.complete, text: `${lines.join("\n")}\n` };

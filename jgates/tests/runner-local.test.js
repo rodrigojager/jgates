@@ -113,9 +113,9 @@ const stage = (doc, id) => {
 // ---------------------------------------------------------------------------------------------------------------
 // Missing binary, timeout and malformed output never pass.
 
-test("a required stage with a missing binary, a timeout or malformed JSON output is never passed: the decision is incomplete", async () => {
+test("a missing required binary stops the plan, and execution failures leave the run incomplete", async () => {
   const cases = [
-    { name: "missing binary", mode: "clean", env: { JGATES_RUFF: path.join(os.tmpdir(), "jgates-no-such-ruff") }, state: "blocked" },
+    { name: "missing binary", mode: "clean", env: { JGATES_RUFF: path.join(os.tmpdir(), "jgates-no-such-ruff") }, preflight: true },
     { name: "timeout", mode: "sleep", timeoutSeconds: 1, state: "timeout" },
     { name: "malformed output", mode: "malformed", state: "error" },
     { name: "abnormal exit code", mode: "exit:2", state: "error" },
@@ -127,6 +127,14 @@ test("a required stage with a missing binary, a timeout or malformed JSON output
       const started = Date.now();
       const r = p.runSync();
       assert.ok(r.doc, `${c.name}: ${r.out}${r.err}`);
+      if (c.preflight) {
+        assert.equal(r.code, 3, r.out + r.err);
+        assert.equal(r.doc.code, "PLAN_NOT_APPROVABLE");
+        assert.equal(r.doc.executed, false);
+        assert.ok(r.doc.blockers.some((blocker) => blocker.code === "TOOL_UNAVAILABLE" && blocker.items.includes("lint#lint")), r.out);
+        assert.deepEqual(p.runDirs(), []);
+        continue;
+      }
       assertValidResult(r.doc);
       assert.equal(r.doc.decision, "incomplete", c.name);
       assert.notEqual(r.doc.decision, "passed", c.name);

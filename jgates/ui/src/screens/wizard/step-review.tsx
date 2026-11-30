@@ -10,6 +10,7 @@ import { ErrorNotice, Pill, Spinner, useAsync } from "../../components/common";
 import { Icon } from "../../components/icons";
 import { useShell } from "../../app/shell-context";
 import { t, tOr } from "../../i18n";
+import { handOffToSemanticSetup } from "../semantic-setup/choices";
 import { capabilityStates } from "../validations-review/capability-states";
 import { GateTargetChoice, savedRequest, targetProblem, type ChooseSelection } from "../validations-review/gate-target";
 import { networkLine } from "../validations-review/network";
@@ -18,6 +19,7 @@ import { EMPTY_REQUEST, planBody, writeRequest, type ValidationRequest } from ".
 import { WaiversSection, hasWaiversToShow, type WaiverListing } from "../validations-review/waivers";
 import { advance, fetchSetup } from "./api";
 import { EquivalentCommand, StepNav, useJob } from "./parts";
+import { dependencyPhase } from "./phases";
 import type { StepProps } from "./Wizard";
 
 
@@ -52,6 +54,7 @@ export function ReviewStep({ view, act, apply, busy, back, finished }: StepProps
   const [building, setBuilding] = useState(false);
   const [armed, setArmed] = useState(false);
   const [busyPreps, setBusyPreps] = useState<string[]>([]);
+  const [dependencyOutcome, setDependencyOutcome] = useState<"running" | "done" | "failed" | null>(null);
   const pullRef = view.setup.jobs.pull;
   const depsRef = view.setup.jobs.dependencies;
   const pull = useJob(pullRef?.id ?? null, pullRef?.known ?? true);
@@ -121,8 +124,11 @@ export function ReviewStep({ view, act, apply, busy, back, finished }: StepProps
     () =>
       void act(async () => {
         const result = await advance("review", { skip: true });
-        writeRequest(request);
-        finished(null, request.gates === "semantic" ? "/semantic/setup" : "/validations/review");
+        if (request.gates === "semantic") handOffToSemanticSetup(request, (destination) => finished(null, destination));
+        else {
+          writeRequest(request);
+          finished(null, "/validations/review");
+        }
         return result;
       }),
     [act, finished, request],
@@ -143,7 +149,12 @@ export function ReviewStep({ view, act, apply, busy, back, finished }: StepProps
     </li>
   );
   const pullPhase = pull ? pull.state : pullRef ? "unknown" : "ready";
-  const depsPhase = view.setup.dependencies === "skipped" ? "skipped" : view.setup.dependencies === "queued" ? "queued" : (deps?.state ?? (view.setup.dependencies === "idle" ? "on-run" : "unknown"));
+  const depsPhase = dependencyPhase({
+    setup: view.setup,
+    job: dependencyOutcome ? { state: dependencyOutcome } : deps ?? depsRef,
+    preparations,
+    planLoaded: request.gates !== "semantic" && review.preparations !== undefined,
+  });
 
   // Exactly what the step is waiting for, by name.
   const waitingFor = [
@@ -173,7 +184,7 @@ export function ReviewStep({ view, act, apply, busy, back, finished }: StepProps
           {phase("tools", pullPhase)}
           {phase("dependencies", depsPhase)}
         </ul>
-        <PendingPreparations items={preparations} onChanged={() => void build()} onBusy={setBusyPreps} />
+        <PendingPreparations items={preparations} onChanged={() => void build()} onBusy={setBusyPreps} onDependencyOutcome={setDependencyOutcome} />
         {preparations.length === 0 && !waiting && plan ? <p className="small muted">{t("wizard_review_prep_none")}</p> : null}
         {waitingFor.length > 0 ? (
           <p className="notice" role="status" data-testid="wizard-waiting">

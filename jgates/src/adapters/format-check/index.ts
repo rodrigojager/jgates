@@ -13,6 +13,7 @@ import { satisfiesRange } from "../../core/prepare/semver.js";
 import { DEFAULT_ENV_ALLOWLIST, runSpec, substituteTokens, type ExecutionResult } from "../../core/runner/index.js";
 import { stepViewOfPaths } from "../../core/runner/container.js";
 import type { AdapterContext, AdapterOutput, ResultStage } from "../../core/run/types.js";
+import { dotnetCoverage, type DotnetCoverage } from "./dotnet.js";
 import { formatCheckManifest } from "./manifest.js";
 import { FORMATTERS, FORMATTER_TOOL, parseFormat, toFindings, type Formatter } from "./normalize.js";
 import { probeFormatter, VERSION_TOOL } from "./probe.js";
@@ -71,31 +72,8 @@ const DOTNET_ENV = { DOTNET_NOLOGO: "1", DOTNET_CLI_TELEMETRY_OPTOUT: "1", DOTNE
  * so an unrestored one takes the whitespace form instead.
  */
 export function dotnetTarget(scanDir: string): string | null {
-  let names: string[];
-  try {
-    names = fs.readdirSync(scanDir).sort();
-  } catch {
-    return null;
-  }
-  const solutions = names.filter((n) => /\.(sln|slnx)$/i.test(n));
-  const projects = names.filter((n) => /\.(csproj|vbproj)$/i.test(n));
-  const target = solutions[0] ?? projects[0];
-  if (!target) return null;
-  const restored = solutions.length > 0 ? hasAssets(scanDir) : fs.existsSync(path.join(scanDir, "obj", "project.assets.json"));
-  return restored ? target : null;
-}
-
-/** A solution lists its projects elsewhere; any restored project below the folder is taken as proof that the solution was restored. */
-function hasAssets(dir: string, depth = 0): boolean {
-  if (depth > 3) return false;
-  let entries: fs.Dirent[];
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch {
-    return false;
-  }
-  if (entries.some((e) => e.isFile() && e.name === "project.assets.json") && path.basename(dir) === "obj") return true;
-  return entries.some((e) => e.isDirectory() && e.name !== "node_modules" && e.name !== ".git" && hasAssets(path.join(dir, e.name), depth + 1));
+  const target = dotnetCoverage(scanDir);
+  return target.coverage === "full" ? target.file : null;
 }
 
 function commandOf(formatter: Formatter, dotnetFile: string | null = null, dataFiles: string[] | null = null): Command {
@@ -124,7 +102,8 @@ function planFormatCheck(input: ExternalPlanInput): ExternalPlan {
   const root = input.componentRoot && input.componentRoot !== "." ? input.componentRoot : null;
   const scanDir = root ? path.join(input.dir, ...root.split("/")) : input.dir;
   const probe = probeFormatter(formatter, input.env);
-  const dotnetFile = formatter === "dotnet" ? dotnetTarget(scanDir) : null;
+  const dotnet = formatter === "dotnet" ? dotnetCoverage(scanDir) : null;
+  const dotnetFile = dotnet?.coverage === "full" ? dotnet.file : null;
   const dataFiles = settings.scope === "data" && formatter === "prettier" ? activatedFiles(fileCensus(scanDir), { extensions: [...DATA_EXTENSIONS] }) : null;
   const command = commandOf(formatter, dotnetFile, dataFiles);
 
@@ -143,6 +122,12 @@ function planFormatCheck(input: ExternalPlanInput): ExternalPlan {
   else availability = { status: "available", reason: null };
 
   const executable = probe.executable ?? FORMATTER_TOOL[formatter];
+  const conditions = [t("format_check_condition_check_only")];
+  if (dotnet) {
+    const coverage = t("format_check_condition_dotnet_coverage", { coverage: t("format_check_dotnet_coverage_" + dotnet.coverage) });
+    const detail = dotnet.reason && t("format_check_dotnet_" + dotnet.reason, { file: dotnet.file ?? "", members: dotnet.unrestored.join(", ") });
+    conditions.push(detail ? coverage + " " + detail : coverage);
+  }
   return {
     label: t(`format_check_label_${formatter}`),
     command: {
@@ -160,10 +145,10 @@ function planFormatCheck(input: ExternalPlanInput): ExternalPlan {
     blocksPlan,
     network: false,
     limitations: [t(formatter === "dotnet" && dotnetFile ? "format_check_limitation_dotnet_full" : dataFiles ? "format_check_limitation_prettier_data" : `format_check_limitation_${formatter}`)],
-    conditions: [t("format_check_condition_check_only")],
+    conditions,
     // A formatter the image lacks is the shared "tools image" cause, not an install offer.
     imageTool: VERSION_TOOL[formatter],
-    contract: { formatter },
+    contract: dotnet ? { formatter, coverage: dotnet.coverage, unrestored: dotnet.unrestored } : { formatter },
     output: { format: "text", schema: null },
   };
 }
@@ -179,7 +164,12 @@ async function runFormatCheck(context: AdapterContext, plan: Plan, tool: string)
 
   const tokens = { runDir: context.runDir, workspace: context.workspacePath };
   const command = invocation.command;
-  const formatter = ((invocation.contract ?? {}) as { formatter?: Formatter }).formatter ?? "ruff";
+  const contract = invocation.contract as ({ formatter?: Formatter } & Partial<Pick<DotnetCoverage, "coverage" | "unrestored">>) | undefined;
+  const formatter = contract?.formatter ?? "ruff";
+  // Older plans record the command but have no coverage field.
+  const legacyWhitespace = contract?.coverage === undefined
+    && command.args.slice(-5).join(" ") === "format whitespace . --folder --verify-no-changes";
+  const whitespaceOnly = formatter === "dotnet" && (contract?.coverage === "whitespace" || legacyWhitespace);
   const cwd = substituteTokens(command.cwd, tokens);
   const args = command.args.map((a) => substituteTokens(a, tokens));
   const env: Record<string, string> = {};
@@ -229,11 +219,25 @@ async function runFormatCheck(context: AdapterContext, plan: Plan, tool: string)
     return { ...base, stages: items.map((i) => stageFor(i, "error", t("format_check_exit_error", { tool: FORMATTER_TOOL[formatter], code: result.exitCode ?? "-", detail: detail || String(result.signal ?? "") }), { interpreted: false, nativeStatus: `exit ${result.exitCode ?? "-"}` })), findings: [] };
   }
   const paths = { workspace: stepViewOfPaths(context.env, { workspace: context.workspacePath, runDir: context.runDir }, context.workspacePath), cwd: stepViewOfPaths(context.env, { workspace: context.workspacePath, runDir: context.runDir }, cwd) };
-  const findings = toFindings(parsed.files, { stageId: items[0]?.id as string, formatter, version, workspace: paths.workspace, cwd: paths.cwd, message: (f) => t("format_check_finding", { tool: FORMATTER_TOOL[formatter], edits: f.edits }) });
-  const reason = t("format_check_reason_completed", { tool: FORMATTER_TOOL[formatter], version: version ?? "?", count: findings.length });
+  const findings = toFindings(parsed.files, {
+    stageId: items[0]?.id as string, formatter, version, workspace: paths.workspace, cwd: paths.cwd,
+    message: (f) => t(f.rules?.length ? "format_check_finding_rules" : "format_check_finding", {
+      tool: FORMATTER_TOOL[formatter], edits: f.edits, rules: f.rules?.join(", ") ?? "",
+    }),
+  });
+  let reason = t("format_check_reason_completed", { tool: FORMATTER_TOOL[formatter], version: version ?? "?", count: findings.length });
+  if (whitespaceOnly) {
+    reason += ". " + t("format_check_reason_dotnet_whitespace_only");
+    if (contract?.unrestored?.length) reason += " " + t("format_check_dotnet_unrestored", { members: contract.unrestored.join(", ") });
+  } else if (formatter === "dotnet" && contract?.coverage === "full") {
+    reason += ". " + t("format_check_condition_dotnet_coverage", { coverage: t("format_check_dotnet_coverage_full") });
+  }
   return {
     ...base,
-    stages: items.map((i) => stageFor(i, "completed", reason, { blockingViolations: findings.length, findings: findings.length, nativeStatus: `exit ${result.exitCode}` })),
+    stages: items.map((i) => stageFor(i, "completed", reason, {
+      blockingViolations: findings.length, findings: findings.length, nativeStatus: `exit ${result.exitCode}`,
+      ...(whitespaceOnly && i.requirement === "required" ? { interpreted: false } : {}),
+    })),
     findings,
   };
 }

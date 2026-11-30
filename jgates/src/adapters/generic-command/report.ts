@@ -3,7 +3,7 @@
 // marked with the origin "own-tool" so results, baselines, waivers and the SARIF export can say "ferramenta própria".
 import fs from "node:fs";
 import path from "node:path";
-import { translator } from "../../i18n/index.js";
+import { getLocale, translator } from "../../i18n/index.js";
 import { OWN_TOOL_ORIGIN, readCheckstyle, readJunit, readSarif } from "../../core/evidence/index.js";
 import { contentHash } from "../../core/ids/index.js";
 import type { NormalizedSeverity, ResultFinding } from "../../core/run/types.js";
@@ -35,7 +35,7 @@ const RANK: Record<NormalizedSeverity, number> = { critical: 3, high: 3, unknown
 
 export type ReportRead =
   | { ok: false; reason: string }
-  | { ok: true; findings: ResultFinding[]; blocking: number; version: string | null };
+  | { ok: true; findings: ResultFinding[]; blocking: number; version: string | null; partial: string | null };
 
 export interface ReportContext {
   tool: string;
@@ -74,11 +74,13 @@ export function readReport(evidence: ReportEvidence, ctx: ReportContext): Report
   const base = { tool: ctx.tool, origin: OWN_TOOL_ORIGIN, waived: false, stageId: ctx.stageId } as const;
   const findings: ResultFinding[] = [];
   let version: string | null = null;
+  let partial: string | null = null;
 
   if (evidence.kind === "sarif") {
-    const read = readSarif(text, { requireLocation: false });
+    const read = readSarif(text, { requireLocation: false, locale: getLocale() });
     if (!read.ok) return invalid(read.problem ?? "unreadable");
     version = read.driverVersion;
+    if (read.failedInvocations.length > 0) partial = read.failedInvocations.join(" / ");
     for (const f of read.findings) {
       const filePath = f.path === null ? null : toWorkspacePath(f.path, ctx);
       const blocking = RANK[f.normalizedSeverity] >= threshold || !f.known;
@@ -98,7 +100,7 @@ export function readReport(evidence: ReportEvidence, ctx: ReportContext): Report
       });
     }
   } else if (evidence.kind === "checkstyle") {
-    const read = readCheckstyle(text);
+    const read = readCheckstyle(text, getLocale());
     if (!read.ok) return invalid(read.problem ?? "unreadable");
     const bySeverity: Record<string, NormalizedSeverity> = { error: "high", warning: "medium", info: "low", ignore: "info" };
     for (const f of read.findings) {
@@ -119,13 +121,12 @@ export function readReport(evidence: ReportEvidence, ctx: ReportContext): Report
       });
     }
   } else {
-    const read = readJunit(text);
+    const read = readJunit(text, getLocale());
     if (!read.ok) return invalid(read.problem ?? "unreadable");
     for (const c of read.cases) {
       if (c.outcome !== "failed" && c.outcome !== "error") continue;
       const test = c.classname ? `${c.classname}::${c.name}` : c.name;
       const filePath = c.file ? toWorkspacePath(c.file, ctx) : null;
-      const blocking = c.outcome === "error" || failOn !== "error";
       const ruleId = c.outcome === "failed" ? "test-failed" : "test-error";
       findings.push({
         ...base,
@@ -135,11 +136,28 @@ export function readReport(evidence: ReportEvidence, ctx: ReportContext): Report
         normalizedSeverity: "high",
         message: t(c.outcome === "failed" ? "generic_finding_test_failed" : "generic_finding_test_error", { test, message: c.message || "-" }),
         ...(filePath ? { location: { path: filePath, ...(c.line !== undefined ? { line: c.line } : {}) } } : {}),
+        identity: test,
         fingerprint: contentHash({ tool: ctx.tool, rule: ruleId, test }),
-        blocking,
-        ...(blocking ? { blockingReason: "blocking-tool" as const } : {}),
+        blocking: true,
+        blockingReason: "blocking-tool",
+      });
+    }
+    const { tests, failures, errors } = read.unlisted;
+    if (tests > 0) partial = t("generic_junit_unlisted_tests", { tests });
+    if (failures + errors > 0) {
+      const ruleId = "test-unlisted-failures";
+      findings.push({
+        ...base,
+        ruleId,
+        category: "tests",
+        severity: errors > 0 ? "error" : "failure",
+        normalizedSeverity: "high",
+        message: t("generic_finding_unlisted_failures", { failures, errors }),
+        fingerprint: contentHash({ tool: ctx.tool, rule: ruleId }),
+        blocking: true,
+        blockingReason: "blocking-tool",
       });
     }
   }
-  return { ok: true, findings, blocking: findings.filter((f) => f.blocking).length, version };
+  return { ok: true, findings, blocking: findings.filter((f) => f.blocking).length, version, partial };
 }

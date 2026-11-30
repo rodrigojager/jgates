@@ -34,7 +34,7 @@ export interface ScopeRequest {
   exclusions?: string[];
   /** Incremental: the comparison anchor (a Git reference); required. */
   base?: string | null;
-  /** Incremental: the target reference (HEAD by default). */
+  /** Commit to review. Defaults to HEAD for incremental scopes and the working tree for full and selected scopes. */
   target?: string | null;
   /** Incremental: dirty and untracked changes of the working tree to include ("none" by default, "all", or paths). */
   dirty?: "none" | "all" | string[];
@@ -104,6 +104,8 @@ export interface ReuseReport {
   baselineRunId: string | null;
   /** Units whose prior evidence was checked against the current source and still holds. */
   reused: ReuseEntry[];
+  /** Units with matching prior evidence that still need examination because the subject changed against the base. */
+  reexamined?: ReuseEntry[];
   /** Units whose prior evidence no longer holds (content, protection, dependency, configuration or method changed). */
   invalidated: ReuseEntry[];
   /** Prior units never carried: unresolved, with findings or not examined. They return to the plan when in scope. */

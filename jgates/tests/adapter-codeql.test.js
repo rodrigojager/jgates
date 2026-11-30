@@ -141,7 +141,7 @@ test("codeql live: the configured executable gives readiness, a database, the su
   assert.equal(stage.interpreted, true);
 });
 
-test("codeql missing: the plan and the run give structured setup guidance, the stage is blocked and nothing is installed", () => {
+test("codeql missing: the plan and the refusal give structured setup guidance and install nothing", () => {
   const ws = setup("bad", { exe: null });
   const planned = ws.plan();
   assert.equal(planned.code, 0, planned.out + planned.err);
@@ -154,11 +154,13 @@ test("codeql missing: the plan and the run give structured setup guidance, the s
   assert.match(reason, /docs\.github\.com\/en\/code-security\/codeql-cli/);
   assert.match(reason, /customer-supplied/);
   const run = ws.run();
-  const stage = run.doc.stages.find((s) => s.id === "codeql#dataflow");
-  assert.equal(stage.state, "blocked");
-  assert.equal(stage.nativeStatus, "setup-required");
-  assert.notEqual(run.doc.decision, "passed");
-  assert.equal(run.doc.findings.filter((f) => f.tool === "codeql").length, 0);
+  assert.equal(run.code, 3, run.out + run.err);
+  assert.equal(run.doc.code, "PLAN_NOT_APPROVABLE");
+  assert.equal(run.doc.executed, false);
+  assert.equal(run.doc.stages, undefined);
+  const blocker = run.doc.blockers.find(({ items }) => items?.includes("codeql#dataflow"));
+  assert.equal(blocker?.code, "TOOL_UNAVAILABLE");
+  assert.ok(blocker.message.includes(reason));
   assert.equal(fs.existsSync(path.join(ws.home, "tools", "bin")), false, "nothing was installed");
 });
 

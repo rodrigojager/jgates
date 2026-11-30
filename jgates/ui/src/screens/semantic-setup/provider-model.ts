@@ -48,6 +48,7 @@ type Origin = "project" | "user" | "default" | "unset";
 /** GET /api/semantic (the parts the provider step reads). */
 export interface SemanticInfo {
   state: "off" | "configured" | "invalid";
+  enabled: boolean;
   provider: string | null;
   model: string | null;
   reasoningEffort?: string | null;

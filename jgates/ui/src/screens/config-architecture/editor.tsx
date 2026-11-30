@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api } from "../../api";
+import { SessionLostError, api } from "../../api";
 import { DiffView } from "../../components/DiffView";
 import { Dialog, ErrorNotice, Loading, Spinner, useAsync } from "../../components/common";
 import { Icon } from "../../components/icons";
@@ -176,6 +176,7 @@ export function ArchitectureEditor({ view, onClose, onSaved }: { view: EditorVie
       await api("PUT", "/api/config/architecture", { ...reviewed.payload.form, expectedRevision: reviewed.preview.revision });
       onSaved();
     } catch (e) {
+      if (e instanceof SessionLostError) clear();
       setError(e);
     } finally {
       setBusy(null);
@@ -304,7 +305,7 @@ export function ArchitectureEditor({ view, onClose, onSaved }: { view: EditorVie
           </section>
         ) : null}
 
-        {error ? <ErrorNotice error={error} /> : null}
+        {error ? <ErrorNotice error={error} onRetry={error instanceof SessionLostError ? () => void go("review") : undefined} /> : null}
         <div className="row wrap">
           <button type="button" className="btn" disabled={index === 0 || busy !== null} onClick={() => void go(STEPS[index - 1] as Step)}>
             <Icon name="back" /> {t("back")}

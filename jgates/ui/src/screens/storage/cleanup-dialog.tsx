@@ -25,6 +25,7 @@ export interface CleanupRequest {
 
 interface PreviewItem {
   key: string;
+  identity?: string;
   resource: string;
   name: string;
   sizeBytes: number;
@@ -41,15 +42,17 @@ interface Preview {
   keyStore?: { path: string; exists: boolean };
   applied?: {
     removed: number;
+    absent: number;
+    refused: number;
     freedBytes: number;
     homeRemoved: boolean;
     keyStoreRemoved: boolean;
-    lines: Array<{ resource: string; id: string; outcome: "removed" | "in-use" | "failed" }>;
+    lines: Array<{ resource: string; id: string; outcome: "removed" | "absent" | "refused" | "in-use" | "failed"; reason?: string }>;
   };
 }
 
 type CleanupOutcome = NonNullable<Preview["applied"]>["lines"][number]["outcome"] | "not-removed";
-type CleanupResult = NonNullable<Preview["applied"]> & { outcomes: Array<{ item: PreviewItem; outcome: CleanupOutcome }> };
+type CleanupResult = NonNullable<Preview["applied"]> & { outcomes: Array<{ item: PreviewItem; outcome: CleanupOutcome; reason?: string }> };
 
 /** "2,4 GB": decimal units with the comma of the language. */
 export const sizeText = formatSize;
@@ -84,16 +87,17 @@ export function CleanupDialog({ request, onClose, onDone }: { request: CleanupRe
         ...(request.scope ? { scope: request.scope } : {}),
         dryRun: false,
         items: removable.map((i) => i.key),
+        runIdentities: Object.fromEntries(removable.flatMap((i) => i.identity ? [[i.key, i.identity]] : [])),
         confirm: uninstall ? word.trim() : "clean",
         ...(uninstall ? { keepConfigNotes: keepNotes, includeKeyStore: keys } : {}),
       });
       if (!r.applied) return;
-      const applied = new Map(r.applied.lines.map(({ resource, id, outcome }) => [`${resource}:${id}`, outcome]));
+      const applied = new Map(r.applied.lines.map((line) => [`${line.resource}:${line.id}`, line]));
       const nowInUse = new Set(r.items.filter((item) => item.action === "skip").map((item) => item.key));
-      const outcomes = removable.map((item): CleanupResult["outcomes"][number] => ({
-        item,
-        outcome: applied.get(item.key) ?? (nowInUse.has(item.key) ? "in-use" : "not-removed"),
-      }));
+      const outcomes = removable.map((item): CleanupResult["outcomes"][number] => {
+        const line = applied.get(item.key);
+        return { item, outcome: line?.outcome ?? (nowInUse.has(item.key) ? "in-use" : "not-removed"), ...(line?.reason ? { reason: line.reason } : {}) };
+      });
       setResult({ ...r.applied, outcomes });
     } catch (e) {
       setError(e);
@@ -162,12 +166,15 @@ export function CleanupDialog({ request, onClose, onDone }: { request: CleanupRe
             <p>
               {t("storage_cleanup_done", { count: result.removed, size: sizeText(result.freedBytes) })}
             </p>
+            {result.absent > 0 ? <p>{t("storage_cleanup_absent_count", { count: result.absent })}</p> : null}
+            {result.refused > 0 ? <p>{t("storage_cleanup_refused_count", { count: result.refused })}</p> : null}
             {result.outcomes.length > 0 ? (
               <ul className="storage-list" tabIndex={0}>
-                {result.outcomes.map(({ item, outcome }) => (
+                {result.outcomes.map(({ item, outcome, reason }) => (
                   <li key={item.key}>
                     <Pill tone={outcome === "removed" ? "green" : "gold"}>{t(`storage_cleanup_outcome_${outcome}`)}</Pill>{" "}
                     <code>{item.name}</code>
+                    {reason ? <span> {t(`storage_cleanup_reason_${reason}`)}</span> : null}
                   </li>
                 ))}
               </ul>

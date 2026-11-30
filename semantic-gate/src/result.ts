@@ -1,5 +1,8 @@
+import { cliMessages } from "./cli-messages.js";
 import { SemanticGateError } from "./errors.js";
 import type {
+  BlockerRecord,
+  ChunkOutcome,
   CommandRecord,
   GateResult,
   GateStatus,
@@ -91,6 +94,10 @@ export function invalidGateResult(
 const STATUSES = ["APPROVED", "NEEDS_CHANGES", "REJECTED"];
 const SEVERITIES = ["blocking", "important", "suggestion", "nit"];
 const CONFIRMATIONS = ["confirmed", "needs-validation", "rejected"];
+// Normalized single-review results still display blockers derived from findings.
+const derivedHardBlockers = new WeakSet<GateResult>();
+// The model's own verdict of a review that its blockers turned into a rejection, used once they are all adjudicated.
+const verdictBeforeBlockers = new WeakMap<GateResult, { status: GateStatus; score: number }>();
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -189,7 +196,7 @@ export function normalizeGateResult(parsed: unknown, context: NormalizeContext):
     scoreAppliesTo: scoreAppliesToForScope(context.config.scope),
     hardBlockers: hardBlockers.length
       ? hardBlockers
-      : blockingFindings.map((finding) => `${finding.path ?? "unknown"}: ${finding.message}`),
+      : blockingFindings.map(blockingFindingText),
     scoreBreakdown: normalizeBreakdown(raw.scoreBreakdown),
     commandsExecuted: context.gitContext.commandsExecuted,
     findings,
@@ -214,62 +221,178 @@ export function normalizeGateResult(parsed: unknown, context: NormalizeContext):
     result.status = "NEEDS_CHANGES";
   }
   if (result.hardBlockers.length > 0 && result.status === "APPROVED") {
+    verdictBeforeBlockers.set(result, { status: result.status, score: result.score });
     result.status = "REJECTED";
     result.score = Math.min(result.score, 69);
+  }
+  if (hardBlockers.length === 0 && blockingFindings.length > 0) {
+    derivedHardBlockers.add(result);
   }
   return result;
 }
 
+export interface BlockerDisposition {
+  id: string;
+  disposition: string;
+  reason?: string;
+}
+
+export function readBlockerDispositions(text: string): BlockerDisposition[] {
+  const raw = parseProviderResult(text);
+  if (!isRecord(raw) || !Array.isArray(raw.blockerDispositions)) return [];
+  return raw.blockerDispositions.flatMap((entry: unknown) => {
+    if (!isRecord(entry) || typeof entry.id !== "string" || typeof entry.disposition !== "string") return [];
+    return [{
+      id: entry.id,
+      disposition: entry.disposition,
+      ...(typeof entry.reason === "string" ? { reason: entry.reason } : {}),
+    }];
+  });
+}
+
+function explicitHardBlockers(result: GateResult): string[] {
+  return derivedHardBlockers.has(result) ? [] : result.hardBlockers;
+}
+
+function blockingFindingText(finding: SemanticFinding): string {
+  return `${finding.path ?? "unknown"}: ${finding.message}`;
+}
+
+export function collectChunkBlockers(chunks: ChunkOutcome[]): BlockerRecord[] {
+  const ledger: BlockerRecord[] = [];
+  for (const { label, files, result } of chunks) {
+    for (const text of explicitHardBlockers(result)) {
+      ledger.push({ id: `B${ledger.length + 1}`, chunk: label, files, source: "hard-blocker", text, disposition: "retained" });
+    }
+    for (const finding of result.findings) {
+      if (finding.severity !== "blocking") continue;
+      ledger.push({
+        id: `B${ledger.length + 1}`,
+        chunk: label,
+        files: finding.path ? [finding.path] : files,
+        source: "blocking-finding",
+        text: blockingFindingText(finding),
+        disposition: "retained",
+      });
+    }
+  }
+  return ledger;
+}
+
 export function mergeLocalFallbackResult(
   partials: GateResult[],
-  context: {
-    config: SemanticGateConfig;
-    objective: ObjectiveInput;
-    gitContext: GitReviewContext;
-    provider: string;
-    model?: string;
-  },
+  context: NormalizeContext,
 ): GateResult {
+  return consolidateChunks(partials.map((result, index) => ({
+    label: `chunk-${index + 1}`,
+    files: unique(result.findings.flatMap(({ path }) => path ? [path] : [])),
+    result,
+  })), context);
+}
+
+/**
+ * The status and score a review keeps once adjudicated blockers are set aside. A rejection still counts when a
+ * blocker of that review is retained, or when the review was rejected without any blocker (another reason).
+ * When every blocker of a rejected review is adjudicated, its verdict is the model's own before the blockers
+ * turned it into a rejection, or else follows its score.
+ */
+function retainedVerdict(result: GateResult, blockersRetained: boolean[], threshold: number): { status: GateStatus; score: number } {
+  if (result.status !== "REJECTED" || blockersRetained.length === 0 || blockersRetained.some(Boolean)) {
+    return { status: result.status, score: result.score };
+  }
+  return verdictBeforeBlockers.get(result) ??
+    { status: result.score >= threshold ? "APPROVED" : "NEEDS_CHANGES", score: result.score };
+}
+
+export function consolidateChunks(
+  chunks: ChunkOutcome[],
+  context: NormalizeContext,
+  synthesis?: { result: GateResult; dispositions: BlockerDisposition[]; stages?: GateResult[] },
+): GateResult {
+  const partials = chunks.map(({ result }) => result);
   const invalid = partials.filter((partial) => partial.status === "INVALID");
   if (invalid.length > 0) {
     return invalidGateResult(
       "incomplete-chunk",
       invalid.flatMap((partial) => partial.reasons ?? [partial.approvalNotes]),
-      context as NormalizeContext,
+      context,
       partials.flatMap((partial) => partial.findings),
     );
   }
-  const findings = partials.flatMap((partial) => partial.findings);
-  const hardBlockers = partials.flatMap((partial) => partial.hardBlockers);
-  const minScore = partials.reduce((lowest, partial) => Math.min(lowest, partial.score), 100);
-  const status: GateStatus =
-    hardBlockers.length > 0 || findings.some((finding) => finding.severity === "blocking")
-      ? "REJECTED"
-      : minScore >= context.config.threshold
-        ? "APPROVED"
-        : "NEEDS_CHANGES";
+  const decisions = new Map<string, string | undefined>();
+  for (const { id, disposition, reason } of synthesis?.dispositions ?? []) {
+    decisions.set(id, disposition === "adjudicated" && reason?.trim() ? reason.trim() : undefined);
+  }
+  const blockerLedger = collectChunkBlockers(chunks).map((record): BlockerRecord => {
+    const reason = decisions.get(record.id);
+    return reason ? { ...record, disposition: "adjudicated", reason } : record;
+  });
+  const originalBlockerTexts = new Set(blockerLedger.map(({ text }) => text));
+  const reviews = synthesis ? [...(synthesis.stages ?? []), synthesis.result] : [];
+  const allResults = [...partials, ...reviews];
+  const originalFindings = new Set(partials.flatMap(({ findings }) => findings.map((finding) => JSON.stringify(finding))));
+  const hardBlockers = [
+    ...blockerLedger.filter(({ disposition }) => disposition === "retained").map(({ text }) => text),
+    ...unique(reviews.flatMap((review) => [
+      ...explicitHardBlockers(review).filter((text) => !originalBlockerTexts.has(text)),
+      ...review.findings
+        .filter((finding) => finding.severity === "blocking" && !originalFindings.has(JSON.stringify(finding)))
+        .map(blockingFindingText),
+    ])),
+  ];
+  const findings = new Map<string, SemanticFinding>();
+  for (const partial of allResults) {
+    for (const finding of partial.findings) {
+      const key = JSON.stringify(finding);
+      if (!findings.has(key)) findings.set(key, finding);
+    }
+  }
+  const retainedTexts = new Set(blockerLedger.filter(({ disposition }) => disposition === "retained").map(({ text }) => text));
+  const threshold = context.config.threshold;
+  const verdicts = [
+    ...chunks.map(({ label, result }) => retainedVerdict(result,
+      blockerLedger.filter(({ chunk }) => chunk === label).map(({ disposition }) => disposition === "retained"), threshold)),
+    // A synthesis that repeats a chunk blocker rejects only while that blocker is retained; a new one always does.
+    ...reviews.map((review) => retainedVerdict(review, [
+      ...explicitHardBlockers(review),
+      ...review.findings.filter((finding) => finding.severity === "blocking").map(blockingFindingText),
+    ].map((text) => !originalBlockerTexts.has(text) || retainedTexts.has(text)), threshold)),
+  ];
+  const score = verdicts.reduce((lowest, verdict) => Math.min(lowest, verdict.score), 100);
+  const status: GateStatus = hardBlockers.length > 0 || verdicts.some((verdict) => verdict.status === "REJECTED")
+    ? "REJECTED"
+    : score < threshold || verdicts.some((verdict) => verdict.status === "NEEDS_CHANGES")
+      ? "NEEDS_CHANGES"
+      : "APPROVED";
+  const catalog = cliMessages();
 
   const result: GateResult = {
     gate: "semantic",
     status,
-    score: status === "REJECTED" ? Math.min(minScore, 69) : minScore,
+    score,
     threshold: context.config.threshold,
     deterministicSummaryUsed: false,
     objectiveSource: context.objective.source,
-    changesReviewed: summarizeChanges(context.gitContext),
+    changesReviewed: synthesis?.result.changesReviewed ?? summarizeChanges(context.gitContext),
     scoreAppliesTo: scoreAppliesToForScope(context.config.scope),
     hardBlockers,
-    scoreBreakdown: defaultBreakdown(),
+    blockerLedger,
+    consolidation: synthesis ? (synthesis.stages?.length ? "staged-synthesis" : "synthesis") : "deterministic",
+    scoreBreakdown: synthesis?.result.scoreBreakdown ?? defaultBreakdown(),
     commandsExecuted: context.gitContext.commandsExecuted,
-    findings,
-    requiredFixPlan: unique(partials.flatMap((partial) => partial.requiredFixPlan)),
-    rerunCommands: [
+    findings: [...findings.values()],
+    requiredFixPlan: unique(allResults.flatMap((partial) => partial.requiredFixPlan)),
+    rerunCommands: synthesis?.result.rerunCommands ?? [
       "semantic-gate run --scope changed --objective-file <objective-file> --json",
       "quality-gate . --scope changed --json --no-interactive",
     ],
-    approvalNotes: "Merged locally from chunk-level semantic reviews because final synthesis was unavailable.",
-    residualRisks: unique(partials.flatMap((partial) => partial.residualRisks)),
-    contextWarnings: context.gitContext.warnings,
+    approvalNotes: synthesis?.result.approvalNotes ?? catalog.mergedLocally,
+    residualRisks: unique(allResults.flatMap((partial) => partial.residualRisks)),
+    contextWarnings: unique([
+      ...context.gitContext.warnings,
+      ...allResults.flatMap((partial) => partial.contextWarnings),
+      ...blockerLedger.flatMap(({ id, chunk, reason }) => reason ? [catalog.blockerAdjudicated(id, chunk, reason)] : []),
+    ]),
     provider: context.provider,
   };
   if (context.model !== undefined) {

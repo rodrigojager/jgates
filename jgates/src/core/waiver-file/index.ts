@@ -15,8 +15,8 @@ import path from "node:path";
 import { AtomicWriteError, writeBytesAtomic } from "../documents/atomic.js";
 import { unifiedDiff } from "../documents/diff.js";
 import { insideBySegments } from "../documents/paths.js";
-import { listRuns } from "../artifacts/index.js";
-import { classifyWaivers, isExpired, isInformational, occurrenceWaiver, parseWaivers, WAIVERS_FILE, type OccurrenceWaiverEntry, type StaleCause, type Waiver } from "../results/index.js";
+import { listRunHeads } from "../artifacts/index.js";
+import { classifyWaivers, isExpired, isInformational, occurrenceWaiver, parseCivilDate, parseWaivers, WAIVERS_FILE, type OccurrenceWaiverEntry, type StaleCause, type Waiver } from "../results/index.js";
 import type { ResultFinding, RunResult } from "../run/types.js";
 import { appendEntries, locateEntries, newFileText, removeElement, type Span } from "./layout.js";
 
@@ -175,15 +175,13 @@ export function readWaiverFile(projectDir: string): WaiverFileRead | WaiverFileR
   const text = bytes.subarray(bom ? 3 : 0).toString("utf8");
   const revision = hashOf(bytes);
   const invalid = (problem: WaiverFileProblem): WaiverFileRead => ({ ...base, exists: true, revision, text, bom, shape: "missing", entries: [], problem });
-  let payload: unknown;
   try {
-    payload = JSON.parse(text);
+    JSON.parse(text);
   } catch (error) {
     return invalid(locate(text, error));
   }
   const found = locateEntries(text);
-  const parsed = parseWaivers(payload);
-  if (!found || parsed.problem) return invalid({ message: parsed.problem ?? "the waiver file must hold a list or a waivers object" });
+  if (!found) return invalid({ message: "the waiver file must hold a list or a waivers object" });
   const entries: WaiverFileEntry[] = [];
   found.array.elements.forEach((span, index) => {
     const raw = JSON.parse(text.slice(span.start, span.end)) as unknown;
@@ -262,7 +260,7 @@ export function listWaivers(read: WaiverFileRead, result: Pick<RunResult, "findi
 
 /** The result of one run of the workspace: the given id, or the newest finished validation. */
 export function findRunResult(home: string, workspaceId: string, runId?: string): { ok: true; runId: string; result: RunResult } | WaiverFileRefusal {
-  const runs = listRuns(home, workspaceId);
+  const runs = listRunHeads(home, workspaceId, { writeIndex: false });
   const run = runId ? runs.find((r) => r.runId === runId) : runs.find((r) => !r.partial && r.decision !== null);
   if (!run) return runId ? refuse("WAIVER_RUN_NOT_FOUND", `run ${runId} was not found in this workspace`, { runId }) : refuse("WAIVER_NO_RUN", "this workspace has no finished validation");
   try {
@@ -313,8 +311,6 @@ export interface AddRequest {
   /** The revision the caller read; the change is refused when the file moved on. */
   expectedRevision?: string;
 }
-
-const REAL_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 /** The problem with a reason, or null when it is a text of 3 to 300 characters without control characters. */
 export function reasonProblem(reason: string | undefined): string | null {
@@ -396,8 +392,7 @@ function change(read: WaiverFileRead, kind: "add" | "remove", after: string, ext
 export function prepareAdd(projectDir: string, request: AddRequest): PreparedChange | WaiverFileRefusal {
   const until = request.until?.trim();
   if (!until) return refuse("WAIVER_UNTIL_REQUIRED", "an end date is required (YYYY-MM-DD)");
-  const m = REAL_DATE.exec(until);
-  if (!m || new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))).getUTCDate() !== Number(m[3])) return refuse("WAIVER_UNTIL_INVALID", `"${until}" is not a date (YYYY-MM-DD)`, { until });
+  if (!parseCivilDate(until)) return refuse("WAIVER_UNTIL_INVALID", `"${until}" is not a date (YYYY-MM-DD)`, { until });
   if (isExpired({ expires: until }, request.now)) return refuse("WAIVER_UNTIL_PAST", `${until} is in the past`, { until });
   const problem = reasonProblem(request.reason);
   if (problem) return refuse("WAIVER_REASON_INVALID", problem);

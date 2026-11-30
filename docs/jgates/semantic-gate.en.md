@@ -54,7 +54,7 @@ jgates api GET /api/semantic --cwd . --json
 jgates api PUT /api/config/semantic/provider --cwd . --body-file semantic-provider.json --json
 ```
 
-In the body, set `expectedRevision` to the `form.revision` returned by `GET /api/semantic`, then pass `provider`, `model`, and the supported `reasoningEffort` or `variant`. Run `jgates api routes /api/config/semantic --json` for the write schemas. For a configuration kept in version control, write the same fields under `extensions.semantic-gate` in `jgates.yml`. Omit inherited fields. OpenCode uses `variant`; use the exact variant name that its catalog reports for the model.
+In the body, set `expectedRevision` to the `form.revision` returned by `GET /api/semantic`, then pass `provider`, `model`, and the supported `reasoningEffort` or `variant`. Saving a provider does not switch a disabled project on: send `"enable": true` as well to turn the AI review on. Run `jgates api routes /api/config/semantic --json` for the write schemas. For a configuration kept in version control, write the same fields under `extensions.semantic-gate` in `jgates.yml`. Omit inherited fields. OpenCode uses `variant`; use the exact variant name that its catalog reports for the model.
 
 The model catalog comes from the installed CLI or provider API. Codex and OpenCode report model-specific options. Claude Code's help lists options for the CLI as a whole. API providers expose per-model reasoning options when their catalog includes that information. A persistent local server caches successful lookups for up to 30 minutes. Use `--server` to share its cache from the CLI and `?refresh=1` to request a fresh catalog. The standalone `semantic-gate` command also accepts `--variant` or `SEMANTIC_GATE_VARIANT`.
 
@@ -303,6 +303,8 @@ extensions:
 
 ```markdown
 <!-- .jgates/semantic-review.md -->
+The preview warns about a configured prompt file it cannot read. Check the path if you intended to use a custom prompt. The warning alone does not block a review.
+
 ## Project Criteria
 
 - Money values are never floats: block a change that adds one.
@@ -324,7 +326,7 @@ The conclusion is stored in `result.semantic`, next to the decision and without 
 | `not-configured` | It was requested with `--semantic`, but no provider is configured. |
 | `unavailable` | The provider did not answer or refused. |
 | `timeout` | It went past `timeoutSeconds`. |
-| `budget-exhausted` | It went past `maxCalls` (one call per context chunk). |
+| `budget-exhausted` | The review used the available `maxCalls` budget before completing required work, including any response repair. |
 | `blocked` | `masking.onMatch: block` and the masking found something; nothing was sent (`code: MASKING_BLOCKED`). |
 
 When the masking prevents sending, `result.semantic.code` says why: `MASKING_COMMAND_FAILED` or `MASKING_UNRESOLVED` (state `unavailable`) and `MASKING_BLOCKED` (state `blocked`).
@@ -360,7 +362,23 @@ During a review the agent runs without your own hooks: Codex with its hooks feat
 - The smoke with a real provider has not been done yet; the tests use a fake provider and spend no tokens. See [limitations](limitations.en.md).
 - The request is the `--semantic` flag, not a field of `plan.json`: a `jgates run --plan ./plan.json` does not carry the request, and the plan hash does not change because of the review.
 - The cost is yours: `maxCalls` limits the calls and `costPerCall`, when informed, makes the result carry the total cost (calls times the value).
+- `SEMANTIC_DISABLED`: AI review is switched off in `jgates.yml`; turn it on in Tools (or send `"enable": true` when saving the provider).
+- `SEMANTIC_CREDENTIAL_MISSING`: the provider needs its API key; set it in Providers and keys or in the environment.
+- `METHOD_NO_SUBJECT_IN_FOCUS`: none of the selected subjects is within the method's focus, so the method does not apply to this scope.
+- `REUSE_SUBJECT_CHANGED`: a subject changed against the comparison base, so an earlier review of it is not reused and it is examined again.
 
 ## Using it with an agent
 
 The agent context and the fix cycle are in [agents](agents.en.md). The AI review complements them; it does not replace the deterministic gate.
+
+## Standalone scope and prompt limits
+
+In the standalone `semantic-gate` command, use `--scope changed`, `--scope full` or `--scope paths`. A changed-scope comparison with `--base` and `--head` resolves the refs before review and reads source and repository ignore files from the pinned head. Invalid refs and missing requested paths are scope errors. Empty full or path selections are refused. A valid changed scope with no remaining files reports whether it was unchanged or fully excluded. Omitted paths identify the matching rule. Ignore patterns respect root anchoring and recursive matches, and explicit inclusion takes precedence. The untracked-file setting applies to all three modes for worktree input.
+
+`--max-file-chars` limits decoded text and `--max-file-bytes` caps bytes independently (the settings are `maxFileChars` and `maxFileBytes`, or the environment variables `SEMANTIC_GATE_MAX_FILE_CHARS` and `SEMANTIC_GATE_MAX_FILE_BYTES`). Large reviews split requests and synthesis into bounded prompts. A blocker found in a chunk survives an omission in synthesis unless the synthesis gives a reasoned disposition for that occurrence. Unknown or misplaced options and missing option values fail with diagnostics. `--no-verify` on `models set-default` skips provider verification.
+
+## Running and sharing the review
+
+The review preview uses its current choices without saving them as defaults. Enter a nonblank model or restore the defaults. A fresh catalog request supersedes older responses. A named gateway needs its configured credential. If reviews are off, the provider step asks for explicit enablement. A plan that has become stale may refuse start and show the refreshed blocker.
+
+Provider requests receive the remaining time and cancellation signal. Budget admission checks the remaining token allowance, and an overrun reported by an agent CLI leaves the review incomplete. Telemetry shows provider turns and agent process calls separately, with an unknown turn count when the CLI cannot report one. A malformed attached advisory can be repaired once when the call budget permits. Quality keeps the advisory in a separate card with its diagnostic, exact model and calls. A settled incomplete review can be copied or downloaded as Markdown or JSON, even with zero findings.

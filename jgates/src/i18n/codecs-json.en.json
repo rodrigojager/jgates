@@ -1,0 +1,3 @@
+{
+  "codecs_json_duplicate_key": "Duplicate key {path} at {second}. It first appears at {first}."
+}

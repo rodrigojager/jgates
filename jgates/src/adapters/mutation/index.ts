@@ -13,7 +13,7 @@ import { translator } from "../../i18n/index.js";
 import type { ExternalAdapter, ExternalPlan, ExternalPlanInput } from "../../core/plan/adapters.js";
 import type { Plan, PlanItem } from "../../core/plan/types.js";
 import { satisfiesRange } from "../../core/prepare/semver.js";
-import { ratioMetric } from "../../core/results/metrics.js";
+import { compareRatio, ratioMetric } from "../../core/results/metrics.js";
 import { runSpec, substituteTokens } from "../../core/runner/index.js";
 import type { AdapterContext, AdapterOutput, ResultFinding, ResultMetric, ResultStage } from "../../core/run/types.js";
 import { mutationManifest } from "./manifest.js";
@@ -538,9 +538,11 @@ async function runMutation(context: AdapterContext, plan: Plan, tool: string): P
   if (result.truncated || !reading.ok) {
     return stopped("completed", t("mutation_invalid_output", { detail: result.truncated ? "output truncated" : (reading.problem ?? "") }), { interpreted: false, nativeStatus: `exit ${result.exitCode ?? "-"}` });
   }
-  if (reading.valid === 0 || reading.score === null) {
-    return stopped("completed", t("mutation_no_mutants"), { interpreted: false, nativeStatus: `exit ${result.exitCode ?? "-"}` });
-  }
+  const nativeStatus = `exit ${result.exitCode ?? "-"}`;
+  const ratio = reading.accounting.complete ? compareRatio(reading.detected, reading.valid,
+    contract.minimum === null ? null : { percent: contract.minimum, direction: "atLeast" }) : null;
+  if (ratio?.status === "invalid") return stopped("completed", t("mutation_invalid_output", { detail: ratio.problem }), { interpreted: false, nativeStatus });
+  if (ratio?.status === "unmeasured") return stopped("completed", t("mutation_no_mutants"), { interpreted: false, nativeStatus });
 
   const findings: ResultFinding[] = [];
   const common = { stageId: item.id, tool: ADAPTER_ID, ...(version ? { toolVersion: version } : {}), category: "tests", origin: ADAPTER_ID, waived: false } as const;
@@ -557,14 +559,14 @@ async function runMutation(context: AdapterContext, plan: Plan, tool: string): P
       blocking: false,
     });
   }
-  const below = contract.minimum !== null && reading.score < contract.minimum;
-  if (below) {
+  const below = ratio?.meets === false;
+  if (ratio && below) {
     findings.push({
       ...common,
       ruleId: "mutation.score-below-minimum",
       severity: "error",
       normalizedSeverity: "high",
-      message: t("mutation_below", { component: contract.component ?? ".", score: reading.score, detected: reading.detected, valid: reading.valid, minimum: contract.minimum as number, source: contract.minimumSource ?? "-" }),
+      message: t("mutation_below", { component: contract.component ?? ".", score: ratio.percent, detected: reading.detected, valid: reading.valid, minimum: contract.minimum as number, source: contract.minimumSource ?? "-" }),
       fingerprint: contentHash({ tool: ADAPTER_ID, rule: "score-below-minimum", component: contract.component, minimum: contract.minimum }),
       blocking: true,
       blockingReason: "blocking-tool",
@@ -572,8 +574,18 @@ async function runMutation(context: AdapterContext, plan: Plan, tool: string): P
   }
 
   const count = (id: string, key: string, value: number): ResultMetric => ({ id, label: t(key), unit: "count", value, ...withComponent, scope, origin: ADAPTER_ID });
+  const reason = ratio === null
+    ? t("mutation_accounting_incomplete", {
+      total: reading.total ?? "-", accounted: reading.valid + reading.excluded + reading.unfinished + reading.unknown,
+      killed: reading.killed, timedOut: reading.timedOut, survived: reading.survived, notCovered: reading.notCovered,
+      excluded: reading.excluded, unfinished: reading.unfinished, unknown: reading.unknown,
+    })
+    : t(contract.minimum === null ? "mutation_reason" : "mutation_reason_minimum", {
+      engine, version: version ?? "?", score: ratio.percent, detected: reading.detected, valid: reading.valid,
+      survived: reading.survived, notCovered: reading.notCovered, minimum: contract.minimum ?? "-",
+    });
   const metrics: ResultMetric[] = [
-    ratioMetric({
+    ratio === null ? notMeasured(reason) : ratioMetric({
       id: "mutation.score",
       label: t("mutation_metric_score"),
       numerator: reading.detected,
@@ -589,14 +601,10 @@ async function runMutation(context: AdapterContext, plan: Plan, tool: string): P
     count("mutation.survived", "mutation_metric_survived", reading.survived),
     count("mutation.not-covered", "mutation_metric_not_covered", reading.notCovered),
   ];
-  const reason =
-    contract.minimum !== null
-      ? t("mutation_reason_minimum", { engine, version: version ?? "?", score: reading.score, detected: reading.detected, valid: reading.valid, survived: reading.survived, notCovered: reading.notCovered, minimum: contract.minimum })
-      : t("mutation_reason", { engine, version: version ?? "?", score: reading.score, detected: reading.detected, valid: reading.valid, survived: reading.survived, notCovered: reading.notCovered });
   const listed = reading.survivors.length > MAX_FINDINGS ? `; ${t("mutation_truncated", { listed: MAX_FINDINGS, total: reading.survivors.length })}` : "";
   return withLogs({
     ...base,
-    stages: [stageFor("completed", reason + listed, { blockingViolations: below ? 1 : 0, findings: findings.length, nativeStatus: `exit ${result.exitCode ?? "-"}` })],
+    stages: [stageFor("completed", reason + listed, { interpreted: ratio !== null, blockingViolations: below ? 1 : 0, findings: findings.length, nativeStatus })],
     findings,
     metrics,
   });

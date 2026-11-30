@@ -19,9 +19,25 @@ function sortValue(value: unknown): unknown {
   return value;
 }
 
+/** SHA-256 of the supplied bytes or UTF-8 text, in the plan file's digest format. */
+export function sha256Digest(bytes: string | Buffer): string {
+  return "sha256:" + crypto.createHash("sha256").update(bytes).digest("hex");
+}
+
+/** Normalize a bare digest from an adapter, leaving malformed values for schema validation. */
+export function canonicalDigest(value: string | null): string | null {
+  return value !== null && /^[0-9a-f]{64}$/i.test(value) ? `sha256:${value.toLowerCase()}` : value;
+}
+
 /** Content hash ("sha256:<hex>") of any JSON value (plan, configuration, inputs), independent of key order. */
 export function contentHash(value: unknown): string {
-  return "sha256:" + crypto.createHash("sha256").update(canonicalJson(value), "utf8").digest("hex");
+  return sha256Digest(canonicalJson(value));
+}
+
+/** The spelling used in new plan documents, without resolving symlinks. */
+export function canonicalWorkspacePath(p: string): string {
+  const resolved = path.resolve(p);
+  return process.platform === "win32" ? resolved.replace(/^[a-z]:/, (drive) => drive.toUpperCase()) : resolved;
 }
 
 /** Canonical real path: symlinks resolved; compared case-insensitively on Windows. */

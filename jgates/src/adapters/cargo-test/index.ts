@@ -29,7 +29,7 @@ import { inImageOverride, probeImageTool } from "../../core/tools-image/catalogu
 import { ratioMetric } from "../../core/results/metrics.js";
 import { contentHash } from "../../core/ids/index.js";
 import { describeSelection, detectIntegration, resolveIntegrationSelection, rustTestTargets, rustUnitTargets } from "../../core/selection/tests.js";
-import { policyMinimum, runModeOf } from "../test-common/index.js";
+import { judgeCoverage, planExecution, policyMinimum, recordExecution, runModeOf, type ExecutionContract } from "../test-common/index.js";
 
 export { cargoTestManifest } from "./manifest.js";
 export { parseLibtestOutput, parseLlvmCovSummary } from "./normalize.js";
@@ -82,6 +82,7 @@ function planCargoTest(input: ExternalPlanInput): ExternalPlan {
   const component = isRec(body) && typeof body.component === "string" ? body.component : null;
   const minimum = policyMinimum(input.config, component);
   const { mode, integrationElsewhere } = runModeOf(wanted);
+  const execution = planExecution(input.config, mode, component, mode === "unit" && wanted.has("tests"));
   // The integration selection (the tests/ targets): the unit run leaves it out, an instance with only `integration` runs it alone.
   const selection = resolveIntegrationSelection({ stack: "rust", config: input.config, tool: input.tool, adapter: ADAPTER_ID, scanDir });
   const detection = detectIntegration(scanDir, selection);
@@ -140,8 +141,9 @@ function planCargoTest(input: ExternalPlanInput): ExternalPlan {
       ...(wanted.has(PROPERTIES) ? [t("cargo-test_condition_properties")] : []),
       ...(mode === "integration" ? [tt(detection.present ? "test_condition_integration" : "test_no_integration", { selection: described })] : mode === "unit" && detection.present ? [tt("test_condition_unit_excludes", { selection: described })] : []),
       ...(coverageProblem ? [coverageProblem] : []),
+      ...execution.conditions,
     ],
-    contract: { mode, selection: described, integrationElsewhere, nothingToRun: mode === "integration" && !detection.present, coverage: { requested: coverageWanted, collected: coverageWanted && llvmCov.available, problem: coverageProblem }, report: coverageWanted && llvmCov.available ? report : null, minimum: minimum.value, minimumSource: minimum.source, component },
+    contract: { ...execution.contract, mode, selection: described, integrationElsewhere, nothingToRun: mode === "integration" && !detection.present, coverage: { requested: coverageWanted, collected: coverageWanted && llvmCov.available, problem: coverageProblem }, report: coverageWanted && llvmCov.available ? report : null, minimum: minimum.value, minimumSource: minimum.source, component },
     output: { format: "text", schema: null },
     // The tests, build scripts and procedural macros are the project's code: the cache never reuses this step.
     effects: { executesProjectCode: true },
@@ -175,7 +177,7 @@ async function runCargoTest(context: AdapterContext, plan: Plan, tool: string): 
   const stderrLog = path.join(context.logsDir, `${tool}.stderr.log`);
 
   const capOf = (i: PlanItem): string => i.capabilities[0] ?? "";
-  const contract = (invocation.contract ?? {}) as { nothingToRun?: boolean; mode?: string; selection?: string; coverage?: { collected?: boolean; problem?: string | null }; report?: string | null; minimum?: number | null; minimumSource?: string | null; component?: string | null };
+  const contract = (invocation.contract ?? {}) as ExecutionContract & { nothingToRun?: boolean; mode?: string; selection?: string; coverage?: { collected?: boolean; problem?: string | null }; report?: string | null; minimum?: number | null; minimumSource?: string | null; component?: string | null };
   const integrationRun = contract.mode === "integration";
   // The tests stage: tests (the whole suite), unit, or integration for an instance that runs only the integration selection.
   const testItems = items.filter((i) => (integrationRun ? capOf(i) === "integration" : capOf(i) === TESTS || capOf(i) === "unit"));
@@ -246,15 +248,22 @@ async function runCargoTest(context: AdapterContext, plan: Plan, tool: string): 
   };
   const findings: ResultFinding[] = [];
   const stripInput = (m: string): string => m.replace(/;?\s*minimal failing input:.*$/, "").trim() || "-";
+  const failureOccurrences = new Map<string, number>();
+  for (const { name } of report.failures) failureOccurrences.set(name, (failureOccurrences.get(name) ?? 0) + 1);
   for (const f of report.failures) {
     const property = isProperty(f.name);
     const owner = (property ? propertiesItem : testsItem) ?? testsItem ?? propertiesItem ?? coverageItem ?? (items[0] as PlanItem);
     const location = locate(f, property);
+    const repeated = (failureOccurrences.get(f.name) ?? 0) > 1;
+    const detail = { name: f.name, block: f.block, message: f.message || "-" };
+    const message = property
+      ? t(repeated ? "cargo-test_finding_property_block" : "cargo-test_finding_property", { ...detail, message: stripInput(f.message), input: f.minimalInput ?? t("cargo-test_no_minimal_input") })
+      : t(repeated ? "cargo-test_finding_test_block" : "cargo-test_finding_test", detail);
     findings.push({
       ...baseFinding,
       stageId: owner.id,
       ruleId: property ? "cargo-test.property-failed" : "cargo-test.test-failed",
-      message: property ? t("cargo-test_finding_property", { name: f.name, message: stripInput(f.message), input: f.minimalInput ?? t("cargo-test_no_minimal_input") }) : t("cargo-test_finding_test", { name: f.name, message: f.message || "-" }),
+      message,
       ...(location ? { location } : {}),
     });
   }
@@ -283,7 +292,13 @@ async function runCargoTest(context: AdapterContext, plan: Plan, tool: string): 
   for (const item of testItems) {
     const failed = countFor(item);
     const reason = t("cargo-test_reason_tests", { version: version ?? "?", executed: counts.passed + counts.failed, failed: counts.failed, skipped: counts.ignored });
-    stages.push(stageFor(item, "completed", integrationRun ? `${reason} (${contract.selection ?? "-"})` : reason, { blockingViolations: failed, findings: failed, nativeStatus: native }));
+    const stage = stageFor(item, "completed", integrationRun ? `${reason} (${contract.selection ?? "-"})` : reason, { blockingViolations: failed, findings: failed, nativeStatus: native });
+    stages.push(recordExecution(stage, findings, {
+      counts: { executed: counts.passed + counts.failed, skipped: counts.ignored },
+      limits: capOf(item) === "tests" && contract.mode === "unit" ? contract.testsExecutionLimits : contract.executionLimits,
+      sawFailure: counts.failed > 0 || report.failures.length > 0,
+      adapter: ADAPTER_ID, tool, version, component: contract.component ?? null,
+    }));
   }
   if (coverageItem) {
     const scope = contract.component ? "component" : "workspace";
@@ -295,25 +310,27 @@ async function runCargoTest(context: AdapterContext, plan: Plan, tool: string): 
     if (!contract.coverage?.collected || !contract.report) unmeasured("blocked", contract.coverage?.problem ?? tt("test_cov_not_collected", { tool: "cargo-llvm-cov" }));
     else {
       const reading = parseLlvmCovSummary(readOrNull(substituteTokens(contract.report, tokens)));
-      if (!reading.ok) unmeasured("completed", tt("test_cov_unreadable", { detail: reading.problem }), { interpreted: false, nativeStatus: native });
-      else if (reading.total === 0) unmeasured("completed", tt("test_cov_empty"), { interpreted: false, nativeStatus: native });
+      const minimum = typeof contract.minimum === "number" ? contract.minimum : null;
+      const basis = "lines";
+      const format = "llvm-cov export (cargo-llvm-cov)";
+      const judgement = judgeCoverage(reading.ok ? { ...reading, basis, format } : reading, minimum);
+      if (judgement.kind === "unreadable" || judgement.kind === "invalid") unmeasured("completed", tt("test_cov_unreadable", { detail: judgement.problem }), { interpreted: false, nativeStatus: native });
+      else if (judgement.kind === "unmeasured") unmeasured("completed", tt("test_cov_empty"), { interpreted: false, nativeStatus: native });
       else {
-        const metric = ratioMetric({ id: "coverage.lines", label: tt("test_metric_coverage"), numerator: reading.covered, denominator: reading.total, ...withComponent, scope, origin: ADAPTER_ID, basis: "lines", format: "llvm-cov export (cargo-llvm-cov)" });
+        const { covered, total, percent, below } = judgement;
+        const metric = ratioMetric({ id: "coverage.lines", label: tt("test_metric_coverage"), numerator: covered, denominator: total, ...withComponent, scope, origin: ADAPTER_ID, basis, format });
         metrics.push(metric);
-        const percent = metric.value as number;
-        const minimum = typeof contract.minimum === "number" ? contract.minimum : null;
-        const below = minimum !== null && percent < minimum;
-        if (below) {
+        if (below && minimum !== null) {
           findings.push({
             ...baseFinding,
             stageId: coverageItem.id,
             ruleId: "cargo-test.coverage-below-minimum",
             category: "coverage",
-            message: tt("test_cov_below", { component: contract.component ?? ".", percent, covered: reading.covered, total: reading.total, minimum, source: contract.minimumSource ?? "-" }),
+            message: tt("test_cov_below", { component: contract.component ?? ".", percent, covered, total, minimum, source: contract.minimumSource ?? "-" }),
             fingerprint: contentHash({ tool: ADAPTER_ID, rule: "coverage-below-minimum", component: contract.component ?? null, minimum }),
           });
         }
-        const reason = minimum !== null ? tt("test_cov_reason", { percent, covered: reading.covered, total: reading.total, minimum }) : tt("test_cov_reason_nomin", { percent, covered: reading.covered, total: reading.total });
+        const reason = minimum !== null ? tt("test_cov_reason", { percent, covered, total, minimum }) : tt("test_cov_reason_nomin", { percent, covered, total });
         stages.push(stageFor(coverageItem, "completed", reason, { blockingViolations: below ? 1 : 0, findings: below ? 1 : 0, nativeStatus: native }));
       }
     }
@@ -325,6 +342,21 @@ async function runCargoTest(context: AdapterContext, plan: Plan, tool: string): 
       const failed = countFor(propertiesItem);
       stages.push(stageFor(propertiesItem, "completed", t("cargo-test_reason_properties", { total: propertyTests.length, failed: propertyFailed.length }), { blockingViolations: failed, findings: failed, nativeStatus: native }));
     }
+  }
+  if (report.unattributed > 0) {
+    const owner = testsItem ?? propertiesItem ?? coverageItem ?? (items[0] as PlanItem);
+    const stage = stages.find(({ id }) => id === owner.id);
+    const message = t("cargo-test_finding_unattributed", { count: report.unattributed });
+    let stageId = owner.id;
+    if (stage?.state === "completed" && stage.interpreted !== false) {
+      stage.blockingViolations = (stage.blockingViolations ?? 0) + 1;
+      stage.findings = (stage.findings ?? 0) + 1;
+    } else {
+      // The known failure counts even when the planned stage lacks its own evidence.
+      stageId = `${owner.id}/test-results`;
+      stages.push(stageFor(owner, "completed", message, { id: stageId, parentId: owner.id, blockingViolations: 1, findings: 1, nativeStatus: native }));
+    }
+    findings.push({ ...baseFinding, stageId, ruleId: "cargo-test.failed-unattributed", message });
   }
   return { ...base, stages, findings, metrics };
 }

@@ -18,6 +18,10 @@ export function normalizeFindingPath(p: string): string {
   return parts.join("/");
 }
 
+export function findingGroupKey(finding: Pick<ResultFinding, "tool" | "ruleId" | "location">): string {
+  return JSON.stringify([finding.tool, finding.ruleId, normalizeFindingPath(finding.location?.path ?? "")]);
+}
+
 export function fingerprintOf(input: { tool: string; ruleId: string; path: string; occurrence: number }): string {
   const body = JSON.stringify([FINGERPRINT_VERSION, input.tool, input.ruleId, normalizeFindingPath(input.path), input.occurrence]);
   return FINGERPRINT_PREFIX + crypto.createHash("sha256").update(body, "utf8").digest("hex").slice(0, 32);
@@ -27,7 +31,7 @@ export function fingerprintOf(input: { tool: string; ruleId: string; path: strin
 export function assignFingerprints(findings: ResultFinding[]): ResultFinding[] {
   const groups = new Map<string, number[]>();
   findings.forEach((f, index) => {
-    const key = JSON.stringify([f.tool, f.ruleId, normalizeFindingPath(f.location?.path ?? "")]);
+    const key = findingGroupKey(f);
     const list = groups.get(key);
     if (list) list.push(index);
     else groups.set(key, [index]);

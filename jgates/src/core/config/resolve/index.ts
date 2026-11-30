@@ -4,7 +4,7 @@ import { translator } from "../../../i18n/index.js";
 import { discoverWithSettings, discoverWorkspace, loadWorkspaceSettings, type Inventory } from "../../discovery/index.js";
 import { loadProjectConfig, ROOT_FILE } from "../load/index.js";
 import { suggestName } from "../load/schema.js";
-import { decodePointer, flatten, isDescendant, isPlainObject, type LayerOp } from "./pointer.js";
+import { ancestorsOf, decodePointer, flatten, isDescendant, isPlainObject, type LayerOp } from "./pointer.js";
 import { declaresTemplates, defaultLayers, profileOps, projectDocumentOps, type SourcedOps } from "./layers.js";
 import { checkProfileChains, collectProjectProfiles, profileChain } from "./profiles.js";
 import { FieldStore, getIn, type IssueSink } from "./store.js";
@@ -188,6 +188,15 @@ export function getField(result: ResolveResult, pointer: string): FieldLookup {
   if (field) return { found: true, pointer, value: field.value, field };
   const under = Object.entries(result.fields).filter(([key]) => pointer === "" || isDescendant(key, pointer));
   if (under.length > 0) return { found: true, pointer, value: getIn(result.config, segments), fields: Object.fromEntries(under) };
+  const value = getIn(result.config, segments);
+  if (value !== undefined) {
+    const from = ancestorsOf(pointer).reverse().find((ancestor) => Object.hasOwn(result.fields, ancestor));
+    if (from !== undefined) {
+      const ancestor = result.fields[from]!;
+      const relative = decodePointer(pointer.slice(from.length))!;
+      if (getIn(ancestor.value, relative) !== undefined) return { found: true, pointer, value, field: ancestor, from };
+    }
+  }
   const suggestion = suggestName(pointer, Object.keys(result.fields));
   return { found: false, pointer, ...(suggestion ? { suggestion } : {}) };
 }

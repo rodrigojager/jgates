@@ -581,7 +581,10 @@ async function runTestTool(ctx: CommandContext, projectDir: string): Promise<num
   });
   const blockers = result.blockers.map((b) => b.message).join(" ");
   if (ctx.json) {
-    writeJson(ctx, { schemaVersion: 1, status: result.state === "ok" || result.state === "findings" ? "OK" : "INCOMPLETE", tool: "jgates", version: ctx.version, ...result });
+    const status = result.state === "ok" || result.state === "findings" ? "OK" : result.state === "failed" ? "FAILED" : "INCOMPLETE";
+    writeJson(ctx, { schemaVersion: 1, status, tool: "jgates", version: ctx.version, ...result });
+  } else if (result.state === "failed") {
+    ctx.stdout(`${e("extension_test_failed", { instance, reason: result.reason ?? "-" })}\n${e("extension_test_run", { runId: result.runId ?? "-", runDir: result.runDir ?? "-" })}\n`);
   } else if (result.state === "not-found") ctx.stderr(`ERROR NOT_FOUND\n${e("extension_test_not_found", { instance, reason: result.reason ?? "-" })}\n${e("extension_test_not_found_fix")}\n`);
   else if (result.state === "build-failed") ctx.stderr(`ERROR BUILD_FAILED\n${e("extension_build_failed", { message: result.reason ?? "-" })}\n${result.build?.error?.details ?? ""}\n`);
   else if (result.state === "blocked") ctx.stderr(`ERROR BLOCKED\n${e("extension_test_blocked", { instance, blockers: blockers || (result.reason ?? "-") })}\n`);

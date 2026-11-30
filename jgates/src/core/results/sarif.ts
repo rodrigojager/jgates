@@ -36,6 +36,7 @@ export function toSarif(result: Pick<RunResult, "findings" | "version" | "runId"
       properties: { tool: f.tool, ...(f.category ? { category: f.category } : {}), ...(f.origin === OWN_TOOL_ORIGIN ? { ownTool: true } : {}) },
     });
   }
+  const baselineComplete = result.findings.every((f) => f.baselineState === "new" || f.baselineState === "unchanged");
   const results = result.findings.map((f) => ({
     ruleId: key(f),
     level: levelOf(f),
@@ -54,6 +55,7 @@ export function toSarif(result: Pick<RunResult, "findings" | "version" | "runId"
       : {}),
     ...(f.fingerprint ? { partialFingerprints: { [`jgates/v${f.fingerprintVersion ?? 1}`]: f.fingerprint } } : {}),
     ...(f.waived ? { suppressions: [{ kind: "external", justification: f.waiverReason ?? "waived" }] } : {}),
+    ...(baselineComplete ? { baselineState: f.baselineState } : {}),
     properties: { severity: f.severity, normalizedSeverity: f.normalizedSeverity, blocking: f.blocking, ...(isInformational(f) ? { informational: true } : {}), ...(f.review === true ? { review: true } : {}), ...(f.asvsRequirements?.length ? { asvsRequirements: f.asvsRequirements } : {}), ...(f.origin === OWN_TOOL_ORIGIN ? { ownTool: true, origin: f.origin } : {}), ...(f.baselineState ? { baselineState: f.baselineState } : {}) },
   }));
   return {

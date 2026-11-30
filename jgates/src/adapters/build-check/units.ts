@@ -16,6 +16,7 @@ export const MINIMUM: Record<Checker, string> = { tsc: "4.5.0", mypy: "1.0.0", p
 export const LANGUAGES: Record<Checker, string[]> = { tsc: ["typescript"], mypy: ["python"], pyright: ["python"], go: ["go"], cargo: ["rust"], dotnet: ["csharp"] };
 
 const RUN_DIR = "{runDir}";
+const GO_DISCARD = process.platform === "win32" ? "NUL" : "/dev/null";
 
 export interface UnitStep {
   id: string;
@@ -150,7 +151,8 @@ function stepsFor(checker: Checker, probe: CheckerProbe, unitId: string, config:
       // The run never reaches the network or downloads a toolchain: GOPROXY=off, GOTOOLCHAIN=local.
       const env = { GOPROXY: "off", GOTOOLCHAIN: "local", NO_COLOR: "1" };
       return [
-        { id: "build", label: "go build ./...", executable, args: ["build", "-o", `${cache}/`, "./..."], env },
+        // Go compiles every package when the output is the null device.
+        { id: "build", label: "go build ./...", executable, args: ["build", "-o", GO_DISCARD, "./..."], env },
         { id: "vet", label: "go vet ./...", executable, args: ["vet", "./..."], env, onlyAfterClean: true },
       ];
     }

@@ -10,10 +10,12 @@ import { ErrorNotice, Loading, Pill, useAsync } from "../../components/common";
 import { Icon, type IconName } from "../../components/icons";
 import { useToast } from "../../components/Toast";
 import { useShell } from "../../app/shell-context";
-import { currentQuery } from "../../app/route";
+import { currentQuery, navigate } from "../../app/route";
 import { t, tOr } from "../../i18n";
 import { areaLabel, groupByArea, useToolAreas, type ToolArea } from "../../components/tool-areas";
 import type { ScreenMeta } from "../../registry";
+import { methodName } from "../semantic-results/method-name";
+import { handOffToSemanticSetup } from "../semantic-setup/choices";
 import { PendingDrafts } from "../tool-area/editbar/pending";
 import { TOOLS_DOWNLOAD, blockersOf, unavailableItems, type Blocker } from "./blockers";
 import { CapabilityStates, capabilityStates } from "./capability-states";
@@ -48,7 +50,14 @@ function effectsOf(item: any): string[] {
   if (e.mayChangeCode) out.push(t("vrev_effect_changes_code"));
   if (e.executesProjectCode) out.push(t("vrev_effect_executes"));
   if (e.writesOutputs) out.push(t("vrev_effect_outputs"));
-  if ((e.workspaceWrites ?? []).length > 0) out.push(t("vrev_effect_writes", { files: (e.workspaceWrites as string[]).join(", ") }));
+  const writes: string[] = e.workspaceWrites ?? [];
+  if (writes.length > 0) {
+    const files = writes.map((file) => {
+      const note = e.workspaceWriteNotes?.[file];
+      return typeof note === "string" && note ? t("vrev_effect_write_note", { file, note: tOr(note, note) }) : file;
+    });
+    out.push(t("vrev_effect_writes", { files: files.join(", ") }));
+  }
   // In containers each step says what network it gets: none (guaranteed) or the declared one, with the reason.
   if (item.networkKind === "bridge") out.push(t("vrev_net_bridge", { reason: item.networkReason ?? t("vrev_net_bridge_default") }));
   else if (item.networkKind === "none") out.push(t("vrev_net_none"));
@@ -149,10 +158,19 @@ function TieNote({ tie }: { tie: any }) {
 }
 
 export default function ReviewScreen() {
+  const [request] = useState(readRequest);
+  useEffect(() => {
+    if (request.gates === "semantic") handOffToSemanticSetup(request, navigate);
+  }, [request]);
+  if (request.gates === "semantic") return <Loading />;
+  return <ReviewBody initialRequest={request} />;
+}
+
+function ReviewBody({ initialRequest }: { initialRequest: ValidationRequest }) {
   const { info } = useShell();
   const areaOf = useToolAreas();
   const toast = useToast();
-  const [request, setRequest] = useState(() => readRequest());
+  const [request, setRequest] = useState(initialRequest);
   const body = useMemo(() => planBody(request), [request]);
   const [version, setVersion] = useState(0);
   const built = useAsync(() => api("POST", "/api/plans", body), `review:${version}:${request.skip.join(",")}`);
@@ -165,6 +183,7 @@ export default function ReviewScreen() {
   // review's choices of this screen.
   const sequencePlan = useAsync(() => (both ? api("POST", "/api/sequence/plan", sequenceBody(request)) : Promise.resolve(null)), `review-sequence:${both}:${version}:${request.skip.join(",")}:${request.purpose ?? ""}:${request.rigor ?? ""}`);
   const gatePlan = (sequencePlan.data as any)?.plan ?? null;
+  const reviewedSettingsHash: string | null = typeof gatePlan?.semanticSettingsHash === "string" ? gatePlan.semanticSettingsHash : null;
   const gateBlockers: any[] = gatePlan?.blockers ?? [];
   /** A choice of the AI review (purpose, rigor, reuse of a Quality run): kept with the request, so the next screen has it. */
   const choose = (patch: Partial<ValidationRequest>) => {
@@ -178,8 +197,8 @@ export default function ReviewScreen() {
     setRunError(null);
     try {
       if (both) {
-        // The sequence starts from the Quality plan reviewed here: the server refuses (PLAN_CHANGED) when it would run another.
-        const r = await api("POST", "/api/sequences", sequenceStartBody(request, planHash));
+        if (reviewedSettingsHash === null) return;
+        const r = await api("POST", "/api/sequences", sequenceStartBody(request, planHash, reviewedSettingsHash));
         window.location.hash = `#/sequence/${r.sequence.sequenceId}`;
         return;
       }
@@ -190,7 +209,7 @@ export default function ReviewScreen() {
       else if (e instanceof ApiError && e.code === "SEQUENCE_ACTIVE" && e.body.sequenceId) window.location.hash = `#/sequence/${e.body.sequenceId}`;
       else if (e instanceof ApiError && e.code === "PLAN_CHANGED") {
         // What would run is no longer what was reviewed: the plan is built again and shown, and nothing starts.
-        setRunError(new ApiError(e.status, e.code, t("vrev_plan_changed"), t("vrev_plan_changed_fix"), e.body));
+        setRunError(new ApiError(e.status, e.code, e.body.changed === "semantic" ? e.message : t("vrev_plan_changed"), t("vrev_plan_changed_fix"), e.body));
         setVersion((n) => n + 1);
       } else setRunError(e);
     } finally {
@@ -208,7 +227,7 @@ export default function ReviewScreen() {
   // The sequence plans its Quality half from the same request: a different hash means the configuration changed between
   // the two answers, and the review must be looked at again before anything starts.
   const sequenceDiffers = both && Boolean(plan) && Boolean(gatePlan?.quality) && gatePlan.quality.planHash !== plan?.planHash;
-  const canStart = Boolean(plan) && blockers.length === 0 && !built.loading && (!both || (gatePlan?.ready === true && !sequencePlan.loading && !sequenceDiffers));
+  const canStart = Boolean(plan) && blockers.length === 0 && !built.loading && (!both || (gatePlan?.ready === true && reviewedSettingsHash !== null && !sequencePlan.loading && !sequenceDiffers));
   const command = equivalentCommand(commandBody(request), info?.workspace.path ?? ".");
   const languages = plan ? [...new Set<string>((plan.components as any[]).map((c) => c.language).filter(Boolean))] : [];
   const capGroups = plan ? capabilityStates(plan, review.catalog ?? null) : [];
@@ -290,6 +309,12 @@ export default function ReviewScreen() {
         }
       />
       <FlowSteps steps={qualitySteps()} current="plan" label={t("flow_quality_label")} />
+      {request.lacking.length > 0 ? (
+        <div className="notice warn" role="status">
+          <Icon name="alert" />
+          <span>{t("vrev_request_lacking", { fields: request.lacking.join(", ") })}</span>
+        </div>
+      ) : null}
 
       <div className="vrev-summary">
         {plan ? (
@@ -376,7 +401,7 @@ export default function ReviewScreen() {
                   </div>
                 </div>
               ) : null}
-              <SemanticHalf plan={gatePlan.semantic} request={request} choose={choose} />
+              <SemanticHalf plan={gatePlan.semantic} request={request} choose={choose} reload={sequencePlan.reload} loading={sequencePlan.loading} />
               {gateBlockers.length > 0 ? (
                 <div className="notice error" role="alert" data-testid="sequence-blockers">
                   <Icon name="alert" />
@@ -591,7 +616,7 @@ export default function ReviewScreen() {
  * reviews, the methods, the rigor and the budget, and the choices `jgates run --gates quality,semantic` accepts
  * (--purpose, --rigor, --reuse-quality). A changed choice plans the sequence again and enters the equivalent command.
  */
-function SemanticHalf({ plan, request, choose }: { plan: any | null; request: ValidationRequest; choose: (patch: Partial<ValidationRequest>) => void }) {
+function SemanticHalf({ plan, request, choose, reload, loading }: { plan: any | null; request: ValidationRequest; choose: (patch: Partial<ValidationRequest>) => void; reload: () => void; loading: boolean }) {
   const methods: any[] = plan?.methods ?? [];
   const resolution = plan?.scope?.resolution ?? null;
   const mode = String(resolution?.mode ?? "full");
@@ -606,13 +631,17 @@ function SemanticHalf({ plan, request, choose }: { plan: any | null; request: Va
       <h3>{t("vrev_seq_semantic_title")}</h3>
       {plan ? (
         <dl className="kv" data-testid="sequence-semantic-plan">
+          <dt>{t("vrev_seq_provider")}</dt>
+          <dd className="mono">{plan.settings?.provider ?? t("vrev_seq_provider_unset")}</dd>
+          <dt>{t("vrev_seq_model")}</dt>
+          <dd className="mono">{plan.settings?.model ?? t(plan.settings?.provider ? "vrev_seq_model_default" : "vrev_seq_provider_unset")}</dd>
           <dt>{t("vrev_seq_scope")}</dt>
           <dd data-testid="sequence-semantic-scope" data-mode={mode}>
             {tOr(`vrev_seq_scope_${mode}`, mode)}
             {typeof toExamine === "number" ? ` · ${t("vrev_seq_scope_files", { count: toExamine })}` : ""}
           </dd>
           <dt>{t("vrev_seq_methods")}</dt>
-          <dd data-testid="sequence-semantic-methods">{methods.length > 0 ? methods.map((m) => String(m.title ?? m.id)).join(", ") : "-"}</dd>
+          <dd data-testid="sequence-semantic-methods">{methods.length > 0 ? methods.map((m) => methodName(m.id)).join(", ") : "-"}</dd>
           <dt>{t("vrev_seq_rigor")}</dt>
           <dd data-testid="sequence-semantic-rigor">{tOr(`vrev_seq_rigor_${plan.rigor}`, String(plan.rigor ?? "-"))}</dd>
           <dt>{t("vrev_seq_budget")}</dt>
@@ -622,6 +651,16 @@ function SemanticHalf({ plan, request, choose }: { plan: any | null; request: Va
           </dd>
         </dl>
       ) : null}
+      <div className="row wrap">
+        <a className="btn" href="#/semantic/setup?step=provider">
+          <Icon name="settings" />
+          {t("vrev_seq_change_provider")}
+        </a>
+        <button type="button" className="btn" onClick={reload} disabled={loading}>
+          <Icon name="refresh" />
+          {t("vrev_seq_refresh_plan")}
+        </button>
+      </div>
       <div className="row wrap" style={{ gap: 16, alignItems: "flex-end" }}>
         <label className="stack tight">
           <span>{t("vrev_seq_purpose")}</span>

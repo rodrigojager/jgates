@@ -2,6 +2,8 @@
 // Fail-closed: a document that is not the expected shape is not a graph. An import the tool could not resolve is
 // recorded as unresolved (a gap of coverage), never dropped.
 import type { GraphEdge, GraphNode, NormalizedGraph, UnresolvedDependency } from "../../core/architecture/index.js";
+import { ownerOf } from "../../core/architecture/ownership.js";
+import { dependencyCruiserManifest } from "./manifest.js";
 
 type Rec = Record<string, unknown>;
 const isRec = (v: unknown): v is Rec => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -10,6 +12,7 @@ export interface ComponentRef {
   id: string;
   /** Workspace-relative root; "." for the workspace itself. */
   root: string;
+  language?: string | null;
 }
 
 export interface GraphParse {
@@ -23,15 +26,9 @@ const TS_EXT = /\.(ts|tsx|mts|cts)$/i;
 
 const slash = (p: string): string => p.replace(/\\/g, "/").replace(/^\.\//, "");
 
-/** The component that owns a path: the one with the longest root that contains it. */
+/** The unique component that owns a path without a language preference. */
 export function componentOf(file: string, components: ComponentRef[]): string | undefined {
-  let best: ComponentRef | undefined;
-  for (const c of components) {
-    const root = slash(c.root).replace(/\/$/, "");
-    const inside = root === "." || root === "" || file === root || file.startsWith(`${root}/`);
-    if (inside && (!best || root.length > slash(best.root).length)) best = c;
-  }
-  return best?.id;
+  return ownerOf(file, components.map(({ id, root, language }) => ({ id, root, language: language ?? null }))).owner ?? undefined;
 }
 
 const isNodeModules = (p: string): boolean => /(^|\/)node_modules\//.test(p);
@@ -46,17 +43,19 @@ export function parseDepcruiseOutput(text: string, opts: { version: string | nul
   }
   if (!isRec(doc) || !Array.isArray(doc.modules)) return { ok: false, graph: empty, problem: "the document has no modules list" };
 
+  const owners = opts.components.map(({ id, root, language }) => ({ id, root, language: language ?? null }));
   const nodes = new Map<string, GraphNode>();
   for (const [index, m] of doc.modules.entries()) {
     if (!isRec(m) || typeof m.source !== "string") return { ok: false, graph: empty, problem: `module ${index} has no source` };
     const source = slash(m.source);
     if (isNodeModules(source) || m.coreModule === true || m.couldNotResolve === true) continue;
-    const component = componentOf(source, opts.components);
+    const { owner, candidates } = ownerOf(source, owners, dependencyCruiserManifest.languages);
     nodes.set(source, {
       id: source,
       kind: "file",
       language: TS_EXT.test(source) ? "typescript" : "javascript",
-      ...(component ? { component } : {}),
+      ...(owner === null ? {} : { component: owner }),
+      ...(candidates.length > 0 ? { ownerCandidates: candidates } : {}),
       path: source,
     });
   }

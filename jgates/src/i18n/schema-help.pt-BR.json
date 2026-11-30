@@ -1,4 +1,8 @@
 {
+  "h_5e6aa130d031": "Import Linter e dependency-cruiser: permite que um grafo de dependências completo satisfaça a verificação de arquitetura quando nenhuma política é avaliada. Os contratos e as regras existentes continuam sendo avaliados.",
+  "h_5188c7859749": "Número mínimo de testes executados para esta capacidade. Acrescente o ID do componente para substituir o limite geral da capacidade.",
+  "h_03f50b2f0386": "Número máximo de testes pulados para esta capacidade. Acrescente o ID do componente para substituir o limite geral da capacidade.",
+  "h_551b7b6ee2da": "Porcentagem máxima de testes coletados que podem ser pulados para esta capacidade. Acrescente o ID do componente para substituir o limite geral da capacidade.",
   "h_1f71f3070e58": "A arquitetura que a pessoa quer, como contrato explícito: camadas (ou módulos) com seletores e regras. Três famílias de regra: dependência (forbidden-dependency, component-boundary), ciclos (no-cycles) e fan-in/fan-out (fan-limit). Nunca inferida. As referências entre regras e camadas são conferidas pelo carregador.",
   "h_bb66c47a449a": "Camadas ou módulos. Um nó pertence a uma camada quando o caminho dele casa com um de `paths` ou a identidade dele casa com um de `modules`.",
   "h_110ba3a458f2": "Restringe a camada aos nós de um componente do workspace.",

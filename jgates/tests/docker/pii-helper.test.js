@@ -75,3 +75,16 @@ test("TOML edited through the helper container keeps the comments, the order and
   assert.equal(patched.text, text.replace('version = "0.1.0"', 'version = "0.2.0"'));
   for (const kept of ["# project metadata", "# the name", "# tools", "# keep short"]) assert.ok(patched.text.includes(kept), kept);
 });
+
+test("TOML through the helper container preserves typed array siblings and transports non-finite numbers", async () => {
+  const { createTomlCodec } = await load("core/codecs/toml/index.js");
+  const codec = createTomlCodec({ env });
+  const text = "values = [9007199254740993, 2026-01-02]\nlimit = -inf\n";
+  const read = codec.read(text);
+  assert.equal(read.ok, true, JSON.stringify(read.errors));
+  assert.deepEqual(read.value.limit, { $tomlFloat: "-inf" });
+
+  const patch = codec.apply(text, [{ op: "insert", path: ["values"], index: 1, value: 7 }]);
+  assert.equal(patch.changed, true);
+  assert.equal(patch.text, "values = [9007199254740993, 7, 2026-01-02]\nlimit = -inf\n");
+});

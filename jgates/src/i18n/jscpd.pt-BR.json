@@ -2,7 +2,10 @@
   "jscpd_label": "jscpd (duplicação)",
   "jscpd_missing": "jscpd não está na imagem de ferramentas do JGates ({detail}). Baixe as ferramentas desta versão do JGates (jgates setup); o JGates nunca instala uma ferramenta na sua máquina.",
   "jscpd_no_version": "Não foi possível ler a versão do jscpd em {path}. Reinstale com: npm install --save-dev jscpd.",
-  "jscpd_config_invalid": "O config do jscpd ({file}) não é um JSON válido: {detail}. Corrija o arquivo antes de planejar.",
+  "jscpd_config_invalid": "O config do jscpd ({file}) é inválido: {detail}.",
+  "jscpd_config_not_object": "o config precisa ser um objeto JSON",
+  "jscpd_config_ignore_invalid": "ignore precisa ser uma lista de textos",
+  "jscpd_config_write_failed": "Não foi possível gravar o config efetivo do jscpd: {detail}",
   "jscpd_blocked": "O jscpd não pôde rodar: {detail}",
   "jscpd_timeout": "O jscpd passou do limite de {seconds} s e foi encerrado.",
   "jscpd_exit_error": "O jscpd terminou com o código {code}: {detail}",
@@ -13,5 +16,6 @@
   "jscpd_finding_threshold": "A duplicação total ({percent}%) passou do limite (threshold) do config do jscpd.",
   "jscpd_condition_config_binding": "Usa o config do jscpd escolhido no binding: {file}.",
   "jscpd_condition_config_native": "Usa o .jscpd.json do componente: {file}.",
-  "jscpd_condition_config_none": "Sem config do jscpd: usa os padrões da ferramenta."
+  "jscpd_condition_config_none": "Sem config do jscpd: usa os padrões da ferramenta.",
+  "jscpd_condition_exclusions": "Adiciona as exclusões obrigatórias às exclusões do projeto."
 }

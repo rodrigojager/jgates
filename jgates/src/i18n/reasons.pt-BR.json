@@ -4,6 +4,8 @@
   "reason_ENGINE_NOT_INSTALLED_action": "Baixar o Docker Desktop",
   "reason_ENGINE_STOPPED": "O {engine} está instalado, mas parado.",
   "reason_ENGINE_STOPPED_action": "Abrir o Docker Desktop",
+  "reason_ENGINE_UNREACHABLE": "O JGates não conseguiu acessar o {engine} no endpoint configurado {endpoint}.",
+  "reason_ENGINE_UNREACHABLE_action": "Abrir Ambiente",
   "reason_ENGINE_LOW_MEMORY": "O {engine} tem {have} de memória; algumas verificações deste plano precisam de {need}.",
   "reason_ENGINE_LOW_MEMORY_action": "Como aumentar a memória",
   "reason_DISK_LOW": "Faltam {missing} livres para baixar as ferramentas.",

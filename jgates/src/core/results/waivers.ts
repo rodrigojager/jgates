@@ -49,6 +49,28 @@ export const WAIVERS_FILE = ".jgates/waivers.json";
 const str = (v: unknown): string | undefined => (typeof v === "string" && v.length > 0 ? v : undefined);
 const positiveInt = (v: unknown): number | undefined => (typeof v === "number" && Number.isInteger(v) && v >= 1 ? v : undefined);
 
+export function parseCivilDate(text: string): { year: number; month: number; day: number } | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(text.trim());
+  if (!match) return null;
+  const [, yearText, monthText, dayText] = match;
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const day = Number(dayText);
+  if (year === 0 || month < 1 || month > 12 || day < 1) return null;
+  const leapYear = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const daysInMonth = [31, leapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return day <= daysInMonth[month - 1]! ? { year, month, day } : null;
+}
+
+export function expiryEnd(text: string): number | null {
+  const date = parseCivilDate(text);
+  if (!date) return null;
+  // setUTCFullYear uses years 1 through 99 as written. Date.UTC maps them to the 1900s.
+  const end = new Date(0);
+  end.setUTCFullYear(date.year, date.month - 1, date.day);
+  return end.setUTCHours(23, 59, 59, 999);
+}
+
 export function parseWaivers(payload: unknown): { waivers: Waiver[]; problem?: string } {
   const list = Array.isArray(payload)
     ? payload
@@ -57,7 +79,8 @@ export function parseWaivers(payload: unknown): { waivers: Waiver[]; problem?: s
       : null;
   if (!list) return { waivers: [], problem: "the waiver file must hold a list or a waivers object" };
   const waivers: Waiver[] = [];
-  for (const raw of list) {
+  const problems: string[] = [];
+  for (const [index, raw] of list.entries()) {
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
     const r = raw as Record<string, unknown>;
     const w: Waiver = {};
@@ -69,8 +92,9 @@ export function parseWaivers(payload: unknown): { waivers: Waiver[]; problem?: s
     const p = str(r.path);
     const line = positiveInt(r.line);
     const reason = str(r.reason);
-    const created = str(r.created);
-    const expires = str(r.expires) ?? str(r.expiresAt);
+    const created = typeof r.created === "string" ? r.created : undefined;
+    const expires = str(r.expires) ?? str(r.expiresAt)
+      ?? (r.expires === "" || r.expiresAt === "" ? "" : undefined);
     if (tool) w.tool = tool;
     if (rule) w.rule = rule;
     if (fingerprint) w.fingerprint = fingerprint;
@@ -79,11 +103,17 @@ export function parseWaivers(payload: unknown): { waivers: Waiver[]; problem?: s
     if (p) w.path = p;
     if (line !== undefined) w.line = line;
     if (reason) w.reason = reason;
-    if (created) w.created = created;
-    if (expires) w.expires = expires;
+    if (created !== undefined) {
+      w.created = created;
+      if (!parseCivilDate(created)) problems.push(`waiver ${index + 1}: created ${JSON.stringify(created)} is not a date YYYY-MM-DD`);
+    }
+    if (expires !== undefined) {
+      w.expires = expires;
+      if (!parseCivilDate(expires)) problems.push(`waiver ${index + 1}: expires ${JSON.stringify(expires)} is not a date YYYY-MM-DD`);
+    }
     waivers.push(w);
   }
-  return { waivers };
+  return problems.length > 0 ? { waivers, problem: problems.join("; ") } : { waivers };
 }
 
 /**
@@ -104,10 +134,8 @@ export function parseWaiverFlag(spec: string): { waiver: Waiver } | { problem: s
   }
   if (!waiver.rule && !waiver.fingerprint && !waiver.path) return { problem: "give rule, fingerprint or path" };
   if (!waiver.reason) return { problem: "reason is required" };
-  if (waiver.expires) {
-    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(waiver.expires);
-    const ok = m && new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))).getUTCDate() === Number(m[3]);
-    if (!ok) return { problem: "expires must be a date YYYY-MM-DD" };
+  if (waiver.expires !== undefined && !parseCivilDate(waiver.expires)) {
+    return { problem: "expires must be a date YYYY-MM-DD" };
   }
   waiver.source = "flag";
   return { waiver };
@@ -142,11 +170,9 @@ export function waiversHash(waivers: Waiver[]): string {
 }
 
 export function isExpired(waiver: Waiver, now: Date): boolean {
-  if (!waiver.expires) return false;
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(waiver.expires);
-  if (!m) return true;
-  const end = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 23, 59, 59, 999);
-  return Number.isNaN(end) || end < now.getTime();
+  if (waiver.expires === undefined) return false;
+  const end = expiryEnd(waiver.expires);
+  return end === null || end < now.getTime();
 }
 
 function globToRegExp(glob: string): RegExp {

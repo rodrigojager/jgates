@@ -11,6 +11,7 @@
   "sequence_reason_quality_failed": "O run de Quality {runId} reprovou com {count, plural, one {# violação bloqueante} other {# violações bloqueantes}}; o Semantic não começa.",
   "sequence_reason_quality_timeout": "O run de Quality {runId} tem etapas obrigatórias que estouraram o tempo: {stages}.",
   "sequence_reason_quality_error": "O run de Quality {runId} tem etapas obrigatórias que terminaram em erro: {stages}.",
+  "sequence_reason_quality_error_requirements_unknown": "A execução de Quality {runId} teve erros em {stages}. O resultado arquivado não registra os requisitos, então essas etapas contam como obrigatórias.",
   "sequence_reason_quality_incomplete": "O run de Quality {runId} está incompleto: {count, plural, one {# requisito obrigatório não foi satisfeito} other {# requisitos obrigatórios não foram satisfeitos}}.",
   "sequence_reason_quality_reduced": "O run de Quality {runId} foi reduzido (verificações desligadas só naquele run): não aprova o perfil selecionado.",
   "sequence_reason_quality_not_passed": "O run de Quality {runId} não passou (decisão {decision}).",
@@ -18,6 +19,12 @@
   "sequence_reason_source_unverifiable": "Não é possível verificar que o run de Quality {runId} julgou a fonte atual ({code}): uma aprovação desatualizada nunca é tida como atual.",
   "sequence_reason_quality_scope_not_permitted": "O run de Quality {runId} cobriu só o escopo declarado ({scope}) e a política exige cobertura do repositório (selection.sequence.qualityCoverage: repository).",
   "sequence_reason_quality_scope_mismatch": "O escopo do run de Quality {runId} não cobre estes assuntos do Semantic: {subjects}.",
+  "sequence_reason_quality_revision_mismatch": "A execução de Quality {runId} não comprovou que analisou a mesma revisão de código da revisão por IA. O Quality usou a base {qualityBase}, o alvo {qualityTarget} e alterações locais {qualityLocal}. A revisão por IA usa a base {semanticBase}, o alvo {semanticTarget} e alterações locais {semanticLocal}.",
+  "sequence_revision_unknown": "desconhecidas",
+  "sequence_revision_local_included": "incluídas",
+  "sequence_revision_local_excluded": "excluídas",
+  "sequence_reason_semantic_scope_invalid": "Não foi possível resolver o escopo da revisão por IA. {blockers}",
+  "sequence_reason_semantic_scope_changed": "O escopo da revisão por IA mudou após a avaliação do pré-requisito de Quality. Revise o plano novamente.",
   "sequence_reason_semantic_settings_changed": "As configurações do Semantic mudaram depois que o plano foi revisado (provider, modelo, métodos, escopo ou orçamento): revise o plano de novo.",
   "sequence_reason_sequence_cancelled": "A sequência foi cancelada; cada run mantém a própria decisão e evidência.",
   "sequence_reason_awaiting_advance": "Quality aprovado; a sequência espera um avanço explícito (jgates run --advance {id}).",
@@ -37,6 +44,7 @@
   "sequence_quality_coverage_missing": "O plano de Quality deixa faltando cobertura obrigatória, então não pode rodar: {detail}",
   "sequence_quality_plan_not_approvable": "O plano de Quality não pode ser aprovado ({code}): {detail}",
   "sequence_quality_invalid": "A configuração de Quality é inválida ({code}): {detail}",
+  "sequence_target_changed": "Uma referência Git mudou durante a preparação dos planos. Crie um novo plano para usar o mesmo destino nas duas etapas.",
   "sequence_not_combined": "Uma sequência precisa dos dois gates selecionados (quality e semantic).",
   "sequence_bad_id": "Não é um ID de sequência: {id}",
   "sequence_exists": "A sequência {id} já existe.",
@@ -52,5 +60,6 @@
   "sequence_api_policy_mode": "Uma pasta de política de CI está sendo editada: não há nada para rodar.",
   "sequence_api_cancel_requested": "Cancelamento pedido para a sequência {id}.",
   "sequence_api_plan_changed": "O plano de Quality revisado ({reviewed}) não é o plano que este pedido gera agora ({current}): a configuração, os arquivos, o Git ou as ferramentas mudaram.",
-  "sequence_api_plan_changed_fix": "Revise o plano de novo e inicie a partir da nova revisão."
+  "sequence_api_plan_changed_fix": "Revise o plano de novo e inicie a partir da nova revisão.",
+  "sequence_api_semantic_plan_changed": "As configurações da revisão por IA mudaram depois que você revisou o plano. Nenhum gate foi iniciado."
 }

@@ -106,6 +106,12 @@ Every tool page shows its settings form, also for a tool a template brings, plus
 - **Dependencies** (`#/config/dependencies`): the package managers JGates found and the form of `.jgates/dependencies.yml` (private registries name the secret, never the token).
 - **Extension image** (`#/config/image`): the Dockerfile of your extension image, whether it is ready or outdated (with the cause) and **Rebuild**.
 
+#### Execution budgets
+
+`execution.budgets.totalSeconds` sets a deadline from the first execution phase. At the deadline, active checks stop, pending checks are blocked and the validation is incomplete. The separate per-check `execution.timeoutSeconds` defaults to 1,800 seconds. `execution.failFast` acts as `--fail-fast`. Results show where checking stopped and which checks were skipped. You can set `execution.dataMaxAgeDays` and `coverage.minimum`, including a minimum per component. Without an explicit coverage minimum, pytest uses the component's own `fail_under` when configured.
+
+`execution.budgets.memoryMegabytes` and `execution.budgets.processes` cap each container JGates launches. The plan and result identify checks without a separate container and services whose limits come from the project's Compose file. `execution.budgets.logMegabytes` caps captured process logs in MiB across the validation. Truncated logs carry a notice and adapters still receive the output they need to determine results.
+
 ### Templates, Architecture and Services
 
 - **Templates**: **Create template** is a stepper: what it checks (the capability, chosen by name), where it applies (languages and frameworks, added one at a time), the command (an executable plus a list of arguments) and a review with the difference of every file. Templates of the project can be edited and deleted; a template file that `jgates.yml` does not use is listed as **Not in jgates.yml** with **Use in this project**.
@@ -131,6 +137,8 @@ Open **Validate > New validation**. In **What to validate**, choose the gates, t
 
 When a validation requests both gates, the sequence screen shows the two runs, the transition decision and their links. An AI review starts only after a complete, current, non-reduced validation approval. If manual advance was selected, advance from the sequence screen or use `jgates run --advance <seq_id>`. You can also cancel an active sequence from that screen. Each run keeps its own result.
 
+History compares finished runs. An incomplete head supplies too little evidence to classify a missing finding as resolved. Comparison reports whether the recorded provenance matches, differs or is unknown, and distinguishes an unavailable check inventory from a recorded empty one. Finding filters match the same occurrence by default. Choose **Any finding** to let different occurrences in the run satisfy different filters.
+
 ## Running and reading the result
 
 The run screen shows the five phases (sync, dependencies, services, checks, services down), each with its log closed until you open it, and the checks once, as they end. When the run ends, its state says the decision (a rejected run never reads just "finished") and **Open the result** leads to it. The result is also reachable from History (`#/validations`) and from the overview, whose next step after a run is the result.
@@ -149,6 +157,8 @@ The result screen:
 The report of an AI review (`#/semantic/results/<run>`) has its own actions: each `needs-validation` finding of a method that reads source code has **Try to reproduce**, and the list has **Try to reproduce all (N)**. A confirmation first shows how many findings will be tried, the most model calls it may spend and that it runs the project's tests in a container without network; nothing starts before **Confirm and start**. Afterwards the finding shows **Confirmed by execution**, with a link to the reproduction run and the test with its masked output, or **Reproduction attempted** with the reason, still needing validation. The action is disabled, with the reason, when no supported test runner runs the finding's file, when there is no container engine ready, or when the dependencies are not prepared (with **Prepare dependencies**). See [the semantic gate](semantic-gate.en.md#trying-to-reproduce-a-finding).
 
 A check that cannot run says why and what to do (see the [reason codes](troubleshooting.en.md#reason-codes)). Mutation testing, for example, is not applicable while the project's own tests fail, and runs once they pass.
+
+Logs open in UTF-8 pages with sensitive values masked. Results and History use the component attribution saved with the run or its frozen plan. Attribution reconstructed for an older run is labeled. SARIF uses native baseline states when the comparison classifies all exported findings. A waiver's end date is a calendar date in UTC. Invalid dates in older records are shown as expired with a diagnostic.
 
 ## AI reviews and ASVS
 

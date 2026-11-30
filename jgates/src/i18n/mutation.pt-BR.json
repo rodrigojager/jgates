@@ -21,6 +21,7 @@
   "mutation_no_report": "O motor não produziu um resultado legível (código {code}): {detail}",
   "mutation_exit_error": "O motor de mutação terminou com o código {code}: {detail}",
   "mutation_invalid_output": "O resultado da mutação não pôde ser interpretado: {detail}",
+  "mutation_accounting_incomplete": "A pontuação de mutação não foi medida porque a contagem está incompleta. Total informado: {total}. Mutantes contabilizados: {accounted} ({killed} mortos, {timedOut} excederam o tempo limite, {survived} sobreviveram, {notCovered} não cobertos, {excluded} excluídos, {unfinished} inacabados, {unknown} com status desconhecido).",
   "mutation_no_mutants": "O motor não produziu nenhum mutante para julgar (nada no escopo, ou todos os mutantes foram excluídos): nenhuma pontuação foi medida.",
   "mutation_survived": "{file}:{line}: o mutante {mutator} sobreviveu ({replacement}); nenhum teste falha quando o código é alterado assim.",
   "mutation_not_covered": "{file}:{line}: o mutante {mutator} não é coberto ({replacement}); nenhum teste alcança este código.",

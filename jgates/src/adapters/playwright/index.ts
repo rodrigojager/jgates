@@ -17,6 +17,7 @@ import { findOnPath } from "../../core/runner/path-lookup.js";
 import { stepMode } from "../../core/runner/in-image.js";
 import { inImageOverride } from "../../core/tools-image/catalogue.js";
 import type { AdapterContext, AdapterOutput, ResultFinding, ResultMetric } from "../../core/run/types.js";
+import { planExecution, recordExecution, type ExecutionContract } from "../test-common/index.js";
 import {
   AREA,
   RUN_DIR,
@@ -46,10 +47,8 @@ const RUNNERS = ["playwright-test", "pytest"] as const;
 export type E2eRunner = (typeof RUNNERS)[number];
 const PW_CONFIG = /^playwright\.config\.(?:ts|js|mjs|cjs|mts|cts)$/;
 const NODE_PACKAGES = ["@playwright/test"];
-/** Findings listed per run; the metrics count every test. */
-const MAX_FINDINGS = 200;
 
-interface E2eContract extends KitContract {
+interface E2eContract extends KitContract, ExecutionContract {
   runner: E2eRunner | null;
   /** The report the runner writes, relative to the instance's output folder. */
   report: string;
@@ -203,7 +202,9 @@ function planPlaywright(input: ExternalPlanInput): ExternalPlan {
   } catch {
     // no component folder: nothing to hash
   }
+  const execution = planExecution(input.config, "e2e", component);
   const contract: E2eContract = {
+    ...execution.contract,
     component,
     root,
     runner,
@@ -215,6 +216,7 @@ function planPlaywright(input: ExternalPlanInput): ExternalPlan {
   const conditions = [t("e2e_condition_executes")];
   if (target.url) conditions.push(t("e2e_condition_target", { url: target.url }));
   else if (!servicesRequired) conditions.push(t("e2e_condition_no_target"));
+  conditions.push(...execution.conditions);
   return {
     label: t("e2e_label", { runner: runner === "pytest" ? "pytest-playwright" : "Playwright Test" }),
     command: { executable: probe?.executable ?? (runner === "pytest" ? "python" : "playwright"), args: [...(probe?.prefix ?? []), ...args], cwd: root ? `${WORKSPACE}/${root}` : WORKSPACE, env, stdin: null },
@@ -251,56 +253,79 @@ async function runPlaywright(context: AdapterContext, planDoc: Plan, tool: strin
         : parsePlaywrightReport(readText(reportFile), (abs) => workspaceRelative(abs, workspaceView, cwdView));
     const native = `exit ${result.exitCode ?? "-"}`;
     const tool$ = runner === "pytest" ? "pytest-playwright" : "Playwright Test";
-    const failed = reading.cases.filter((c) => c.status === "failed");
     const untrusted = (reason: string): AdapterOutput => run.all("error", reason, { interpreted: false, nativeStatus: native });
     if (!reading.ok || result.truncated) {
       return untrusted(t("checks_no_report", { tool: tool$, code: result.exitCode ?? "-", detail: `${result.truncated ? "output truncated" : (reading.problem ?? "")} ${tail(result.stderr || result.stdout)}`.trim() || "-" }));
     }
-    const noTests = reading.cases.filter((c) => !c.suite).length === 0;
-    // pytest exits 5 when it collected nothing; Playwright exits 0 or 1 with an empty report.
-    const explained = result.exitCode === 0 ? failed.length === 0 : result.exitCode === 1 ? failed.length > 0 || (runner === "playwright-test" && noTests) : runner === "pytest" && result.exitCode === 5 && noTests;
-    if (!explained) return untrusted(t("checks_exit_mismatch", { tool: tool$, code: result.exitCode ?? "-", failed: failed.length, detail: tail(result.stderr) || "-" }));
+    const cases = reading.cases.filter((c) => !c.suite);
+    const failedCases = cases.filter((c) => c.status === "failed");
+    const suiteErrors = reading.cases.filter((c) => c.suite && c.kind === "error");
+    const flakyCases = cases.filter((c) => c.status === "flaky");
+    const strictFlaky = reading.failOnFlakyTests === true ? flakyCases : [];
+    const hasFailures = failedCases.length > 0 || suiteErrors.length > 0;
+    const noTests = cases.length === 0;
+    const emptyPlaywright = runner === "playwright-test" && noTests && reading.cases.some((c) => c.kind === "no-tests");
+    const explained = result.exitCode === 0 ? !hasFailures
+      : result.exitCode === 1 ? hasFailures || emptyPlaywright || strictFlaky.length > 0
+      : runner === "pytest" && result.exitCode === 5 && noTests && !hasFailures;
+    if (!explained) {
+      const policyDetail = result.exitCode === 1 && flakyCases.length > 0 && reading.failOnFlakyTests === null
+        ? t("e2e_flaky_policy_unknown") : "";
+      const detail = [policyDetail, tail(result.stderr)].filter(Boolean).join(" ");
+      return untrusted(t("checks_exit_mismatch", { tool: tool$, code: result.exitCode ?? "-", failed: failedCases.length, detail: detail || "-" }));
+    }
 
     const item = run.items[0] as Plan["groups"]["willRun"][number];
     const component = run.contract.component;
     const scope = component ? "component" : "workspace";
     const withComponent = component ? { component } : {};
     const count = (id: string, key: string, value: number): ResultMetric => ({ id, label: t(key), unit: "count", value, ...withComponent, scope, origin: ADAPTER_ID });
-    const cases = reading.cases.filter((c) => !c.suite);
-    const passed = cases.filter((c) => c.status === "passed").length;
-    const flaky = cases.filter((c) => c.status === "flaky").length;
+    const passed = cases.filter((c) => c.status === "passed" || (c.status === "flaky" && c.expectedStatus !== "failed")).length;
+    const flaky = flakyCases.length;
+    const expectedFailures = cases.filter((c) => c.status === "expected-failure").length;
     const skipped = cases.filter((c) => c.status === "skipped").length;
     const executedCount = cases.length - skipped;
     const metrics: ResultMetric[] = [
       count("tests.e2e.executed", "e2e_metric_executed", executedCount),
-      count("tests.e2e.passed", "e2e_metric_passed", passed + flaky),
-      count("tests.e2e.failed", "e2e_metric_failed", failed.length),
+      count("tests.e2e.passed", "e2e_metric_passed", passed),
+      count("tests.e2e.failed", "e2e_metric_failed", failedCases.length),
+      count("tests.e2e.errors", "e2e_metric_errors", suiteErrors.length),
+      count("tests.e2e.expected-failures", "e2e_metric_expected_failures", expectedFailures),
       count("tests.e2e.flaky", "e2e_metric_flaky", flaky),
       count("tests.e2e.skipped", "e2e_metric_skipped", skipped),
     ];
-    if (noTests && failed.length === 0) {
-      return { ...run.base(), stages: run.items.map((i) => run.stage(i, "completed", t("e2e_no_tests", { tool: tool$ }), { interpreted: false, nativeStatus: native })), findings: [], metrics };
-    }
-    const findings: ResultFinding[] = failed.slice(0, MAX_FINDINGS).map((c) => ({
-      stageId: item.id,
-      tool: ADAPTER_ID,
-      ...(run.version ? { toolVersion: run.version } : {}),
-      ruleId: c.suite ? "playwright.e2e-error" : "playwright.e2e-failed",
-      category: "tests",
-      severity: "error",
-      normalizedSeverity: "high",
-      message: t(c.suite ? "e2e_finding_error" : "e2e_finding_failed", { name: c.name, message: c.message || "-" }),
-      ...(c.file ? { location: { path: c.file, ...(c.line !== null ? { line: c.line } : {}) } } : {}),
-      fingerprint: contentHash({ tool: ADAPTER_ID, rule: c.suite ? "error" : "failed", test: c.name, file: c.file }),
-      origin: ADAPTER_ID,
-      blocking: true,
-      blockingReason: "blocking-tool",
-      waived: false,
-    }));
-    const reason = t("e2e_reason", { tool: tool$, version: run.version ?? "?", executed: executedCount, failed: failed.length, flaky, skipped, target: (run.contract.target as string | undefined) ?? "-" });
+    const findings: ResultFinding[] = [...suiteErrors, ...failedCases, ...strictFlaky].map((c) => {
+      const rule = c.suite ? "error" : c.status === "flaky" ? "flaky" : "failed";
+      const key = c.suite ? "e2e_finding_error" : c.status === "flaky" ? "e2e_finding_flaky_strict" : "e2e_finding_failed";
+      const message = c.messageKey ? t(c.messageKey) : c.message;
+      return {
+        stageId: item.id,
+        tool: ADAPTER_ID,
+        ...(run.version ? { toolVersion: run.version } : {}),
+        ruleId: `playwright.e2e-${rule}`,
+        category: "tests",
+        severity: "error",
+        normalizedSeverity: "high",
+        message: t(key, { name: c.name, message: message || "-" }),
+        ...(c.file ? { location: { path: c.file, ...(c.line !== null ? { line: c.line } : {}) } } : {}),
+        fingerprint: contentHash({ tool: ADAPTER_ID, rule, test: c.name, file: c.file }),
+        origin: ADAPTER_ID,
+        blocking: true,
+        blockingReason: "blocking-tool",
+        waived: false,
+      };
+    });
+    const reason = t("e2e_reason", { tool: tool$, version: run.version ?? "?", executed: executedCount, failed: failedCases.length, errors: suiteErrors.length, expectedFailures, flaky, skipped, target: (run.contract.target as string | undefined) ?? "-" });
     return {
       ...run.base(),
-      stages: run.items.map((i) => run.stage(i, "completed", reason, { blockingViolations: findings.length, findings: findings.length, nativeStatus: native })),
+      stages: run.items.map((i) => {
+        const n = i === item ? suiteErrors.length + failedCases.length + strictFlaky.length : 0;
+        const stage = run.stage(i, "completed", reason, { blockingViolations: n, findings: n, nativeStatus: native });
+        return recordExecution(stage, findings, {
+          counts: { executed: executedCount, skipped }, limits: run.contract.executionLimits,
+          sawFailure: hasFailures || strictFlaky.length > 0, adapter: ADAPTER_ID, tool, version: run.version, component,
+        });
+      }),
       findings,
       metrics,
     };

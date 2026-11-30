@@ -1,6 +1,7 @@
 // The execution scope of a step: what every process the step starts inherits without the adapter passing it on
 // (the cancellation signal, the log limit, where to report each process). Adapters keep calling runSpec as before.
 import { AsyncLocalStorage } from "node:async_hooks";
+import type { ContainerCeiling, RunDeadline, RunLogBudget } from "./budgets.js";
 import type { ExecutionResult, ExecutionSpec, RunnerOptions } from "./process.js";
 
 /** What the plan says about the step that is running: its network and its resources (from the manifest). */
@@ -51,6 +52,9 @@ export interface ExecutionScope {
   /** Step the processes belong to. */
   stepId?: string;
   signal?: AbortSignal;
+  deadline?: RunDeadline;
+  ceiling?: ContainerCeiling;
+  logBudget?: RunLogBudget;
   /** Per-stream limit of the log files written on disk. */
   maxLogBytes?: number;
   /** Time between the request to stop (SIGTERM) and the forced stop (SIGKILL). */
@@ -70,4 +74,8 @@ export function runInScope<T>(scope: ExecutionScope, fn: () => T): T {
 
 export function currentScope(): ExecutionScope | undefined {
   return storage.getStore();
+}
+
+export function combineSignals(first?: AbortSignal, second?: AbortSignal): AbortSignal | undefined {
+  return first && second && first !== second ? AbortSignal.any([first, second]) : first ?? second;
 }

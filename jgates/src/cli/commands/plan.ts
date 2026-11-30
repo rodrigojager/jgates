@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { CommandContext, CommandModule } from "../command.js";
+import { optionValues } from "../option-values.js";
 import { EXIT_USAGE, errorPayload, reportError, writeJson } from "../output.js";
 import { translator } from "../../i18n/index.js";
 import { BuiltinError } from "../../builtin/index.js";
@@ -9,19 +10,21 @@ import { buildPlan, saveLastPlan, writePlanFile, type Plan, type PlanItem, type 
 
 const tr = translator("plan");
 
-/** Every value of a repeatable flag (falls back to the single value when the parser gave no list). */
-function many(ctx: CommandContext, name: string): string[] {
-  const list = ctx.lists?.[name];
-  if (list && list.length > 0) return [...list];
-  const one = ctx.options[name];
-  return typeof one === "string" ? [one] : [];
-}
-
 const str = (ctx: CommandContext, name: string): string | undefined => (typeof ctx.options[name] === "string" ? (ctx.options[name] as string) : undefined);
 
 function printText(ctx: CommandContext, plan: Plan, savedTo: string, outFile: string | null): void {
   const t = tr;
   ctx.stdout(t("plan_text_header", { hash: plan.planHash, profile: plan.profile?.id ?? "-", scope: plan.scope.requested }) + "\n");
+  const { requested, effective, paths, base, origin } = plan.scope;
+  const originLabel = origin ? t(`plan_text_target_origin_${origin.from}`) : "-";
+  const source = origin?.file ?? origin?.source;
+  const baseRef = plan.selection.request.base;
+  ctx.stdout(t("plan_text_target", {
+    target: requested === effective ? effective : t("plan_text_target_widened", { requested, effective }),
+    paths: paths.join(", ") || "-",
+    base: baseRef && base && baseRef !== base ? `${baseRef} (${base})` : baseRef ?? base ?? "-",
+    origin: source ? `${originLabel} (${source})` : originLabel,
+  }) + "\n");
   const line = (i: PlanItem): string =>
     t("plan_text_item", { id: i.id, requirement: i.requirement, reason: i.reason.message, origin: i.state.originLabel }) + "\n";
   ctx.stdout(t("plan_text_group_will_run", { count: plan.groups.willRun.length }) + "\n");
@@ -118,10 +121,10 @@ export const command: CommandModule = {
         ...(scope !== undefined ? { scope: scope as PlanScopeKind } : {}),
         ...(base !== undefined ? { base } : {}),
         ...(head !== undefined ? { head } : {}),
-        paths: many(ctx, "path"),
-        skip: many(ctx, "skip"),
-        only: many(ctx, "only"),
-        templates: many(ctx, "template"),
+        paths: optionValues(ctx, "path"),
+        skip: optionValues(ctx, "skip"),
+        only: optionValues(ctx, "only"),
+        templates: optionValues(ctx, "template"),
         version: ctx.version,
       });
     } catch (error) {

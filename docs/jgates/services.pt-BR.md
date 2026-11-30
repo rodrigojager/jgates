@@ -2,7 +2,7 @@
 
 Algumas verificações precisam de algo em execução: um banco de dados para os testes de integração, a própria aplicação para os testes ponta a ponta (Playwright), o contrato da API (Schemathesis), a varredura dinâmica de segurança (ZAP) e as verificações de migração. O JGates sobe esses **serviços** a partir dos seus próprios arquivos do Docker Compose, só durante a validação, numa rede isolada, e desliga tudo no fim. Os arquivos de compose servem para serviços: nunca instalam uma ferramenta (as ferramentas vêm da [imagem de ferramentas](getting-started.pt-BR.md) ou da [sua própria imagem](extension.pt-BR.md)).
 
-Os serviços são opcionais. Um projeto sem arquivo de compose ainda recebe todas as verificações que não precisam de serviço em execução; uma verificação que precisa de um aparece como "não se aplica aqui", com o motivo e a ação "Configurar serviços", e nunca bloqueia.
+Um projeto sem arquivo Compose ainda recebe as verificações que dispensam um serviço em execução. Uma verificação opcional com alvo indisponível informa o motivo e oferece a configuração dos serviços. Uma verificação obrigatória com alvo indisponível bloqueia o início do plano.
 
 ## O que o JGates detecta
 
@@ -54,6 +54,10 @@ Ao atualizar um `jgates.yml` existente, remova `compose: []` se o projeto depend
 3. Os passos que precisam de serviços entram na rede interna da execução e os alcançam pelo nome. As portas não são publicadas na sua máquina, então uma execução nunca colide com a pilha que você está usando.
 4. O JGates espera pelos healthchecks do compose e pelo caminho `health` do alvo. Se não responderem dentro do limite de tempo, os passos dependentes ficam `incomplete` com o motivo `SERVICES_NOT_READY` e os logs dos serviços vão anexados.
 5. No fim, inclusive em caso de cancelamento ou falha, o JGates tenta remover o projeto do Compose da execução e seus volumes. Uma falha no motor de contêineres pode deixar recursos para trás.
+
+A rede da execução também conecta as verificações aos serviços que declaram redes nomeadas. O override do Compose preserva as redes declaradas e acrescenta a rede compartilhada. Uma topologia de rede incompatível é informada nas verificações que dependem desses serviços. Um alvo indisponível bloqueia uma verificação obrigatória antes da execução.
+
+O cancelamento interrompe o cliente de inicialização antes da desmontagem e aguarda a limpeza. Uma falha de desmontagem mantém o projeto Compose registrado para nova tentativa. O relatório de limpeza identifica o projeto e a falha restante.
 
 ## Efeitos na sua máquina
 

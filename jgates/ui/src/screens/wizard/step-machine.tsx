@@ -10,8 +10,10 @@ import { Icon } from "../../components/icons";
 import "../../components/prerequisites.css";
 import { getLocale, t } from "../../i18n";
 import type { DoctorState } from "../../mascots/doctor/index.js";
+import { useSectionJob } from "../environment/sections";
 import { advance, fetchDocker, fetchSetup, fetchTools, formatBytes, saveRuntime, startDownloads, testRuntime, type DockerCheck, type Requirement, type RuntimeId, type RuntimeTest, type SecurityDatabase, type ToolsInfo } from "./api";
 import { EquivalentCommand, ReasonNotice, StepNav, useJob } from "./parts";
+import { toolsImagePresent, toolsReadiness, type ToolsReadiness } from "./phases";
 import type { StepProps } from "./Wizard";
 
 const POLL_MS = 3000;
@@ -280,6 +282,8 @@ export function ToolsStep({ view, act, apply, busy, back }: StepProps) {
   const dataRef = view.setup.jobs.data;
   const pull = useJob(pullRef?.id ?? null, pullRef?.known ?? true);
   const data = useJob(dataRef?.id ?? null, dataRef?.known ?? true);
+  // A database-only retry uses the existing data job even after the wizard's pull has finished.
+  const refreshData = useSectionJob("data", load);
   // When the pull ends the server starts the advisory data: read the view again to learn its job, and the image state.
   const pullState = pull?.state ?? null;
   useEffect(() => {
@@ -298,14 +302,22 @@ export function ToolsStep({ view, act, apply, busy, back }: StepProps) {
   const downloaded = Number(last?.downloaded ?? 0);
   const total = Number(last?.total ?? 0);
   const rate = useRate(downloaded, total);
-  const imageReady = info?.image.state === "ready" || info?.mode === "in-image";
-  const downloading = pull?.state === "running";
-  const failed = pull?.state === "failed";
-  const dataRunning = data?.state === "running";
+  const imageReady = toolsImagePresent(info);
+  const pullJob = pull ?? pullRef;
+  const dataJob = data ?? dataRef;
+  const databaseJob = refreshData.error ? { state: "failed" as const }
+    : refreshData.state === "starting" ? { state: "running" as const }
+      : refreshData.state === "idle" ? dataJob : { state: refreshData.state };
+  const readiness = toolsReadiness(info, pullJob, databaseJob);
   const endEvent = [...(pull?.events ?? [])].reverse().find((e) => e.type === "end") as { reasons?: Array<{ code: string; message: string; action: { kind: "command" | "link" | "route" | "none"; label: string } }> } | undefined;
 
   if (!info && !error) return <Loading label={t("wizard_loading_tools")} />;
-  const doctor: DoctorState = failed && !imageReady ? "error" : imageReady ? "ok" : downloading ? "checking" : "needs-you";
+  const doctorStates: Record<ToolsReadiness, DoctorState> = { ready: "ok", downloading: "checking", failed: "error", needed: "needs-you" };
+  const doctor = doctorStates[readiness];
+  const offerDownload = (readiness === "needed" || readiness === "failed") && info?.mode !== "in-image";
+  const lead = readiness === "needed" && imageReady
+    ? (info?.mode === "in-image" ? "wizard_tools_lead_mounted_data" : "wizard_tools_lead_missing_data")
+    : `wizard_tools_lead_${readiness}`;
   const freeBytes = info?.disk.freeBytes ?? null;
   const pendingBytes = info?.totals.pendingDiskBytes ?? 0;
   return (
@@ -313,9 +325,10 @@ export function ToolsStep({ view, act, apply, busy, back }: StepProps) {
       {/* The doctor stays with the machine: here he says whether the tools are on it. */}
       <div className="row wizard-doctor" data-testid="wizard-tools-doctor" data-state={doctor}>
         <DoctorAvatar state={doctor} />
-        <p className="wizard-lead grow">{t("wizard_tools_lead")}</p>
+        <p className="wizard-lead grow">{t(lead)}</p>
       </div>
       {error ? <ErrorNotice error={error} onRetry={load} /> : null}
+      {refreshData.error ? <ErrorNotice error={refreshData.error} /> : null}
       {info ? (
         <>
           <section className="card flat stack" aria-labelledby="wizard-image-title" data-testid="wizard-image">
@@ -374,7 +387,7 @@ export function ToolsStep({ view, act, apply, busy, back }: StepProps) {
                   <span className="row wrap">
                     <strong>{d.name}</strong>
                     <span className="small" data-testid="wizard-data-state">
-                      {databaseState(d, imageReady, data?.state ?? null)}
+                      {databaseState(d, imageReady, databaseJob?.state ?? null)}
                     </span>
                   </span>
                   <span className="small muted wizard-break">
@@ -394,38 +407,42 @@ export function ToolsStep({ view, act, apply, busy, back }: StepProps) {
           </p>
         </>
       ) : null}
-      <div role="status" aria-live="polite" className="stack" data-testid="wizard-download" data-state={imageReady ? "ready" : downloading ? "downloading" : failed ? "failed" : "idle"}>
-        {imageReady ? (
+      <div role="status" aria-live="polite" className="stack" data-testid="wizard-download" data-state={readiness}>
+        {readiness === "ready" ? (
           <p className="row wrap">
             <Pill tone="green">{t("wizard_ready")}</Pill>
             <span>{info?.mode === "in-image" ? t("wizard_tools_in_image") : t("wizard_tools_ready", { version: info?.image.version ?? "?" })}</span>
           </p>
         ) : null}
-        {downloading ? (
+        {readiness === "downloading" ? (
           <div className="stack wizard-progress">
-            <progress max={total > 0 ? total : undefined} value={total > 0 ? downloaded : undefined} aria-label={t("wizard_tools_progress_label")} />
-            <p className="small">
-              {total > 0 ? t("wizard_tools_progress", { done: formatBytes(downloaded), total: formatBytes(total) }) : t("wizard_tools_starting")}
-              {rate.speed ? ` · ${t("wizard_tools_speed", { speed: formatBytes(rate.speed) })}` : ""}
-              {rate.leftSeconds !== null ? ` · ${t("wizard_tools_left", { minutes: Math.max(1, Math.round(rate.leftSeconds / 60)) })}` : ""}
-            </p>
+            {pullJob?.state === "running" ? (
+              <>
+                <progress max={total > 0 ? total : undefined} value={total > 0 ? downloaded : undefined} aria-label={t("wizard_tools_progress_label")} />
+                <p className="small">
+                  {total > 0 ? t("wizard_tools_progress", { done: formatBytes(downloaded), total: formatBytes(total) }) : t("wizard_tools_starting")}
+                  {rate.speed ? ` · ${t("wizard_tools_speed", { speed: formatBytes(rate.speed) })}` : ""}
+                  {rate.leftSeconds !== null ? ` · ${t("wizard_tools_left", { minutes: Math.max(1, Math.round(rate.leftSeconds / 60)) })}` : ""}
+                </p>
+              </>
+            ) : <p className="small">{t("wizard_tools_data_progress")}</p>}
             <p className="small muted">{t("wizard_tools_background")}</p>
           </div>
         ) : null}
       </div>
-      {failed && !imageReady ? (endEvent?.reasons ?? []).map((reason) => <ReasonNotice key={reason.code} reason={reason} tone="error" />) : null}
-      {pull?.state === "unknown" && !imageReady ? <p className="small muted">{t("wizard_tools_lost")}</p> : null}
-      {!imageReady && !downloading ? (
+      {readiness === "failed" && pullJob?.state === "failed" ? (endEvent?.reasons ?? []).map((reason) => <ReasonNotice key={reason.code} reason={reason} tone="error" />) : null}
+      {pullJob?.state === "unknown" && !imageReady ? <p className="small muted">{t("wizard_tools_lost")}</p> : null}
+      {offerDownload ? (
         <div className="row wrap">
-          <button type="button" className="btn primary" disabled={busy} onClick={() => void act(startDownloads)}>
+          <button type="button" className="btn primary" disabled={busy} onClick={imageReady ? refreshData.start : () => void act(startDownloads)}>
             <Icon name="play" />
-            {failed ? t("wizard_tools_retry") : t("wizard_tools_download")}
+            {t(readiness === "failed" ? "wizard_tools_retry" : imageReady ? "wizard_tools_download_data" : "wizard_tools_download")}
           </button>
         </div>
       ) : null}
       <EquivalentCommand command="jgates setup" />
       {/* "Continuar enquanto baixa" only while a download really runs (D29). */}
-      <StepNav onBack={back} busy={busy} nextPrimary={imageReady || downloading} onNext={() => void act(() => advance("tools"))} nextLabel={downloading || dataRunning ? t("wizard_tools_next_background") : t("wizard_next")} />
+      <StepNav onBack={back} busy={busy} nextPrimary={!offerDownload} onNext={() => void act(() => advance("tools"))} nextLabel={readiness === "downloading" ? t("wizard_tools_next_background") : t("wizard_next")} />
     </div>
   );
 }

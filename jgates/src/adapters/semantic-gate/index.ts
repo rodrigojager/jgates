@@ -17,6 +17,11 @@ import path from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 import type { ResultSemantic, SemanticHook } from "../../core/run/types.js";
+import { parseArtifactText } from "../../core/semantic-executor/artifacts.js";
+import { deadlineSignal, raceRequest } from "../../core/semantic-executor/backends.js";
+import { repairBrief } from "../../core/semantic-executor/recovery.js";
+import { SEVERITY_SHAPE } from "../../core/semantic-executor/types.js";
+import { normalizeLocale, translator, type Translator } from "../../i18n/index.js";
 import { emptyCounts, isExcluded, isSensitivePath, maskDeep, maskText, strictMaskRules, totalCount, type MaskCounts } from "./mask.js";
 import { maskWithTools, parseInclude, parseMasking, toolSummary, type MaskingSettings } from "./masking.js";
 import { gatePromptSettings, parsePrompts, promptsRecord, type PromptSettings, type PromptsRecord } from "./prompts.js";
@@ -65,6 +70,8 @@ export interface SemanticSettings {
 export interface SemanticState {
   /** off: nothing configured (the default); configured: a provider is set; invalid: the block has problems. */
   state: "off" | "configured" | "invalid";
+  /** Whether the project explicitly switched AI review off. */
+  disabled: boolean;
   provider: string | null;
   model: string | null;
   scope: SemanticScope | null;
@@ -92,7 +99,7 @@ const KNOWN = new Set(["enabled", "provider", "model", "reasoningEffort", "varia
  */
 export function readSemanticState(workspacePath: string, options: { configDir?: string; env?: NodeJS.ProcessEnv; preferences?: boolean } = {}): SemanticState {
   const configDir = options.configDir ?? workspacePath;
-  const off: SemanticState = { state: "off", provider: null, model: null, scope: null, settings: null, effective: null, problems: [] };
+  const off: SemanticState = { state: "off", disabled: false, provider: null, model: null, scope: null, settings: null, effective: null, problems: [] };
   let block: unknown;
   try {
     const doc = parseYaml(fs.readFileSync(path.join(configDir, ROOT_CONFIG), "utf8")) as unknown;
@@ -121,7 +128,8 @@ export function readSemanticState(workspacePath: string, options: { configDir?: 
   const masking = parseMasking(block.masking, prefix, configDir, problems);
   const prompts = parsePrompts(block.prompts, prefix, configDir, problems);
   const provider = typeof block.provider === "string" && block.provider.trim() !== "" ? block.provider.trim() : null;
-  if (block.enabled === false || provider === null) return { ...off, problems, state: problems.length > 0 ? "invalid" : "off" };
+  const disabled = block.enabled === false;
+  if (disabled || provider === null) return { ...off, disabled, problems, state: problems.length > 0 ? "invalid" : "off" };
   const cost = block.costPerCall;
   const modelOption = (key: "reasoningEffort" | "variant"): string | null => {
     const value = block[key];
@@ -181,7 +189,7 @@ export function readSemanticState(workspacePath: string, options: { configDir?: 
   if (settings.command && settings.commandArgs.length > 0 && (settings.reasoningEffort || settings.variant) && known?.kind === "cli") {
     problems.push(`${prefix} model options require the provider's default command arguments`);
   }
-  return { state: problems.length > 0 ? "invalid" : "configured", provider, model: effective.model.value, scope, settings, effective, problems };
+  return { state: problems.length > 0 ? "invalid" : "configured", disabled, provider, model: effective.model.value, scope, settings, effective, problems };
 }
 
 const BASE_URL_RULE = "http or https only, no user, password, query or fragment in it, and plain http only for loopback unless allowInsecureHttp: true confirms it (the key would travel in clear text)";
@@ -189,6 +197,7 @@ const BASE_URL_RULE = "http or https only, no user, password, query or fragment 
 // ---- the semantic-gate package (loaded on demand) ----------------------------------------------------------------------
 
 export interface ProviderRequest {
+  signal?: AbortSignal;
   prompt: string;
   system: string;
   config: Record<string, unknown>;
@@ -207,12 +216,9 @@ export interface EffectivePrompts {
 interface Gate {
   defaultConfig: Record<string, unknown>;
   collectGitReviewContext(cwd: string, config: Record<string, unknown>): Promise<any>;
-  buildPromptChunks(objective: { text: string; source: string }, context: any, config: Record<string, unknown>, prompts?: EffectivePrompts): Array<{ label: string; prompt: string }>;
+  buildPromptChunks(objective: { text: string; source: string }, context: any, config: Record<string, unknown>, prompts?: EffectivePrompts): Array<{ label: string; prompt: string; files: string[] }>;
   systemPrompt(prompts?: EffectivePrompts): string;
   resolvePrompts(settings?: Record<string, { mode: string; file: string }>): EffectivePrompts;
-  parseProviderResult(text: string): unknown;
-  /** Parses and validates raw provider text; unusable text becomes an INVALID result (absent in older packages). */
-  normalizeProviderText?(text: string, context: Record<string, unknown>): any;
   normalizeGateResult(parsed: unknown, context: Record<string, unknown>): any;
   mergeLocalFallbackResult(parts: any[], context: Record<string, unknown>): any;
   callProvider: CallProvider;
@@ -235,8 +241,6 @@ export async function loadGate(env: NodeJS.ProcessEnv = process.env): Promise<Ga
       buildPromptChunks: prompt.buildPromptChunks,
       systemPrompt: prompt.systemPrompt,
       resolvePrompts: prompt.resolvePrompts,
-      parseProviderResult: result.parseProviderResult,
-      ...(typeof result.normalizeProviderText === "function" ? { normalizeProviderText: result.normalizeProviderText } : {}),
       normalizeGateResult: result.normalizeGateResult,
       mergeLocalFallbackResult: result.mergeLocalFallbackResult,
       callProvider: providers.callProvider,
@@ -281,19 +285,7 @@ export interface SemanticDeps {
   loadGate?: () => Promise<Gate>;
 }
 
-class Timeout extends Error {}
-
-function withTimeout<T>(work: Promise<T>, ms: number, signal?: AbortSignal): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Timeout(`no answer within ${ms} ms`)), ms);
-    const onAbort = (): void => reject(new Error("cancelled"));
-    signal?.addEventListener("abort", onAbort, { once: true });
-    work.then(resolve, reject).finally(() => {
-      clearTimeout(timer);
-      signal?.removeEventListener("abort", onAbort);
-    });
-  });
-}
+const neverAborting = new AbortController().signal;
 
 // Text of the result (reasons, findings) is masked with every entity on, whatever the context settings say.
 const brief = (text: string): string => maskText(text, {}, strictMaskRules()).replace(/\s+/g, " ").slice(0, 300);
@@ -342,6 +334,7 @@ export async function runSemanticReview(
 ): Promise<ResultSemantic> {
   const started = Date.now();
   const env = options.env ?? process.env;
+  const messageOf = translator("semantic", normalizeLocale(env.JGATES_LOCALE) ?? undefined);
   const progress: SemanticProgress = (phase, status, data) => {
     try {
       options.onProgress?.(phase, status, data);
@@ -431,9 +424,11 @@ export async function runSemanticReview(
   const safe = maskDeep({ ...context, changedFiles: kept }, counts, rules);
   const objective = { text: maskText(s.objective, counts, rules), source: "jgates.yml" };
   let tools: Array<Record<string, unknown>> | undefined;
-  const contextInfo = (): Record<string, unknown> => ({
+  const observed = new Set<string>();
+  const contextInfo = (): NonNullable<ResultSemantic["context"]> => ({
     files: kept.length,
-    ...(scoped ? { paths: kept.map((f) => f.path) } : {}),
+    ...(scoped ? { paths: [...observed] } : {}),
+    evidence: [...observed].map((path) => ({ path, state: "observed" })),
     excluded,
     masked: { total: totalCount(counts), ...counts },
     ...(tools ? { tools } : {}),
@@ -462,7 +457,7 @@ export async function runSemanticReview(
   }
 
   // 2. Prompt and budget.
-  let chunks: Array<{ label: string; prompt: string }>;
+  let chunks: ReturnType<Gate["buildPromptChunks"]>;
   try {
     chunks = kept.length === 0 ? [] : gate.buildPromptChunks(objective, safe, config, prompts);
   } catch (error) {
@@ -478,23 +473,67 @@ export async function runSemanticReview(
   // 3. Calls. Any failure leaves the core decision as it was; the outcome says why.
   const call = deps.callProvider ?? gate.callProvider;
   const parts: any[] = [];
+  const withSource = new Set((safe.changedFiles as Array<{ path: string; content?: string; diff?: string; stagedDiff?: string }>)
+    .filter((file) => file.content !== undefined || file.diff || file.stagedDiff).map((file) => file.path));
   let calls = 0;
+  let expectedCalls = chunks.length;
   const gateContext = { config, objective, gitContext: safe, provider: s.provider, ...(eff.model.value ? { model: eff.model.value } : {}) };
   progress("context", "finished", { files: kept.length, excluded: excluded.length, masked: totalCount(counts) });
   progress("review", "started", { chunks: chunks.length });
-  for (const chunk of chunks) {
-    calls++;
-    let response: { text: string; raw: unknown };
+  const requestAnswer = async (prompt: string, chunkLabel: string) => {
+    const request = deadlineSignal(options.signal ?? neverAborting, s.timeoutSeconds * 1000);
     try {
-      response = await withTimeout(call({ prompt: chunk.prompt, system: gate.systemPrompt(prompts), config, cwd: workspacePath, chunkLabel: chunk.label }), s.timeoutSeconds * 1000, options.signal);
+      const response = await raceRequest(request.signal, () => {
+        calls++;
+        return call({ prompt, system: gate.systemPrompt(prompts), config, cwd: workspacePath, chunkLabel, signal: request.signal });
+      });
+      if (request.timedOut()) request.signal.throwIfAborted();
+      progress("review", "call", { call: calls, of: expectedCalls });
+      return { ok: true as const, text: response.text };
     } catch (error) {
-      const timedOut = error instanceof Timeout || /timed out|timeout/i.test(error instanceof Error ? error.message : "");
-      return done(outcome({ state: timedOut ? "timeout" : "unavailable", reason: brief(error instanceof Error ? error.message : String(error)), context: contextInfo(), calls }));
+      const deadlineReached = request.timedOut();
+      const cancelled = request.signal.aborted && !deadlineReached;
+      const reason = deadlineReached ? request.signal.reason : error;
+      const message = cancelled ? messageOf("semantic_provider_cancelled") : reason instanceof Error ? reason.message : String(reason);
+      const timedOut = !cancelled && (deadlineReached || /timed out|timeout/i.test(message));
+      return { ok: false as const, timedOut, cancelled, reason: brief(message) };
+    } finally {
+      request.dispose();
     }
-    // The answer arrived: whatever it holds is judged here. Empty, malformed or unvalidated output is INVALID (never
-    // favorable and never "unavailable": the provider did answer).
-    parts.push(normalizeAnswer(gate, response.text, gateContext));
-    progress("review", "call", { call: calls, of: chunks.length });
+  };
+  for (const [index, chunk] of chunks.entries()) {
+    const response = await requestAnswer(chunk.prompt, chunk.label);
+    if (!response.ok) {
+      return done(outcome({ state: response.timedOut ? "timeout" : "unavailable", reason: response.reason, context: contextInfo(), calls }));
+    }
+    for (const file of chunk.files) if (withSource.has(file)) observed.add(file);
+    let verdict = normalizeAnswer(gate, response.text, gateContext, messageOf);
+    const code = verdict.reasonCode;
+    if (verdict.status === "INVALID" && (code === "malformed-output" || code === "not-an-object" || code === "invalid-field")) {
+      // Leave one call for each remaining chunk so a repair cannot prevent its initial review.
+      const remainingChunks = chunks.length - index - 1;
+      if (calls + remainingChunks >= s.maxCalls) {
+        verdict.reasons = [...verdict.reasons, messageOf("semantic_advisory_repair_no_call", { limit: s.maxCalls })];
+      } else {
+        expectedCalls++;
+        const prompt = repairBrief({
+          code,
+          problems: verdict.reasons,
+          answer: response.text,
+          candidateId: null,
+          shape: `An object with status (APPROVED, NEEDS_CHANGES or REJECTED), score (a number from 0 to 100) and findings (an array of objects with severity from ${SEVERITY_SHAPE} and a message). Keep optional fields from your answer. Use an empty findings array if there were no findings.`,
+        });
+        const repaired = await requestAnswer(prompt.slice(0, s.maxContextChars), `${chunk.label}:repair`);
+        if (repaired.ok) {
+          verdict = normalizeAnswer(gate, repaired.text, gateContext, messageOf);
+        } else if (repaired.cancelled) {
+          return done(outcome({ state: "unavailable", reason: repaired.reason, context: contextInfo(), calls }));
+        } else {
+          verdict.reasons = [...verdict.reasons, messageOf("semantic_advisory_repair_failed", { detail: repaired.reason })];
+        }
+      }
+    }
+    parts.push(verdict);
   }
   const merged = parts.length === 1 ? parts[0] : gate.mergeLocalFallbackResult(parts, gateContext);
   const findings = (merged.findings as Array<Record<string, unknown>>).map((f) => ({
@@ -510,7 +549,7 @@ export async function runSemanticReview(
   return done(
     outcome({
       state: invalid ? "invalid" : "completed",
-      ...(invalid ? { reason: `The model output is not usable (${String(merged.reasonCode ?? "invalid")}): ${reasons.join("; ") || "no valid verdict"}` } : {}),
+      ...(invalid ? { reason: messageOf("semantic_advisory_output_invalid", { code: String(merged.reasonCode ?? "invalid"), detail: reasons.join("; ") || messageOf("semantic_advisory_no_verdict") }) } : {}),
       context: contextInfo(),
       calls,
       cost: { reported: s.costPerCall != null, perCall: s.costPerCall, total: s.costPerCall != null ? s.costPerCall * calls : null },
@@ -527,29 +566,23 @@ export async function runSemanticReview(
   );
 }
 
-/**
- * The validated result of one provider answer. With a package that validates raw text (normalizeProviderText) that is
- * its verdict; with an older package, text that is not JSON becomes an INVALID result here instead of an error.
- */
-function normalizeAnswer(gate: Gate, text: string, context: Record<string, unknown>): any {
-  if (gate.normalizeProviderText) return gate.normalizeProviderText(text, context);
-  let parsed: unknown;
-  try {
-    parsed = gate.parseProviderResult(text);
-  } catch {
-    const config = context.config as { threshold?: unknown } | undefined;
-    return {
-      status: "INVALID",
-      score: 0,
-      threshold: Number(config?.threshold ?? 0),
-      findings: [],
-      hardBlockers: [],
-      approvalNotes: "Invalid model output (malformed-output): the provider output is not valid JSON.",
-      reasonCode: text.trim() === "" ? "empty-output" : "malformed-output",
-      reasons: [text.trim() === "" ? "Provider returned no text." : "Provider output is not valid JSON."],
-    };
-  }
-  return gate.normalizeGateResult(parsed, context);
+function normalizeAnswer(gate: Gate, text: string, context: Record<string, unknown>, message: Translator): any {
+  const parsed = parseArtifactText(text);
+  if ("value" in parsed) return gate.normalizeGateResult(parsed.value, context);
+  const key = parsed.code === "empty-output" ? "semantic_advisory_parse_empty"
+    : parsed.code === "not-an-object" ? "semantic_advisory_parse_object" : "semantic_advisory_parse_malformed";
+  const detail = message(key);
+  const config = context.config as { threshold?: unknown } | undefined;
+  return {
+    status: "INVALID",
+    score: 0,
+    threshold: Number(config?.threshold ?? 0),
+    findings: [],
+    hardBlockers: [],
+    approvalNotes: message("semantic_advisory_output_invalid", { code: parsed.code, detail }),
+    reasonCode: parsed.code,
+    reasons: [detail],
+  };
 }
 
 /** The hook of one run: absent when the run did not ask for the semantic gate (then nothing is loaded nor called). */

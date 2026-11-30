@@ -197,7 +197,8 @@ async function walk(page: Page, fixture: Fixture, text: Texts, narrow: boolean):
   if (narrow) await noSidewaysScroll(page, "tools list");
   await press(page, list.locator("summary"));
   await press(page, wizard.getByRole("button", { name: text.download }));
-  await expect(wizard.getByTestId("wizard-download")).toHaveAttribute("data-state", "ready");
+  // Setup pulls the image, then updates every database through the fake engine in separate processes.
+  await expect(wizard.getByTestId("wizard-download")).toHaveAttribute("data-state", "ready", { timeout: 90_000 });
   // Once ready nothing says the data "will be downloaded" any more, and the button is "Continuar" again.
   await expect(wizard.getByTestId("wizard-step-tools")).not.toContainText(text.stale);
   await expect(nav.getByRole("button", { name: text.next, exact: true })).toBeVisible();
@@ -370,6 +371,7 @@ async function afterSetup(page: Page, text: Texts): Promise<void> {
 }
 
 test("the first-run wizard walked with the keyboard only, in Portuguese, starts the first run", async ({ page }) => {
+  test.setTimeout(300_000);
   const fixture = wizardFixture("pt-BR");
   const server = await startServer(fixture);
   try {
@@ -387,6 +389,7 @@ test("the first-run wizard walked with the keyboard only, in Portuguese, starts 
 });
 
 test("the first-run wizard in English at 375 px: keyboard only and no step scrolls sideways", async ({ page }) => {
+  test.setTimeout(300_000);
   const fixture = wizardFixture("en");
   await page.setViewportSize({ width: 375, height: 800 });
   const server = await startServer(fixture);

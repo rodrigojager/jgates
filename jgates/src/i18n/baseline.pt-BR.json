@@ -19,5 +19,14 @@
   "baseline_compare_line": "novos {new}, resolvidos {resolved}, mantidos {kept}",
   "baseline_compare_review": "para revisar (não bloqueiam): novos {new}, resolvidos {resolved}, mantidos {kept}",
   "baseline_compare_informational": "informativos (não bloqueiam): novos {new}, resolvidos {resolved}, mantidos {kept}",
+  "baseline_warning_BASELINE_PARTIAL": "a execução de referência não terminou",
+  "baseline_warning_HEAD_PARTIAL": "a execução atual não terminou",
+  "baseline_warning_BASELINE_INCOMPLETE": "a execução de referência está incompleta",
+  "baseline_warning_HEAD_INCOMPLETE": "a execução atual está incompleta",
+  "baseline_warning_REDUCED_RUN": "uma das execuções teve verificações desativadas",
+  "baseline_warning_POLICY_CHANGED": "a política difere entre a execução de referência e a atual",
+  "baseline_warning_RULES_CHANGED": "as regras, ferramentas ou configurações diferem entre a execução de referência e a atual",
+  "baseline_warning_SCOPE_CHANGED": "o escopo difere entre a execução de referência e a atual",
+  "baseline_unverified": "Achados não verificados: {count}",
   "baseline_not_comparable": "Atenção: a comparação não é direta ({codes})."
 }

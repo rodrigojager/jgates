@@ -6,7 +6,11 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { readEvents } from "../core/events/index.js";
+import { resolveHome, workspaceDir } from "../core/home/index.js";
 import type { Plan } from "../core/plan/index.js";
+import { RUN_CANCEL_POLL_MS, writeRunCancelRequest } from "../core/run/cancel-request.js";
+import { isAlive, signalTree } from "../core/runner/tree.js";
 import { getLocale } from "../i18n/index.js";
 
 export type JobState = "running" | "finished" | "failed" | "cancelled";
@@ -22,6 +26,7 @@ export interface RunJob {
   id: string;
   state: JobState;
   planHash: string;
+  workspaceId: string;
   startedAt: string;
   finishedAt: string | null;
   exitCode: number | null;
@@ -39,6 +44,7 @@ export interface RunJob {
 const MAX_EVENTS = 5000;
 const MAX_LINE = 2000;
 const MAX_STDOUT = 32 * 1024 * 1024;
+const RUN_CANCEL_GRACE_MS = 15_000;
 
 export const JOB_ID_PATTERN = "^job_[0-9a-f]{16}$";
 export const RUN_ID_PATTERN = "^run_[0-9]{8}T[0-9]{6}Z_[0-9a-f]{8}$";
@@ -98,6 +104,7 @@ export class RunManager {
       id,
       state: "running",
       planHash: plan.planHash,
+      workspaceId: plan.workspace.id,
       startedAt: new Date().toISOString(),
       finishedAt: null,
       exitCode: null,
@@ -188,11 +195,17 @@ export class RunManager {
   /** Asks a running job to stop; returns false when it is no longer running. */
   cancel(job: RunJob): boolean {
     if (job.state !== "running" || !job.child) return false;
+    if (process.platform === "win32" && job.events.some((event) => event.type === "cancel-requested")) return true;
     this.push(job, "cancel-requested");
     const child = job.child;
+    if (process.platform === "win32") {
+      const pid = child.pid;
+      if (pid !== undefined) this.cancelWindows(job, child, pid);
+      return true;
+    }
     const kill = (signal: NodeJS.Signals) => {
       try {
-        if (process.platform !== "win32" && child.pid !== undefined) process.kill(-child.pid, signal);
+        if (child.pid !== undefined) process.kill(-child.pid, signal);
         else child.kill(signal);
       } catch {
         // Already gone.
@@ -204,6 +217,35 @@ export class RunManager {
     }, 5000);
     hard.unref();
     return true;
+  }
+
+  private cancelWindows(job: RunJob, child: ChildProcess, pid: number): void {
+    const workspace = workspaceDir(resolveHome({ env: this.opts.env ?? process.env }), job.workspaceId);
+    const stillRunning = () => job.child === child && child.exitCode === null && child.signalCode === null;
+    const writeRequest = (): boolean => {
+      try {
+        const runId = job.runId ?? readEvents(job.eventsFile).events[0]?.runId;
+        if (!runId || !new RegExp(RUN_ID_PATTERN).test(runId)) return false;
+        writeRunCancelRequest(path.join(workspace, "runs", runId), { target: pid });
+        return true;
+      } catch {
+        // The run may still be starting. Retry during the grace period.
+        return false;
+      }
+    };
+    const retry = writeRequest() ? undefined : setInterval(() => {
+      if (!stillRunning() || writeRequest()) clearInterval(retry);
+    }, RUN_CANCEL_POLL_MS);
+    retry?.unref();
+    const hard = setTimeout(() => {
+      clearInterval(retry);
+      if (stillRunning() && isAlive(pid)) signalTree(pid, "SIGKILL");
+    }, RUN_CANCEL_GRACE_MS);
+    hard.unref();
+    child.once("close", () => {
+      clearInterval(retry);
+      clearTimeout(hard);
+    });
   }
 
   /** Waits until the job has an event at or after `cursor`, it stops running, or `ms` elapse. */

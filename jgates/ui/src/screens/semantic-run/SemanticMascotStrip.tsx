@@ -12,6 +12,7 @@ export interface SemanticMascotSnapshot {
   runId: string | null;
   running: boolean;
   cancelled: boolean;
+  skipped: boolean;
   mascots: Array<{ mascot: string; state: string; stages: Array<{ id: string; state: string }>; progress: { completed: number; total: number } | null }>;
 }
 
@@ -26,8 +27,9 @@ const STATUS: Record<string, { icon: IconName; tone: MascotTone }> = {
   failed: { icon: "alert", tone: "failed" },
   incomplete: { icon: "info", tone: "neutral" },
   cancelled: { icon: "stop", tone: "neutral" },
+  skipped: { icon: "info", tone: "neutral" },
 };
-const STAGE_TONES: Record<string, MascotTone> = { completed: "passed", done: "passed", failed: "failed" };
+const STAGE_TONES: Record<string, MascotTone> = { completed: "passed", done: "passed", failed: "failed", skipped: "neutral" };
 
 /**
  * The six AI mascots of a Semantic run, one per phase, laid out like the Quality strip: each says what it does (not a
@@ -36,7 +38,7 @@ const STAGE_TONES: Record<string, MascotTone> = { completed: "passed", done: "pa
 export function SemanticMascotStrip({ snapshot, variant = "full" }: { snapshot: SemanticMascotSnapshot | null | undefined; variant?: "full" | "cards" }) {
   if (!snapshot) return null;
   // A settled review reads as its phases in cards (still pictures, the outcome marked); a running one as the animated strip.
-  if (variant === "cards" && !snapshot.running) {
+  if ((variant === "cards" || snapshot.skipped) && !snapshot.running) {
     return (
       <PhaseCards
         testId="semantic-mascots"
@@ -80,7 +82,7 @@ export function SemanticMascotStrip({ snapshot, variant = "full" }: { snapshot: 
 }
 
 /** The outcome of a phase as a card reads it: done (green, a check), or not done (amber, a warning), or waiting. */
-const phaseTone = (state: string): "ok" | "warn" | "bad" | "neutral" => (state === "done" || state === "completed" ? "ok" : state === "failed" ? "bad" : state === "waiting" || state === "working" ? "neutral" : "warn");
+const phaseTone = (state: string): "ok" | "warn" | "bad" | "neutral" => (state === "done" || state === "completed" ? "ok" : state === "failed" ? "bad" : state === "waiting" || state === "working" || state === "skipped" ? "neutral" : "warn");
 
 /**
  * The six phases of an AI review as cards, in the pattern of the Quality categories of a result: the still picture of

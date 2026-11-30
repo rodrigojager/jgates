@@ -7,7 +7,7 @@
 
 export const SEMANTIC_MASCOTS = ["atlas", "trace", "verdict", "fit", "seal", "folio"] as const;
 export type SemanticMascotId = (typeof SEMANTIC_MASCOTS)[number];
-export type SemanticMascotState = "waiting" | "working" | "done" | "incomplete" | "failed" | "cancelled";
+export type SemanticMascotState = "waiting" | "working" | "done" | "incomplete" | "failed" | "cancelled" | "skipped";
 
 /**
  * The four role ids of the first Semantic mascots, as stored runs and older clients may still carry them, and the phase
@@ -82,6 +82,7 @@ export interface SemanticMascotSnapshot {
   runId: string | null;
   running: boolean;
   cancelled: boolean;
+  skipped: boolean;
   mascots: SemanticMascotView[];
 }
 
@@ -112,15 +113,22 @@ export function projectSemanticMascots(input: {
   running?: boolean;
   /** The run's decision or state says it was cancelled. */
   cancelled?: boolean;
+  /** The method did not meet its prerequisites. */
+  skipped?: boolean;
 }): SemanticMascotSnapshot {
-  const running = input.running === true && input.cancelled !== true;
+  const skipped = input.skipped === true;
   const cancelled = input.cancelled === true;
-  const all = input.stages.map((s) => ({ mascot: mascotForStage(s), id: s.id, state: stageState(s.state, running, cancelled) }));
+  const running = input.running === true && !cancelled && !skipped;
+  const all = input.stages.map((s) => ({
+    mascot: mascotForStage(s), id: s.id, state: skipped ? "skipped" as const : stageState(s.state, running, cancelled),
+  }));
   const everyStageDone = all.length > 0 && all.every((s) => s.state === "done");
   const mascots = SEMANTIC_MASCOTS.map((mascot): SemanticMascotView => {
     const owned = all.filter((s) => s.mascot === mascot).map(({ id, state }) => ({ id, state }));
     let state: SemanticMascotState;
-    if (!owned.length) {
+    if (skipped) {
+      state = "skipped";
+    } else if (!owned.length) {
       if (cancelled) state = "cancelled";
       else if (running) state = "waiting";
       else state = SEMANTIC_MASCOT_GROUPS[mascot].host && everyStageDone ? "done" : "incomplete";
@@ -132,5 +140,5 @@ export function projectSemanticMascots(input: {
     const completed = owned.filter((o) => o.state === "done").length;
     return { mascot, state, stages: owned, progress: owned.length ? { completed, total: owned.length } : null };
   });
-  return { schemaVersion: 1, runId: input.runId ?? null, running, cancelled, mascots };
+  return { schemaVersion: 1, runId: input.runId ?? null, running, cancelled, skipped, mascots };
 }

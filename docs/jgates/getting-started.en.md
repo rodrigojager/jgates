@@ -256,3 +256,11 @@ jgates run --profile standard --scope changed --base main --no-interactive --jso
 ```
 
 A run with `reduced: true` (something the profile requires was turned off for that run only) never closes the cycle as approved. See [templates and profiles](templates-and-profiles.en.md).
+
+## Discovery, toolchains and updates
+
+npm workspace membership follows supported patterns, including braces, character classes and exclusions. Unsupported patterns or incomplete discovery report the gap. Go dependency preparation searches for checksums within the governing module or workspace. The Tools catalog shows the project languages discovered. If the image is ready and only security data needs preparation, Tools offers a database-only action.
+
+Python preparation evaluates the package's version specifiers against available pinned builds. Node preparation resolves supported named and relative LTS aliases and diagnoses unknown aliases. The wizard can advance directly to Project when the environment is ready. Dependencies initially skipped can be prepared later. The wizard then shows Ready or Failed from the preparation result.
+
+For updates, a bare ref prefers a branch of the same name. A fully qualified branch or tag selects that exact ref. The update reports the selected ref and commit, including the commit behind an annotated tag.

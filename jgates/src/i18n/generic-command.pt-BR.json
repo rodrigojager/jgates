@@ -29,5 +29,17 @@
   "generic_reason_report_clean": "{executable} terminou com o código {code}; o relatório {format} {file} tem {total, plural, one {# resultado} other {# resultados}}, nenhum em {failOn} ou acima.",
   "generic_reason_report_disagrees": "O relatório {format} {file} não tem resultados, mas {executable} terminou com o código {code}, fora dos códigos de sucesso ({expected}): relatório vazio não é confiável.",
   "generic_finding_test_failed": "Teste falhou: {test}: {message}",
-  "generic_finding_test_error": "Teste com erro: {test}: {message}"
+  "generic_finding_test_error": "Teste com erro: {test}: {message}",
+  "generic_reason_report_partial": "O relatório {format} {file} está parcial. {detail}",
+  "generic_finding_unlisted_failures": "O JUnit registra {failures} falhas e {errors} erros sem casos correspondentes na lista.",
+  "generic_junit_unlisted_tests": "O JUnit registra {tests, plural, one {# caso de teste fora da lista} other {# casos de teste fora da lista}}.",
+  "generic_junit_no_suite": "nenhum elemento <testsuite>",
+  "generic_junit_invalid": "documento JUnit inválido",
+  "generic_junit_unfinished": "o relatório JUnit termina antes de </{element}>",
+  "generic_junit_declared_fewer": "uma suíte JUnit declara {declared} casos e lista {listed}",
+  "generic_junit_bad_count": "uma suíte JUnit tem uma contagem inválida em {key}",
+  "generic_checkstyle_no_root": "nenhum elemento <checkstyle>",
+  "generic_checkstyle_invalid": "o documento não é um relatório Checkstyle",
+  "generic_checkstyle_unfinished": "documento Checkstyle incompleto",
+  "generic_sarif_failed_invocation": "A execução SARIF {run} registrou uma invocação malsucedida ({detail})."
 }

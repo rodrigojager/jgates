@@ -25,7 +25,7 @@ function toHttp(error: PrepareError): HttpError {
   return new HttpError(STATUS_FOR[error.code] ?? 422, error.code, error.message, error.fix, error.details);
 }
 
-const ENGINE_CODES = new Set(["ENGINE_NOT_INSTALLED", "ENGINE_STOPPED", "ENGINE_LOW_MEMORY", "UNSUPPORTED_PLATFORM", "ENGINE_LOST"]);
+const ENGINE_CODES = new Set(["ENGINE_NOT_INSTALLED", "ENGINE_STOPPED", "ENGINE_UNREACHABLE", "ENGINE_LOW_MEMORY", "UNSUPPORTED_PLATFORM", "ENGINE_LOST"]);
 const MAX_WAIT_MS = 25_000;
 const MAX_JOBS = 20;
 const LOCALE_QUERY = { type: "object", properties: { locale: { type: "string", enum: ["en", "pt-BR"] } }, additionalProperties: false };

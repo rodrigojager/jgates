@@ -144,10 +144,12 @@ export interface ValuePickerProps {
   /** Focus the select when it appears (the first field of a dialog). */
   autoFocus?: boolean;
   onChange: (value: string) => void;
+  /** A draft editor can handle typed values separately from a committed selection. */
+  onTypedChange?: (value: string) => void;
 }
 
 /** A select of the values of a source, with "Outro..." (and "URL...") for typing. */
-export function ValuePicker({ id, source, value, fieldLabel, labelledBy, describedBy, disabled, placeholder, allowUrl, autoFocus, onChange }: ValuePickerProps) {
+export function ValuePicker({ id, source, value, fieldLabel, labelledBy, describedBy, disabled, placeholder, allowUrl, autoFocus, onChange, onTypedChange }: ValuePickerProps) {
   const { list, error, loading } = usePicker(source);
   const urlAllowed = allowUrl ?? source.name === "service-target";
   const current = value ?? "";
@@ -204,7 +206,7 @@ export function ValuePicker({ id, source, value, fieldLabel, labelledBy, describ
             placeholder={typing === "url" ? pk("pk_url_placeholder") : ""}
             aria-label={pk(typing === "url" ? "pk_url_label" : "pk_other_label", { field: fieldLabel })}
             data-free-text={typedReason(source, typing === "url")}
-            onChange={(e) => onChange(e.target.value)}
+            onChange={(e) => (onTypedChange ?? onChange)(e.target.value)}
           />
           <button type="button" className="btn" disabled={disabled} onClick={() => setTyping(null)}>
             {pk("pk_back")}

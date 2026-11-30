@@ -37,6 +37,8 @@ export interface ReviewAction {
   files?: string[];
   /** enable, include-in-run: the selectors it turns on. */
   selectors?: string[];
+  /** enable: capabilities reached by the selected tools. */
+  affects?: string[];
   /** learn-more: the official page. */
   url?: string;
 }
@@ -176,7 +178,7 @@ function fromNotApplicable(plan: Plan, na: NotApplicableRequirement, t: Translat
         ...base,
         kind: "turned-off",
         suggestion: t("plan_review_suggest_enable", { tools: names }),
-        actions: [{ type: "enable", label: t("plan_review_action_enable"), tools: action.tools, selectors: action.tools.length > 0 ? action.tools.map((x) => `tool:${x}`) : [na.selector] }],
+        actions: [{ type: "enable", label: t("plan_review_action_enable"), tools: action.tools, affects: action.affects ?? [], selectors: action.tools.length > 0 ? action.tools.map((x) => `tool:${x}`) : [na.selector] }],
       };
     case "DISABLED_FOR_RUN":
       return {

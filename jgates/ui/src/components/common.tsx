@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ApiError, isAbortError } from "../api";
+import { ApiError, SessionLostError, isAbortError, renewSession } from "../api";
 import { t } from "../i18n";
 import { Icon } from "./icons";
 
@@ -58,6 +58,7 @@ export function Updating({ active }: { active: boolean }) {
 }
 
 export function errorText(error: unknown): { message: string; fix: string | null } {
+  if (error instanceof SessionLostError) return { message: t("error_session_lost"), fix: null };
   if (error instanceof ApiError) {
     if (error.status === 401) return { message: t("error_session"), fix: null };
     return { message: error.message, fix: error.fix };
@@ -69,15 +70,37 @@ export function errorText(error: unknown): { message: string; fix: string | null
 /** Event the application shell listens to (app/shell-context.tsx) to check at once whether the server still answers. */
 const PROBE_EVENT = "jgates:probe";
 
-export function ErrorNotice({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
+export function ErrorNotice({ error, onRetry, retryLabel }: { error: unknown; onRetry?: () => void; retryLabel?: string }) {
   const { message, fix } = errorText(error);
+  const [recovery, setRecovery] = useState<{ error: unknown; state: "renewing" | "renewed" | "reload" } | null>(null);
+  const recoveryState = recovery?.error === error ? recovery?.state : undefined;
+  const retry = useRef(onRetry);
+  useEffect(() => { retry.current = onRetry; }, [onRetry]);
+  const live = useRef<unknown>(null);
+  useEffect(() => {
+    live.current = error;
+    return () => { live.current = null; };
+  }, [error]);
+  const sessionLost = error instanceof SessionLostError;
+  const canRenew = sessionLost && error.renewable && recoveryState !== "reload";
+  const recover = async () => {
+    if (!canRenew) {
+      window.location.reload();
+      return;
+    }
+    setRecovery({ error, state: "renewing" });
+    const renewed = await renewSession();
+    if (live.current !== error) return;
+    setRecovery({ error, state: renewed ? "renewed" : "reload" });
+    if (renewed) retry.current?.();
+  };
   // A request aborted on purpose (its screen was left) is neither an error nor a sign that the server stopped.
   const aborted = isAbortError(error);
   const unreachable = !aborted && !(error instanceof ApiError);
   useEffect(() => {
     if (unreachable) window.dispatchEvent(new Event(PROBE_EVENT));
   }, [unreachable]);
-  if (aborted) return null;
+  if (aborted || recoveryState === "renewed") return null;
   return (
     <div className="notice error" role="alert">
       <Icon name="alert" />
@@ -85,11 +108,11 @@ export function ErrorNotice({ error, onRetry }: { error: unknown; onRetry?: () =
         <strong>{t("error_title")}</strong>
         <p>{message}</p>
         {fix ? <p className="small">{fix}</p> : null}
-        {onRetry ? (
+        {sessionLost || onRetry ? (
           <div>
-            <button type="button" className="btn" onClick={onRetry}>
+            <button type="button" className="btn" disabled={recoveryState === "renewing"} onClick={sessionLost ? recover : onRetry}>
               <Icon name="refresh" />
-              {t("retry")}
+              {sessionLost ? t(canRenew ? "error_session_renew" : "error_session_reload") : retryLabel ?? t("retry")}
             </button>
           </div>
         ) : null}

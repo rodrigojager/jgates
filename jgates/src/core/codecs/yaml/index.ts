@@ -411,7 +411,8 @@ export function patchYamlText(input: string, edits: readonly YamlEdit[], options
       doc.setIn(edit.path, edit.value);
     } else doc.deleteIn(edit.path);
   }
-  const out = doc.toString({ lineWidth: 0, indent: 2 });
+  const serialized = doc.toString({ lineWidth: 0, indent: 2 });
+  const out = eol === "\r\n" ? serialized.replace(/\r?\n/g, "\r\n") : serialized;
   let ok = false;
   try {
     ok = canonical(parseStrict(out).value) === expected;

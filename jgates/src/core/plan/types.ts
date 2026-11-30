@@ -1,6 +1,8 @@
 import type { ReasonAction } from "../reasons/index.js";
 import type { LayerName } from "../config/resolve/index.js";
 import type { Inventory } from "../discovery/types.js";
+import type { PlanPolicyRules } from "../policy/rules.js";
+import type { ExecutionBudgets } from "../runner/budgets.js";
 import type { CheckCondition, LockInfo, SelectionDecision, SelectionIssue, SelectionReason, Tier } from "../selection/index.js";
 
 /**
@@ -13,6 +15,10 @@ import type { CheckCondition, LockInfo, SelectionDecision, SelectionIssue, Selec
 
 export const PLAN_SCHEMA_VERSION = 1;
 export const PLAN_KIND = "jgates-plan";
+
+export type PlanBudgets = ExecutionBudgets & {
+  unbounded: Array<{ subject: string; budgets: Array<"memoryMegabytes" | "processes">; reason: string }>;
+};
 
 export type PlanScopeKind = "changed" | "full" | "paths";
 export const PLAN_SCOPES: readonly PlanScopeKind[] = ["changed", "full", "paths"];
@@ -120,10 +126,12 @@ export interface PlanItem {
   components: PlanComponentRef[];
   languages: string[];
   granularity: "workspace" | "component";
-  scope: { requested: PlanScopeKind; effective: PlanScopeKind; context: string[] };
+  scope: { requested: PlanScopeKind; effective: PlanScopeKind; context: string[]; against?: "base" };
   requirement: RequirementLevel;
   conditions: string[];
   limitations: string[];
+  /** Why the declared evidence contract cannot cover this capability. */
+  uncredited?: string;
   reason: { code: string; message: string };
   origin: PlanOrigin;
   includedBy: Inclusion[];
@@ -143,7 +151,7 @@ export interface PlanItem {
    * `image` when it does not (JGates's copy runs), with the sentence the review shows.
    */
   toolSource?: PlanToolSource;
-  effects: { readsCode: boolean; writesOutputs: boolean; mayChangeCode: boolean; executesProjectCode: boolean; workspaceWrites: string[] };
+  effects: { readsCode: boolean; writesOutputs: boolean; mayChangeCode: boolean; executesProjectCode: boolean; workspaceWrites: string[]; workspaceWriteNotes?: Record<string, string> };
   limits: { timeoutSeconds: number };
   output: { format: string; schema: string | null };
   dependsOn: string[];
@@ -259,6 +267,8 @@ export interface NotApplicableAction {
   kind: "none" | "prepare-tool" | "prepare-image" | "prepare-codeql" | "add-files" | "add-template" | "configure-tool" | "configure-services" | "enable-check" | "add-extension-tool";
   adapter: string | null;
   tools: string[];
+  /** enable-check: the capabilities reached by the tool selectors. Absent in older plans. */
+  affects?: string[];
   template: string | null;
   templateState: "active" | "declared" | "absent" | null;
   files: string[];
@@ -363,7 +373,17 @@ export interface PlanBody {
   versions: { jgates: string; detector: string; adapters: Record<string, string>; tools: Record<string, string | null> };
   /** `tier`: how far the profile's capability entries reach (ADR-0022). */
   profile: { id: string; label: string | null; chain: Array<{ id: string; file: string; path: string }>; tier?: Tier } | null;
-  scope: { requested: PlanScopeKind; effective: PlanScopeKind; paths: string[]; base: string | null; head: string | null; note: string | null };
+  scope: {
+    requested: PlanScopeKind;
+    effective: PlanScopeKind;
+    paths: string[];
+    base: string | null;
+    baseKind?: "commit" | "empty-tree" | null;
+    head: string | null;
+    note: string | null;
+    againstBase?: { base: string; baseKind: "commit" | "empty-tree"; items: string[] } | null;
+    origin?: TargetOrigin;
+  };
   selection: { request: PlanRequest; overrides: SelectionOverride[]; reduced: boolean };
   components: Array<{ id: string; root: string; language: string | null; framework: string | null; status: string; approvable: boolean; templates: string[] }>;
   templates: { active: Array<{ id: string; source: string; reason: string; matched: string[]; chain: string[]; support?: { level: string; uncovered: string[] } }>; inactive: Array<{ id: string; source: string; reason: string }> };
@@ -385,6 +405,8 @@ export interface PlanBody {
   blocked: PlanBlocker | null;
   blockers: PlanBlocker[];
   warnings: Array<{ code: string; message: string }>;
+  policyRules?: PlanPolicyRules;
+  budgets?: PlanBudgets;
 }
 
 /**
@@ -500,6 +522,13 @@ export interface PlanError {
   code: string;
   message: string;
   fix?: string | null;
+}
+
+export interface TargetOrigin {
+  from: "call" | "saved" | "builtin";
+  source: string | null;
+  file: string | null;
+  path: string | null;
 }
 
 export type BuildPlanResult =

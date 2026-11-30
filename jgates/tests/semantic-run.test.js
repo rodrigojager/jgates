@@ -149,16 +149,16 @@ test("result and events of a Semantic run follow their schemas; a rejected verdi
 test("invalid model output is an explicit invalid state: in the advisory review and in a Semantic run (never favorable)", async () => {
   const { runSemanticReview } = await load("adapters/semantic-gate/index.js");
   const p = workspace("malformed");
-  for (const [text, code] of [
-    ["Looks great, ship it!", "malformed-output"],
-    ["", "empty-output"],
-    ["{}", "empty-output"],
+  for (const [text, code, calls] of [
+    ["Looks great, ship it!", "malformed-output", 2],
+    ["", "empty-output", 1],
+    ["{}", "empty-output", 1],
   ]) {
     const outcome = await runSemanticReview(p.dir, { env: p.env }, { callProvider: async () => ({ text, raw: null }) });
     assert.equal(outcome.state, "invalid", `${JSON.stringify(text)}: ${JSON.stringify(outcome)}`);
     assert.equal(outcome.conclusion.status, "INVALID");
     assert.equal(outcome.conclusion.reasonCode, code);
-    assert.equal(outcome.calls, 1);
+    assert.equal(outcome.calls, calls);
   }
   const r = p.cli("semantic", "run", "--cwd", p.dir, "--json");
   assert.equal(r.code, 3, r.out + r.err);

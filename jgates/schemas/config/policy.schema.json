@@ -11,6 +11,38 @@
     "rules": {
       "type": "object",
       "propertyNames": { "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/-]*$" },
+      "patternProperties": {
+        "^tests\\.(unit|tests|integration|e2e)\\.executed\\.minimum(\\.[A-Za-z0-9._:/-]+)?$": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "severity": { "enum": ["info", "warning", "error", "blocking"] },
+            "locked": { "type": "boolean" },
+            "threshold": { "type": "integer", "minimum": 0, "description": "Minimum number of tests executed for this capability. Append the component ID to override the capability-wide limit." }
+          }
+        },
+        "^tests\\.(unit|tests|integration|e2e)\\.skipped\\.maximum(\\.[A-Za-z0-9._:/-]+)?$": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "severity": { "enum": ["info", "warning", "error", "blocking"] },
+            "locked": { "type": "boolean" },
+            "threshold": { "type": "integer", "minimum": 0, "description": "Maximum number of skipped tests for this capability. Append the component ID to override the capability-wide limit." }
+          }
+        },
+        "^tests\\.(unit|tests|integration|e2e)\\.skipped\\.maximumPercent(\\.[A-Za-z0-9._:/-]+)?$": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "severity": { "enum": ["info", "warning", "error", "blocking"] },
+            "locked": { "type": "boolean" },
+            "threshold": { "type": "number", "minimum": 0, "maximum": 100, "description": "Maximum percentage of collected tests that may be skipped for this capability. Append the component ID to override the capability-wide limit." }
+          }
+        }
+      },
       "additionalProperties": {
         "type": "object",
         "additionalProperties": false,

@@ -24,8 +24,8 @@ export const UVX_MANAGERS: Readonly<Record<string, string>> = { poetry: "poetry>
 export interface InstallRecipe {
   /** Manager id, or "custom" for install.command. */
   manager: string;
-  /** Mount point of the unit's volume (container path). */
-  target: string;
+  /** Mount point of the unit's volume (container path), or null when there is nothing to install. */
+  target: string | null;
   /** Install commands, run one after the other in the install root. */
   commands: string[][];
   /** Environment of the deps container (besides the base environment). */
@@ -201,9 +201,9 @@ export function recipeFor(unit: InstallUnit, options: RecipeOptions): RecipeResu
   }
   if (!info.manager) return notReady("deps_not_ready_no_manager", params);
   const locked = info.lockfile !== null;
-  // Governed: a unit whose manifests declare nothing has nothing to pin or install (its steps use the image's tools).
+  // Governed: a unit whose manifests declare no dependencies needs no dependency volume.
   if (options.governed && !custom && declaresNoDependencies(unit, options)) {
-    return { ok: true, recipe: { manager: info.manager, target: workspacePath(root), commands: [], installEnv: {}, stepEnv: {}, pathPrefix: [], keyFiles: keyFilesOf(unit, options.files), mode: "frozen" } };
+    return { ok: true, recipe: { manager: info.manager, target: null, commands: [], installEnv: {}, stepEnv: {}, pathPrefix: [], keyFiles: keyFilesOf(unit, options.files), mode: "frozen" } };
   }
   if (options.governed && !locked) return notReady("deps_not_ready_governed_lockfile", { ...params, manager: info.manager });
   if (options.governed && custom && (info.manager === "bun" || info.state === "unsupported")) return notReady("deps_not_ready_governed_custom", params);

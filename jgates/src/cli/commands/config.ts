@@ -1,12 +1,17 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { CommandContext, CommandModule } from "../command.js";
+import { optionValues } from "../option-values.js";
 import { EXIT_INTERNAL, EXIT_USAGE, errorPayload, reportError, writeJson } from "../output.js";
 import { translator, type Translator } from "../../i18n/index.js";
 import { loadProjectConfig } from "../../core/config/load/index.js";
 import { decodePointer, getField, resolveConfig, type ResolvedField, type ResolveResult } from "../../core/config/resolve/index.js";
 import { BuiltinError } from "../../builtin/index.js";
 import { parseSkipList, resolveSelection, skipOverrides, type SelectionIssue, type SelectionResult } from "../../core/selection/index.js";
+import { resolveHome } from "../../core/home/index.js";
+import { workspaceId } from "../../core/ids/index.js";
+import { gitContext, materializeCommit, removeSnapshot, resolveCommit, snapshotsDir, SnapshotError } from "../../core/snapshot/index.js";
 
 const tr = translator("config");
 
@@ -19,14 +24,43 @@ interface Subcommand {
 }
 
 const SUBCOMMANDS: Record<string, Subcommand> = {
-  validate: { run: runValidate, args: 0, options: [] },
+  validate: { run: runValidate, args: 0, options: ["revision"] },
   resolve: { run: runResolve, args: 0, options: ["profile", "explain", "skip"] },
   get: { run: runGet, args: 1, options: ["profile"] },
 };
 
 function runValidate(ctx: CommandContext, projectDir: string, t: Translator): number {
-  const result = loadProjectConfig(projectDir);
+  const ref = ctx.options.revision;
+  if (typeof ref !== "string") return reportValidation(ctx, projectDir, t, loadProjectConfig(projectDir));
+
+  const git = gitContext(projectDir);
+  const usage = (code: string, key: string, params: Record<string, string> = {}) =>
+    reportError(ctx, ctx.json, code, t(key, params), t(`${key}_fix`, params), EXIT_USAGE);
+  if (!git.repository) {
+    return git.available ? usage("NOT_A_GIT_REPOSITORY", "config_revision_not_a_repository") : usage("GIT_UNAVAILABLE", "config_revision_git_unavailable");
+  }
+  const commit = resolveCommit(git, projectDir, ref);
+  if (!commit) return usage("REF_UNKNOWN", "config_revision_unknown", { ref });
+  const dest = path.join(snapshotsDir(resolveHome(), workspaceId(projectDir)), `config-${process.pid}-${crypto.randomBytes(4).toString("hex")}`);
+  try {
+    materializeCommit(git, commit, dest);
+  } catch (error) {
+    if (!(error instanceof SnapshotError)) throw error;
+    return usage(error.code, "config_revision_snapshot_failed", { commit, detail: error.message });
+  }
+  try {
+    return reportValidation(ctx, projectDir, t, loadProjectConfig(dest), { ref, commit });
+  } finally {
+    removeSnapshot(dest);
+  }
+}
+
+function reportValidation(ctx: CommandContext, projectDir: string, t: Translator, result: ReturnType<typeof loadProjectConfig>, revision?: { ref: string; commit: string }): number {
   const valid = result.valid;
+  if (revision && !ctx.json) {
+    const write = valid ? ctx.stdout : ctx.stderr;
+    write(t("config_validation_revision", revision) + "\n");
+  }
   if (ctx.json) {
     writeJson(ctx, {
       schemaVersion: 1,
@@ -34,7 +68,8 @@ function runValidate(ctx: CommandContext, projectDir: string, t: Translator): nu
       tool: "jgates",
       version: ctx.version,
       valid,
-      projectDir: result.projectDir,
+      projectDir,
+      ...(revision ? { revision } : {}),
       files: result.documents.map((d) => ({ file: d.file, kind: d.kind, schemaPending: d.schemaPending })),
       diagnostics: result.diagnostics,
       notices: result.notices,
@@ -55,7 +90,7 @@ function runValidate(ctx: CommandContext, projectDir: string, t: Translator): nu
 
 function resolveFor(ctx: CommandContext, projectDir: string): ResolveResult {
   const profile = ctx.options.profile;
-  const skip = typeof ctx.options.skip === "string" ? parseSkipList([ctx.options.skip]) : [];
+  const skip = parseSkipList(optionValues(ctx, "skip"));
   return resolveConfig(projectDir, { ...(typeof profile === "string" ? { profile } : {}), ...(skip.length > 0 ? { overrides: skipOverrides(skip) } : {}) });
 }
 
@@ -174,6 +209,7 @@ function runGet(ctx: CommandContext, projectDir: string, t: Translator): number 
             source: f.source,
             file: f.file,
             path: f.path,
+            ...(lookup.from !== undefined ? { from: lookup.from } : {}),
             ...(f.previous ? { previous: f.previous } : {}),
             history: f.history,
           }
@@ -181,7 +217,10 @@ function runGet(ctx: CommandContext, projectDir: string, t: Translator): number 
     });
     return 0;
   }
-  if (lookup.field) printField(ctx, lookup.field, t);
+  if (lookup.field && lookup.from !== undefined) {
+    const { layer, source, file, path } = lookup.field;
+    ctx.stdout(t("config_get_inherited", { pointer, value: show(lookup.value), from: lookup.from, layer, source, file: fileOf(file, path) }) + "\n");
+  } else if (lookup.field) printField(ctx, lookup.field, t);
   else for (const field of Object.values(lookup.fields ?? {})) printField(ctx, field, t);
   return 0;
 }
@@ -197,6 +236,7 @@ export const command: CommandModule = {
     { name: "profile", type: "string", get description() { return tr("config_option_profile"); } },
     { name: "explain", type: "boolean", get description() { return tr("config_option_explain"); } },
     { name: "skip", type: "string", get description() { return tr("config_option_skip"); } },
+    { name: "revision", type: "string", valueName: "ref", get description() { return tr("config_option_revision"); } },
   ],
   async run(ctx) {
     const t = tr;
@@ -208,7 +248,8 @@ export const command: CommandModule = {
     if (!handler) return usage("UNKNOWN_ACTION", "config_unknown_action", { name: action });
     const extra = ctx.args[1 + handler.args];
     if (extra !== undefined) return usage("UNEXPECTED_ARGUMENT", "config_unexpected_argument", { name: extra });
-    for (const name of ["profile", "explain", "skip"]) {
+    for (const { name } of command.options) {
+      if (name === "cwd") continue;
       if (ctx.options[name] !== undefined && !handler.options.includes(name)) return usage("OPTION_NOT_SUPPORTED", "config_option_not_supported", { name, action });
     }
 

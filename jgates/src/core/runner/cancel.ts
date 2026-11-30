@@ -6,21 +6,34 @@ import { composeDown, killRun, LABEL_MANAGED, type ComposeSpec, type EngineConte
 /** What `compose down` needs to take a run's services down (the project is the only scope it touches). */
 export type ServicesProject = Pick<ComposeSpec, "project" | "files" | "labels">;
 
-const registry = new Map<string, Map<string, ServicesProject>>();
+export type TeardownOutcome = { ok: true } | { ok: false; error: string };
+type Teardown = () => Promise<TeardownOutcome>;
+interface RegisteredProject {
+  spec: ServicesProject;
+  teardown?: Teardown | undefined;
+}
+const registry = new Map<string, Map<string, RegisteredProject>>();
 
 /**
  * The services phase calls this when it brings a compose project up for a run, so that a cancellation (or any other
  * end of the run) can take it down. Registering the same project twice keeps one entry.
  */
-export function registerRunServices(runId: string, project: ServicesProject): void {
-  const projects = registry.get(runId) ?? new Map<string, ServicesProject>();
-  projects.set(project.project, project);
+export function registerRunServices(runId: string, project: ServicesProject, teardown?: Teardown): void {
+  const projects = registry.get(runId) ?? new Map<string, RegisteredProject>();
+  projects.set(project.project, { spec: project, teardown });
   registry.set(runId, projects);
 }
 
 /** The compose projects registered for the run. */
 export function runServices(runId: string): ServicesProject[] {
-  return [...(registry.get(runId)?.values() ?? [])];
+  return [...(registry.get(runId)?.values() ?? [])].map(({ spec }) => spec);
+}
+
+/** Forgets one project after its teardown succeeds. */
+export function forgetRunService(runId: string, project: string): void {
+  const projects = registry.get(runId);
+  projects?.delete(project);
+  if (projects?.size === 0) registry.delete(runId);
 }
 
 /** Forgets the projects of a run (after they were taken down). */
@@ -56,18 +69,24 @@ export async function cancelRunInEngine(input: EngineCancelInput): Promise<Engin
   } catch (error) {
     result.errors.push(`kill: ${error instanceof Error ? error.message : String(error)}`);
   }
-  const projects = new Map<string, ServicesProject>();
-  for (const p of [...runServices(input.runId), ...(input.services ?? [])]) projects.set(p.project, p);
-  for (const project of projects.values()) {
+  const projects = new Map(registry.get(input.runId));
+  for (const spec of input.services ?? []) projects.set(spec.project, { spec, teardown: projects.get(spec.project)?.teardown });
+  for (const { spec: project, teardown } of projects.values()) {
     try {
       // Only a project that carries the JGates labels is ever taken down.
       if (project.labels[LABEL_MANAGED] !== "true") throw new Error(`compose project ${project.project} is not a JGates project`);
-      await composeDown(project, context);
+      // The active phase owns startup and shares one teardown with this cancellation.
+      if (teardown) {
+        const outcome = await teardown();
+        if (!outcome.ok) throw new Error(outcome.error);
+      } else {
+        await composeDown(project, context);
+      }
+      forgetRunService(input.runId, project.project);
       result.servicesDown.push(project.project);
     } catch (error) {
       result.errors.push(`compose down ${project.project}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
-  forgetRunServices(input.runId);
   return result;
 }

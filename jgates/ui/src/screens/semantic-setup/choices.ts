@@ -3,6 +3,8 @@
 // semantic gate card. They are kept in this browser's localStorage only as the defaults of the next setup, and travel
 // as the body of POST /api/semantic/scope/preview and POST /api/semantic/runs.
 
+import { writeRequest, type ValidationRequest } from "../validations-review/request";
+
 export type Rigor = "quick" | "standard" | "deep";
 export type ScopeMode = "full" | "selected" | "incremental";
 export type DirtyMode = "none" | "all" | "paths";
@@ -74,6 +76,29 @@ export const readChoices = (): RunChoices => {
 export const writeChoices = (c: RunChoices): void => write(CHOICES_KEY, c);
 export const readScope = (): ScopeChoices => read(SCOPE_KEY, DEFAULT_SCOPE);
 export const writeScope = (s: ScopeChoices): void => write(SCOPE_KEY, s);
+
+/** Translate the validation target into the setup scope, keeping the user's other review settings. */
+export function semanticScopeOf(request: ValidationRequest, current: ScopeChoices): ScopeChoices {
+  switch (request.target) {
+    case "paths":
+      return { ...current, mode: "selected", subjects: request.paths.filter((path) => path !== "").join("\n"), subsystems: "" };
+    case "changed":
+      return { ...current, mode: "incremental", base: request.base.trim() || "HEAD", target: "", dirty: "all" };
+    case "last-commit":
+      return { ...current, mode: "incremental", base: "HEAD~1", target: "HEAD" };
+    case "compare":
+    case "pr":
+      return { ...current, mode: "incremental", base: request.base.trim(), target: request.head.trim() };
+    default:
+      return { ...current, mode: "full" };
+  }
+}
+
+export function handOffToSemanticSetup(request: ValidationRequest, navigate: (destination: string) => void): void {
+  writeRequest(request);
+  writeScope(semanticScopeOf(request, readScope()));
+  navigate("/semantic/setup");
+}
 
 const lines = (text: string): string[] =>
   text

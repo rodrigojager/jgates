@@ -15,11 +15,17 @@ interface Brief {
   blocking: boolean;
 }
 
+const dimensions = ["policy", "rules", "scope"] as const;
+type DimensionState = "same" | "different" | "unknown";
+
 interface Compare {
   base: string;
   head: string;
   comparable: boolean;
   warnings: Array<{ code: string; message: string }>;
+  dimensions?: Record<(typeof dimensions)[number], DimensionState>;
+  unverified?: Brief[];
+  unverifiedCount?: number;
   counts: { new: number; resolved: number; kept: number; newReview?: number; keptReview?: number; resolvedReview?: number; newInformational?: number; keptInformational?: number; resolvedInformational?: number };
   new: Brief[];
   resolved: Brief[];
@@ -32,7 +38,7 @@ interface Compare {
   resolvedInformational?: Brief[];
 }
 
-type FindingGroup = keyof Compare["counts"];
+type FindingGroup = keyof Compare["counts"] | "unverified";
 interface FindingPage {
   items: Brief[];
   page: { total: number };
@@ -101,8 +107,9 @@ export function Comparison({ base, head, onClose }: { base: string; head: string
   if (cmp.loading && !cmp.data) return <Loading />;
   if (cmp.error) return <ErrorNotice error={cmp.error} onRetry={cmp.reload} />;
   const d = cmp.data as Compare;
+  const allDimensionsMatch = dimensions.every((dimension) => d.dimensions?.[dimension] === "same");
   const list = (category: FindingGroup, id: string, titleKey: string, tone: "green" | "red" | "blue", group?: string) => (
-    <FindingList category={category} query={query} id={id} title={t(titleKey)} tone={tone} initial={d[category] ?? []} initialTotal={d.counts[category] ?? 0} group={group} />
+    <FindingList category={category} query={query} id={id} title={t(titleKey)} tone={tone} initial={d[category] ?? []} initialTotal={(category === "unverified" ? d.unverifiedCount : d.counts[category]) ?? 0} group={group} />
   );
   return (
     <section className="card flat stack" aria-labelledby="history-compare-title" data-testid="history-compare">
@@ -129,9 +136,19 @@ export function Comparison({ base, head, onClose }: { base: string; head: string
       ) : (
         <div className="notice ok" role="status">
           <Icon name="check" />
-          <span>{t("history_compare_comparable")}</span>
+          <span>{t(allDimensionsMatch ? "history_compare_comparable" : "history_compare_no_known_difference")}</span>
         </div>
       )}
+      {!allDimensionsMatch ? (
+        <ul className="small">
+          {dimensions.map((dimension) => (
+            <li key={dimension}>
+              {t(`history_compare_dimension_${d.dimensions?.[dimension] ?? "unknown"}`, { dimension: t(`history_compare_dimension_${dimension}`) })}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {d.unverifiedCount ? list("unverified", "history-unverified", "history_compare_unverified", "blue") : null}
       <div className="history-columns">
         {list("resolved", "resolved", "history_compare_resolved", "green")}
         {list("new", "new", "history_compare_new", "red")}

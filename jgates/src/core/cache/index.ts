@@ -15,6 +15,7 @@ import type { AdapterOutput, ResultStage, StageCacheInfo } from "../run/types.js
 import { traceConfigs, type ConfigTrace, type Untraceable } from "./trace.js";
 
 export * from "./trace.js";
+export * from "./base-results.js";
 
 export const CACHE_SCHEMA_VERSION = 1;
 const MAX_ENTRIES = 500;
@@ -52,8 +53,9 @@ export interface RunCacheOptions {
   root: string;
   /** Hash of the input manifest taken before the steps. */
   inputsHash: string;
-  /** false when the manifest is truncated: not every input is hashed. */
+  /** Whether the manifest traces every input. */
   inputsTraceable: boolean;
+  inputsUntraceableCode?: "INPUTS_UNREADABLE" | "INPUTS_NOT_MATERIALIZED";
   version: string;
   now?: () => Date;
   /** false: nothing is read or written. */
@@ -118,7 +120,10 @@ export class RunCache {
     const t = translator("cache");
     const trace = traceConfigs(this.opts.root, subject.configs);
     const reasons: Array<{ code: string; message: string }> = [...subject.blockers];
-    if (!this.opts.inputsTraceable) reasons.push({ code: "INPUTS_TRUNCATED", message: t("cache_reason_inputs_truncated") });
+    if (!this.opts.inputsTraceable) {
+      const code = this.opts.inputsUntraceableCode ?? "INPUTS_TRUNCATED";
+      reasons.push({ code, message: t(`cache_reason_${code.toLowerCase()}`) });
+    }
     for (const u of trace.untraceable) reasons.push({ code: u.code, message: t(`cache_reason_${u.code.toLowerCase()}`, { file: u.file }) });
     if (reasons.length > 0) {
       const output = await execute();
@@ -127,17 +132,21 @@ export class RunCache {
     const key = this.keyOf(stepId, subject, trace);
     const hit = this.lookup(key);
     if (hit) {
-      const info: StageCacheInfo = {
-        status: "reused",
-        runId: hit.runId,
-        at: hit.createdAt,
-        key,
-        reason: t("cache_reused", { runId: hit.runId, at: hit.createdAt }),
-      };
-      return this.mark(this.inherit(stepId, hit), info);
+      const { output, missing } = this.inherit(stepId, hit);
+      if (missing.length === 0) {
+        return this.mark(output, {
+          status: "reused",
+          runId: hit.runId,
+          at: hit.createdAt,
+          key,
+          reason: t("cache_reused", { runId: hit.runId, at: hit.createdAt }),
+        });
+      }
     }
     const output = await execute();
-    const marked = this.mark(output, { status: "executed", key, reason: t("cache_executed") });
+    const marked = this.mark(output, hit
+      ? { status: "executed", key, code: "EVIDENCE_LOST", reason: t("cache_reason_evidence_lost", { runId: hit.runId }) }
+      : { status: "executed", key, reason: t("cache_executed") });
     if (output.stages.length > 0 && output.stages.every((s) => STORABLE.has(s.state) && s.interpreted !== false)) {
       this.pending.push({
         schemaVersion: CACHE_SCHEMA_VERSION,
@@ -153,26 +162,78 @@ export class RunCache {
   }
 
   /**
-   * The artifacts of a reused step stay readable in this run: the logs and outputs it listed, and its folder under
-   * outputs/, are copied from the run that produced them. What no longer exists there is left out of the lists.
+   * Check all promised evidence before copying it. A step's own outputs directory may also contain supporting
+   * files that aren't listed individually.
    */
-  private inherit(stepId: string, hit: CacheEntry): AdapterOutput {
-    const originDir = path.join(path.dirname(this.opts.runDir), hit.runId);
-    const copy = (rel: string): boolean => {
+  private inherit(stepId: string, hit: CacheEntry): { output: AdapterOutput; missing: string[] } {
+    const { output } = hit;
+    const runDir = path.resolve(this.opts.runDir);
+    const runsDir = path.dirname(runDir);
+    const originDir = path.resolve(runsDir, hit.runId);
+    if (path.dirname(originDir) !== runsDir) return { output, missing: ["."] };
+    try {
+      if (!fs.statSync(originDir).isDirectory()) return { output, missing: ["."] };
+    } catch {
+      return { output, missing: ["."] };
+    }
+
+    const stepOutputs = path.join("outputs", stepId);
+    const artifacts = new Set([...output.logs, ...output.outputs].map((rel) => path.normalize(rel)));
+    if (fs.existsSync(path.join(originDir, stepOutputs))) artifacts.add(stepOutputs);
+    const missing = [...artifacts].filter((rel) => {
       const from = path.resolve(originDir, rel);
-      const to = path.resolve(this.opts.runDir, rel);
-      const inside = (base: string, p: string): boolean => p === base || p.startsWith(base + path.sep);
-      if (!inside(originDir, from) || !inside(this.opts.runDir, to)) return false;
+      const to = path.resolve(runDir, rel);
+      if (!from.startsWith(originDir + path.sep) || !to.startsWith(runDir + path.sep)) return true;
       try {
-        fs.mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 });
-        fs.cpSync(from, to, { recursive: true, force: false, errorOnExist: false });
-        return true;
-      } catch {
+        fs.accessSync(from, fs.constants.R_OK);
         return false;
+      } catch {
+        return true;
       }
-    };
-    copy(path.join("outputs", stepId));
-    return { ...hit.output, logs: hit.output.logs.filter(copy), outputs: hit.output.outputs.filter(copy) };
+    });
+    if (missing.length > 0) return { output, missing };
+
+    const created = new Set<string>();
+    for (const rel of artifacts) {
+      const to = path.resolve(runDir, rel);
+      try {
+        const parent = path.dirname(to);
+        const firstCreated = fs.mkdirSync(parent, { recursive: true, mode: 0o700 });
+        if (firstCreated !== undefined) {
+          // On Windows, mkdir can return a namespaced spelling of the same path.
+          const fromFirst = path.relative(path.toNamespacedPath(firstCreated), path.toNamespacedPath(parent));
+          const dirs = [parent];
+          for (const part of fromFirst.split(path.sep)) {
+            if (part) dirs.push(path.dirname(dirs[dirs.length - 1]!));
+          }
+          for (const dir of dirs.reverse()) created.add(dir);
+        }
+        fs.cpSync(path.resolve(originDir, rel), to, {
+          recursive: true,
+          force: false,
+          errorOnExist: false,
+          filter: (_source, target) => {
+            const existing = fs.lstatSync(target, { throwIfNoEntry: false });
+            if (!existing) created.add(target);
+            return !existing?.isSymbolicLink();
+          },
+        });
+        fs.accessSync(to, fs.constants.R_OK);
+      } catch {
+        // Retention or an I/O failure can interrupt a copy after the preflight.
+        for (const target of [...created].reverse()) {
+          try {
+            const stat = fs.lstatSync(target, { throwIfNoEntry: false });
+            if (stat?.isDirectory()) fs.rmdirSync(target);
+            else if (stat) fs.unlinkSync(target);
+          } catch {
+            /* Best effort cleanup of paths created by this hit. */
+          }
+        }
+        return { output, missing: [rel] };
+      }
+    }
+    return { output, missing: [] };
   }
 
   /** Writes what the run produced. Called only when the analyzed inputs did not change during the run. */

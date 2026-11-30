@@ -28,6 +28,7 @@ interface Texts {
   unmatched: string;
   openFile: RegExp;
   reviewTitle: string;
+  semanticTitle: string;
 }
 
 const PT: Texts = {
@@ -41,6 +42,7 @@ const PT: Texts = {
   unmatched: "não encontrou nada na última validação",
   openFile: /^Abrir \.jgates\/waivers\.json/,
   reviewTitle: "Plano da validação",
+  semanticTitle: "Nova revisão por IA",
 };
 
 const EN: Texts = {
@@ -54,6 +56,7 @@ const EN: Texts = {
   unmatched: "found nothing in the last validation",
   openFile: /^Open \.jgates\/waivers\.json/,
   reviewTitle: "Validation plan",
+  semanticTitle: "New AI review",
 };
 
 function setLanguage(fixture: Fixture, language: "pt-BR" | "en"): void {
@@ -226,10 +229,11 @@ for (const [text, width, height] of [
       await openReview(page, server, text, QUALITY);
       await checks(page, fixture, finding, text, width < 600);
 
-      // Only the Semantic gate is selected: the section is not there.
+      // A Semantic-only request opens AI review setup without the Quality waiver section.
       await page.evaluate(([key, value]) => window.sessionStorage.setItem(key as string, value as string), [REQUEST_KEY, JSON.stringify({ ...QUALITY, gates: "semantic" })]);
       await page.reload();
-      await expect(page.getByRole("heading", { name: text.reviewTitle, level: 1 })).toBeVisible();
+      await expect(page).toHaveURL(/#\/semantic\/setup$/);
+      await expect(page.getByRole("heading", { name: text.semanticTitle, level: 1 })).toBeVisible();
       await expect(page.getByTestId("waivers-review")).toHaveCount(0);
     } finally {
       await server?.stop();

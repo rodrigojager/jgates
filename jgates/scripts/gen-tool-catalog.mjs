@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { builtinManifests } from "../dist/adapters/manifests.js";
 import { loadLinters, linterTemplateId, linterTexts } from "../dist/adapters/linter/descriptor.js";
 import { buildMatrix } from "../dist/core/matrix/index.js";
+import { matcherListText } from "./catalog-matchers.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const read = (file) => JSON.parse(fs.readFileSync(path.join(root, file), "utf8"));
@@ -29,6 +30,7 @@ const copy = {
     tool: "Tool", purpose: "What it checks", trigger: "File evidence", license: "License", limitation: "Limitation",
     template: "Tier and template", adapter: "Adapter", stack: "Applicable stacks", any: "Any stack",
     configured: "Explicit configuration", project: "Whole project", requires: "Requires one of",
+    startsWith: "containing a line that starts with",
     content: "Content pattern", firstLine: "first line", prefix: "first 4 KiB", extensionless: "files without an extension",
   },
   "pt-BR": {
@@ -41,13 +43,17 @@ const copy = {
     tool: "Ferramenta", purpose: "O que verifica", trigger: "Arquivos que ativam", license: "Licença", limitation: "Limitação",
     template: "Nível e template", adapter: "Adaptador", stack: "Stacks aplicáveis", any: "Qualquer stack",
     configured: "Configuração explícita", project: "Projeto inteiro", requires: "Exige um destes arquivos",
+    startsWith: "contendo uma linha que começa com",
     content: "Padrão de conteúdo", firstLine: "primeira linha", prefix: "primeiros 4 KiB", extensionless: "arquivos sem extensão",
   },
 };
 
 const code = (value) => `\`${value}\``;
 const codeList = (values) => values.map(code).join(", ");
-const tableRow = (values) => `| ${values.map((value) => value.replaceAll("|", "\\|").replace(/\s*\r?\n\s*/g, " ")).join(" | ")} |`;
+function tableRow(values) {
+  if (values.some((value) => value.includes("[object Object]"))) throw new Error(`Unrendered object in tool catalog row ${values[0]}`);
+  return `| ${values.map((value) => value.replaceAll("|", "\\|").replace(/\s*\r?\n\s*/g, " ")).join(" | ")} |`;
+}
 const table = (headings, rows) => [tableRow(headings), tableRow(headings.map(() => "---")), ...rows.map(tableRow)].join("\n");
 
 function fileEvidence({ extensions = [], names = [], content, project, requires = [] }, t) {
@@ -65,7 +71,7 @@ function nativeEvidence(id, t) {
     .some((tool) => tool.adapter === id && tool.enabled !== false));
   return matching.map(({ id, match }) => {
     const files = match?.files ?? [];
-    return files.length ? `${code(id)} (${codeList(files)})` : code(id);
+    return files.length ? `${code(id)} (${matcherListText(files, t)})` : code(id);
   }).join("; ") || t.configured;
 }
 

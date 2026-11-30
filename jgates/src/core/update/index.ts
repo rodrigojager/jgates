@@ -117,9 +117,22 @@ export class UpdateError extends Error {
   }
 }
 
-/** The newest commit of a branch or tag in the repository (`git ls-remote`); the only network access of the check. */
-export function remoteCommit(repository: string, ref: string, env: NodeJS.ProcessEnv = process.env): string {
-  const r = spawnSync("git", ["ls-remote", repository, `refs/heads/${ref}`, `refs/tags/${ref}`, `refs/tags/${ref}^{}`], {
+export interface ResolvedRemoteRef {
+  ref: string;
+  kind: "branch" | "tag";
+  commit: string;
+}
+
+/** Resolves a branch or tag with one remote query, preferring the branch for a bare name. */
+export function resolveRemoteRef(repository: string, ref: string, env: NodeJS.ProcessEnv = process.env): ResolvedRemoteRef {
+  if (ref.endsWith("^{}")) throw new UpdateError("REF_NOT_FOUND", ref);
+  const isBranch = ref.startsWith("refs/heads/");
+  const isTag = ref.startsWith("refs/tags/");
+  const branchRef = isBranch ? ref : `refs/heads/${ref}`;
+  const tagRef = isTag ? ref : `refs/tags/${ref}`;
+  const peeledTagRef = `${tagRef}^{}`;
+  const patterns = isBranch ? [branchRef] : isTag ? [tagRef, peeledTagRef] : [branchRef, tagRef, peeledTagRef];
+  const r = spawnSync("git", ["ls-remote", repository, ...patterns], {
     encoding: "utf8",
     timeout: 60_000,
     env: { ...env, GIT_TERMINAL_PROMPT: "0" },
@@ -128,10 +141,20 @@ export function remoteCommit(repository: string, ref: string, env: NodeJS.Proces
   if (r.error && (r.error as NodeJS.ErrnoException).code === "ENOENT") throw new UpdateError("GIT_MISSING", "git");
   if (r.status !== 0) throw new UpdateError("REMOTE_FAILED", (r.stderr || String(r.error ?? "")).trim());
   const rows = r.stdout.split("\n").map((l) => l.trim().split(/\s+/)).filter((p): p is [string, string] => p.length === 2);
-  // A peeled annotated tag (^{}) names the commit; prefer it over the tag object.
-  const pick = rows.find((p) => p[1].endsWith("^{}")) ?? rows.find((p) => p[1] === `refs/heads/${ref}`) ?? rows[0];
-  if (!pick) throw new UpdateError("REF_NOT_FOUND", ref);
-  return pick[0].toLowerCase();
+  const commitAt = (name: string) => rows.find(([, rowRef]) => rowRef === name)?.[0].toLowerCase();
+  if (!isTag) {
+    const commit = commitAt(branchRef);
+    if (commit) return { ref: branchRef, kind: "branch", commit };
+  }
+  if (!isBranch) {
+    const tag = commitAt(tagRef);
+    if (tag) return { ref: tagRef, kind: "tag", commit: commitAt(peeledTagRef) ?? tag };
+  }
+  throw new UpdateError("REF_NOT_FOUND", ref);
+}
+
+export function remoteCommit(repository: string, ref: string, env: NodeJS.ProcessEnv = process.env): string {
+  return resolveRemoteRef(repository, ref, env).commit;
 }
 
 export type UpdateState = "up-to-date" | "available" | "unknown";

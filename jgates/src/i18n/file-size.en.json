@@ -6,8 +6,12 @@
   "file_size_no_invocation": "The plan has no file-size invocation for the instance {tool}.",
   "file_size_finding": "{file} has {lines, plural, one {# line} other {# lines}}, over the limit of {limit, plural, one {# line} other {# lines}}. Split the file.",
   "file_size_reason_completed": "{checked, plural, one {# file checked} other {# files checked}}, {count} over the limit of {limit, plural, one {# line} other {# lines}}",
-  "file_size_skipped": "{count, plural, one {# file was not measured (binary or unreadable)} other {# files were not measured (binary or unreadable)}}",
-  "file_size_truncated": "the tree is too big to walk whole, so the answer is incomplete",
-  "file_size_limitation_text_only": "Counts the lines of text files; binary files are skipped and listed, and generated or third-party folders (.git, node_modules, virtual environments, target, vendor, dist, build, obj) are not entered.",
+  "file_size_skipped": "{count, plural, one {# file skipped as binary} other {# files skipped as binary}}",
+  "file_size_unassessed": "{count, plural, one {# path could not be assessed} other {# paths could not be assessed}} ({details})",
+  "file_size_unreadable_file": "unreadable file",
+  "file_size_unreadable_directory": "unreadable directory",
+  "file_size_unsupported_encoding": "unsupported encoding",
+  "file_size_truncated": "The tree is too big to walk whole, so the answer is incomplete",
+  "file_size_limitation_text_only": "Counts LF, CRLF and CR line endings in UTF-8 and BOM-marked UTF-16. Lists skipped binary files and excludes generated or third-party folders (.git, node_modules, virtual environments, target, vendor, dist, build, obj). Unsupported encodings, unreadable files or directories, and a truncated walk leave the check incomplete.",
   "file_size_condition_limit": "Limit: {limit, plural, one {# line} other {# lines}} per file."
 }

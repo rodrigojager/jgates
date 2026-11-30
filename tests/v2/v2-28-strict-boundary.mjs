@@ -31,17 +31,17 @@ const FILES = {
 };
 
 const ORDERS = "src/routes/orders.js";
-const script = () =>
+const script = ({ tightBudget = false } = {}) =>
   recordingScript({
     hunt: [
-      { toolCalls: [{ name: "read_file", arguments: { path: ORDERS } }], usage: usage(500, 100) },
+      { toolCalls: [{ name: "read_file", arguments: { path: ORDERS } }], usage: usage(tightBudget ? 2500 : 500, 100) },
       {
         toolCalls: [
           { name: "report_candidate", arguments: { title: "Quantity limit comes from an unread configuration", path: ORDERS, line: 7, severity: "important", category: "reliability", rationale: "The cap depends on config/limits.json." } },
           { name: "report_candidate", arguments: { title: "Price taken from the request body", path: ORDERS, line: 8, severity: "blocking", category: "security", rationale: "The client sets the price." } },
           { name: "request_context", arguments: { path: "config/other.json", reason: "other limits may apply" } },
         ],
-        usage: usage(700, 100),
+        usage: usage(tightBudget ? 4100 : 700, 100),
       },
       { text: JSON.stringify({ summary: "Two candidates in the order route.", examined: [ORDERS], gaps: [] }), usage: usage(300, 50) },
     ],
@@ -51,7 +51,7 @@ const script = () =>
         const got = request.messages.at(-1).results.find((r) => r.name === "read_file");
         const evidence = [{ path: ORDERS, line: 7, note: "the cap is compared here" }];
         if (!got.isError) evidence.push({ path: "config/limits.json", line: 1, note: "maxQuantity is effectively unbounded" });
-        return { text: JSON.stringify({ candidateId: "C1", confirmation: "confirmed", reason: "The configured cap does not bound the quantity.", evidence }), usage: usage(300, 50) };
+        return { text: JSON.stringify({ candidateId: "C1", confirmation: "confirmed", reason: "The configured cap does not bound the quantity.", evidence }), usage: usage(tightBudget ? 2800 : 300, 50) };
       },
     ],
     "validate:C2": [{ text: JSON.stringify({ candidateId: "C2", confirmation: "rejected", reason: "The total is informational; the price is recomputed downstream.", evidence: [{ path: ORDERS, line: 8 }] }), usage: usage(300, 50) }],
@@ -68,10 +68,10 @@ test("V2-28: strict context and insufficient budget never expand silently, limit
     assert.deepEqual(preview.context.map((c) => c.path), ["src/lib/auth.js"], "the configuration files are not allowed context");
     const contextBytes = preview.context.reduce((n, c) => n + c.bytes, 0);
 
-    // ---- strict policy, 2000 tokens ----
+    // The initial prompts fit. Reported usage exceeds the hunt share on turn two and uses the remaining balance after C1.
     {
-      const { script: model, requests } = script();
-      const { plan, result, outcome, investigation } = await runInvestigation(ws, { scope: SCOPE({ policy: "strict" }), rigor: "standard", budget: { maxTokens: 2000 }, script: model });
+      const { script: model, requests } = script({ tightBudget: true });
+      const { plan, result, outcome, investigation } = await runInvestigation(ws, { scope: SCOPE({ policy: "strict" }), rigor: "standard", budget: { maxTokens: 10000 }, script: model });
       assert.equal(plan.scope.resolution.policy.context, "strict");
       // No silent expansion: nothing was admitted, the configuration never reached the model.
       assert.deepEqual(investigation.boundary.expansions, []);
@@ -91,16 +91,17 @@ test("V2-28: strict context and insufficient budget never expand silently, limit
       assert.deepEqual(c1.limitations.map((l) => [l.code, l.paths]), [["REQUIRED_CONTEXT_REFUSED", ["config/limits.json"]]]);
       assert.equal(c1.validation.reason, "The configured cap does not bound the quantity.");
       // The token budget: hunting stopped at its share (the reserve kept), the second validation never ran.
-      assert.equal(investigation.budget.reserve.tokens, 680);
+      assert.equal(investigation.budget.reserve.tokens, 3400);
       assert.deepEqual(investigation.budget.exhausted, { dimension: "tokens", stage: "hunt", message: investigation.budget.exhausted.message });
       assert.equal(investigation.stages[0].state, "budget-exhausted");
       assert.ok(investigation.stages[0].limitations.some((l) => l.code === "CONTEXT_REFUSED"));
+      assert.ok(investigation.stages[0].limitations.some((l) => l.code === "TOKEN_BUDGET_OVERRUN"));
       assert.equal(c2.status, "unresolved");
-      assert.match(c2.reason, /budget of 2000 token\(s\) is spent \(2100 used\)/);
+      assert.match(c2.reason, /budget of 10000 token\(s\) is spent \(10000 used\)/);
       assert.deepEqual(requests.map((r) => r.contextLabel), ["hunt", "hunt", "validate:C1", "validate:C1"]);
       // Real usage, exactly as the model reported it.
-      assert.deepEqual(investigation.usage.tokens, { input: 1800, output: 300, total: 2100, reported: true, reportedCalls: 4, estimatedCalls: 0, estimated: 0 });
-      assert.deepEqual(investigation.usage.byStage, { hunt: { calls: 2, input: 1200, output: 200, estimatedCalls: 0 }, validate: { calls: 2, input: 600, output: 100, estimatedCalls: 0 } });
+      assert.deepEqual(investigation.usage.tokens, { input: 9700, output: 300, total: 10000, reported: true, reportedCalls: 4, estimatedCalls: 0, estimated: 0, overrun: 200 });
+      assert.deepEqual(investigation.usage.byStage, { hunt: { calls: 2, input: 6600, output: 200, estimatedCalls: 0 }, validate: { calls: 2, input: 3100, output: 100, estimatedCalls: 0 } });
       assert.equal(outcome.state, "budget-exhausted");
       assert.equal(result.decision, "incomplete");
       assert.equal(result.complete, false);

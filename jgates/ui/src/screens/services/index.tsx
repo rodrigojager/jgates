@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { selectServiceRoles, type ServiceRole as Role } from "../../../../src/core/services/compose-selection";
 import { yamlHref } from "../../forms/derived/api";
-import { ApiError, api } from "../../api";
+import { ApiError, SessionLostError, api } from "../../api";
 import { useShell } from "../../app/shell-context";
 import { DiffView } from "../../components/DiffView";
 import { ErrorNotice, Loading, Pill, Spinner, Updating, useAsync } from "../../components/common";
@@ -81,7 +81,7 @@ interface TestResult {
 }
 
 /** A refusal of the services routes in the user's language when the catalog knows its code; any other failure as it is. */
-function Problem({ error }: { error: unknown }) {
+function Problem({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
   if (error instanceof ApiError && tOr(`svc_err_${error.code}`, "") !== "") {
     return (
       <div className="notice error" role="alert" data-testid="svc-error" data-code={error.code}>
@@ -90,7 +90,7 @@ function Problem({ error }: { error: unknown }) {
       </div>
     );
   }
-  return <ErrorNotice error={error} />;
+  return <ErrorNotice error={error} onRetry={onRetry} />;
 }
 
 function EffectLine({ effect, unused }: { effect: HostEffect; unused: boolean }) {
@@ -130,7 +130,7 @@ export default function ServicesScreen() {
   const [extraFiles, setExtraFiles] = useState<string[]>([]);
   const [ack, setAck] = useState(false);
   const [busy, setBusy] = useState<null | "discover" | "preview" | "save" | "test">(null);
-  const [error, setError] = useState<unknown>(null);
+  const [failure, setFailure] = useState<{ error: unknown; action: NonNullable<typeof busy> } | null>(null);
   const [saved, setSaved] = useState(false);
   const [step, setStep] = useState<Step>("files");
 
@@ -214,11 +214,11 @@ export default function ServicesScreen() {
 
   const run = async (kind: NonNullable<typeof busy>, work: () => Promise<void>) => {
     setBusy(kind);
-    setError(null);
+    setFailure(null);
     try {
       await work();
     } catch (e) {
-      setError(e);
+      setFailure({ error: e, action: kind });
     } finally {
       setBusy(null);
     }
@@ -288,7 +288,7 @@ export default function ServicesScreen() {
       try {
         await api("PUT", "/api/services", { ...reviewed.payload.input, revisions: reviewed.preview.revisions, acknowledged: ack });
       } catch (error) {
-        if (error instanceof ApiError && error.code === "REVISION_CONFLICT") clear();
+        if (error instanceof SessionLostError || (error instanceof ApiError && error.code === "REVISION_CONFLICT")) clear();
         throw error;
       }
       setSaved(true);
@@ -324,7 +324,7 @@ export default function ServicesScreen() {
         </div>
       ) : null}
       <Stepper label={t("svc_steps_label")} current={step} onSelect={(id) => setStep(id as Step)} steps={STEPS.map((id, i) => ({ id, label: t(`svc_step_${id}`), disabled: busy !== null, done: i < stepIndex }))} />
-      {error ? <Problem error={error} /> : null}
+      {failure ? <Problem error={failure.error} onRetry={failure.error instanceof SessionLostError && (failure.action === "preview" || failure.action === "save") ? showPreview : undefined} /> : null}
       {saved ? (
         <div className="notice ok" role="status" data-testid="svc-saved">
           <Icon name="check" />

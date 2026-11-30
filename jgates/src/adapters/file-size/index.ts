@@ -1,7 +1,7 @@
 // file-size adapter: the line budget per file (Quality domain). The analysis is pure and offline (analyze.ts); this
 // file is the plan/run side: the plan shows the limit as the in-process command it will run (no external tool, nothing
-// installed or downloaded), and the run turns each file over the limit into a located, blocking finding. A tree too
-// big to walk whole leaves the stage not interpreted (incomplete), never passed.
+// installed or downloaded), and the run turns each file over the limit into a located, blocking finding. Missing
+// coverage leaves the stage uninterpreted.
 import fs from "node:fs";
 import path from "node:path";
 import { contentHash } from "../../core/ids/index.js";
@@ -123,10 +123,23 @@ async function runFileSize(context: AdapterContext, plan: Plan, tool: string): P
   base.outputs = [relToRun(context.runDir, outDir)];
 
   const findings = normalizeFileSize(analysis, { stageId: items[0]?.id as string, version, message: (file, lines, limit) => t("file_size_finding", { file, lines, limit }) });
-  const reason = t("file_size_reason_completed", { checked: analysis.checked, count: findings.length, limit: analysis.limit }) + (analysis.skipped.length > 0 ? `; ${t("file_size_skipped", { count: analysis.skipped.length })}` : "") + (analysis.truncated ? `; ${t("file_size_truncated")}` : "");
+  const reasons = [t("file_size_reason_completed", { checked: analysis.checked, count: findings.length, limit: analysis.limit })];
+  if (analysis.skipped.length > 0) reasons.push(t("file_size_skipped", { count: analysis.skipped.length }));
+  if (analysis.truncated) reasons.push(t("file_size_truncated"));
+  if (analysis.unassessed.length > 0) {
+    const labels = {
+      "unreadable-file": t("file_size_unreadable_file"),
+      "unreadable-directory": t("file_size_unreadable_directory"),
+      "unsupported-encoding": t("file_size_unsupported_encoding"),
+    };
+    const details = analysis.unassessed.slice(0, 5).map(({ file, reason }) => `${file} (${labels[reason]})`).join(", ");
+    reasons.push(t("file_size_unassessed", { count: analysis.unassessed.length, details }));
+  }
+  const reason = reasons.join(". ");
+  const interpreted = !analysis.truncated && analysis.unassessed.length === 0;
   return {
     ...base,
-    stages: items.map((i) => stageFor(i, "completed", reason, { blockingViolations: findings.length, findings: findings.length, nativeStatus: "completed", interpreted: !analysis.truncated })),
+    stages: items.map((i) => stageFor(i, "completed", reason, { blockingViolations: findings.length, findings: findings.length, nativeStatus: "completed", interpreted })),
     findings,
   };
 }

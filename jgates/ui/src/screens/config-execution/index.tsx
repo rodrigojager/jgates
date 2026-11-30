@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ApiError, api } from "../../api";
+import { ApiError, SessionLostError, api } from "../../api";
 import { Dialog, ErrorNotice, Loading, Pill, Spinner, Updating, useAsync } from "../../components/common";
 import { DiffView } from "../../components/DiffView";
 import { Icon } from "../../components/icons";
@@ -69,8 +69,14 @@ const enteredNumber = (text: string): number | undefined => {
 };
 
 function unsetLabel(field: Field): string {
-  if (field.key !== "concurrency") return t("cfe_unset");
-  return field.inheritedConcurrency == null ? t("cfe_automatic") : t("cfe_inherited_value", { n: field.inheritedConcurrency });
+  if (field.key === "concurrency") {
+    return field.inheritedConcurrency == null ? t("cfe_automatic") : t("cfe_inherited_value", { n: field.inheritedConcurrency });
+  }
+  return typeof field.default === "number" ? t("cfe_inherited_default", { value: amount(field, field.default) }) : t("cfe_unset");
+}
+
+function currentValue(field: Field): Value {
+  return field.kind === "integer" && !field.explicit && (field.key === "concurrency" || field.origin.layer === "defaults") ? null : field.value;
 }
 
 function amount(field: Field, n: number): string {
@@ -160,7 +166,7 @@ function NumberControl({ field, id, labelId, helpId, label, value, raw, onRaw, o
           onChange(e.target.value === UNSET ? null : Number(e.target.value));
         }}
       >
-        {field.key === "concurrency" || field.default === null ? <option value={UNSET}>{unsetLabel(field)}</option> : null}
+        <option value={UNSET}>{unsetLabel(field)}</option>
         {choices.map((n) => (
           <option key={n} value={String(n)}>
             {amount(field, n)}
@@ -207,13 +213,13 @@ function FieldRow({ field, locked, draft, raw, onRaw, onChange }: { field: Field
   const labelId = `${id}-label`;
   const helpId = `${id}-help`;
   const pending = draft.has(field.key);
-  const current = field.key === "concurrency" && !field.explicit ? null : field.value;
+  const current = currentValue(field);
   const next = draft.get(field.key);
-  const value = pending ? next ?? (field.key === "concurrency" ? null : field.default) : current;
+  const value = pending ? next ?? (field.kind === "integer" ? null : field.default) : current;
   if (locked) {
     return (
       <div data-field={field.key}>
-        <LockedField label={label} value={show(field, field.key === "concurrency" && field.origin.layer === "defaults" ? null : field.value)} reason={locked} />
+        <LockedField label={label} value={show(field, current)} reason={locked} />
       </div>
     );
   }
@@ -276,7 +282,7 @@ export default function ConfigExecutionScreen() {
   const change = (field: Field, next: Value) => {
     setDraft((prev) => {
       const map = new Map(prev);
-      const same = next === null ? !field.explicit : next === field.value && (field.key !== "concurrency" || field.explicit);
+      const same = next === null ? !field.explicit : next === currentValue(field);
       if (same) map.delete(field.key);
       else map.set(field.key, next);
       return map;
@@ -315,6 +321,7 @@ export default function ConfigExecutionScreen() {
       if (answer?.fields) view.prime(answer);
       else view.reload();
     } catch (error) {
+      if (error instanceof SessionLostError) clear();
       setDialog({ error, busy: null });
     }
   };
@@ -399,7 +406,7 @@ export default function ConfigExecutionScreen() {
                 </div>
               </div>
             ) : dialog.error ? (
-              <ErrorNotice error={dialog.error} />
+              <ErrorNotice error={dialog.error} onRetry={dialog.error instanceof SessionLostError ? openReview : undefined} />
             ) : null}
             <div className="row wrap">
               <button type="button" className="btn primary" disabled={!preview?.changed || invalid || dialog.busy !== null || conflict} onClick={() => void save()}>

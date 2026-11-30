@@ -18,6 +18,12 @@ const t = translator("sequence");
 
 export type AssessmentStatus = "advance" | "paused" | "stopped" | "cancelled";
 
+interface ScopeRevision {
+  base: string | null;
+  target: string | null;
+  localChanges: boolean;
+}
+
 /** The scope a Quality run declared and executed, and what it covers: scope completion is not repository coverage. */
 export interface QualityScopeReport {
   requested: PlanScopeKind | null;
@@ -35,6 +41,10 @@ export interface QualityScopeReport {
   coversSemantic: boolean | null;
   /** Semantic subjects outside the Quality scope ("*" for a Semantic scope of the whole repository). */
   uncoveredSubjects: string[];
+  /** Missing on older assessments or when the analyzed revision was not recorded. */
+  revision?: ScopeRevision | null;
+  revisionMatches?: boolean | null;
+  semanticScopeHash?: string | null;
 }
 
 export interface QualityAssessment {
@@ -45,7 +55,7 @@ export interface QualityAssessment {
   code: string;
   message: string;
   /** Every reason the advancement was refused, in order of precedence. */
-  reasons: Array<{ code: string; message: string }>;
+  reasons: Array<{ code: string; message: string; details?: unknown }>;
   quality: {
     runId: string;
     /** The Quality run's own decision fields, copied as recorded (never rewritten). */
@@ -57,6 +67,7 @@ export interface QualityAssessment {
     /** Required stages that did not finish well (state error, timeout, blocked, cancelled...). */
     problemStages: Array<{ id: string; state: string; reason: string | null }>;
     warnings: number;
+    requirementMetadata?: "missing" | "recorded";
   };
   freshness: {
     state: EvidenceFreshness;
@@ -80,14 +91,16 @@ export interface QualityEvidence {
   identityRecorded: boolean;
   /** The scope block of the plan the run executed (plan.json), when it was kept. */
   planScope: { requested: PlanScopeKind; effective: PlanScopeKind; paths: string[]; base: string | null; head: string | null; note: string | null } | null;
+  analyzed: { commit: string | null; localChanges: boolean } | null;
 }
 
 /** The Semantic scope the sequence would run, to check that the Quality scope covers it. */
-export interface SemanticScopeShape {
+export interface SemanticScopeShape extends ScopeRevision {
   mode: "full" | "selected" | "incremental";
-  /** Selected: the subjects (workspace-relative paths). */
+  /** The resolved subjects (workspace-relative paths). */
   subjects: string[];
-  base: string | null;
+  requested: string[];
+  scopeHash: string;
 }
 
 export interface AssessInput {
@@ -115,23 +128,37 @@ export function qualityScopeReport(evidence: QualityEvidence, semantic: Semantic
   const completion: QualityScopeReport["completion"] = result && result.complete === true && result.partial !== true ? "complete" : "incomplete";
   const effective = scope?.effective ?? null;
   const repositoryCoverage: QualityScopeReport["repositoryCoverage"] = effective === "full" ? "repository" : effective === null ? "none" : "declared-scope";
+  const paths = scope?.paths ?? [];
+  const revision = evidence.analyzed
+    ? { base: scope?.base ?? null, target: evidence.analyzed.commit, localChanges: evidence.analyzed.localChanges }
+    : null;
+  const compareBase = semantic?.mode === "incremental" && scope?.requested === "changed";
+  const revisionMatches = semantic && revision
+    ? revision.target === semantic.target && revision.localChanges === semantic.localChanges
+      && (scope?.head == null || scope.head === revision.target)
+      && (!compareBase || (revision.base !== null && revision.base === semantic.base))
+    : null;
   let uncovered: string[] = [];
   let covers: boolean | null = null;
   if (semantic) {
-    if (repositoryCoverage === "repository") uncovered = [];
-    else if (repositoryCoverage === "none") uncovered = semantic.mode === "selected" ? [...semantic.subjects] : ["*"];
-    else if (effective === "paths") {
-      uncovered = semantic.mode === "selected" ? semantic.subjects.filter((s) => !(scope?.paths ?? []).some((p) => within(s, p))) : ["*"];
-    } else if (effective === "changed") {
-      // A changed-files Quality run covers an incremental Semantic run of the same comparison anchor, nothing wider.
-      uncovered = semantic.mode === "incremental" && semantic.base !== null && semantic.base === (scope?.base ?? null) ? [] : semantic.mode === "selected" ? [...semantic.subjects] : ["*"];
+    if (revisionMatches !== true) {
+      uncovered = semantic.mode === "full" ? ["*"] : [...semantic.subjects];
+    } else if (repositoryCoverage !== "repository") {
+      if (effective === "paths" && semantic.mode === "selected") {
+        uncovered = semantic.subjects.filter((subject) => !paths.some((root) => within(subject, root)));
+      } else if (effective === "changed" && semantic.mode === "incremental") {
+        // Normal changed plans store the comparison endpoints instead of a list of paths.
+        uncovered = paths.length === 0 ? [] : semantic.subjects.filter((subject) => !paths.some((root) => within(subject, root)));
+      } else {
+        uncovered = semantic.mode === "selected" ? [...semantic.subjects] : ["*"];
+      }
     }
-    covers = uncovered.length === 0;
+    covers = revisionMatches === true && repositoryCoverage !== "none" && uncovered.length === 0;
   }
   return {
     requested: scope?.requested ?? null,
     effective,
-    paths: [...(scope?.paths ?? [])],
+    paths: [...paths],
     base: scope?.base ?? null,
     head: scope?.head ?? null,
     note: scope?.note ?? null,
@@ -139,6 +166,9 @@ export function qualityScopeReport(evidence: QualityEvidence, semantic: Semantic
     repositoryCoverage,
     coversSemantic: covers,
     uncoveredSubjects: uncovered,
+    revision,
+    revisionMatches,
+    semanticScopeHash: semantic?.scopeHash ?? null,
   };
 }
 
@@ -156,11 +186,16 @@ export function assessQualityPrerequisite(input: AssessInput): QualityAssessment
   const { quality } = input;
   const result = quality.result;
   const now = input.now ?? new Date();
-  const reasons: Array<{ code: string; message: string }> = [];
-  const add = (code: string, params: Record<string, string | number> = {}): void => void reasons.push({ code, message: t(`sequence_reason_${code.toLowerCase()}`, { runId: quality.runId, ...params }) });
-  const required = new Set((result?.requirements ?? []).filter((r) => r.required).map((r) => r.id));
+  const reasons: QualityAssessment["reasons"] = [];
+  const add = (code: string, params: Record<string, string | number> = {}, details?: unknown): void => {
+    reasons.push({ code, message: t(`sequence_reason_${code.toLowerCase()}`, { runId: quality.runId, ...params }), ...(details === undefined ? {} : { details }) });
+  };
+  const requirements = Array.isArray(result?.requirements) ? result.requirements : [];
+  const requirementMetadata = requirements.length > 0 ? "recorded" : "missing";
+  const required = new Set(requirements.filter((requirement) => requirement.required).map((requirement) => requirement.id));
+  const optional = new Set(requirements.filter((requirement) => requirement.required === false && !required.has(requirement.id)).map((requirement) => requirement.id));
   const problemStages = (result?.stages ?? [])
-    .filter((s) => NOT_OK.has(s.state) && (required.size === 0 || required.has(s.requirementId ?? s.id)))
+    .filter((s) => NOT_OK.has(s.state) && !optional.has(s.requirementId ?? s.id))
     .map((s) => ({ id: s.id, state: s.state, reason: s.reason ?? null }));
   const partial = result?.partial === true;
 
@@ -184,10 +219,11 @@ export function assessQualityPrerequisite(input: AssessInput): QualityAssessment
       const timeouts = problemStages.filter((s) => s.state === "timeout");
       const errors = problemStages.filter((s) => s.state === "error");
       if (timeouts.length > 0) add("QUALITY_TIMEOUT", { stages: timeouts.map((s) => s.id).join(", ") });
-      if (errors.length > 0) add("QUALITY_ERROR", { stages: errors.map((s) => s.id).join(", ") });
+      if (errors.length > 0) add(requirementMetadata === "missing" ? "QUALITY_ERROR_REQUIREMENTS_UNKNOWN" : "QUALITY_ERROR", { stages: errors.map((s) => s.id).join(", ") });
     }
-    if ((result.decision === "incomplete" || result.complete !== true) && !["cancelled", "invalid"].includes(result.decision) && !partial) {
-      add("QUALITY_INCOMPLETE", { count: result.unsatisfied?.length ?? 0 });
+    const unfinished = problemStages.filter((s) => s.state !== "error" && s.state !== "timeout");
+    if ((result.decision === "incomplete" || result.complete !== true || unfinished.length > 0) && !["cancelled", "invalid"].includes(result.decision) && !partial) {
+      add("QUALITY_INCOMPLETE", { count: Math.max(result.unsatisfied?.length ?? 0, unfinished.length) });
     }
     if (result.reduced === true) add("QUALITY_REDUCED");
     if (result.decision !== "passed" && !reasons.length) add("QUALITY_NOT_PASSED", { decision: String(result.decision) });
@@ -221,9 +257,24 @@ export function assessQualityPrerequisite(input: AssessInput): QualityAssessment
 
   // Scope: completion of the declared scope is not repository coverage; the policy says which one is required.
   const scope = qualityScopeReport(quality, input.semanticScope);
-  if (scope.repositoryCoverage !== "repository") {
-    if (input.policy === "repository") add("QUALITY_SCOPE_NOT_PERMITTED", { scope: scope.effective ?? "-" });
-    else if (scope.coversSemantic === false) add("QUALITY_SCOPE_MISMATCH", { subjects: scope.uncoveredSubjects.slice(0, 10).join(", ") });
+  if (scope.repositoryCoverage !== "repository" && input.policy === "repository") {
+    add("QUALITY_SCOPE_NOT_PERMITTED", { scope: scope.effective ?? "-" });
+  }
+  if (input.semanticScope && scope.revisionMatches !== true) {
+    const { base, target, localChanges } = input.semanticScope;
+    const qualityRevision = scope.revision ?? null;
+    const workingTree = (revision: ScopeRevision | null) =>
+      t(revision === null ? "sequence_revision_unknown" : revision.localChanges ? "sequence_revision_local_included" : "sequence_revision_local_excluded");
+    add("QUALITY_REVISION_MISMATCH", {
+      qualityBase: qualityRevision?.base ?? scope.base ?? "-",
+      qualityTarget: qualityRevision?.target ?? scope.head ?? "-",
+      qualityLocal: workingTree(qualityRevision),
+      semanticBase: base ?? "-",
+      semanticTarget: target ?? "-",
+      semanticLocal: workingTree({ base, target, localChanges }),
+    }, { quality: qualityRevision, semantic: { base, target, localChanges } });
+  } else if (input.policy === "declared-scope" && scope.coversSemantic === false) {
+    add("QUALITY_SCOPE_MISMATCH", { subjects: scope.uncoveredSubjects.slice(0, 10).join(", ") });
   }
 
   const approved = reasons.length === 0;
@@ -250,6 +301,7 @@ export function assessQualityPrerequisite(input: AssessInput): QualityAssessment
       exitCode: typeof result?.exitCode === "number" ? result.exitCode : null,
       problemStages,
       warnings: result?.warnings?.length ?? 0,
+      requirementMetadata,
     },
     freshness,
     scope,

@@ -7,4 +7,5 @@ export * from "./approval.js";
 export * from "./reuse.js";
 export * from "./store.js";
 export * from "./plan.js";
+export * from "./target.js";
 export * from "./service.js";

@@ -76,7 +76,7 @@ O `evidence.kind` da entrada diz como:
 | `evidence.kind` | O JGates lê | A verificação falha quando |
 | --- | --- | --- |
 | `sarif` | SARIF 2.1.0: regra, mensagem, arquivo, linha, severidade, impressões digitais | há achados no nível de `failOn` ou acima (`error`, `warning` ou `note`; padrão `error`) |
-| `junit` | XML JUnit: casos com status, duração e texto da falha | algum caso falhou ou deu erro (`failOn: failure` ou `error`) |
+| `junit` | XML JUnit: casos com status, duração e texto da falha | falhas de asserção e erros de execução bloqueiam com `failOn: failure` e com `failOn: error` |
 | `checkstyle` | XML Checkstyle: arquivo, linha e severidade | há achados no nível de `failOn` ou acima (padrão `error`) |
 | `exit-code` | só o código de saída | o código não está em `successExitCodes` |
 
@@ -91,3 +91,11 @@ O build é uma preparação, nunca parte de uma execução, e pode usar a rede. 
 ## No CI
 
 O `jgates ci` segue a política de quem controla o pipeline. Com `execution.extensionImage: forbid`, qualquer imagem de extensão (o `.jgates/image` do projeto e qualquer ferramenta numa imagem que não seja a de ferramentas) é recusada. Com `pinned`, só imagens prontas nomeadas por digest (`nome@sha256:...`) são aceitas, uma imagem construída do Dockerfile do projeto não tem digest fixo e é recusada, e a imagem de ferramentas do job precisa ser a que este JGates fixa. Veja [CI](ci.pt-BR.md#imagens-e-extensões).
+
+## Alvo da execução e evidência do teste da ferramenta
+
+Os detalhes mostram o alvo configurado (imagem de extensão, imagem declarada ou host), a origem da versão e a saída salva do teste da ferramenta, quando disponível. Um código de saída fora dos códigos de sucesso reprova o teste. Se a ferramenta precisar de rede e a política bloquear o acesso, o teste explica qual verificação e política estão envolvidas. O catálogo integrado lista as condições de ativação por caminho e conteúdo nos dois idiomas.
+
+Relatórios importados precisam ter uma estrutura utilizável e contagens coerentes. Um relatório vazio ou inválido que não demonstre a execução deixa uma etapa obrigatória incompleta. Achados SARIF válidos ainda podem ser lidos após uma saída diferente de zero. O JGates mantém os bloqueios conhecidos quando outras evidências estão incompletas.
+
+Ao salvar um rascunho revisado de ferramenta própria, o JGates confere cada arquivo com a revisão analisada na prévia. A gravação é recusada se um arquivo mudar entre a prévia e o salvamento. Se a sessão de edição expirou, renove a sessão, confira a prévia atualizada e confirme novamente o rascunho.

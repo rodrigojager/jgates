@@ -314,5 +314,5 @@ test("cancelRunInEngine takes down only the registered, labelled projects and ki
   assert.deepEqual(objects.containers.map((c) => [c.name, c.state]).sort(), [["foreign", "running"], ["other", "running"]]);
   const down = engine.recorded().filter((c) => c[0] === "compose");
   assert.equal(down.length, 1);
-  assert.equal(runServices("run_c1").length, 0, "the registry is cleared");
+  assert.deepEqual(runServices("run_c1").map((project) => project.project), ["jgates-ws-bad"], "only successful cleanup clears the registered project");
 });

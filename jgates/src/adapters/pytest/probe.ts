@@ -38,7 +38,7 @@ function safeEnv(env: NodeJS.ProcessEnv): Record<string, string> {
   return probeEnv(env, { PATH: env.PATH ?? "", HOME: env.HOME ?? "", PYTHONDONTWRITEBYTECODE: "1", PYTHONIOENCODING: "utf-8" });
 }
 
-export function probePytest(env: NodeJS.ProcessEnv, cwd: string): PytestProbe {
+export function probePytest(env: NodeJS.ProcessEnv, cwd: string, { checkCoverage = true }: { checkCoverage?: boolean } = {}): PytestProbe {
   // Inside the image only: JGATES_PYTEST names the pytest command itself (a Node script stands for it through Node); the
   // versions are the image catalogue's, nothing is asked.
   const named = inImageOverride(env, "JGATES_PYTEST");
@@ -52,7 +52,7 @@ export function probePytest(env: NodeJS.ProcessEnv, cwd: string): PytestProbe {
       version: probeImageTool("pytest", env).version ?? "0.0.0",
       problem: null,
       detail: "",
-      coverage: probeImageTool("pytest-cov", env).problem === null,
+      coverage: checkCoverage && probeImageTool("pytest-cov", env).problem === null,
       command: true,
       executable: script ? process.execPath : abs,
       prefix: script ? [abs] : [],
@@ -68,7 +68,7 @@ export function probePytest(env: NodeJS.ProcessEnv, cwd: string): PytestProbe {
       version: image.version,
       problem: null,
       detail: "",
-      coverage: probeImageTool("pytest-cov", env).problem === null,
+      coverage: checkCoverage && probeImageTool("pytest-cov", env).problem === null,
       command: true,
       pythonMinor: python ? (/^(\d+\.\d+)/.exec(python)?.[1] ?? null) : null,
     };
@@ -89,6 +89,7 @@ export function probePytest(env: NodeJS.ProcessEnv, cwd: string): PytestProbe {
     versions.set(interpreter, known);
   }
   if (!known.version) return { python: interpreter, version: null, problem: "no_pytest", detail: interpreter, coverage: false };
+  if (!checkCoverage) return { python: interpreter, version: known.version, problem: null, detail: "", coverage: false };
   const help = spawnSync(interpreter, ["-m", "pytest", "--help", "--noconftest", "-p", "no:cacheprovider"], { encoding: "utf8", timeout: 60_000, cwd, env: safeEnv(env), windowsHide: true });
   const coverage = help.status === 0 && /--cov=\[?SOURCE/.test(help.stdout);
   return { python: interpreter, version: known.version, problem: null, detail: "", coverage };

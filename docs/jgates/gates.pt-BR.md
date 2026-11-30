@@ -20,6 +20,8 @@ jgates run --gates semantic --dry-run
 Semantic depois do Quality, se o pré-requisito do Quality seria atendido. A interface mostra o mesmo plano em uma nova
 validação (os gates são escolhidos em **O que validar**, e **Plano** mostra o plano dos dois) e na visão geral da sequência.
 
+Com `--semantic`, a prévia do Quality também informa se a revisão consultiva por IA está configurada, desligada ou inválida. Os problemas de configuração aparecem na prévia.
+
 ## Identidade das execuções e sequências
 
 - Execuções Quality são `run_...`, execuções Semantic são `sem_...` e uma sequência é `seq_...`. Um ID de execução nunca
@@ -35,7 +37,7 @@ validação (os gates são escolhidos em **O que validar**, e **Plano** mostra o
 O Semantic começa automaticamente só depois de uma aprovação do Quality completa, atual e não reduzida. Caso contrário a
 sequência para com um código de motivo e a execução Semantic não é criada: `QUALITY_FAILED`, `QUALITY_INCOMPLETE`,
 `QUALITY_REDUCED`, `QUALITY_INVALID`, `QUALITY_CANCELLED`, `QUALITY_ERROR`, `QUALITY_TIMEOUT`, `QUALITY_PARTIAL`,
-`SOURCE_CHANGED`, `SOURCE_UNVERIFIABLE`, `QUALITY_SCOPE_*`, `SEMANTIC_SETTINGS_CHANGED` e `QUALITY_COVERAGE_MISSING`.
+`SOURCE_CHANGED`, `SOURCE_UNVERIFIABLE`, `QUALITY_SCOPE_*`, `SEMANTIC_SETTINGS_CHANGED`, `QUALITY_REVISION_MISMATCH` (a execução do Quality analisou outra revisão ou outro estado de alterações locais que o alvo da revisão por IA) e `QUALITY_COVERAGE_MISSING`.
 
 ```bash
 jgates run --gates quality,semantic --manual-advance
@@ -48,6 +50,26 @@ jgates run --gates quality,semantic --reuse-quality
 - `--reuse-quality` reaproveita uma execução Quality anterior em vez de rodar o Quality de novo, só quando ela ainda é
   atual para a mesma fonte e escopo; a sequência registra essa procedência.
 - `--advance` continua uma sequência em espera quando o pré-requisito é atendido.
+
+Cancelar uma sequência solicita a parada da fase ativa e preserva a decisão de cada execução concluída. A sequência pode efetivar um cancelamento salvo após a saída do processo que a executava, inclusive no Windows. O cancelamento durante uma sequência na CLI retorna o código 130.
+
+## Escopo, comparações e repetição do Quality
+
+A CLI e a interface usam o alvo salvo no projeto: `selection.scope`, `selection.paths` e `selection.base` do `jgates.yml`. `jgates run` sem `--scope` também os segue. As opções explícitas da CLI têm precedência. Um plano combinado mostra o alvo resolvido para os dois gates e o provedor e modelo exatos da revisão por IA. O pré-requisito do Quality cobre todos os assuntos selecionados pela revisão e vincula o estado do código-fonte, as revisões comparadas e as configurações revisadas. Se esses dados mudarem, é preciso um novo plano ou aprovação. Um template obrigatório sem componente, uma ferramenta obrigatória indisponível ou uma verificação obrigatória de arquitetura indisponível bloqueia o início na CLI, na API e na interface. Verificações explicitamente opcionais continuam opcionais.
+
+Em um escopo de mudanças, o JGates compara os resultados com a base quando uma ferramenta precisa do projeto inteiro. Achados novos podem bloquear mesmo em arquivos que a mudança não tocou. O resultado lista separadamente os achados que já existiam, e o JGates reutiliza um resultado comparável da base para o mesmo commit e plano. Quando a base não pode ser verificada, o resultado fica incompleto. O escopo completo continua avaliando o projeto inteiro.
+
+Um commit inicial é comparado com a árvore vazia. Um clone raso sem o pai disponível informa a falta da base. As execuções por revisão leem a configuração do commit fixado e respeitam seus atributos de fim de linha. Entradas ilegíveis, erros ao listar arquivos e objetos Git LFS sem conteúdo no escopo deixam a atribuição incompleta. Resultado e Histórico informam as alterações da árvore de trabalho e os arquivos locais incluídos.
+
+O Histórico repete a solicitação salva com sua seleção, escopo e opções. Copiar para o agente usa as revisões Git analisadas quando disponíveis. Execuções antigas indicam campos ausentes. Um comando que usa a árvore de trabalho depende dos arquivos atuais.
+
+Planos exportados usam hashes SHA-256 canônicos para configurações e artefatos. A repetição confere esses hashes e reconhece caminhos equivalentes do workspace no Windows. Se ainda for preciso preparar o motor, o plano repetido preserva a ação de recuperação. Use `jgates config validate --revision <ref>` para verificar a configuração de um commit Git. A consulta à configuração informa a origem de um valor herdado de uma configuração mais abrangente.
+
+## Comando Quality independente
+
+O comando independente `quality-gate` aceita intervalos explícitos do Git e seleção de caminhos. Use `--scope-only` para ver os caminhos selecionados e omitidos sem executar ferramentas. Os intervalos usam o conteúdo das revisões fixadas no Git. O escopo distingue seleções ausentes, vazias, totalmente excluídas e sem alterações. As exclusões usam padrões do tipo gitignore, e inclusões explícitas podem restaurar caminhos excluídos. Os caminhos preservam espaços e acentos. As projeções temporárias são removidas após sucesso, falha ou cancelamento, salvo quando você solicita a retenção com `--keep-scope` (ou `QUALITY_GATE_KEEP_SCOPE=1`).
+
+O inicializador PowerShell `quality-gate.ps1` delega ao inicializador Node (o Node é obrigatório), encaminha os argumentos, preserva seu código de saída e usa a mesma alternativa local. Seu escopo padrão é `changed`, como no inicializador Node; antes ele forçava `full`, e `--scope full` mantém esse comportamento. `--no-pull` faz o Docker executar a imagem escolhida com `--pull=never`. A imagem precisa estar disponível localmente, ou a compilação fornecida pelo pacote precisa estar habilitada e disponível.
 
 ## Execuções Semantic
 

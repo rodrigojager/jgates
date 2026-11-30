@@ -4,7 +4,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
-import { patchYamlText, readRevision, writeFileAtomic } from "../codecs/yaml/index.js";
+import { patchYamlText, readRevision } from "../codecs/yaml/index.js";
+import { writeBytesAtomic } from "../documents/atomic.js";
 import { unifiedDiff } from "../documents/diff.js";
 import { BASE_ARG, EXTENSION_DIR, extensionPaths } from "./key.js";
 
@@ -242,11 +243,17 @@ export function planCustomTool(projectDir: string, request: CustomToolRequest): 
 }
 
 /** Writes the files of a plan (atomically, the Dockerfile first so a failure leaves no entry that points at nothing). */
-export function writeCustomTool(projectDir: string, plan: CustomToolPlan): string[] {
+export function writeCustomTool(projectDir: string, plan: CustomToolPlan, options?: { verify?: (change: FileChange) => void }): string[] {
   const written: string[] = [];
   const ordered = [...plan.changes].sort((a) => (a.file === TOOLS_FILE ? 1 : -1));
   for (const change of ordered) {
-    writeFileAtomic(path.join(path.resolve(projectDir), ...change.file.split("/")), change.after);
+    const absolute = path.join(path.resolve(projectDir), ...change.file.split("/"));
+    fs.mkdirSync(path.dirname(absolute), { recursive: true });
+    const stat = fs.statSync(absolute, { throwIfNoEntry: false });
+    writeBytesAtomic(absolute, Buffer.from(change.after, "utf8"), {
+      ...(stat ? { mode: stat.mode & 0o777 } : {}),
+      verify: () => options?.verify?.(change),
+    });
     written.push(change.file);
   }
   return written;

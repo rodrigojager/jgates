@@ -1,13 +1,15 @@
 import type { CommandModule } from "../command.js";
-import { EXIT_USAGE, reportError, writeJson } from "../output.js";
+import { EXIT_INTERNAL, EXIT_USAGE, reportError, writeJson } from "../output.js";
 import { translator } from "../../i18n/index.js";
 import { resolveHome } from "../../core/home/index.js";
 import { applyRetention, DEFAULT_RETENTION, planRetention } from "../../core/artifacts/index.js";
 import type { RetentionPolicy } from "../../core/artifacts/index.js";
+import { renderRetentionWorkspaces } from "../../core/cleanup/render.js";
 import { applyPiiFixRetention, planPiiFixRetention } from "../../core/pii-fix/index.js";
 
 const t = translator("gc");
 const tp = translator("pii");
+const cleanup = translator("cleanup");
 const MIB = 1024 * 1024;
 
 function parseNumber(raw: string | undefined): number | null | undefined {
@@ -53,6 +55,7 @@ export const command: CommandModule = {
     const piiFixBytes = piiFix.reduce((n, b) => n + b.bytes, 0);
     const piiFixApplied = yes ? applyPiiFixRetention(home, piiFix) : null;
     const applied = yes ? applyRetention(home, plan) : null;
+    const exit = applied?.skipped.some((s) => s.reason === "remove-failed") ? EXIT_INTERNAL : 0;
     const mode = applied ? "applied" : dry ? "dry-run" : "none";
 
     if (ctx.json) {
@@ -70,22 +73,26 @@ export const command: CommandModule = {
         piiFix: { expired: piiFix.map(({ dir: _dir, ...b }) => b), freedBytes: piiFixBytes },
         ...(applied ? { applied: { ...applied, piiFixRemoved: (piiFixApplied?.removed ?? []).map(({ dir: _dir, ...b }) => b) } } : {}),
       });
-      return 0;
+      return exit;
     }
     if (plan.runs.length === 0 && plan.missingWorkspaces.length === 0 && piiFix.length === 0) ctx.stdout(t("gc_text_nothing") + "\n");
     for (const b of piiFix) ctx.stdout(tp("pii_gc_text_backup", { workspace: b.workspaceId, id: b.fixId, bytes: b.bytes }) + "\n");
     for (const r of plan.runs) ctx.stdout(t("gc_text_run", { reason: r.reason, workspace: r.workspaceId, run: r.runId, bytes: r.bytes }) + "\n");
-    for (const w of plan.missingWorkspaces) {
-      ctx.stdout(t("gc_text_missing", { id: w.id, path: w.path, kept: w.keptRuns.length ? " " + t("gc_text_kept", { runs: w.keptRuns.join(", ") }) : "" }) + "\n");
-    }
+    for (const line of renderRetentionWorkspaces(plan.missingWorkspaces)) ctx.stdout(line + "\n");
     if (applied) {
       ctx.stdout(t("gc_text_summary_done", { count: applied.removedRuns.length, workspaces: applied.removedWorkspaces.length, bytes: applied.freedBytes }) + "\n");
-      for (const s of applied.skipped) ctx.stdout(t("gc_text_skipped", { path: s.path, reason: s.reason }) + "\n");
+      if (applied.alreadyAbsent.length) ctx.stdout(cleanup("cleanup_summary_done_absent", { count: applied.alreadyAbsent.length }) + "\n");
+      if (applied.refused.length + applied.refusedWorkspaces.length) ctx.stdout(cleanup("cleanup_summary_done_refused", { count: applied.refused.length + applied.refusedWorkspaces.length }) + "\n");
+      for (const run of applied.alreadyAbsent) ctx.stdout(t("gc_text_absent", { workspace: run.workspaceId, run: run.runId }) + "\n");
+      for (const s of applied.skipped) ctx.stdout(t("gc_text_skipped", { path: s.path, reason: cleanup(`cleanup_reason_${s.reason}`) }) + "\n");
+      for (const { id, kept } of applied.refusedWorkspaces) {
+        if (kept.length) ctx.stdout(t("gc_text_workspace_kept", { id, items: kept.join(", ") }) + "\n");
+      }
       if (piiFixApplied && piiFixApplied.removed.length > 0) ctx.stdout(tp("pii_gc_text_removed", { count: piiFixApplied.removed.length, bytes: piiFixApplied.freedBytes }) + "\n");
     } else if (plan.runs.length > 0 || plan.missingWorkspaces.some((w) => w.removable)) {
-      ctx.stdout(t(dry ? "gc_text_summary_dry" : "gc_text_summary_none", { count: plan.runs.length, bytes: plan.freedBytes }) + "\n");
+      ctx.stdout(t(dry ? "gc_text_summary_dry" : "gc_text_summary_none", { count: plan.runs.length, workspaces: plan.missingWorkspaces.filter((w) => w.removable).length, bytes: plan.freedBytes }) + "\n");
     }
     if (!applied && piiFix.length > 0) ctx.stdout(tp("pii_gc_text_pending", { count: piiFix.length, bytes: piiFixBytes }) + "\n");
-    return 0;
+    return exit;
   },
 };

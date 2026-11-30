@@ -2,6 +2,7 @@
 // an icon in a square that says the outcome (a warning, a check), the sentence, one line under it, and the actions
 // that settle it. A verdict never has a mascot beside it: the phases come right under it as cards.
 import type { ReactNode } from "react";
+import { createReportText } from "../../../../src/core/semantic/report-text";
 import { Icon, type IconName } from "../../components/icons";
 import { t, tOr } from "../../i18n";
 import type { SemanticReport } from "./ResultsView";
@@ -29,6 +30,7 @@ export function Verdict({ tone, title, rest, actions, className, testId, titleTe
 }
 
 const DECISION_TONE: Record<string, VerdictTone> = { passed: "green", failed: "red", invalid: "red", incomplete: "gold", cancelled: "gold" };
+const { headlineText } = createReportText({ t, tOr });
 
 /** The verdict of one review once it settled (nothing while it runs, or before it has a decision). */
 export function ReviewVerdict({ report }: { report: SemanticReport }) {
@@ -41,7 +43,8 @@ export function ReviewVerdict({ report }: { report: SemanticReport }) {
   // A method that does not apply sent nothing: said as that, not as a review that was left incomplete.
   const notApplicable = report.code === "METHOD_NOT_APPLICABLE";
   const tone: VerdictTone = notApplicable ? "blue" : (DECISION_TONE[report.decision] ?? "gold");
-  const title = notApplicable ? t("semres_verdict_not_applicable") : tOr(`semres_verdict_${report.decision}`, tOr(`semres_decision_${report.decision}`, report.decision));
+  const title = notApplicable ? t("semres_verdict_not_applicable")
+    : headlineText(report.headline) ?? tOr(`semres_verdict_${report.decision}`, tOr(`semres_decision_${report.decision}`, report.decision));
   const rest = t("semres_verdict_findings", { confirmed: report.confirmation.confirmed ?? 0, pending: report.confirmation["needs-validation"] ?? 0 });
   return <Verdict tone={tone} title={title} rest={rest} testId="semres-verdict" />;
 }

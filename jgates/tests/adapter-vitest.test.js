@@ -264,7 +264,7 @@ test("the report parsers read failures, load errors and the coverage summary", (
   assert.equal(parsed.ok, true);
   assert.deepEqual(parsed.counts, { total: 3, passed: 1, failed: 1, skipped: 1 });
   assert.equal(parsed.failures.length, 2);
-  assert.deepEqual(parsed.failures[0], { name: "suite works", file: "src/a.test.ts", line: 7, column: 12, message: "AssertionError: expected 1 to be 2", suite: false });
+  assert.deepEqual(parsed.failures[0], { name: "suite works", file: "src/a.test.ts", line: 7, column: 12, message: "AssertionError: expected 1 to be 2", suite: false, test: 0 });
   assert.equal(parsed.failures[1].suite, true);
   assert.equal(parsed.failures[1].file, "src/b.test.ts");
   assert.equal(adapter.parseVitestReport("not json", "/ws").ok, false);

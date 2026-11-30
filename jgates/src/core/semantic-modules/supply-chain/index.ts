@@ -25,7 +25,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { analyzeSupplyChain, type SupplyChainFinding } from "../../../adapters/supply-chain/analyze.js";
-import type { ArtifactCheck, ArtifactCheckContext, InvestigationModule, ModuleApplicability, ModuleApplicabilityInput, ModuleBriefInput, ModuleFinalizeInput, ModuleFinalizeOutput } from "../../semantic-executor/index.js";
+import { SEVERITY_SHAPE, type ArtifactCheck, type ArtifactCheckContext, type InvestigationModule, type ModuleApplicability, type ModuleApplicabilityInput, type ModuleBriefInput, type ModuleFinalizeInput, type ModuleFinalizeOutput } from "../../semantic-executor/index.js";
 import { briefJson, checkCandidates, checkVerdict, isObj, list, maskBrief, seenPaths, str } from "../complementary/shared.js";
 import { attachedQualityResult } from "./quality-evidence.js";
 
@@ -106,8 +106,8 @@ export function supplyFacts(input: Pick<ModuleApplicabilityInput, "readableFiles
 
 const factsOf = (inputs: Readonly<Record<string, unknown>> | undefined): SupplyFacts | null => (inputs?.facts as SupplyFacts | undefined) ?? null;
 
-const INTERPRET_SHAPE = `{"summary": "...", "signals": [{"signal_id": "S1", "assessment": "risk|benign|unknown", "reason": "...", "read": ["lockfiles or manifests you read for it"]}], "candidates": [{"title": "...", "path": "lockfile or manifest you read", "line": 12, "severity": "blocking|important|suggestion|nit", "rationale": "...", "signal_ids": ["S1"], "risk": "${RISKS.join("|")}"}]}`;
-const VERIFY_SHAPE = `{"candidateId": "C1", "confirmation": "confirmed|rejected|needs-validation", "reason": "...", "evidence": [{"path": "...", "line": 12, "note": "..."}], "severity": "optional correction", "exposure": "${EXPOSURES.join("|")}", "mitigation": "what removes or bounds the exposure"}`;
+const INTERPRET_SHAPE = `{"summary": "...", "signals": [{"signal_id": "S1", "assessment": "risk|benign|unknown", "reason": "...", "read": ["lockfiles or manifests you read for it"]}], "candidates": [{"title": "...", "path": "lockfile or manifest you read", "line": 12, "severity": "${SEVERITY_SHAPE}", "rationale": "...", "signal_ids": ["S1"], "risk": "${RISKS.join("|")}"}]}`;
+const VERIFY_SHAPE = `{"candidateId": "C1", "confirmation": "confirmed|rejected|needs-validation", "reason": "...", "evidence": [{"path": "...", "line": 12, "note": "..."}], "severity": "${SEVERITY_SHAPE} (optional correction)", "exposure": "${EXPOSURES.join("|")}", "mitigation": "what removes or bounds the exposure"}`;
 
 function checkInterpret(value: Record<string, unknown>, ctx: ArtifactCheckContext): ArtifactCheck {
   const problems: string[] = [];

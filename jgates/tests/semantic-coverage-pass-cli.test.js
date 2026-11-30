@@ -42,7 +42,7 @@ const UNREAD = ["jgates.yml", "pkg/version.py", "pyproject.toml", "requirements.
 const OUTSIDE = [".gitignore", "README.md", "cspell.json", "pkg/__init__.py"];
 const STAGED = [...CLAIMED, ...UNREAD, ...OUTSIDE].sort();
 const CLI = { claude: "claude-code", codex: "codex-cli" };
-const NOT_DECLARED = "the coverage pass asked a context to read it and the context did not";
+const NOT_DECLARED = "the coverage pass asked a context to read it and no artifact declared it as read";
 
 const gapsOf = (investigation, code) => investigation.coverage.gaps.filter((g) => g.code === code).map((g) => g.path).sort();
 const stageOf = (investigation, id) => investigation.stages.find((s) => s.id === id);
@@ -152,8 +152,8 @@ test("agent CLI, coverage pass: a context that read the files and did not declar
     assert.equal(result.complete, false);
     assert.equal(outcome.conclusion.status, "INCOMPLETE");
     // The reason names the files, for the person and in the record.
-    assert.equal(outcome.reason, `The review finished, but 5 files of the scope were never read (${UNREAD.join(", ")}), so it is not complete.`);
-    assert.equal(investigation.incomplete, `5 subject(s) to examine were never read (${UNREAD.join(", ")})`);
+    assert.equal(outcome.reason, `The review finished, but no artifact declared 5 files of the scope as read (${UNREAD.join(", ")}), so it is not complete.`);
+    assert.equal(investigation.incomplete, `5 subject(s) to examine were not declared as read by any artifact (${UNREAD.join(", ")})`);
     assert.deepEqual(gapsOf(investigation, "NOT_EXAMINED"), UNREAD);
     for (const g of investigation.coverage.gaps.filter((x) => x.code === "NOT_EXAMINED")) assert.equal(g.reason, NOT_DECLARED, g.path);
     assert.deepEqual(gapsOf(investigation, "OUT_OF_METHOD_FOCUS"), OUTSIDE);

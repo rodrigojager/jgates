@@ -74,12 +74,13 @@ test("Execução has controls for every key, presets plus Outro valor, and one s
     await expect(page.getByRole("switch", { name: "Aceitar o que o próprio projeto relata" })).toBeVisible();
     await expect(page.getByRole("switch", { name: "Parar na primeira falha" })).toHaveAttribute("aria-checked", "false");
     await expect(page.locator('[data-field="failFast"] select')).toHaveCount(0);
-    // Durations and sizes: presets, then Outro valor.
+    // Unset durations show the inherited default alongside explicit presets.
     const days = page.getByLabel("Idade máxima dos dados de vulnerabilidades", { exact: true });
-    expect(await days.locator("option").allTextContents()).toEqual(["1 dia", "3 dias", "7 dias", "14 dias", "30 dias", "Outro valor…"]);
-    await expect(days).toHaveValue("7");
+    expect(await days.locator("option").allTextContents()).toEqual(["Padrão herdado (7 dias)", "1 dia", "3 dias", "7 dias", "14 dias", "30 dias", "Outro valor…"]);
+    await expect(days).toHaveValue("__unset__");
     const timeout = page.getByLabel("Limite de tempo de cada verificação");
-    expect(await timeout.locator("option").allTextContents()).toEqual(["Sem limite", "30 segundos", "60 segundos", "120 segundos", "300 segundos", "600 segundos", "1800 segundos", "3600 segundos", "Outro valor…"]);
+    expect(await timeout.locator("option").allTextContents()).toEqual(["Padrão herdado (1800 segundos)", "30 segundos", "60 segundos", "120 segundos", "300 segundos", "600 segundos", "1800 segundos", "3600 segundos", "Outro valor…"]);
+    await expect(timeout).toHaveValue("__unset__");
     await noSingleOptionSelect(page, "Execução");
 
     // No button per field: one "Revisar e salvar", disabled until something changes.
@@ -142,7 +143,7 @@ test("Execução in English and with a conflicting external change", async ({ pa
       await expect(page.getByRole("heading", { name: "Execution", level: 1 })).toBeVisible();
       await expect(page.getByRole("switch", { name: "Accept what the project reports about itself" })).toBeVisible();
       const days = page.getByLabel("Maximum age of the vulnerability data");
-      expect(await days.locator("option").allTextContents()).toEqual(["1 day", "3 days", "7 days", "14 days", "30 days", "Other value…"]);
+      expect(await days.locator("option").allTextContents()).toEqual(["Inherited default (7 days)", "1 day", "3 days", "7 days", "14 days", "30 days", "Other value…"]);
       await page.getByRole("radio", { name: "Forbid" }).check();
       // The file changes behind the review (after the diff was shown): the save reports it instead of overwriting.
       const root = path.join(fixture.dir, "jgates.yml");

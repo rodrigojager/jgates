@@ -46,6 +46,7 @@ const entry = (code: string, action: ReasonActionSpec): ReasonEntry => ({ code, 
 export const REASONS: Readonly<Record<string, ReasonEntry>> = Object.freeze({
   ENGINE_NOT_INSTALLED: entry("ENGINE_NOT_INSTALLED", { kind: "link", url: DOCKER_DESKTOP_URL }),
   ENGINE_STOPPED: entry("ENGINE_STOPPED", { kind: "none" }),
+  ENGINE_UNREACHABLE: entry("ENGINE_UNREACHABLE", { kind: "route", route: "environment" }),
   ENGINE_LOW_MEMORY: entry("ENGINE_LOW_MEMORY", { kind: "link", url: DOCKER_RESOURCES_URL }),
   DISK_LOW: entry("DISK_LOW", { kind: "route", route: "preferences/storage" }),
   IMAGE_MISSING: entry("IMAGE_MISSING", { kind: "command", command: "jgates setup" }),
@@ -92,12 +93,12 @@ export function engineLabel(runtime: string | null | undefined): string {
 }
 
 /** The codes whose text and instructions are about the engine: they name it, and only Docker's carry Docker's own help. */
-const ENGINE_TEXT_CODES = new Set(["ENGINE_NOT_INSTALLED", "ENGINE_STOPPED", "ENGINE_LOW_MEMORY", "ENGINE_LOST", "UNSUPPORTED_PLATFORM"]);
+const ENGINE_TEXT_CODES = new Set(["ENGINE_NOT_INSTALLED", "ENGINE_STOPPED", "ENGINE_UNREACHABLE", "ENGINE_LOW_MEMORY", "ENGINE_LOST", "UNSUPPORTED_PLATFORM"]);
 
 /**
  * Text and action of a code in a language (default: the process language). Throws for a code with no entry.
  * The engine codes take `engine` (the name from `engineLabel`, "Docker" when not given); for any engine but Docker the
- * action of the code (a Docker page to open) does not apply, so it becomes a plain "check <engine>" without a link.
+ * Docker-specific actions become a plain "check <engine>" for other engines. In-app routes work for all engines.
  */
 export function resolveReason(code: string, params: Params = {}, locale?: string): ResolvedReason {
   const found = isReasonCode(code) ? REASONS[code] : undefined;
@@ -109,7 +110,7 @@ export function resolveReason(code: string, params: Params = {}, locale?: string
   return {
     code,
     message: t(found.textKey, named),
-    action: notDocker
+    action: notDocker && kind !== "route"
       ? { kind: "none", label: t("reason_ENGINE_OTHER_action", named) }
       : { kind, ...(command !== undefined ? { command } : {}), ...(url !== undefined ? { url } : {}), ...(route !== undefined ? { route } : {}), label: t(found.actionLabelKey, named) },
   };

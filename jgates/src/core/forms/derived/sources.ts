@@ -88,6 +88,7 @@ const TABLE: Partial<Record<string, Record<string, ValueSource>>> = {
   root: {
     "extends[]": file("\\.ya?ml$"),
     "selection.profile": src("profile"),
+    "selection.base": src("git-ref"),
     "selection.paths[]": folder(true),
     "templates[].source": src("template"),
     "templates[].match.languages[]": src("language"),

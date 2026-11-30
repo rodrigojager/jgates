@@ -176,6 +176,8 @@ evidence it awaits. "Not applicable" on a row, a section or a chapter opens a di
 entry to be written, then offers an undo; it is disabled, with the reason, in governed mode. The Quality result, the
 Semantic result and the overview link to it.
 
+The level label identifies the default, the project's choice or a temporary option. Selecting the level already saved by the project keeps the project label. The map confirms a saved change as soon as `.jgates/asvs.json` is written.
+
 ## The project file `.jgates/asvs.json`
 
 ```json

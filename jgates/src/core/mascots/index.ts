@@ -80,7 +80,7 @@ export interface MascotDomainView {
   excluded: number;
   runOnlyExcluded: number;
   progress: { completed: number; total: number } | null;
-  checks: Array<{ id: string; label: string; enabled: boolean; origin: string | null; reason: string; status: MascotStatus; closed: boolean; subdimension: string | null; tags: string[] }>;
+  checks: Array<{ id: string; label: string; enabled: boolean; origin: string | null; reason: string; status: MascotStatus; closed: boolean; subdimension: string | null; tags: string[]; credit: { state: "credited" | "uncredited"; evidence: string; tool: string; reason: string | null } }>;
 }
 export interface MascotSnapshot {
   schemaVersion: 1;
@@ -89,6 +89,7 @@ export interface MascotSnapshot {
   revision: string;
   context: "configuration" | "run";
   settled: boolean;
+  stopped: NonNullable<RunResult["stopped"]>["cause"] | null;
   reduced: boolean;
   cancelling: boolean;
   evidenceUnavailable: boolean;
@@ -110,14 +111,20 @@ const terminal = (state: string) => state !== "pending" && state !== "running";
 const stageKey = (item: PlanItem) => item.adapter === "quality-bridge" ? item.tool : item.id;
 const stepKey = (item: PlanItem) => item.command?.invocation ?? (item.adapter === "quality-bridge" ? "quality-bridge" : item.tool);
 
-function stageStatus(stage: ResultStage | undefined, trust: boolean): MascotStatus {
+function stageStatus(stage: ResultStage | undefined, trust: boolean, credited: boolean): MascotStatus {
   if (!stage) return "incomplete";
   if (stage.state === "pending") return "waiting";
   if (stage.state === "running") return "processing";
   if (stage.state !== "completed") return stage.state;
   if ((stage.blockingViolations ?? 0) > 0) return "failed";
   if (stage.interpreted === false || (stage.selfReported && !trust)) return "incomplete";
-  return stage.interpreted === true && stage.blockingViolations === 0 ? "passed" : "finished";
+  return credited && stage.interpreted === true && stage.blockingViolations === 0 ? "passed" : "finished";
+}
+
+function coverageStatuses(checks: MascotDomainView["checks"]): MascotStatus[] {
+  const passed = checks.some((check) => check.status === "passed");
+  // An uncredited check that finished cannot veto the evidence of another check that passed.
+  return checks.filter((check) => !(passed && check.status === "finished" && check.credit.state === "uncredited")).map((check) => check.status);
 }
 
 /** Read-only presentation: no inferred tool names, no approval decisions, no duplicated composite evidence. */
@@ -189,12 +196,13 @@ export function projectMascots(input: {
       let status: MascotStatus;
       const s = stages.get(i.id) ?? stages.get(id);
       const step = steps.get(stepKey(i));
+      const credited = i.uncredited === undefined;
       if (!i.state.enabled) status = "disabled";
       else if (context === "configuration") status = i.availability.status === "available" ? "waiting" : "blocked";
-      else if (s && terminal(s.state)) status = stageStatus(s, trust);
+      else if (s && terminal(s.state)) status = stageStatus(s, trust, credited);
       else if (running && step?.state === "running") status = "processing";
       else if (step?.state === "blocked") status = step.cause === "cancelled" ? "cancelled" : "blocked";
-      else if (eventStages.has(id)) status = stageStatus(eventStages.get(id), trust);
+      else if (eventStages.has(id)) status = stageStatus(eventStages.get(id), trust, credited);
       else if (step?.state === "completed") status = "finished";
       else if (running) status = "waiting";
       else status = result?.decision === "cancelled" ? "cancelled" : "incomplete";
@@ -202,7 +210,10 @@ export function projectMascots(input: {
       const reason = s?.reason ?? eventStages.get(id)?.reason ?? (step?.state === "blocked" ? step.cause : undefined) ?? i.reason.message;
       const own = placementOf(i);
       const tags = [...(tagsOf.get(stageKey(i)) ?? [])].filter((c) => c !== i.capabilities[0]);
-      return { id, label: i.label, enabled: i.state.enabled, origin: i.state.origin, reason, status, closed, subdimension: own?.sub ?? null, tags };
+      const credit: MascotDomainView["checks"][number]["credit"] = {
+        state: credited ? "credited" : "uncredited", evidence: i.output?.format ?? "", tool: i.tool, reason: i.uncredited ?? null,
+      };
+      return { id, label: i.label, enabled: i.state.enabled, origin: i.state.origin, reason, status, closed, subdimension: own?.sub ?? null, tags, credit };
     });
     const subdimensions = MASCOT_SUBDIMENSIONS[domain].map((sub): MascotSubdimensionView => {
       const here = checks.filter((c) => c.subdimension === sub);
@@ -210,13 +221,13 @@ export function projectMascots(input: {
       const subIds = new Set(chosen.flatMap((c) => [c.id, ...items.filter((i) => stageKey(i) === c.id).map((i) => i.id)]));
       const subFindings = chosen.some((c) => c.status === "failed") || (result?.findings ?? []).some((f) => subIds.has(f.stageId) && !f.waived && f.blocking);
       if (!chosen.length) return { id: sub, covered: false, status: "not_covered", hasFindings: false, checks: here.map((c) => c.id) };
-      const statuses = chosen.map((c) => c.status);
+      const statuses = coverageStatuses(chosen);
       const order: MascotStatus[] = ["processing", "error", "timeout", "blocked", "cancelled", "incomplete", "finished", "waiting"];
       const status: MascotStatus = subFindings ? "failed" : (order.find((s) => statuses.includes(s)) ?? (statuses.every((s) => s === "not_applicable") ? "not_applicable" : "passed"));
       return { id: sub, covered: true, status, hasFindings: subFindings, checks: here.map((c) => c.id) };
     });
     const selected = checks.filter((c) => c.enabled);
-    const statuses = selected.map((c) => c.status);
+    const statuses = coverageStatuses(selected);
     const ids = new Set([...unique.keys(), ...items.map((i) => i.id)]);
     const findings = (result?.findings ?? []).filter((f) => ids.has(f.stageId) && !f.waived);
     const hasFindings = statuses.includes("failed") || findings.some((f) => f.blocking);
@@ -248,6 +259,7 @@ export function projectMascots(input: {
     schemaVersion: 1, runId, planHash: plan?.planHash ?? null,
     revision: `${sorted.at(-1)?.sequence ?? 0}:${result?.finishedAt ?? ""}:${result?.partial === true ? "partial" : "final"}`,
     context, settled: context === "run" && !running, reduced: result?.reduced ?? plan?.selection.reduced ?? false,
+    stopped: result?.stopped?.cause ?? null,
     cancelling: running && cancelling, evidenceUnavailable: !plan, domains,
   };
 }

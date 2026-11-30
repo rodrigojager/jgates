@@ -5,6 +5,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { promptFileProblems } from "../../adapters/semantic-gate/prompts.js";
 import { writeBytesAtomic } from "../../core/documents/atomic.js";
 import { unifiedDiff } from "../../core/documents/diff.js";
 import { hashBytes, readRevision } from "../../core/codecs/yaml/index.js";
@@ -104,15 +105,19 @@ function copyConfig(from: string, to: string): void {
   copy(CONFIG_DIR);
 }
 
+type CheckDiagnostic = ConfigDiagnostic & { inThisFile: boolean };
+
 interface CheckResult {
   valid: boolean;
-  diagnostics: Array<ConfigDiagnostic & { inThisFile: boolean }>;
+  diagnostics: CheckDiagnostic[];
+  warnings: CheckDiagnostic[];
 }
 
 /** Syntax, schema and references of `text` standing in for `file`; the project on disk is never touched. */
 function check(server: ServerContext, file: string, text: string): CheckResult {
   const kind = kindOf(file);
   const out: ConfigDiagnostic[] = [];
+  const warnings: CheckDiagnostic[] = [];
   if (Buffer.byteLength(text, "utf8") > MAX_BYTES) {
     out.push({ kind: "syntax", code: "TOO_LARGE", file, path: "", pathSegments: [], message: routeText("route_file_too_large") });
   } else if (kind === "template") {
@@ -126,7 +131,25 @@ function check(server: ServerContext, file: string, text: string): CheckResult {
       copyConfig(server.projectDir, tmp);
       fs.mkdirSync(path.dirname(path.join(tmp, file)), { recursive: true });
       fs.writeFileSync(path.join(tmp, file), text);
-      out.push(...loadProjectConfig(tmp).diagnostics);
+      const config = loadProjectConfig(tmp);
+      out.push(...config.diagnostics);
+      const root = config.byKind.root?.value as { extensions?: { "semantic-gate"?: { prompts?: unknown } } } | undefined;
+      // The staged root includes the draft. Its prompt paths resolve in the real configuration folder.
+      for (const problem of promptFileProblems(root?.extensions?.["semantic-gate"]?.prompts, server.projectDir)) {
+        const key = problem.segments.join(".");
+        const inThisFile = file === ROOT_FILE;
+        const location = inThisFile ? lineOfPath(text, file, key) : null;
+        warnings.push({
+          kind: "reference",
+          code: problem.code,
+          file: ROOT_FILE,
+          path: key,
+          pathSegments: problem.segments,
+          message: routeText(problem.code === "PROMPT_FILE_MISSING" ? "route_ref_prompt_missing" : "route_ref_prompt_outside", { file: problem.file }),
+          inThisFile,
+          ...(location?.resolved ? { line: location.line, column: location.column } : {}),
+        });
+      }
       if (kind === "other") {
         const parsed = parseYamlText(text, file);
         out.push(...parsed.diagnostics);
@@ -144,7 +167,7 @@ function check(server: ServerContext, file: string, text: string): CheckResult {
     return true;
   });
   const diagnostics = unique.map((d) => ({ ...d, inThisFile: d.file === file }));
-  return { valid: diagnostics.length === 0, diagnostics };
+  return { valid: diagnostics.length === 0, diagnostics, warnings };
 }
 
 // ---- the files --------------------------------------------------------------------------------------------------

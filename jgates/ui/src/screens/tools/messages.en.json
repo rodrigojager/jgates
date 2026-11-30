@@ -219,6 +219,7 @@
   "ctl_test_running": "Testing...",
   "ctl_test_progress": "Building the image and running the tool. This can take a few minutes.",
   "ctl_result_ok": "The tool ran and the report was read: no findings.",
+  "ctl_result_failed": "The tool failed the check.",
   "ctl_result_findings": "{count, plural, one {The tool ran and the report was read: # finding.} other {The tool ran and the report was read: # findings.}}",
   "ctl_result_unreadable": "The tool ran, but its report could not be read.",
   "ctl_result_blocked": "The test could not start.",

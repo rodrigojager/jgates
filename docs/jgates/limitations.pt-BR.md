@@ -20,7 +20,7 @@ Esta página reúne o que o JGates ainda não faz, o que não foi testado e os c
 - **macOS.** Nenhum teste rodou num Mac real. A matriz de compatibilidade mostra "não testado em máquina real" na coluna do macOS para todos os adaptadores. O caminho da pasta de dados no macOS (`~/Library/Application Support/jgates`) existe no código e é coberto só por um teste unitário.
 - **Windows.** A suíte automática roda no Linux. Numa máquina com Windows 10 e Docker Desktop, o fluxo do primeiro uso foi conferido à mão: a instalação global a partir do tarball do `npm pack` (com o `jgates` no `Path`), `init`, `plan`, `run` e `ui`. A própria suíte ainda tem falhas próprias no Windows (caminhos comparados com caixa de letras diferente, verificações que exigem POSIX: permissões `0600`, cancelamento por grupo de processos, links simbólicos); os testes que dependem do Windows estão marcados e pulam fora dele, com o motivo. O comando `winget` da receita do Docker não foi executado. Antes de confiar no JGates em outra máquina Windows, rode a suíte lá (o `node scripts/smoke-install.mjs` repete a prova de instalação).
 - **Motores que não são o Docker.** As verificações usam a linha de comando do Docker. Espera-se que o Rancher Desktop e o Podman Desktop funcionem pelo comando `docker` deles ou por `JGATES_CONTAINER_RUNTIME`, mas só o Docker foi exercitado.
-- **Leitor de tela e novas telas Revisar.** As verificações anteriores de acessibilidade usaram axe (WCAG 2.2 AA, nenhuma violação crítica ou séria nos temas claro, escuro e do sistema), teclado e movimento reduzido. Nenhum leitor de tela real foi usado. Os novos controles Revisar passaram só pela verificação de tipos da interface; a verificação real de teclado/Esc, tema, idioma, responsividade e axe continua pendente.
+- **Leitor de tela e novas telas Revisar.** As verificações anteriores de acessibilidade usaram axe (WCAG 2.2 AA, nenhuma violação crítica ou séria nos temas claro, escuro e do sistema), teclado e movimento reduzido. Nenhum leitor de tela real foi usado. Testes direcionados no navegador cobrem fluxos de revisão nos dois idiomas. A revisão completa de teclado, tema, layout responsivo e axe continua pendente.
 - **Instalação direta do GitHub.** `npm install --prefix <pasta> git+https://github.com/rodrigojager/jgates` e `npm install git+https://github.com/rodrigojager/jgates` dentro de um projeto foram conferidos à mão com um clone local (`git+file://`, npm 11), inclusive numa pasta com espaço no caminho: `jgates --version` funcionou. Não estão na suíte automática, e o download do próprio GitHub não foi exercitado. O caminho que a suíte testa é o tarball do `npm pack` (veja [primeiros passos](getting-started.pt-BR.md)).
 - **A imagem pública de ferramentas é para Linux x86-64 (`linux/amd64`).** Para máquinas sem acesso ao registro, use `jgates tools export` e `import` para transferir a imagem.
 
@@ -78,17 +78,9 @@ O `THIRD_PARTY_NOTICES.md` (na raiz do repositório) lista todos os componentes.
 - **Licenças não verificadas offline.** As licenças dos scanners nas imagens (Gitleaks, Trivy, OSV-Scanner, Checkov, editorconfig-checker, ls-lint, protolint e outros) vêm do que o projeto de origem declara e estão marcadas como "upstream, não reverificada offline" no `THIRD_PARTY_NOTICES.md`. Confira o `LICENSE` de origem antes de redistribuir uma imagem.
 - `axe-core` e `@axe-core/playwright` são MPL-2.0 e servem só aos testes; não entram no `dist/`.
 
-## Controles marcados como indisponíveis na interface
-
-Os quatro controles de `execution.budgets.*` em **Execução**, em **Projeto > Regras e configuração**, gravam os limites no arquivo. O motor não aplica esses limites. Cada controle tem o atributo `data-control-unavailable` e mostra o motivo no campo.
-
-O que já funciona: `execution.failFast` (age como `--fail-fast`), `execution.dataMaxAgeDays` e `coverage.minimum`, com um mínimo por componente. Sem `coverage.minimum`, o `fail_under` do próprio componente (`.coveragerc`, `pyproject.toml`, `setup.cfg` ou `tox.ini`) é o mínimo.
-
 ## Resultado e interface
 
-- **Filtro por componente nos achados.** A lista de achados da tela de resultado só mostraria um filtro por componente se algum achado tivesse `component`; o `finding` do `result.json` não tem esse campo (só as métricas têm), então o filtro nunca aparece. Acrescentá-lo exige um campo novo no resultado e os adaptadores preenchendo-o.
 - **Modo governado detectado por variável.** A interface sabe que o modo é governado pela variável `JGATES_POLICY_DIR` no ambiente do servidor. Nesse modo os campos ficam travados e as rotas de escrita respondem 403 `GOVERNED_LOCKED`.
-- **Dois bloqueios da revisão do plano só na interface.** Um template obrigatório sem componente e uma ferramenta ou arquitetura indisponível bloqueiam o botão de executar, mas a CLI e o `POST /api/runs` ainda aceitam o plano.
 - **Salvar em lote.** A área de uma ferramenta salva um arquivo por vez.
 - **Modo política.** Com `jgates ui --policy <pasta>` a interface edita a pasta da política de CI; as telas que validam um projeto (plano e execução) ficam indisponíveis nesse modo (409 `POLICY_MODE_UNAVAILABLE`).
 

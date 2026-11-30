@@ -6,6 +6,7 @@ import { useToast } from "../components/Toast";
 import { t } from "../i18n";
 import { FolderBrowser } from "./FolderBrowser";
 import { useShell, type WorkspaceChoice } from "./shell-context";
+import { CopyCommand } from "./states";
 
 /**
  * Button of the sidebar plus the dialog behind it. A session serves one workspace, so choosing another asks the server
@@ -95,16 +96,19 @@ function SwitchDialog({ onClose }: { onClose: () => void }) {
             <div className="grow">
               <strong>{w.name}</strong>
               <div className="small muted mono">{w.path}</div>
-              <div className="small muted">
-                {w.exists ? (
-                  <>
-                    <Icon name="branch" />
-                    {w.branch ?? t("ws_no_branch")}
-                  </>
-                ) : (
-                  t("ws_missing")
-                )}
-              </div>
+              {w.exists ? (
+                <div className="small muted">
+                  <Icon name="branch" />
+                  {w.branch ?? t("ws_no_branch")}
+                </div>
+              ) : (
+                <div className="stack">
+                  <div className="small muted">{t("ws_missing")}</div>
+                  <a href="#/preferences/storage" onClick={onClose}>{t("ws_relink_storage")}</a>
+                  <div className="small muted">{t("ws_relink_command_hint")}</div>
+                  <CopyCommand command={`jgates workspaces relink ${w.id} --cwd <new folder>`} />
+                </div>
+              )}
             </div>
             {w.current ? (
               <span className="pill green">{t("ws_current")}</span>

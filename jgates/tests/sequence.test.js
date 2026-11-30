@@ -48,10 +48,11 @@ function result(overrides = {}) {
 }
 
 function evidence({ res = result(), source = SOURCE(), recorded = true, scope = { requested: "full", effective: "full", paths: [], base: null, head: null, note: null } } = {}) {
-  return { runId: res.runId, result: res, identity: { source }, identityRecorded: recorded, planScope: scope };
+  return { runId: res.runId, result: res, identity: { source }, identityRecorded: recorded, planScope: scope, analyzed: { commit: source.commit, localChanges: source.dirty } };
 }
 
 const assess = (ev, more = {}) => seq.assessQualityPrerequisite({ quality: ev, current: SOURCE(), policy: "declared-scope", semanticScope: null, ...more });
+const resolvedScope = (mode, subjects = [], base = null) => ({ mode, subjects, requested: [], base, target: SOURCE().commit, localChanges: false, scopeHash: SOURCE().id });
 
 test("the --gates flag accepts quality, semantic, both and comma lists, ordered Quality first; anything else is refused", () => {
   assert.deepEqual(seq.parseGatesFlag(["semantic,quality"]), { ok: true, gates: ["quality", "semantic"] });
@@ -113,17 +114,17 @@ test("a changed source pauses (stale); an untraceable, legacy or unrecorded sour
 
 test("scoped Quality: declared-scope approves its declared scope when it covers the Semantic subjects; repository needs repository coverage", () => {
   const scoped = { requested: "paths", effective: "paths", paths: ["src/core"], base: null, head: null, note: null };
-  const inside = { mode: "selected", subjects: ["src/core/a.js", "src/core"], base: null };
+  const inside = resolvedScope("selected", ["src/core/a.js", "src/core"]);
   const ok = assess(evidence({ scope: scoped }), { semanticScope: inside });
   assert.equal(ok.approved, true);
   assert.equal(ok.scope.completion, "complete");
   assert.equal(ok.scope.repositoryCoverage, "declared-scope", "completing a scope is not covering the repository");
   assert.equal(ok.scope.coversSemantic, true);
 
-  const outside = assess(evidence({ scope: scoped }), { semanticScope: { mode: "selected", subjects: ["src/core/a.js", "src/other/b.js"], base: null } });
+  const outside = assess(evidence({ scope: scoped }), { semanticScope: resolvedScope("selected", ["src/core/a.js", "src/other/b.js"]) });
   assert.equal(outside.code, "QUALITY_SCOPE_MISMATCH");
   assert.deepEqual(outside.scope.uncoveredSubjects, ["src/other/b.js"]);
-  assert.equal(assess(evidence({ scope: scoped }), { semanticScope: { mode: "full", subjects: [], base: null } }).code, "QUALITY_SCOPE_MISMATCH", "a scoped Quality run never approves a whole-repository review");
+  assert.equal(assess(evidence({ scope: scoped }), { semanticScope: resolvedScope("full") }).code, "QUALITY_SCOPE_MISMATCH", "a scoped Quality run never approves a whole-repository review");
 
   const strict = assess(evidence({ scope: scoped }), { semanticScope: inside, policy: "repository" });
   assert.equal(strict.code, "QUALITY_SCOPE_NOT_PERMITTED");
@@ -133,13 +134,14 @@ test("scoped Quality: declared-scope approves its declared scope when it covers 
   assert.equal(widened.approved, true);
   assert.equal(widened.scope.repositoryCoverage, "repository");
 
-  const changed = { requested: "changed", effective: "changed", paths: [], base: "main", head: null, note: null };
-  assert.equal(assess(evidence({ scope: changed }), { semanticScope: { mode: "incremental", subjects: [], base: "main" } }).approved, true);
-  assert.equal(assess(evidence({ scope: changed }), { semanticScope: { mode: "incremental", subjects: [], base: "other" } }).code, "QUALITY_SCOPE_MISMATCH");
+  const base = "a".repeat(40);
+  const changed = { requested: "changed", effective: "changed", paths: [], base, head: null, note: null };
+  assert.equal(assess(evidence({ scope: changed }), { semanticScope: resolvedScope("incremental", [], base) }).approved, true);
+  assert.equal(assess(evidence({ scope: changed }), { semanticScope: resolvedScope("incremental", [], "b".repeat(40)) }).code, "QUALITY_REVISION_MISMATCH");
 });
 
 test("the sequence coverage keeps each gate's completion apart from repository coverage and never makes a blanket claim", () => {
-  const full = seq.qualityScopeReport(evidence(), { mode: "full", subjects: [], base: null });
+  const full = seq.qualityScopeReport(evidence(), resolvedScope("full"));
   const passed = { decision: "passed", complete: true };
   const repo = seq.sequenceCoverage(full, { mode: "full", subjects: 0, result: passed }, true);
   assert.equal(repo.approvedScope, "repository");

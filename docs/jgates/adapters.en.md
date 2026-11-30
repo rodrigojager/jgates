@@ -121,3 +121,9 @@ Go, Rust and .NET have templates of their own for lint, build, tests and depende
 ## Operating systems
 
 Every tool runs in a `linux/amd64` container. Linux: tested. Windows: the first-run flow was checked by hand on Windows 10 with Docker Desktop (see [limitations](limitations.en.md)); the tests that depend on Windows are marked and skip elsewhere. macOS: not tested on a real Mac. The installation proof is in [getting started](getting-started.en.md).
+
+## Architecture coverage
+
+Architecture resolves a file to its deepest owning component. Generated layer membership follows ownership and language. Missing ownership, missing layer targets, truncated discovery and unresolved imports can leave coverage incomplete. Covered violations still block. Cycle diagnostics show directed paths that return to their start.
+
+Results show graph coverage and evaluated policies separately. A native policy with zero evaluated rules leaves required policy coverage incomplete. Set `graphOnly: true` on the adapter instance for an explicit graph-only run. Declared cycle and boundary rules are credited when evaluated. Architecture shows the latest available archived evidence per instance, with counts, reasons and samples, even if more recent runs omitted the check. Legacy, missing or damaged evidence is distinguished from a recorded zero.

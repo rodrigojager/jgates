@@ -4,7 +4,7 @@ import type { CommandModule } from "../command.js";
 import { EXIT_INTERNAL, EXIT_USAGE, reportError, writeJson } from "../output.js";
 import { translator } from "../../i18n/index.js";
 import { isYes, lineTerminal } from "../../core/install/index.js";
-import { compare, describeInstallation, findPackageDir, installCommand, remoteCommit, runInstall, UpdateError } from "../../core/update/index.js";
+import { compare, describeInstallation, findPackageDir, installCommand, resolveRemoteRef, runInstall, UpdateError, type ResolvedRemoteRef } from "../../core/update/index.js";
 
 const t = translator("update");
 const short = (commit: string | null): string => (commit ? commit.slice(0, 12) : "?");
@@ -36,9 +36,9 @@ export const command: CommandModule = {
     if (!repository) return reportError(ctx, ctx.json, "NO_REPOSITORY", t("update_no_repository"), null, EXIT_INTERNAL);
 
     if (!ctx.json) ctx.stderr(t("update_text_asking", { repository, ref }) + "\n");
-    let latest: string;
+    let target: ResolvedRemoteRef;
     try {
-      latest = remoteCommit(repository, ref);
+      target = resolveRemoteRef(repository, ref);
     } catch (e) {
       if (e instanceof UpdateError) {
         const code = e.code;
@@ -48,6 +48,7 @@ export const command: CommandModule = {
       }
       throw e;
     }
+    const { commit: latest, ref: resolvedRef, kind: refKind } = target;
     const state = compare(installed, latest);
     const install = installCommand(installed, repository, latest);
     const manual = t(installed.kind === "clone" ? "update_manual_clone" : "update_manual_global", { repository: repository.replace(/^git\+/, ""), ref, packageDir: installed.packageDir });
@@ -62,6 +63,8 @@ export const command: CommandModule = {
           installation: { kind: installed.kind, packageDir: installed.packageDir, prefix: installed.prefix, commit: installed.commit, dirty: installed.dirty },
           repository,
           ref,
+          resolvedRef,
+          refKind,
           latest,
           state,
           command: install,
@@ -74,7 +77,7 @@ export const command: CommandModule = {
 
     if (!ctx.json) {
       ctx.stdout(t("update_text_installed", { version: installed.version, commit: short(installed.commit), kind: t(`update_kind_${installed.kind}`), dirty: installed.dirty ? t("update_text_dirty") : "" }) + "\n");
-      ctx.stdout(t("update_text_latest", { ref, commit: short(latest) }) + "\n");
+      ctx.stdout(t("update_text_latest", { ref: resolvedRef, commit: short(latest) }) + "\n");
       ctx.stdout(t(`update_state_${state.replace(/-/g, "_")}`) + "\n");
     }
     if (state === "up-to-date" || ctx.options.check === true) return report(null);

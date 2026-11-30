@@ -21,6 +21,7 @@
   "mutation_no_report": "The engine produced no readable result (code {code}): {detail}",
   "mutation_exit_error": "The mutation engine ended with code {code}: {detail}",
   "mutation_invalid_output": "The mutation result could not be interpreted: {detail}",
+  "mutation_accounting_incomplete": "The mutation score was not measured because accounting is incomplete. Reported total: {total}. Counted: {accounted} ({killed} killed, {timedOut} timed out, {survived} survived, {notCovered} not covered, {excluded} excluded, {unfinished} unfinished, {unknown} with unknown status).",
   "mutation_no_mutants": "The engine produced no mutant to judge (nothing in scope, or every mutant was excluded): no score was measured.",
   "mutation_survived": "{file}:{line}: mutant {mutator} survived ({replacement}); no test fails when the code is changed this way.",
   "mutation_not_covered": "{file}:{line}: mutant {mutator} is not covered ({replacement}); no test reaches this code.",

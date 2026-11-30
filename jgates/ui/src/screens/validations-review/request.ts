@@ -1,6 +1,7 @@
 // The request one validation is built from: what "Escolher" collects and "Revisar" turns into a plan. Hash routes carry no
 // query string in this application, so the request travels in memory (and in sessionStorage, to survive a reload).
-import { quoteArg } from "../../app/shell-quote";
+import { commandLine, LEGACY_REQUEST_FIELDS, requestFlags, type RequestFlags } from "../../../../src/core/plan/request-args.js";
+import { isWindowsBrowser } from "../../app/shell-quote";
 
 /**
  * What is validated: the whole workspace, what the last commit changed, what the branch changed against its base, a
@@ -19,14 +20,18 @@ export interface ValidationRequest {
   manualAdvance: boolean;
   profile: string | null;
   target: TargetKind;
-  /** Directory (target "paths"). */
-  path: string;
+  /** Directories (target "paths"). */
+  paths: string[];
   /** Commit reference (target "commit") or the head of a comparison. */
   head: string;
   /** Base reference of a comparison. */
   base: string;
   /** Selectors switched off for this run only. */
   skip: string[];
+  only: string[];
+  templates: string[];
+  /** Fields unavailable when replaying a result that predates the stored request. */
+  lacking: string[];
   /** With both gates: the purpose of the AI review (CLI --purpose); null leaves the server's default (general review). */
   purpose: SemanticPurpose | null;
   /** With both gates: the rigor of the AI review (CLI --rigor); null leaves the server's default. */
@@ -43,7 +48,7 @@ export type SemanticRigor = (typeof SEMANTIC_RIGORS)[number];
 /** Model calls of one AI review when its plan sets no limit, by rigor (core/semantic-executor/budget.ts DEFAULT_CALLS). */
 export const RIGOR_DEFAULT_CALLS: Readonly<Record<SemanticRigor, number>> = { quick: 12, standard: 24, deep: 48 };
 
-export const EMPTY_REQUEST: ValidationRequest = { gates: "quality", manualAdvance: false, profile: null, target: "full", path: "", head: "", base: "", skip: [], purpose: null, rigor: null, reuseQuality: false };
+export const EMPTY_REQUEST: ValidationRequest = { gates: "quality", manualAdvance: false, profile: null, target: "full", paths: [], head: "", base: "", skip: [], only: [], templates: [], lacking: [], purpose: null, rigor: null, reuseQuality: false };
 
 const KEY = "jgates.validation.request";
 let memory: ValidationRequest = EMPTY_REQUEST;
@@ -51,7 +56,11 @@ let memory: ValidationRequest = EMPTY_REQUEST;
 export function readRequest(): ValidationRequest {
   try {
     const raw = window.sessionStorage.getItem(KEY);
-    if (raw) return { ...EMPTY_REQUEST, ...(JSON.parse(raw) as Partial<ValidationRequest>) };
+    if (raw) {
+      const { path, ...draft } = JSON.parse(raw) as Partial<ValidationRequest> & { path?: string };
+      const legacyPath = typeof path === "string" ? path.trim() : "";
+      return { ...EMPTY_REQUEST, ...draft, paths: draft.paths ?? (legacyPath ? [legacyPath] : []) };
+    }
   } catch {
     // Storage may be blocked; the in-memory copy is enough.
   }
@@ -68,8 +77,8 @@ export function writeRequest(request: ValidationRequest): void {
 }
 
 /** The body of POST /api/plans for a request. */
-export function planBody(request: ValidationRequest): Record<string, unknown> {
-  const body: Record<string, unknown> = {};
+export function planBody(request: ValidationRequest): RequestFlags {
+  const body: RequestFlags = {};
   if (request.profile) body.profile = request.profile;
   switch (request.target) {
     case "changed":
@@ -86,7 +95,8 @@ export function planBody(request: ValidationRequest): Record<string, unknown> {
       break;
     case "paths":
       body.scope = "paths";
-      body.paths = request.path.trim() === "" ? [] : [request.path.trim()];
+      body.paths = request.paths.filter((path) => path !== "");
+      if (request.head.trim() !== "") body.head = request.head.trim();
       break;
     case "commit":
       body.scope = "full";
@@ -100,20 +110,30 @@ export function planBody(request: ValidationRequest): Record<string, unknown> {
       break;
   }
   if (request.skip.length > 0) body.skip = request.skip;
+  if (request.only.length > 0) body.only = request.only;
+  if (request.templates.length > 0) body.templates = request.templates;
   return body;
 }
 
 /**
  * The body of POST /api/sequence/plan for a request that selects both gates, with the AI review's choices (POST
- * /api/sequences adds manualAdvance, reuseQuality and the reviewed planHash: they decide how it runs, not what).
+ * /api/sequences adds execution controls and the identities checked at start).
  */
-export function sequenceBody(request: ValidationRequest): Record<string, unknown> {
-  return { ...planBody(request), gates: ["quality", "semantic"], ...(request.purpose ? { purpose: request.purpose } : {}), ...(request.rigor ? { rigor: request.rigor } : {}) };
+export function sequenceBody(request: ValidationRequest) {
+  return { ...planBody(request), gates: ["quality", "semantic"] as const, ...(request.purpose ? { purpose: request.purpose } : {}), ...(request.rigor ? { rigor: request.rigor } : {}) };
 }
 
-/** The body of POST /api/sequences: the sequence plan's body, how it runs, and the Quality plan the person reviewed. */
-export function sequenceStartBody(request: ValidationRequest, planHash: string): Record<string, unknown> {
-  return { ...sequenceBody(request), ...(request.manualAdvance ? { manualAdvance: true } : {}), ...(request.reuseQuality ? { reuseQuality: true } : {}), planHash };
+/** The body of POST /api/sequences, including the reviewed identities of both gates. */
+export function sequenceStartBody(request: ValidationRequest, planHash: string, semanticSettingsHash: string): Record<string, unknown> {
+  return { ...sequenceBody(request), ...(request.manualAdvance ? { manualAdvance: true } : {}), ...(request.reuseQuality ? { reuseQuality: true } : {}), planHash, semanticSettingsHash };
+}
+
+interface CommandBody extends RequestFlags {
+  gates: readonly ("quality" | "semantic")[];
+  manualAdvance?: boolean;
+  reuseQuality?: boolean;
+  purpose?: SemanticPurpose;
+  rigor?: SemanticRigor;
 }
 
 /**
@@ -121,24 +141,30 @@ export function sequenceStartBody(request: ValidationRequest, planHash: string):
  * command says `--gates quality` too, or the CLI would apply the project's saved gate selection (which may include the
  * AI review) instead of what was chosen on screen.
  */
-export function commandBody(request: ValidationRequest): Record<string, unknown> {
+export function commandBody(request: ValidationRequest): CommandBody {
   if (request.gates !== "both") return { ...planBody(request), gates: ["quality"] };
   return { ...sequenceBody(request), ...(request.manualAdvance ? { manualAdvance: true } : {}), ...(request.reuseQuality ? { reuseQuality: true } : {}) };
 }
 
 /**
- * The request of a validation like the one of `result` (a stored Quality result), to plan it again: the profile, the
- * target (folder, last commit, comparison, branch changes or the whole workspace, with their references) and the checks
- * switched off for that run, read from the plan request the run recorded (`selection.request`). A result written before
- * the request was recorded gives what its summary still says (profile, scope and the base of a branch comparison).
+ * Rebuild the validation from its stored plan request. Legacy results can still supply a profile, scope and known
+ * comparison base from their summary.
  */
 export function requestFromResult(result: any): ValidationRequest {
   const selection = result?.selection ?? {};
   const recorded = selection.request && typeof selection.request === "object" ? (selection.request as Record<string, unknown>) : null;
   const str = (v: unknown): string => (typeof v === "string" ? v : "");
   const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x !== "") : []);
-  const profile = str(recorded?.profile) || str(selection.profile) || null;
-  const base: ValidationRequest = { ...EMPTY_REQUEST, gates: "quality", profile, skip: recorded ? strings(recorded.skip) : [] };
+  const profile = str(recorded ? recorded.profile : selection.profile) || null;
+  const base: ValidationRequest = {
+    ...EMPTY_REQUEST,
+    profile,
+    paths: strings(recorded?.paths),
+    skip: strings(recorded?.skip),
+    only: strings(recorded?.only),
+    templates: strings(recorded?.templates),
+    lacking: recorded ? [] : [...LEGACY_REQUEST_FIELDS],
+  };
   if (!recorded) {
     const scope = str(selection.scope) || "full";
     const target: TargetKind = scope === "changed" ? "changed" : scope === "paths" ? "paths" : "full";
@@ -148,7 +174,7 @@ export function requestFromResult(result: any): ValidationRequest {
   const scope = str(recorded.scope) || "full";
   const refBase = str(recorded.base);
   const refHead = str(recorded.head);
-  if (scope === "paths") return { ...base, target: "paths", path: strings(recorded.paths)[0] ?? "" };
+  if (scope === "paths") return { ...base, target: "paths", head: refHead };
   if (scope === "changed") {
     if (refBase === "HEAD~1" && refHead === "HEAD") return { ...base, target: "last-commit" };
     if (refHead !== "") return { ...base, target: "compare", base: refBase, head: refHead };
@@ -165,23 +191,12 @@ export function validateAgain(result: any): void {
   window.location.hash = "#/validations/review";
 }
 
-const quote = (value: string): string => quoteArg(value);
-
 /** The command that runs exactly this validation from a terminal; its plan has the same hash. */
-export function equivalentCommand(body: Record<string, unknown>, workspacePath: string): string {
-  const parts = ["jgates", "run", "--cwd", quote(workspacePath)];
-  if (Array.isArray(body.gates)) parts.push("--gates", (body.gates as string[]).join(","));
+export function equivalentCommand(body: CommandBody, workspacePath: string): string {
+  const parts = ["jgates", "run", "--cwd", workspacePath, "--gates", body.gates.join(",")];
   if (body.manualAdvance === true) parts.push("--manual-advance");
   if (body.reuseQuality === true) parts.push("--reuse-quality");
   if (typeof body.purpose === "string") parts.push("--purpose", body.purpose);
   if (typeof body.rigor === "string") parts.push("--rigor", body.rigor);
-  if (typeof body.profile === "string") parts.push("--profile", quote(body.profile));
-  if (typeof body.scope === "string") parts.push("--scope", body.scope);
-  for (const p of (body.paths as string[] | undefined) ?? []) parts.push("--path", quote(p));
-  if (typeof body.base === "string") parts.push("--base", quote(body.base));
-  if (typeof body.head === "string") parts.push("--head", quote(body.head));
-  for (const s of (body.skip as string[] | undefined) ?? []) parts.push("--skip", quote(s));
-  for (const s of (body.only as string[] | undefined) ?? []) parts.push("--only", quote(s));
-  parts.push("--json");
-  return parts.join(" ");
+  return commandLine([...parts, ...requestFlags(body), "--json"], isWindowsBrowser());
 }

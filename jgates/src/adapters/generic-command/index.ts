@@ -8,7 +8,7 @@ import path from "node:path";
 import Ajv2020Module from "ajv/dist/2020.js";
 import { fileURLToPath } from "node:url";
 import { translator } from "../../i18n/index.js";
-import { createCoreCatalog } from "../../core/catalog/index.js";
+import { capabilityCredit } from "../../core/plan/credit.js";
 import { contentHash } from "../../core/ids/index.js";
 import { imageSettingOf } from "../../core/extension/pins.js";
 import type { ExternalAdapter, ExternalPlan, ExternalPlanInput } from "../../core/plan/adapters.js";
@@ -88,16 +88,10 @@ function declaredOf(body: Record<string, unknown>): { declared: Declared | null;
 
 /** Which capabilities of the instance have no verifiable contract, by the category of each one. */
 function unprovenCapabilities(capabilities: string[], evidence: Evidence): Record<string, string> {
-  const t = translator("generic-command");
-  const byId = new Map(createCoreCatalog().toDocument().capabilities.map((c) => [c.id, c.category ?? null]));
   const out: Record<string, string> = {};
   for (const capability of capabilities) {
-    const category = byId.get(capability) ?? null;
-    if (category === "security" || category === "architecture") {
-      if (evidence.kind !== "json-file" && evidence.kind !== "sarif") out[capability] = t("generic_unproven_category", { capability, category, need: t("generic_need_json") });
-    } else if (category === "tests") {
-      if (evidence.kind !== "json-file" && evidence.kind !== "test-runner" && evidence.kind !== "junit") out[capability] = t("generic_unproven_category", { capability, category, need: t("generic_need_json_or_runner") });
-    }
+    const { reason } = capabilityCredit(capability, evidence.kind);
+    if (reason !== null) out[capability] = reason;
   }
   return out;
 }
@@ -259,17 +253,29 @@ async function runGeneric(context: AdapterContext, plan: Plan, tool: string): Pr
   }
   if (reportEvidence) {
     const read = readReport(reportEvidence, { tool, stageId: items[0]?.id as string, outDir, workspacePath: context.workspacePath, cwd });
-    if (!read.ok) return { ...base, stages: items.map((i) => stageFor(i, "completed", read.reason, { interpreted: false, nativeStatus: `exit ${code}` })), findings: [] };
+    if (!read.ok) return { ...base, stages: items.map((i) => stageFor(i, "completed", read.reason, {
+      interpreted: false, blockingViolations: 0, findings: 0, nativeStatus: `exit ${code}`,
+    })), findings: [] };
     const info = { executable: command.executable, code, format: reportEvidence.kind, file: reportEvidence.file, failOn: failOnOf(reportEvidence), total: read.findings.length, blocking: read.blocking };
     // An empty report proves nothing when the tool itself said no: the exit code must agree with it.
-    if (!success && read.findings.length === 0) {
-      const reason = t("generic_reason_report_disagrees", { ...info, expected: contract.successExitCodes.join(", ") });
-      return { ...base, stages: items.map((i) => stageFor(i, "completed", reason, { blockingViolations: 1, findings: 0, nativeStatus: `exit ${code}` })), findings: [] };
+    const disagrees = !success && read.findings.length === 0;
+    const disagreement = disagrees
+      ? t("generic_reason_report_disagrees", { ...info, expected: contract.successExitCodes.join(", ") })
+      : null;
+    if (disagreement !== null && read.partial === null) {
+      return { ...base, stages: items.map((i) => stageFor(i, "completed", disagreement, { blockingViolations: 1, findings: 0, nativeStatus: `exit ${code}` })), findings: [] };
     }
-    const reason = t(read.blocking > 0 ? "generic_reason_report_findings" : "generic_reason_report_clean", info);
+    const reason = read.partial === null
+      ? t(read.blocking > 0 ? "generic_reason_report_findings" : "generic_reason_report_clean", info)
+      : t("generic_reason_report_partial", { ...info, detail: [read.partial, disagreement].filter(Boolean).join(" ") });
     return {
       ...base,
-      stages: items.map((i, n) => stageFor(i, "completed", reason, { blockingViolations: n === 0 ? read.blocking : 0, findings: n === 0 ? read.findings.length : 0, nativeStatus: `exit ${code}` })),
+      stages: items.map((i, n) => stageFor(i, "completed", reason, {
+        blockingViolations: n === 0 ? read.blocking + Number(disagrees) : 0,
+        findings: n === 0 ? read.findings.length : 0,
+        ...(read.partial !== null ? { interpreted: false } : {}),
+        nativeStatus: `exit ${code}`,
+      })),
       findings: read.findings,
     };
   }

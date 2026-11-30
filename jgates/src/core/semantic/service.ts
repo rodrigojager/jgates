@@ -626,6 +626,7 @@ export async function executeSemanticRun(opts: SemanticRunOptions): Promise<RunR
         completed: outcome.state === "completed" && !methodIncomplete && !cancelled,
         findings,
         sentRepositoryPaths: Array.isArray(sentPaths) ? sentPaths.filter((p): p is string => typeof p === "string") : null,
+        ...(outcome.context?.evidence ? { evidence: outcome.context.evidence } : {}),
       });
     } catch (error) {
       // Without its scope record the run cannot say what it examined: it is never favorable.

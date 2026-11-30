@@ -26,10 +26,9 @@ import type { SemanticDeps } from "../../adapters/semantic-gate/index.js";
 import type { RunEvent } from "../events/index.js";
 import { translator } from "../../i18n/index.js";
 import { assessQualityPrerequisite, sequenceCoverage, type QualityAssessment, type QualityEvidence } from "./approval.js";
-import { semanticScopeShape, semanticSettingsHash, type GatePlan } from "./plan.js";
+import { semanticScopeShapeOf, semanticSettingsHash, type GatePlan } from "./plan.js";
 import { findEquivalentQuality, QUALITY_RUN_IDENTITY_FILE, type ReuseOutcome } from "./reuse.js";
 import {
-  clearCancelRequest,
   isSequenceId,
   readCancelRequest,
   readSequence,
@@ -39,6 +38,7 @@ import {
   type SequenceDetails,
   type SequenceRequest,
   type SequenceRunSummary,
+  type SequenceView,
 } from "./store.js";
 
 const t = translator("sequence");
@@ -148,7 +148,12 @@ export function readQualityEvidence(home: string, workspaceId: string, runId: st
   }
   const planFile = dir && typeof result?.artifacts?.plan === "string" ? path.join(dir, result.artifacts.plan) : dir ? path.join(dir, "plan.json") : null;
   const plan = planFile ? readJson<Plan>(planFile) : null;
-  return { runId, dir, result, identity, identityRecorded: recorded, planScope: plan?.scope ?? null };
+  const snapshot = result?.analyzed?.snapshot;
+  const dirty = result?.analyzed?.dirty;
+  const analyzed = snapshot && (typeof dirty === "boolean" || (dirty === null && snapshot.commit === null))
+    ? { commit: snapshot.commit, localChanges: dirty === true }
+    : null;
+  return { runId, dir, result, identity, identityRecorded: recorded, planScope: plan?.scope ?? null, analyzed };
 }
 
 const summaryOf = (result: RunResult | null, runId: string): SequenceRunSummary => ({
@@ -224,6 +229,7 @@ export async function executeSequence(opts: SequenceRunOptions): Promise<Sequenc
   const env = opts.env ?? process.env;
   const home = opts.home ?? resolveHome({ env });
   const plan = opts.plan;
+  const reviewedSettingsHash = opts.request.semantic.settingsHash;
   if (!plan.advancement || plan.advancement.condition !== "quality-approved") throw new SequenceError("SEQUENCE_NOT_COMBINED", t("sequence_not_combined"));
   const sequenceId = opts.sequenceId ?? newSequenceId(now());
   if (!isSequenceId(sequenceId)) throw new SequenceError("BAD_SEQUENCE_ID", t("sequence_bad_id", { id: sequenceId }));
@@ -264,6 +270,12 @@ export async function executeSequence(opts: SequenceRunOptions): Promise<Sequenc
   const heartbeat = startHeartbeat(dir);
   const cancel = cancellation(dir, opts.signal, opts.cancelPollMs ?? 250);
   try {
+    if (reviewedSettingsHash !== undefined && plan.semanticSettingsHash !== reviewedSettingsHash) {
+      const reason = { code: "SEMANTIC_SETTINGS_CHANGED", message: t("sequence_reason_semantic_settings_changed") };
+      state.details = { ...state.details, preflight: [{ gate: "semantic", ...reason }] };
+      state.set("stopped", "preflight", reason);
+      return finish(state, null, null, EXIT_NOT_READY);
+    }
     // Nothing starts when either plan cannot run: the reason is the first blocker, every blocker is kept.
     if (!plan.ready || !plan.quality || !plan.semantic) {
       state.details = { ...state.details, preflight: plan.blockers.map((b) => ({ gate: b.gate, code: b.code, message: b.message, ...(b.details !== undefined ? { details: b.details } : {}) })) };
@@ -326,13 +338,14 @@ export async function executeSequence(opts: SequenceRunOptions): Promise<Sequenc
       qualityRunId,
       qualityResult,
       qualityOutputs: planOutputs(qualityPlan),
-      settingsHash: plan.semanticSettingsHash,
+      settingsHash: reviewedSettingsHash ?? plan.semanticSettingsHash,
       cancel,
       manualAdvance: opts.request.manualAdvance,
     });
   } finally {
     cancel.stop();
     heartbeat.stop();
+    if (readCancelRequest(dir)) settleCancelledSequence(home, workspace.id, sequenceId, now);
   }
 }
 
@@ -357,20 +370,6 @@ async function transition(state: SequenceState, ctx: TransitionContext): Promise
   const request = state.details.request;
   const evidence = readQualityEvidence(home, workspace.id, ctx.qualityRunId);
   const qualityResult = evidence.result ?? ctx.qualityResult;
-  let current: SourceIdentity | null = null;
-  try {
-    current = computeSourceIdentity(workspace.path, { env, outputs: ctx.qualityOutputs });
-  } catch {
-    current = null;
-  }
-  const semanticScope = semanticScopeShape(request.semantic.scope);
-  const assessment: QualityAssessment = assessQualityPrerequisite({
-    quality: { ...evidence, result: qualityResult },
-    current,
-    policy: state.details.selection.policy.qualityCoverage,
-    semanticScope,
-    now: now(),
-  });
   // The Semantic plan with the Quality report attached; it must decide the same review as the plan that was approved.
   const semanticPlan: SemanticPlan = buildSemanticPlan({
     workspacePath: workspace.path,
@@ -382,13 +381,39 @@ async function transition(state: SequenceState, ctx: TransitionContext): Promise
     ...(request.semantic.rigor ? { rigor: request.semantic.rigor } : {}),
     scope: request.semantic.scope,
   });
-  if (assessment.approved && ctx.settingsHash !== null && semanticSettingsHash(semanticPlan) !== ctx.settingsHash) {
-    assessment.approved = false;
-    assessment.status = "paused";
-    const reason = { code: "SEMANTIC_SETTINGS_CHANGED", message: t("sequence_reason_semantic_settings_changed") };
+  let current: SourceIdentity | null = null;
+  try {
+    current = computeSourceIdentity(workspace.path, { env, outputs: ctx.qualityOutputs });
+  } catch {
+    current = null;
+  }
+  const resolution = semanticPlan.scope.resolution;
+  const semanticScope = semanticScopeShapeOf(resolution);
+  const previouslyAssessedHash = state.details.assessment?.scope.semanticScopeHash ?? null;
+  const assessment = assessQualityPrerequisite({
+    quality: { ...evidence, result: qualityResult },
+    current,
+    policy: state.details.selection.policy.qualityCoverage,
+    semanticScope: resolution.blockers.length === 0 ? semanticScope : null,
+    now: now(),
+  });
+  if (resolution.blockers.length > 0) {
+    const reason = {
+      code: "SEMANTIC_SCOPE_INVALID",
+      message: t("sequence_reason_semantic_scope_invalid", { blockers: resolution.blockers.map(({ message }) => message).join("\n") }),
+      details: { blockers: resolution.blockers },
+    };
     assessment.reasons.push(reason);
-    assessment.code = reason.code;
-    assessment.message = reason.message;
+    if (assessment.approved) Object.assign(assessment, { approved: false, status: "stopped", code: reason.code, message: reason.message });
+  } else if (assessment.approved) {
+    if (previouslyAssessedHash !== null && previouslyAssessedHash !== semanticScope.scopeHash) {
+      pauseAssessment(assessment, "SEMANTIC_SCOPE_CHANGED", t("sequence_reason_semantic_scope_changed"), {
+        assessed: previouslyAssessedHash,
+        planned: semanticScope.scopeHash,
+      });
+    } else if (ctx.settingsHash !== null && semanticSettingsHash(semanticPlan) !== ctx.settingsHash) {
+      pauseAssessment(assessment, "SEMANTIC_SETTINGS_CHANGED", t("sequence_reason_semantic_settings_changed"));
+    }
   }
   state.details = { ...state.details, assessment, coverage: sequenceCoverage(assessment.scope, { mode: semanticScope.mode, subjects: semanticScope.subjects.length, result: null }, false) };
   ctx.cancel.check();
@@ -410,8 +435,22 @@ async function transition(state: SequenceState, ctx: TransitionContext): Promise
   return runSemantic(state, ctx, semanticPlan, qualityResult);
 }
 
+function pauseAssessment(assessment: QualityAssessment, code: string, message: string, details?: unknown): void {
+  assessment.reasons.push({ code, message, ...(details === undefined ? {} : { details }) });
+  Object.assign(assessment, { approved: false, status: "paused", code, message });
+}
+
 async function runSemantic(state: SequenceState, ctx: TransitionContext, semanticPlan: SemanticPlan, qualityResult: RunResult | null): Promise<SequenceOutcome> {
   const { home, env, now, workspace } = ctx;
+  const scope = semanticPlan.scope.resolution;
+  const assessment = state.details.assessment;
+  if (assessment && assessment.scope.semanticScopeHash !== scope.scopeHash) {
+    const code = "SEMANTIC_SCOPE_CHANGED";
+    const message = t("sequence_reason_semantic_scope_changed");
+    pauseAssessment(assessment, code, message, { assessed: assessment.scope.semanticScopeHash ?? null, planned: scope.scopeHash });
+    state.set("paused", "transition", { code, message, runId: ctx.qualityRunId });
+    return finish(state, qualityResult, null, EXIT_INCOMPLETE);
+  }
   const semanticRunId = newGateRunId("semantic", now());
   state.record = { ...state.record, runs: [{ gate: "quality", runId: ctx.qualityRunId }, { gate: "semantic", runId: semanticRunId }] };
   state.set("advanced", "semantic-started", { code: "QUALITY_APPROVED", runId: semanticRunId });
@@ -444,6 +483,11 @@ async function runSemantic(state: SequenceState, ctx: TransitionContext, semanti
       },
     });
   } catch (error) {
+    ctx.cancel.check();
+    if (ctx.cancel.signal.aborted) {
+      state.set("cancelled", "semantic-finished", { code: "SEMANTIC_CANCELLED", message: t("sequence_reason_semantic_cancelled", { runId: semanticRunId }), runId: semanticRunId });
+      return finish(state, qualityResult, null, EXIT_CANCELLED);
+    }
     // The Semantic prerequisites changed after Quality (a provider removed): it never started.
     const message = error instanceof SemanticRunError ? error.message : error instanceof Error ? error.message : String(error);
     state.record = { ...state.record, runs: [{ gate: "quality", runId: ctx.qualityRunId }] };
@@ -451,13 +495,13 @@ async function runSemantic(state: SequenceState, ctx: TransitionContext, semanti
     return finish(state, qualityResult, null, EXIT_NOT_READY);
   }
   const evidence = semantic.semanticRun?.quality ?? null;
-  const scope = semanticScopeShape(state.details.request.semantic.scope);
   state.details = {
     ...state.details,
-    semantic: { ...summaryOf(semantic, semantic.runId), planHash: semanticPlan.planHash, qualityEvidence: evidence ? { freshness: evidence.freshness, currentApproval: evidence.currentApproval } : null },
+    semantic: { ...summaryOf(semantic, semantic.runId), planHash: semanticPlan.planHash, scopeHash: scope.scopeHash, qualityEvidence: evidence ? { freshness: evidence.freshness, currentApproval: evidence.currentApproval } : null },
     coverage: sequenceCoverage(state.details.assessment?.scope ?? null, { mode: scope.mode, subjects: scope.subjects.length, result: semantic }, state.details.assessment?.approved === true),
   };
-  if (semantic.decision === "cancelled") {
+  ctx.cancel.check();
+  if (semantic.decision === "cancelled" || ctx.cancel.signal.aborted) {
     state.set("cancelled", "semantic-finished", { code: "SEMANTIC_CANCELLED", message: t("sequence_reason_semantic_cancelled", { runId: semantic.runId }), runId: semantic.runId });
     return finish(state, qualityResult, semantic, EXIT_CANCELLED);
   }
@@ -490,7 +534,6 @@ export async function advanceSequence(opts: AdvanceOptions): Promise<SequenceOut
   const qualityRunId = view.record.runs.find((r) => r.gate === "quality")?.runId;
   if (!qualityRunId) throw new SequenceError("SEQUENCE_NOT_AWAITING", t("sequence_not_awaiting", { id: opts.sequenceId, status: view.record.status }));
   const state = new SequenceState(view.dir, view.record, view.details, now, opts.onUpdate);
-  clearCancelRequest(view.dir);
   const heartbeat = startHeartbeat(view.dir);
   const cancel = cancellation(view.dir, opts.signal, opts.cancelPollMs ?? 250);
   try {
@@ -506,12 +549,13 @@ export async function advanceSequence(opts: AdvanceOptions): Promise<SequenceOut
       qualityRunId,
       qualityResult: evidence.result,
       qualityOutputs: planOutputs(qualityPlan ?? undefined),
-      settingsHash: view.details.plans.semantic?.settingsHash ?? null,
+      settingsHash: view.details.request.semantic.settingsHash ?? view.details.plans.semantic?.settingsHash ?? null,
       cancel,
     });
   } finally {
     cancel.stop();
     heartbeat.stop();
+    if (readCancelRequest(view.dir)) settleCancelledSequence(home, view.workspaceId, opts.sequenceId, now);
   }
 }
 
@@ -519,6 +563,15 @@ export interface SequenceCancelOutcome {
   /** requested: the driving process will stop; settled: nobody drove it, it is now cancelled. */
   status: "requested" | "settled" | "not-active" | "not-found";
   sequenceId: string;
+}
+
+/** Reconciles durable cancellation once nobody is driving the sequence. The linked runs keep their decisions. */
+export function settleCancelledSequence(home: string, workspaceId: string, sequenceId: string, now: () => Date = () => new Date()): SequenceView | null {
+  const view = readSequence(home, workspaceId, sequenceId);
+  if (!view?.details || !view.cancelRequested || (view.lifecycle !== "interrupted" && view.lifecycle !== "waiting")) return view;
+  const state = new SequenceState(view.dir, view.record, view.details, now);
+  state.set("cancelled", "cancel", { code: "SEQUENCE_CANCELLED", message: t("sequence_reason_sequence_cancelled") });
+  return { ...view, record: state.record, details: state.details, lifecycle: "settled", live: false };
 }
 
 /**
@@ -533,10 +586,6 @@ export function requestSequenceCancel(home: string, workspaceId: string, sequenc
   const reason = options.reason ?? "cancel requested";
   if (view.lifecycle === "settled") return { status: "not-active", sequenceId };
   writeCancelRequest(view.dir, reason, now);
-  if (view.lifecycle === "running") return { status: "requested", sequenceId };
-  if (view.details) {
-    const state = new SequenceState(view.dir, view.record, view.details, () => now);
-    state.set("cancelled", "cancel", { code: "SEQUENCE_CANCELLED", message: t("sequence_reason_sequence_cancelled") });
-  }
-  return { status: "settled", sequenceId };
+  const reconciled = settleCancelledSequence(home, workspaceId, sequenceId, () => now);
+  return { status: reconciled?.lifecycle === "settled" ? "settled" : "requested", sequenceId };
 }

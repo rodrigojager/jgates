@@ -5,14 +5,19 @@ import type { Provenance, SemanticPromptsProvenance } from "../provenance/index.
 import type { AnalyzedState } from "./analysis.js";
 import type { GateKind } from "../gates/types.js";
 import type { ResultWaivers } from "../results/waivers.js";
+import type { ArchitecturePolicies } from "../architecture/types.js";
+import type { ExaminationEvidence } from "../semantic-executor/types.js";
+import type { RevisionRef } from "../snapshot/revision.js";
+import type { PlanBudgets } from "../plan/types.js";
+import type { ExecutionBudgets } from "../runner/budgets.js";
 
 /** A step that can be served from the cache of results: it says what its result depends on. */
 export type CacheableStep = RunStep & { cacheSubject?: CacheSubject };
 
 export type StageKind = "composite" | "subcheck" | "evidence" | "step";
 
-/** Why a stage never ran: a prerequisite was absent, a step it depends on failed, --fail-fast or a cancellation. */
-export type NotRunCause = "preflight" | "dependency" | "fail-fast" | "cancelled";
+/** Why a planned stage did not start. */
+export type NotRunCause = "preflight" | "dependency" | "fail-fast" | "cancelled" | "budget";
 
 /** How the step that produced a stage was executed ($defs.execution). */
 export interface StageExecution {
@@ -87,7 +92,7 @@ export interface StageAnalysisInput {
 }
 
 export type NormalizedSeverity = "critical" | "high" | "medium" | "low" | "info" | "unknown";
-export type BlockingReason = "critical" | "blocking-category" | "blocking-tool" | "score-below-threshold" | "legacy-verdict";
+export type BlockingReason = "critical" | "blocking-category" | "blocking-tool" | "score-below-threshold" | "legacy-verdict" | "policy-severity";
 
 /** Finding as written in result.json ($defs.finding). Never carries raw evidence. */
 export interface ResultFinding {
@@ -104,6 +109,8 @@ export interface ResultFinding {
   origin?: string;
   blocking: boolean;
   blockingReason?: BlockingReason;
+  /** The policy key that raised this finding to blocking. */
+  policyRule?: string;
   /** The tool reported it as informational (it never blocks and cannot be waived); shown and counted apart. */
   informational?: boolean;
   /** A finding to review: never blocking and mutually exclusive with informational. */
@@ -112,6 +119,10 @@ export interface ResultFinding {
   waiverReason?: string;
   /** Fingerprint the tool or the sidecar gave (kept so old waiver files still match). */
   nativeFingerprint?: string;
+  /** Stable native identifier for the subject of the finding, such as a test case name. */
+  identity?: string;
+  /** Component attributed from the run inventory. */
+  component?: string;
   fingerprintVersion?: number;
   /** Masked evidence, never the raw value. */
   evidence?: string;
@@ -130,6 +141,7 @@ export interface ResultFinding {
   anchor?: string;
   /** Against the baseline run: new or kept. */
   baselineState?: "new" | "unchanged";
+  baseState?: "new" | "pre-existing" | "unknown";
   /** The ASVS requirement ids the rule of a bundled pack was written for: a label, never a statement that one is met. */
   asvsRequirements?: string[];
 }
@@ -157,6 +169,20 @@ export interface ResultMetric {
   scoreAppliesTo?: "changed-files" | "entire-project" | "selected-paths";
 }
 
+export type ComparisonDimension = "same" | "different" | "unknown";
+export type ComparisonFindingClass = "blocking" | "informational" | "review";
+export type ComparisonClassCounts = Record<ComparisonFindingClass, { new: number; kept: number; resolved: number }>;
+
+interface BaselineFinding {
+  fingerprint: string;
+  ruleId: string;
+  tool?: string;
+  path?: string;
+  /** The baseline finding's line, when it had one. */
+  line?: number;
+  class?: ComparisonFindingClass;
+}
+
 export interface BaselineComparison {
   runId: string;
   comparable: boolean;
@@ -172,10 +198,13 @@ export interface BaselineComparison {
   newReview?: number;
   keptReview?: number;
   resolvedReview?: number;
-  /** `line` is the baseline finding's line, when it had one. */
-  resolved: Array<{ fingerprint: string; ruleId: string; tool?: string; path?: string; line?: number }>;
-  /** How the findings were matched: by anchor, by fingerprint v1, or both (groups of each kind). Information only. */
-  matchedBy?: "anchor" | "fingerprint" | "mixed";
+  resolved: BaselineFinding[];
+  unverified?: BaselineFinding[];
+  unverifiedCount?: number;
+  dimensions?: Record<"policy" | "rules" | "scope", ComparisonDimension>;
+  classes?: ComparisonClassCounts;
+  /** How findings were matched across groups, with "mixed" when groups used different keys. */
+  matchedBy?: "identity" | "anchor" | "fingerprint" | "mixed";
 }
 
 export interface ResultRequirement {
@@ -192,14 +221,17 @@ export interface ResultDisabled extends Disabled {
 export interface ArchitectureCoverageRecord {
   /** Adapter that extracted the graph. */
   tool: string;
+  /** Tool instance that ran the check, absent from older results. */
+  instance?: string;
   status: "complete" | "partial" | "empty";
-  /** true only when the graph is complete: then the absence of findings is the absence of violations. */
+  /** Whether the evaluator verified complete graph coverage. */
   verified: boolean;
   nodes: number;
   edges: number;
   /** Dependencies the extractor saw but could not resolve to a node. */
   unresolved: number;
   unresolvedSample: Array<{ from: string; specifier: string; reason?: string }>;
+  policies?: ArchitecturePolicies;
   reason?: string;
 }
 
@@ -282,7 +314,7 @@ export interface ResultSemantic {
   reason?: string;
   /** Why nothing was sent, when the masking decided it: MASKING_COMMAND_FAILED, MASKING_UNRESOLVED or MASKING_BLOCKED. */
   code?: string;
-  context?: Record<string, unknown>;
+  context?: Record<string, unknown> & { evidence?: Array<{ path: string; state: ExaminationEvidence }> };
   conclusion?: Record<string, unknown>;
   /** The prompts in effect (sha256 of each and of both); copied by the run into $.provenance.semanticPrompts. */
   prompts?: SemanticPromptsProvenance;
@@ -364,6 +396,22 @@ export interface ResultPolicy {
   trustSelfReported?: boolean;
 }
 
+export interface BaseComparisonTool {
+  stageId: string;
+  state: "compared" | "unavailable";
+  reason: string | null;
+}
+
+export interface AgainstBaseResult {
+  base: RevisionRef;
+  tree: string;
+  reusedFrom: { runId: string; at: string } | null;
+  runDir: string | null;
+  tools: BaseComparisonTool[];
+  newFindings: number;
+  preExisting: number;
+}
+
 export interface RunResult {
   schemaVersion: 1;
   runId: string;
@@ -400,6 +448,9 @@ export interface RunResult {
   /** Coverage of the architecture graph (complete, partial or empty) with the dependencies left unresolved. */
   architecture?: ArchitectureCoverageRecord[];
   baseline?: BaselineComparison;
+  againstBase?: AgainstBaseResult;
+  /** Compose project and files still needed after failed teardown. */
+  servicesCleanup?: { project: string; files: string[]; error: string };
   /** What the waivers did in this run: applied, unmatched, stale, expired, refused, and a waiver file that could not be read. */
   waivers?: ResultWaivers;
   /** Optional semantic review, apart from the decision; present only when the run asked for it. */
@@ -419,8 +470,14 @@ export interface RunResult {
    * process died: its decision is never passed (fail-closed).
    */
   partial?: boolean;
-  /** Why the run stopped before running everything (a cancellation or --fail-fast). */
-  stopped?: { cause: "cancelled" | "fail-fast"; stepId?: string; detail: string };
+  /** Why the run stopped before running everything. */
+  stopped?: { cause: "cancelled" | "fail-fast" | "budget"; stepId?: string; detail: string };
+  budgets?: {
+    limits: ExecutionBudgets;
+    totalExceeded: boolean;
+    log: { keptBytes: number; droppedBytes: number; reached: boolean } | null;
+    unbounded: PlanBudgets["unbounded"];
+  };
   /** What the run analyzed: target, snapshot, Git state, input manifest, hashes, identity and what it approves. */
   analyzed?: AnalyzedState;
   provenance?: Provenance;

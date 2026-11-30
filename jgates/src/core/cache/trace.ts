@@ -12,6 +12,7 @@ const CODE_EXTENSIONS = new Set([".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", "
 const RESOLVE_EXTENSIONS = [".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".json", ".jsx", ".tsx"];
 const MAX_FILES = 200;
 const MAX_BYTES = 2 * 1024 * 1024;
+const SAFE_PROCESS = new Set(["cwd", "platform", "arch", "version", "versions"]);
 
 export interface TracedFile {
   /** Relative to the analyzed folder, forward slashes. */
@@ -80,10 +81,31 @@ function literalString(node: Node | undefined): string | null {
   return null;
 }
 
-function walk(node: unknown, found: Found): void {
+function isMember(node: Node | undefined): node is Node {
+  return node?.type === "MemberExpression" || node?.type === "OptionalMemberExpression";
+}
+
+function memberName(node: Node): string | null {
+  const property = node.property as Node;
+  if (node.computed) return literalString(property);
+  return property.type === "Identifier" ? property.name as string : null;
+}
+
+function runtimeName(node: Node): string | null {
+  if (node.type === "Identifier") return node.name as string;
+  if (isMember(node)) {
+    const object = node.object as Node;
+    if (object.type === "Identifier" && (object.name === "globalThis" || object.name === "global")) {
+      return memberName(node);
+    }
+  }
+  return null;
+}
+
+function walk(node: unknown, found: Found, parent?: Node, position?: string): void {
   if (!node || typeof node !== "object") return;
   if (Array.isArray(node)) {
-    for (const n of node) walk(n, found);
+    for (const n of node) walk(n, found, parent, position);
     return;
   }
   const n = node as Node;
@@ -96,13 +118,19 @@ function walk(node: unknown, found: Found): void {
         if (spec !== null) found.specs.push(spec);
         break;
       }
+      case "TSExternalModuleReference": {
+        const spec = literalString(n.expression as Node);
+        if (spec !== null) found.specs.push(spec);
+        break;
+      }
       case "ImportExpression": {
         const spec = literalString(n.source as Node);
         if (spec !== null) found.specs.push(spec);
         else found.untraceable.push("DYNAMIC_IMPORT");
         break;
       }
-      case "CallExpression": {
+      case "CallExpression":
+      case "OptionalCallExpression": {
         const callee = n.callee as Node;
         const args = n.arguments as Node[];
         if (callee.type === "Import") {
@@ -127,10 +155,11 @@ function walk(node: unknown, found: Found): void {
         }
         break;
       }
-      case "MemberExpression": {
-        const obj = n.object as Node;
-        const prop = n.property as Node;
-        if (obj.type === "Identifier" && obj.name === "process" && prop.type === "Identifier" && (prop.name === "env" || prop.name === "argv")) {
+      case "MemberExpression":
+      case "OptionalMemberExpression": {
+        const runtime = runtimeName(n.object as Node);
+        const property = memberName(n);
+        if ((runtime === "Deno" || runtime === "Bun") && (property === "env" || property === null)) {
           found.untraceable.push("ENVIRONMENT_DEPENDENT");
         }
         break;
@@ -139,9 +168,14 @@ function walk(node: unknown, found: Found): void {
         break;
     }
   }
+  if (runtimeName(n) === "process") {
+    const propertyName = !parent?.computed && (position === "key" || (position === "property" && isMember(parent)));
+    const safeReceiver = position === "object" && isMember(parent) && !parent.computed && SAFE_PROCESS.has(memberName(parent) ?? "");
+    if (!propertyName && !safeReceiver) found.untraceable.push("ENVIRONMENT_DEPENDENT");
+  }
   for (const [key, value] of Object.entries(n)) {
     if (key === "loc" || key === "start" || key === "end" || key === "extra" || key === "comments") continue;
-    if (value && typeof value === "object") walk(value, found);
+    if (value && typeof value === "object") walk(value, found, n, key);
   }
 }
 
@@ -207,6 +241,7 @@ export function traceConfigs(root: string, configs: readonly string[]): ConfigTr
     walk((ast as { program: unknown }).program, found);
     for (const code of found.untraceable) note(code, name);
     for (const spec of found.specs) {
+      if (spec === "process" || spec === "node:process") note("ENVIRONMENT_DEPENDENT", name);
       if (!isRelative(spec)) continue;
       const target = resolveRelative(abs, spec);
       if (target === null) {

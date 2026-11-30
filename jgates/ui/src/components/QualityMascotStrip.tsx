@@ -217,7 +217,10 @@ export function QualityMascotStrip({ snapshot, onSelect, loading = false, varian
   }, [snapshot, ready, identity]);
 
   if (!snapshot) return loading ? <section className={`quality-mascots reserved quality-mascots--${variant}`} aria-busy="true" aria-label={t("mascot_configuration")} data-testid="quality-mascots-reserved" /> : null;
-  const announcement = snapshot.domains.map((d) => `${t(`mascot_domain_${d.domain}`)}: ${t(snapshot.context === "configuration" && d.status === "waiting" ? "mascot_enabled" : `mascot_status_${d.status}`)}${d.hasFindings ? `. ${t("mascot_partial_findings")}` : d.hasWarnings ? `. ${t("mascot_warnings")}` : ""}`).join(". ");
+  const findingsMessage = t(snapshot.stopped ? "mascot_findings_stopped" : snapshot.settled ? "mascot_findings_done" : "mascot_partial_findings");
+  const stoppedWithoutFindings = snapshot.stopped && !snapshot.domains.some((d) => d.hasFindings);
+  const domainAnnouncement = snapshot.domains.map((d) => `${t(`mascot_domain_${d.domain}`)}: ${t(snapshot.context === "configuration" && d.status === "waiting" ? "mascot_enabled" : `mascot_status_${d.status}`)}${d.hasFindings ? `. ${findingsMessage}` : d.hasWarnings ? `. ${t("mascot_warnings")}` : ""}`).join(". ");
+  const announcement = stoppedWithoutFindings ? `${domainAnnouncement}. ${t("mascot_checks_stopped")}` : domainAnnouncement;
   return (
     <section ref={root} className={`quality-mascots quality-mascots--${variant}`} aria-label={t(snapshot.context === "run" ? "mascot_run" : "mascot_configuration")} data-testid="quality-mascots" data-context={snapshot.context} data-variant={variant}>
       <div ref={slot} className="quality-mascots-canvas-slot" />
@@ -243,6 +246,7 @@ export function QualityMascotStrip({ snapshot, onSelect, loading = false, varian
               <span className="mascot-card-text">
                 <strong>{t(`mascot_domain_${d.domain}`)}</strong>
                 <MascotStatus className="quality-mascot-status" status={d.status} tone={toneOf(snapshot.context, d.status)} icon={snapshot.context === "run" && d.status === "waiting" ? "hourglass" : (statusIcons[d.status] ?? "info")} label={label} />
+                {variant === "cards" && snapshot.stopped && d.hasFindings ? <small>{findingsMessage}</small> : null}
                 {variant === "cards" && count !== undefined ? <small className="mascot-card-count" data-testid={`mascot-count-${d.domain}`}>{count > 0 ? t("mascot_findings_count", { count }) : t("mascot_no_findings")}</small> : null}
               </span>
             </button>
@@ -252,7 +256,8 @@ export function QualityMascotStrip({ snapshot, onSelect, loading = false, varian
             <div className="quality-mascot-viewport mascot-strip-viewport" data-viewport={d.domain} aria-hidden="true" />
             <strong>{t(`mascot_domain_${d.domain}`)}</strong>
             <MascotStatus className="quality-mascot-status" status={d.status} tone={toneOf(snapshot.context, d.status)} icon={snapshot.context === "run" && d.status === "waiting" ? "hourglass" : (statusIcons[d.status] ?? "info")} label={t(snapshot.context === "configuration" && d.status === "waiting" ? "mascot_enabled" : `mascot_status_${d.status}`)} />
-            {(d.status === "processing" || d.status === "waiting") && (d.hasFindings || d.hasWarnings) ? <small>{t(d.hasFindings ? "mascot_partial_findings" : "mascot_warnings")}</small> : null}
+            {d.hasFindings ? <small>{findingsMessage}</small> : null}
+            {!d.hasFindings && d.hasWarnings && (d.status === "processing" || d.status === "waiting") ? <small>{t("mascot_warnings")}</small> : null}
             {d.progress ? <small>{t("mascot_checks", { completed: d.progress.completed, total: d.progress.total })}</small> : null}
             {d.excluded ? <small>{t("mascot_excluded", { count: d.excluded })}</small> : null}
             {d.runOnlyExcluded ? <small>{t("mascot_run_excluded", { count: d.runOnlyExcluded })}</small> : null}
@@ -269,10 +274,15 @@ export function QualityMascotStrip({ snapshot, onSelect, loading = false, varian
       </div>
       {snapshot.domains.map((d) => open === d.domain ? <div key={d.domain} id={`${id}-${d.domain}`} className="quality-mascot-evidence">
         <strong>{t(`mascot_domain_${d.domain}`)}</strong>
-        {d.checks.length ? <ul>{d.checks.map((c) => <li key={c.id}>{c.label} · {t(`mascot_status_${c.status}`)}{c.subdimension ? ` · ${t(`mascot_sub_${c.subdimension}`)}` : ""}{c.tags.length ? ` · ${c.tags.join(", ")}` : ""}{c.origin ? ` · ${c.origin}` : ""}<p className="small muted">{c.reason}</p></li>)}</ul> : <p>{t("mascot_evidence_unavailable")}</p>}
+        {d.checks.length ? <ul>{d.checks.map((c) => <li key={c.id}>{c.label} · {t(`mascot_status_${c.status}`)}{c.subdimension ? ` · ${t(`mascot_sub_${c.subdimension}`)}` : ""}{c.tags.length ? ` · ${c.tags.join(", ")}` : ""}{c.origin ? ` · ${c.origin}` : ""}
+          {c.credit?.evidence ? <p className="small muted">{t("mascot_check_evidence", { tool: c.credit.tool, evidence: c.credit.evidence })}</p> : null}
+          <p className="small muted">{c.reason}</p>
+          {c.credit?.reason ? <p className="small muted">{c.credit.reason}</p> : null}
+        </li>)}</ul> : <p>{t("mascot_evidence_unavailable")}</p>}
       </div> : null)}
       {snapshot.evidenceUnavailable ? <p className="small muted">{t("mascot_evidence_unavailable")}</p> : null}
       {snapshot.reduced ? <p className="small muted">{t("mascot_reduced")}</p> : null}
+      {stoppedWithoutFindings ? <p className="small muted">{t("mascot_checks_stopped")}</p> : null}
       {snapshot.cancelling ? <p role="status">{t("mascot_cancelling")}</p> : null}
       {failure ? <p className="small muted" role="status">{t("mascot_fallback")} <button type="button" className="btn" onClick={() => setAttempt((n) => n + 1)}>{t("mascot_retry")}</button></p> : null}
       <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">{announcement}</span>

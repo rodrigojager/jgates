@@ -62,6 +62,7 @@
   "extension_test_blocked": "The tool {instance} cannot run yet: {blockers}",
   "extension_test_building": "Building your image first.",
   "extension_test_ok": "The tool {instance} ran and its report is clean (no findings).",
+  "extension_test_failed": "The tool {instance} failed the check. {reason}",
   "extension_test_findings": "The tool {instance} ran and its report has {count, plural, one {# finding} other {# findings}}; {blocking, plural, =0 {none blocks} one {# blocks} other {# block}}.",
   "extension_test_unreadable": "The tool {instance} ran, but its result could not be read: {reason}",
   "extension_test_sample": "  {rule}  {where}  {message}",

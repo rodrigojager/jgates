@@ -11,6 +11,12 @@ export interface ReportWords {
   tOr: (key: string, fallback: string) => string;
 }
 
+export interface ReviewHeadline {
+  phase: "source" | "confirmation" | "both" | null;
+  source: { covered: number; toExamine: number } | null;
+  candidates: { confirmed: number; pending: number };
+}
+
 /** Why a run ended without a favorable result: a kind and its facts (core/semantic/final-report gives them). */
 export interface Explanation {
   kind: string;
@@ -110,6 +116,15 @@ export function createReportText({ t, tOr }: ReportWords) {
   const stateName = (state: string): string => tOr(`semfin_state_${state}`, state);
   /** What a method lacks to apply, by its code; the recorded text when the code has no wording. */
   const notApplicableText = (code: string | null | undefined, recorded: string | null | undefined): string => tOr(`semres_na_${code ?? ""}`, recorded ?? "");
+
+  function headlineText(headline: ReviewHeadline | null | undefined): string | null {
+    if (!headline?.phase) return null;
+    return sentence(
+      t(`semres_headline_${headline.phase}`),
+      headline.source ? t("semres_headline_source_count", headline.source) : null,
+      t("semres_headline_candidate_count", headline.candidates),
+    );
+  }
 
   /**
    * The reason of a result: its text and, for an answer the checks refused, the recorded details under it. `recorded`
@@ -324,5 +339,5 @@ export function createReportText({ t, tOr }: ReportWords) {
     return `${lines.join("\n")}\n`;
   }
 
-  return { methodName, stageLabel, severityName, confirmationName, stateName, notApplicableText, explain, reviewReason, verdictOf, verdictRest, reviewedBy, countsLine, usageLine, agentText, markdownText, plainText };
+  return { methodName, stageLabel, severityName, confirmationName, stateName, notApplicableText, headlineText, explain, reviewReason, verdictOf, verdictRest, reviewedBy, countsLine, usageLine, agentText, markdownText, plainText };
 }

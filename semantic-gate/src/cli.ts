@@ -2,6 +2,7 @@
 import fs from "node:fs";
 import process from "node:process";
 import { parseCli, parseScalar } from "./args.js";
+import { cliMessages } from "./cli-messages.js";
 import {
   configTargetScope,
   findProjectConfig,
@@ -312,6 +313,8 @@ Important run flags:
   --reasoning-effort <level>    Reasoning effort for CLI providers that support it, such as codex-cli.
   --variant <name>              Model variant for OpenCode.
   --base <ref> --head <ref>     Compare a CI/MR range, e.g. origin/main...HEAD.
+
+${cliMessages().optionHelp}
 
 Examples:
   semantic-gate setup

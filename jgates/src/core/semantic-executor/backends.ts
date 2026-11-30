@@ -13,7 +13,7 @@ import { translator } from "../../i18n/index.js";
 import { npmShimTarget, resolveCliExecutable } from "../providers/cli-status.js";
 import { DEFAULT_ENV_ALLOWLIST, runSpec, type ExecutionResult } from "../runner/process.js";
 import { runInScope } from "../runner/scope.js";
-import { estimateTokens, type BudgetMeter, type CallUsage } from "./budget.js";
+import { estimateTokens, turnAllowance, type BudgetMeter, type CallUsage } from "./budget.js";
 import type { ContextState, HostTools, ToolCallInput, ToolResultOutput, ToolSpec } from "./host-tools.js";
 import type { InvestigationStageSpec } from "./types.js";
 
@@ -70,6 +70,8 @@ export interface ContextRunSpec {
   transcript: TranscriptEntry[];
   /** After every model call (events and checkpoints). */
   onCall: (info: { turn: number; usage: CallUsage }) => void;
+  /** After a reviewer receives the source in the brief or tool replies. */
+  onObserved?: (paths: ReadonlySet<string>) => void;
   now: () => Date;
 }
 
@@ -80,6 +82,7 @@ export interface ContextRunResult {
   text: string | null;
   turns: number;
   budget?: { dimension: string; message: string };
+  tokens?: { allowance: number; estimatedInput: number; hardCap: boolean; overrun: number };
   error?: string;
   notes: string[];
   /** The last call was a forced conclusion: the stage's budget share or the context's turn limit was reached. */
@@ -89,6 +92,8 @@ export interface ContextRunResult {
 export interface InvestigationBackend {
   kind: "provider-tools" | "agent-cli";
   describe: Record<string, unknown>;
+  /** For the CLI, availability is determined by successful staging. */
+  stagedFiles?: ReadonlySet<string>;
   /** Runs before the first context (the agent CLI stages its folder and checks the CLI version). */
   prepare?(signal: AbortSignal): Promise<{ ok: true } | { ok: false; reason: string }>;
   runContext(spec: ContextRunSpec): Promise<ContextRunResult>;
@@ -98,19 +103,50 @@ export interface InvestigationBackend {
 export const FINAL_NOTE =
   "HOST NOTICE: this is the last model call your budget allows for this context. Do not call tools now: answer only with the final JSON artifact described in your instructions, stating in it what you could not examine.";
 
-class Timeout extends Error {}
+export function deadlineSignal(parent: AbortSignal, ms: number): { signal: AbortSignal; timedOut(): boolean; dispose(): void } {
+  const deadline = new AbortController();
+  const signal = AbortSignal.any([parent, deadline.signal]);
+  const expires = performance.now() + ms;
+  const expire = (): void => {
+    if (!signal.aborted) deadline.abort(new Error(translator("semantic")("semantic_provider_deadline", { ms: Math.round(ms) })));
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const schedule = (): void => {
+    if (signal.aborted) return;
+    const remaining = expires - performance.now();
+    if (remaining <= 0) expire();
+    else timer = setTimeout(schedule, Math.min(2_147_483_647, Math.ceil(remaining)));
+  };
+  schedule();
+  return {
+    signal,
+    timedOut() {
+      if (performance.now() >= expires) expire();
+      return deadline.signal.aborted && signal.reason === deadline.signal.reason;
+    },
+    dispose: () => clearTimeout(timer),
+  };
+}
 
-function withTimeout<T>(work: Promise<T>, ms: number, signal: AbortSignal): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    if (signal.aborted) return reject(new Error("cancelled"));
-    const timer = setTimeout(() => reject(new Timeout(`no answer within ${Math.round(ms)} ms`)), Math.max(1, ms));
-    const onAbort = (): void => reject(new Error("cancelled"));
+/** Even a transport that ignores abort cannot deliver an answer after the request is closed. */
+export async function raceRequest<T>(signal: AbortSignal, send: () => Promise<T>): Promise<T> {
+  signal.throwIfAborted();
+  let onAbort: () => void = () => {};
+  const aborted = new Promise<never>((_resolve, reject) => {
+    onAbort = () => reject(signal.reason);
     signal.addEventListener("abort", onAbort, { once: true });
-    work.then(resolve, reject).finally(() => {
-      clearTimeout(timer);
-      signal.removeEventListener("abort", onAbort);
-    });
   });
+  try {
+    // Attach the race before dispatch, so synchronous abort and send errors both have handlers.
+    const response = await Promise.race([aborted, Promise.resolve().then(() => {
+      signal.throwIfAborted();
+      return send();
+    })]);
+    signal.throwIfAborted();
+    return response;
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
 }
 
 const chars = (messages: ToolMessage[]): number =>
@@ -130,47 +166,57 @@ export function providerToolBackend(options: { callTurn: CallTurn; config: Recor
       const toolSpecs = spec.tools.specs(spec.stage.reportsCandidates === true);
       spec.transcript.push({ turn: 0, at: spec.now().toISOString(), role: "system", text: spec.system });
       spec.transcript.push({ turn: 0, at: spec.now().toISOString(), role: "user", text: spec.brief });
+      let tokens: ContextRunResult["tokens"];
       for (let turn = 1; ; turn++) {
         if (spec.signal.aborted) return { status: "cancelled", text: null, turns: turn - 1, notes };
         const check = spec.meter.check(spec.stage.role);
-        if (!check.ok) return { status: "budget", text: null, turns: turn - 1, budget: { dimension: check.dimension, message: check.message }, notes };
+        if (!check.ok) return { status: "budget", text: null, turns: turn - 1, budget: { dimension: check.dimension, message: check.message }, notes, ...(tokens ? { tokens } : {}) };
         const final = check.finalCall || turn >= spec.maxTurns;
         const sent: ToolMessage[] = final ? [...messages, { role: "user", text: FINAL_NOTE }] : messages;
+        const estimatedInput = estimateTokens(spec.system.length + chars(sent));
+        const allowance = turnAllowance(check.tokensLeft, estimatedInput, options.maxOutputTokens);
+        if (!allowance.send) return { status: "budget", text: null, turns: turn - 1, budget: { dimension: "tokens", message: allowance.message }, notes, ...(tokens ? { tokens } : {}) };
         if (final) spec.transcript.push({ turn, at: spec.now().toISOString(), role: "user", text: FINAL_NOTE, final: true });
         let response: TurnResponse;
+        const call = deadlineSignal(spec.signal, Math.min(spec.callTimeoutMs, check.timeLeftMs));
         try {
-          response = await withTimeout(
-            options.callTurn({
-              system: spec.system,
-              messages: sent,
-              tools: toolSpecs,
-              toolChoice: final ? "none" : "auto",
-              config: options.config,
-              contextLabel: spec.label,
-              signal: spec.signal,
-              ...(options.script !== undefined ? { script: options.script } : {}),
-              ...(options.maxOutputTokens ? { maxOutputTokens: options.maxOutputTokens } : {}),
-            }),
-            Math.min(spec.callTimeoutMs, check.timeLeftMs),
-            spec.signal,
-          );
+          response = await raceRequest(call.signal, () => options.callTurn({
+            system: spec.system,
+            messages: sent,
+            tools: toolSpecs,
+            toolChoice: final ? "none" : "auto",
+            config: options.config,
+            contextLabel: spec.label,
+            signal: call.signal,
+            ...(options.script !== undefined ? { script: options.script } : {}),
+            ...(allowance.maxOutputTokens !== undefined ? { maxOutputTokens: allowance.maxOutputTokens } : {}),
+          }));
+          if (call.timedOut()) call.signal.throwIfAborted();
         } catch (error) {
-          if (spec.signal.aborted) return { status: "cancelled", text: null, turns: turn - 1, notes };
+          const timedOut = call.timedOut();
+          if (call.signal.aborted && !timedOut) return { status: "cancelled", text: null, turns: turn - 1, notes };
           // A call that started counts against the budget even without an answer.
-          spec.meter.record(spec.stage.id, { inputTokens: estimateTokens(spec.system.length + chars(sent)), outputTokens: 0, reported: false });
-          if (error instanceof Timeout) return { status: "timeout", text: null, turns: turn, error: errorText(error), notes };
-          return { status: "error", text: null, turns: turn, error: errorText(error), notes };
+          spec.meter.record(spec.stage.id, { unit: "turn", observedTurns: null, inputTokens: estimatedInput, outputTokens: 0, reported: false });
+          return { status: timedOut ? "timeout" : "error", text: null, turns: turn, error: errorText(timedOut ? call.signal.reason : error), notes };
+        } finally {
+          call.dispose();
         }
-        const usage: CallUsage = response.usage
-          ? { inputTokens: response.usage.inputTokens, outputTokens: response.usage.outputTokens, reported: true }
-          : { inputTokens: estimateTokens(spec.system.length + chars(sent)), outputTokens: estimateTokens(response.text.length + JSON.stringify(response.toolCalls).length), reported: false };
-        spec.meter.record(spec.stage.id, usage);
+        const usage: CallUsage = {
+          unit: "turn",
+          observedTurns: 1,
+          ...(response.usage ?? { inputTokens: estimatedInput, outputTokens: estimateTokens(response.text.length + JSON.stringify(response.toolCalls).length) }),
+          reported: response.usage !== null,
+        };
+        const overrun = spec.meter.record(spec.stage.id, usage, check.tokensLeft);
+        spec.onObserved?.(spec.state.observed);
+        spec.state.observed?.clear();
+        tokens = check.tokensLeft === null ? undefined : { allowance: check.tokensLeft, estimatedInput, hardCap: true, overrun };
         spec.transcript.push({ turn, at: spec.now().toISOString(), role: "assistant", text: response.text, toolCalls: response.toolCalls.map((c) => ({ id: c.id, name: c.name, arguments: c.arguments })), usage, ...(final ? { final: true } : {}) });
         spec.onCall({ turn, usage });
         if (final || response.toolCalls.length === 0) {
           if (response.toolCalls.length > 0) notes.push(`${response.toolCalls.length} tool call(s) on the final turn were not executed`);
           const forced = final ? (check.finalCall ? "budget-share" : "max-turns") : undefined;
-          return { status: "answered", text: response.text, turns: turn, notes, ...(forced ? { forced } : {}) };
+          return { status: "answered", text: response.text, turns: turn, notes, ...(forced ? { forced } : {}), ...(tokens ? { tokens } : {}) };
         }
         const results = response.toolCalls.map((c) => spec.tools.execute(c, spec.state));
         messages.push({ role: "assistant", text: response.text, toolCalls: response.toolCalls }, { role: "tool", results });
@@ -184,7 +230,7 @@ export function providerToolBackend(options: { callTurn: CallTurn; config: Recor
 
 export interface AgentCliGate {
   agentCliInvocation(provider: string, options: { model?: string; workdir: string; reasoningEffort?: string }): { command: string; args: string[]; output: "claude-json" | "text" };
-  parseAgentCliOutput(output: "claude-json" | "text", stdout: string): { text: string; usage: { inputTokens: number; outputTokens: number } | null; isError: boolean; costUsd: number | null };
+  parseAgentCliOutput(output: "claude-json" | "text", stdout: string): { text: string; usage: { inputTokens: number; outputTokens: number } | null; isError: boolean; costUsd: number | null; turns: number | null };
   CLI_REQUIREMENTS: Record<string, { name: string; minimum: string; update: string; install: string }>;
   parseVersion(output: string): string | undefined;
   compareVersions(a: string, b: string): number;
@@ -301,7 +347,7 @@ export function agentCliBackend(options: AgentCliOptions): InvestigationBackend 
       if (version.exitCode !== 0 || !found) return { ok: false, reason: `Could not read the ${requirement?.name ?? options.provider} version (${version.spawnError ? version.spawnError.message : `exit ${String(version.exitCode)}`}); install it with: ${requirement?.install ?? "-"}. The model was not called.` };
       if (requirement && options.gate.compareVersions(found, requirement.minimum) < 0) return { ok: false, reason: `${requirement.name} ${found} is older than the minimum ${requirement.minimum}; update with: ${requirement.update}. The model was not called.` };
       // The staged folder: only what the guard allows, masked, never a sensitive or excluded file.
-      const stagingContext: ContextState = { stage: "staging", label: "staging", seen: new Set(), refused: [] };
+      const stagingContext: ContextState = { stage: "staging", label: "staging", seen: new Set(), observed: new Set(), baseDelivered: new Set(), refused: [] };
       for (const p of options.tools.readableFiles()) {
         const r = options.tools.readForBrief(p, stagingContext);
         if (!("text" in r)) continue;
@@ -312,6 +358,7 @@ export function agentCliBackend(options: AgentCliOptions): InvestigationBackend 
       }
       return { ok: true };
     },
+    stagedFiles: staged,
     async runContext(spec) {
       const notes: string[] = [];
       if (spec.signal.aborted) return { status: "cancelled", text: null, turns: 0, notes };
@@ -319,6 +366,11 @@ export function agentCliBackend(options: AgentCliOptions): InvestigationBackend 
       if (!check.ok) return { status: "budget", text: null, turns: 0, budget: { dimension: check.dimension, message: check.message }, notes };
       const inv = options.gate.agentCliInvocation(options.provider, { ...(options.model ? { model: options.model } : {}), workdir: options.workdir, ...(options.reasoningEffort ? { reasoningEffort: options.reasoningEffort } : {}) });
       const prompt = `${spec.system}\n\n${spec.brief}\n\n${CLI_NOTE}`;
+      const estimatedInput = estimateTokens(prompt.length);
+      if (check.tokensLeft !== null && estimatedInput > check.tokensLeft) {
+        const message = translator("semantic")("semantic_token_process_does_not_fit", { estimatedInput, allowance: check.tokensLeft });
+        return { status: "budget", text: null, turns: 0, budget: { dimension: "tokens", message }, notes };
+      }
       spec.transcript.push({ turn: 1, at: spec.now().toISOString(), role: "user", text: prompt });
       // One process is the whole context: the CLI takes its own turns with its own tools. The provider loop gives each
       // of its turns the call limit, so the process gets that limit for the turns the context may take, inside what
@@ -331,8 +383,14 @@ export function agentCliBackend(options: AgentCliOptions): InvestigationBackend 
         return { status: "cancelled", text: null, turns: 1, notes };
       }
       const parsed = options.gate.parseAgentCliOutput(inv.output, result.stdout);
-      const usage: CallUsage = parsed.usage ? { ...parsed.usage, reported: true } : { inputTokens: estimateTokens(prompt.length), outputTokens: estimateTokens(result.stdout.length), reported: false };
-      spec.meter.record(spec.stage.id, usage);
+      const usage: CallUsage = {
+        unit: "process",
+        observedTurns: parsed.turns ?? null,
+        ...(parsed.usage ?? { inputTokens: estimatedInput, outputTokens: estimateTokens(result.stdout.length) }),
+        reported: parsed.usage !== null,
+      };
+      const overrun = spec.meter.record(spec.stage.id, usage, check.tokensLeft);
+      const tokenDetails = check.tokensLeft === null ? {} : { tokens: { allowance: check.tokensLeft, estimatedInput, hardCap: false, overrun } };
       spec.transcript.push({ turn: 1, at: spec.now().toISOString(), role: "process", process: processInfo });
       spec.transcript.push({ turn: 1, at: spec.now().toISOString(), role: "assistant", text: parsed.text, usage, final: true });
       spec.onCall({ turn: 1, usage });
@@ -345,17 +403,19 @@ export function agentCliBackend(options: AgentCliOptions): InvestigationBackend 
           limit: Math.round(limitMs / 1000),
           log: result.log,
         });
-        return { status: "timeout", text: null, turns: 1, error, notes };
+        return { status: "timeout", text: null, turns: 1, error, notes, ...tokenDetails };
       }
-      if (result.spawnError) return { status: "error", text: null, turns: 1, error: `${options.provider} could not start: ${result.spawnError.message}`, notes };
-      if (result.exitCode !== 0 || parsed.isError) return { status: "error", text: null, turns: 1, error: `${options.provider} exited with ${String(result.exitCode)}${parsed.isError ? " (error result)" : ""}: ${result.stderr.trim().split(/\r?\n/).slice(-3).join(" | ").slice(0, 300)}`, notes };
+      if (result.spawnError) return { status: "error", text: null, turns: 1, error: `${options.provider} could not start: ${result.spawnError.message}`, notes, ...tokenDetails };
+      if (result.exitCode !== 0 || parsed.isError) return { status: "error", text: null, turns: 1, error: `${options.provider} exited with ${String(result.exitCode)}${parsed.isError ? " (error result)" : ""}: ${result.stderr.trim().split(/\r?\n/).slice(-3).join(" | ").slice(0, 300)}`, notes, ...tokenDetails };
+      spec.onObserved?.(spec.state.observed);
+      spec.state.observed?.clear();
       // The CLI could open any staged file: those are what this context may cite.
       for (const p of staged) spec.state.seen.add(p);
       // A CLI whose read tool takes absolute paths (Claude Code) may cite a file by its place in the staged folder:
       // that is the scope-relative path of the same file, and is read as such by every stage's checks.
       const relative = relativizeStagedPaths(parsed.text, options.workdir);
       if (relative.replaced > 0) notes.push(`${relative.replaced} path(s) given by their place in the staged folder were read as scope-relative paths`);
-      return { status: "answered", text: relative.text, turns: 1, notes };
+      return { status: "answered", text: relative.text, turns: 1, notes, ...tokenDetails };
     },
     dispose() {
       fs.rmSync(options.workdir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });

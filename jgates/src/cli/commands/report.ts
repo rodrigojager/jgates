@@ -57,9 +57,11 @@ export const command: CommandModule = {
     // agent-context: the safe summary for a coding agent (same text as the UI button). json: the result.json itself, byte
     // for byte. sarif: the findings only.
     const context = agentContext ? buildAgentContext(doc) : null;
+    const effectiveFormat = agentContext ? "agent-context" : format;
+    const kind = effectiveFormat === "json" ? "result" : effectiveFormat;
     const text = context
       ? ctx.json
-        ? JSON.stringify({ schemaVersion: 1, status: "OK", tool: "jgates", version: ctx.version, runId, format: "agent-context", agentContext: context }) + "\n"
+        ? JSON.stringify({ schemaVersion: 1, status: "OK", tool: "jgates", version: ctx.version, runId, format: effectiveFormat, agentContext: context }) + "\n"
         : context.text
       : format === "json"
         ? raw
@@ -76,7 +78,7 @@ export const command: CommandModule = {
         return reportError(ctx, ctx.json, "WRITE_FAILED", t("report_write_failed", { path: file, reason: error instanceof Error ? error.message : String(error) }), t("report_write_failed_fix"), EXIT_USAGE);
       }
       if (!ctx.json) ctx.stdout(t("report_written", { path: file }) + "\n");
-      else ctx.stdout(JSON.stringify({ schemaVersion: 1, status: "OK", tool: "jgates", version: ctx.version, runId, format, out: file }) + "\n");
+      else ctx.stdout(JSON.stringify({ schemaVersion: 1, status: "OK", tool: "jgates", version: ctx.version, runId, format: effectiveFormat, kind, serialization: format, out: file }) + "\n");
       return 0;
     }
     ctx.stdout(text);

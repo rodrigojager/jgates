@@ -46,7 +46,7 @@ O `jgates ci` não muda com as dispensas do projeto: ele aplica só as dispensas
 
 A política é obtida **fora** do projeto: no GitHub, dois passos `actions/checkout` (`path: project` e `path: policy`) e o comando roda em `project`; no GitLab, o projeto é `$CI_PROJECT_DIR` e a política é clonada em `$CI_BUILDS_DIR`. Uma política dentro do projeto analisado é recusada com `POLICY_INSIDE_PROJECT`.
 
-Outras opções: `--head <commit>` (padrão: o HEAD do checkout), `--scope full|changed` (no CI o `changed` é ampliado para o commit inteiro), `--base <ref>`, `--profile <id>`, `--out <folder>`, `--fail-fast` e `--events-jsonl <file>`. Códigos de saída: 0 passou, 1 falhou, 2 incompleto, 3 opção recusada ou problema na política, 4 erro interno, 130 cancelado.
+Outras opções: `--head <commit>` (padrão: o HEAD do checkout), `--scope full|changed` (no CI o `changed` é ampliado para o commit inteiro), `--base <ref>`, `--profile <id>`, `--out <folder>`, `--fail-fast` e `--events-jsonl <file>`. Códigos de saída: 0 passou, 1 falhou, 2 incompleto, 3 opção recusada ou problema na política, 4 erro interno, 130 cancelado. Uma ferramenta obrigatória ausente, ou um template forçado com uma stack incompatível, impede o plano antes de qualquer execução: saída 3 `PLAN_NOT_APPROVABLE` (antes ela rodava e terminava incompleta, saída 2).
 
 ### O job roda na imagem de ferramentas
 
@@ -111,6 +111,12 @@ nem mudam o código de saída, inclusive no CI governado, em qualquer perfil e r
 uma ação de dispensa por ocorrência, não aprovação de um requisito ASVS, e Revisar sozinho nunca produz
 "aprovado com N dispensas". O CI governado continua aceitando só as dispensas da política fixada, nunca as do projeto.
 Veja [integrações do Quality](quality-integrations.pt-BR.md) e [o mapa ASVS](asvs-coverage.pt-BR.md).
+
+## Exceções fixadas e preparo de dependências
+
+O CI governado classifica as entradas ativas de `exceptions` da política fixada como dispensas quando correspondem ao achado. Exceções vencidas ou ausentes deixam o achado ativo. Execuções locais usam suas regras normais de dispensa. A validade exige uma data real no formato `YYYY-MM-DD` e inclui todo aquele dia em UTC.
+
+Uma receita governada de dependências vazia não cria contêiner de instalação nem volume de dependências. O preparo monta o código-fonte uma vez no destino e recusa destinos duplicados antes de iniciar o motor.
 
 ## Proteger o pipeline
 

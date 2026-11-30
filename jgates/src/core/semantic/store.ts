@@ -122,8 +122,8 @@ function infoOf(workspaceId: string, runId: string, dir: string, mtimeMs: number
 }
 
 /** The Semantic runs stored in one workspace folder (no relinked ones), newest first. */
-export function readSemanticRunsOf(home: string, workspaceId: string): SemanticRunInfo[] {
-  const root = semanticRunsDir(home, workspaceId);
+export function readSemanticRunsOf(home: string, workspaceId: string, folder = workspaceDir(home, workspaceId)): SemanticRunInfo[] {
+  const root = path.join(folder, SEMANTIC_RUNS_DIR);
   let names: string[];
   try {
     names = fs.readdirSync(root);

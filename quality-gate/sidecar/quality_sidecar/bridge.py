@@ -395,7 +395,7 @@ def run_pii(request: Any) -> tuple[dict[str, Any], int]:
 
 
 ARCHITECTURE_OPERATION = "architecture"
-_ARCHITECTURE_REQUEST_KEYS = {"schemaVersion", "operation", "graph", "architecture", "required"}
+_ARCHITECTURE_REQUEST_KEYS = {"schemaVersion", "operation", "graph", "architecture", "required", "locale"}
 _RULE_KINDS = ("forbidden-dependency", "component-boundary", "no-cycles", "fan-limit")
 _SEVERITIES = ("low", "medium", "high", "critical")
 
@@ -455,7 +455,8 @@ def evaluate_architecture(request: Any) -> tuple[dict[str, Any], int]:
     layers). Every finding carries the id of the declared rule and the file that declares it. An empty or partial
     graph never proves the absence of violations: the answer says so in ``coverage`` and ``verified``.
     """
-    from .evidence import _cycles
+    from .evidence import _cycle_messages, _cycles
+    from .i18n import translate
 
     if not isinstance(request, dict):
         return _architecture_error("invalid-request", "the request must be a JSON object"), 3
@@ -468,6 +469,7 @@ def evaluate_architecture(request: Any) -> tuple[dict[str, Any], int]:
     if not isinstance(graph, dict) or not isinstance(contract, dict):
         return _architecture_error("invalid-request", "graph and architecture must be objects"), 3
     declared_file = str(contract.get("file") or ".jgates/architecture.yml")
+    locale = request.get("locale") if isinstance(request.get("locale"), str) else None
 
     try:
         nodes: dict[str, dict[str, Any]] = {}
@@ -567,15 +569,38 @@ def evaluate_architecture(request: Any) -> tuple[dict[str, Any], int]:
             component, allowed = rule.get("component"), set(rule.get("allowedDependencies") or [])
             if not any(node.get("component") == component for node in nodes.values()):
                 reasons.append({"code": "component-empty", "component": component, "rule": rule["id"], "message": f"component {component} has no node in the graph"})
+            reported_gaps: set[tuple[str, str]] = set()
             for source, target in edges:
+                owner = nodes[source].get("component")
                 other = nodes[target].get("component")
-                if nodes[source].get("component") == component and other and other != component and other not in allowed:
-                    add(rule, f"Component {component} must not depend on {other}: {where(source)} -> {where(target)}.", where(source), {"from": source, "to": target, "toComponent": other})
+                if owner == component and other:
+                    if other != component and other not in allowed:
+                        add(rule, f"Component {component} must not depend on {other}: {where(source)} -> {where(target)}.", where(source), {"from": source, "to": target, "toComponent": other})
+                    continue
+                source_candidates = nodes[source].get("ownerCandidates")
+                if owner == component:
+                    code = "boundary-target-unowned"
+                    candidates = nodes[target].get("ownerCandidates")
+                    message = f"Rule {rule['id']} cannot determine the owner of the target of {source} -> {target}"
+                elif not owner and isinstance(source_candidates, list) and component in source_candidates:
+                    code = "boundary-source-ambiguous"
+                    candidates = source_candidates
+                    message = f"Rule {rule['id']} cannot determine the owner of the source of {source} -> {target}"
+                else:
+                    continue
+                if (source, target) in reported_gaps:
+                    continue
+                reported_gaps.add((source, target))
+                gap = {"code": code, "rule": rule["id"], "from": source, "to": target, "message": message}
+                if isinstance(candidates, list) and candidates:
+                    gap["candidates"] = candidates
+                reasons.append(gap)
         elif kind == "no-cycles":
             scope = layer_nodes.get(str(rule["within"]), set()) if rule.get("within") else set(nodes)
             empty_layer(rule.get("within"), rule)
-            for cycle in _cycles(scope, [(s, t) for s, t in edges if s in scope and t in scope]):
-                add(rule, f"Dependency cycle detected: {' -> '.join(where(node) for node in cycle)}.", where(cycle[0]), {"nodes": cycle})
+            scoped_edges = [(s, t) for s, t in edges if s in scope and t in scope]
+            for cycle, message in _cycle_messages(_cycles(scope, scoped_edges), scoped_edges, where, locale):
+                add(rule, message, where(cycle[0]), {"nodes": cycle})
         else:  # fan-limit
             scope = layer_nodes.get(str(rule["layer"]), set()) if rule.get("layer") else set(nodes)
             empty_layer(rule.get("layer"), rule)
@@ -599,7 +624,15 @@ def evaluate_architecture(request: Any) -> tuple[dict[str, Any], int]:
         reasons.append({"code": "unresolved-dependencies", "count": len(unresolved), "message": f"{len(unresolved)} dependencies could not be resolved"})
     if extractor.get("complete") is False:
         reasons.append({"code": "extractor-incomplete", "message": str(extractor.get("reason") or "the extractor reported partial coverage")})
-    status = "empty" if not nodes else ("partial" if reasons else "complete")
+    discovery = extractor.get("discovery")
+    discovery_incomplete = isinstance(discovery, dict) and discovery.get("complete") is False
+    if discovery_incomplete:
+        limit, visited = discovery.get("limit"), discovery.get("visited")
+        reasons.insert(0, {
+            "code": "discovery-incomplete", "limit": limit, "visited": visited,
+            "message": translate(locale, "python_discovery_incomplete", limit=limit, visited=visited),
+        })
+    status = "empty" if not nodes and not discovery_incomplete else ("partial" if reasons else "complete")
     coverage = {
         "status": status,
         "extractor": extractor.get("extractor") or graph.get("extractor"),
@@ -609,6 +642,8 @@ def evaluate_architecture(request: Any) -> tuple[dict[str, Any], int]:
         "unresolvedSample": unresolved[:20],
         "reasons": reasons,
     }
+    if isinstance(discovery, dict):
+        coverage["discovery"] = discovery
     findings.sort(key=lambda f: (f["ruleId"], f["path"], f["message"]))
     return {
         "schemaVersion": BRIDGE_SCHEMA_VERSION,

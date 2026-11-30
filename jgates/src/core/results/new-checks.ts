@@ -14,20 +14,37 @@ export function stageTool(stage: Pick<ResultStage, "id" | "adapter">): string {
   return typeof stage.adapter === "string" && stage.adapter !== "" ? stage.adapter : String(stage.id).split("#")[0] ?? "";
 }
 
-/** The tools a stored result ran or tried to run (composite stages are only wrappers). */
-export function toolsOfStages(stages: ReadonlyArray<Pick<ResultStage, "id" | "adapter" | "kind">> | undefined): Set<string> {
-  const out = new Set<string>();
-  for (const s of stages ?? []) {
-    if (s.kind === "composite") continue;
-    // The instance id (the stage id before "#") and the adapter: a plan names an instance, a stage may name either.
-    for (const tool of [String(s.id).split("#")[0] ?? "", stageTool(s)]) if (tool !== "") out.add(tool);
+type CheckStage = Pick<ResultStage, "id" | "adapter" | "kind" | "state" | "label">;
+const ATTEMPTED_STATES = new Set<ResultStage["state"]>(["completed", "error", "timeout", "cancelled", "running"]);
+const instanceOf = (stage: CheckStage): string => stage.id.split("#")[0] ?? "";
+
+function attemptedStages(stages: readonly CheckStage[] | undefined): CheckStage[] | null {
+  if (!Array.isArray(stages)) return null;
+  return stages.filter((stage: CheckStage) => stage.kind !== "composite" && ATTEMPTED_STATES.has(stage.state));
+}
+
+/** The attempted checks of the current result, with the instance ids used by plans. */
+export function attemptedChecks(stages: readonly CheckStage[] | undefined): NewCheck[] {
+  return (attemptedStages(stages) ?? []).map((stage) => {
+    const tool = instanceOf(stage) || stageTool(stage);
+    return { tool, label: typeof stage.label === "string" && stage.label !== "" ? stage.label : tool };
+  });
+}
+
+/** Historical inventories retain both the instance and adapter identities for older runs. */
+export function toolsOfStages(stages: readonly CheckStage[] | undefined): Set<string> | null {
+  const attempted = attemptedStages(stages);
+  if (attempted === null) return null;
+  const tools = new Set<string>();
+  for (const stage of attempted) {
+    for (const tool of [instanceOf(stage), stageTool(stage)]) if (tool !== "") tools.add(tool);
   }
-  return out;
+  return tools;
 }
 
 /** The tools of `current` that `previous` does not hold, by tool id; empty when there is no previous validation. */
 export function newChecks(current: Iterable<{ tool: string; label?: string | undefined }>, previous: Set<string> | null): NewCheck[] {
-  if (previous === null || previous.size === 0) return [];
+  if (previous === null) return [];
   const fresh = new Map<string, NewCheck>();
   for (const c of current) if (c.tool !== "" && !previous.has(c.tool) && !fresh.has(c.tool)) fresh.set(c.tool, { tool: c.tool, label: c.label && c.label !== "" ? c.label : c.tool });
   return [...fresh.values()].sort((a, b) => (a.tool < b.tool ? -1 : a.tool > b.tool ? 1 : 0));

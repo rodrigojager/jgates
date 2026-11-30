@@ -13,11 +13,11 @@
 // - an output the adapter could not interpret is an error, never a completed stage with zero findings.
 import { translator } from "../../i18n/index.js";
 import type { EventType } from "../events/index.js";
-import { DEFAULT_RESOURCES } from "../engine/index.js";
+import { clampResources, RUN_BUDGET_CODE, type ContainerCeiling, type RunDeadline, type RunLogBudget } from "./budgets.js";
 import { resolveReason } from "../reasons/index.js";
 import type { AdapterOutput, NotRunCause, ResultStage, StageExecution } from "../run/types.js";
 import type { PreflightProblem } from "./preflight.js";
-import { runInScope, type ProcessRecord, type StepLauncherHook, type StepLaunchFacts } from "./scope.js";
+import { combineSignals, runInScope, type ProcessRecord, type StepLauncherHook, type StepLaunchFacts } from "./scope.js";
 import { listDescendants, treeStopper } from "./tree.js";
 
 export interface RunStep {
@@ -84,7 +84,12 @@ export interface StepReport {
 
 export interface ExecuteStepsOptions {
   signal?: AbortSignal;
+  deadline?: RunDeadline;
+  ceiling?: ContainerCeiling;
+  logBudget?: RunLogBudget;
   failFast?: boolean;
+  /** Project the evidence used to stop the run while preserving the original report. */
+  failFastEvidence?: (output: AdapterOutput) => AdapterOutput;
   /** Per-stream limit of the log files on disk, for every process of every step. */
   maxLogBytes?: number;
   killGraceMs?: number;
@@ -108,6 +113,7 @@ export interface ExecuteStepsResult {
   phases: PhaseReport[];
   reports: StepReport[];
   cancelled: boolean;
+  budget: { exceeded: boolean; stepId: string | null };
   failFast: { stepId: string; detail: string } | null;
 }
 
@@ -155,6 +161,15 @@ export function failClosed(output: AdapterOutput): AdapterOutput {
     ...output,
     stages: output.stages.map((s) => {
       if (s.state !== "completed") return s;
+      // A planned absence of a .NET suite leaves required evidence unsatisfied without a report error.
+      if (s.interpreted === false && s.adapter === "dotnet-test" && s.execution?.reasonCode === "TEST_NOTHING_EXECUTED") return s;
+      // Generic reports and whitespace-only formatting can yield known blockers with incomplete evidence.
+      if (s.interpreted === false && (s.adapter === "generic-command" || s.adapter === "format-check") && typeof s.findings === "number") return s;
+      // Architecture adapters can read the report and count blockers even when coverage cannot satisfy the requirement.
+      if (s.interpreted === false && typeof s.blockingViolations === "number" && output.architecture?.some((record) => record.tool === s.adapter)) return s;
+      // Known blockers decide the stage even when the rest of its evidence is incomplete (ADR-0026: a failure counted
+      // without a name is a failure), so turning them into an execution error would hide a found violation.
+      if (s.interpreted === false && typeof s.blockingViolations === "number" && s.blockingViolations > 0) return s;
       if (s.interpreted === false) return { ...s, state: "error", reason: t("runner_invalid_output", { detail: s.reason ?? "-" }), blockingViolations: 0 };
       if (s.interpreted === undefined && typeof s.blockingViolations === "number") return { ...s, interpreted: true };
       return s;
@@ -185,31 +200,85 @@ function skeletonOf(step: RunStep): AdapterOutput {
 
 /** Dependency order, stable on the input order; unknown dependencies and cycles are reported per step. */
 function orderSteps(steps: RunStep[]): { ordered: RunStep[]; problems: Map<string, { kind: "unknown" | "cycle"; steps: string[] }> } {
-  const ids = new Set(steps.map((s) => s.id));
+  type Component = { members: RunStep[]; dependencies: Set<Component>; dependents: Set<Component>; ordered: boolean };
+  type Node = { step: RunStep; dependencies: Node[]; index: number; lowLink: number; component?: Component };
+  const nodes = new Map<string, Node>(steps.map((step) => [
+    step.id, { step, dependencies: [], index: -1, lowLink: -1 },
+  ]));
   const problems = new Map<string, { kind: "unknown" | "cycle"; steps: string[] }>();
-  for (const s of steps) {
-    const unknown = (s.dependsOn ?? []).filter((d) => !ids.has(d));
-    if (unknown.length > 0) problems.set(s.id, { kind: "unknown", steps: unknown });
+  for (const node of nodes.values()) {
+    const unknown: string[] = [];
+    for (const id of node.step.dependsOn ?? []) {
+      const dependency = nodes.get(id);
+      if (dependency) node.dependencies.push(dependency);
+      else unknown.push(id);
+    }
+    if (unknown.length > 0) problems.set(node.step.id, { kind: "unknown", steps: unknown });
   }
-  const done = new Set<string>();
-  const ordered: RunStep[] = [];
-  let progress = true;
-  while (progress && ordered.length < steps.length) {
-    progress = false;
-    for (const s of steps) {
-      if (done.has(s.id)) continue;
-      if ((s.dependsOn ?? []).every((d) => done.has(d) || !ids.has(d))) {
-        ordered.push(s);
-        done.add(s.id);
-        progress = true;
-        break;
+
+  // Tarjan's traversal uses explicit frames so a long chain cannot exhaust the call stack.
+  const active: Node[] = [];
+  const frames: Array<{ node: Node; nextDependency: number }> = [];
+  let nextIndex = 0;
+  const visit = (node: Node): void => {
+    node.index = node.lowLink = nextIndex++;
+    active.push(node);
+    frames.push({ node, nextDependency: 0 });
+  };
+  for (const root of nodes.values()) {
+    if (root.index >= 0) continue;
+    visit(root);
+    let frame = frames.at(-1);
+    while (frame) {
+      const { node } = frame;
+      const dependency = node.dependencies[frame.nextDependency++];
+      if (dependency) {
+        if (dependency.index < 0) visit(dependency);
+        else if (!dependency.component) node.lowLink = Math.min(node.lowLink, dependency.index);
+      } else {
+        if (node.lowLink === node.index) {
+          const component: Component = { members: [], dependencies: new Set(), dependents: new Set(), ordered: false };
+          let member: Node;
+          do {
+            member = active.pop()!;
+            member.component = component;
+          } while (member !== node);
+        }
+        frames.pop();
+        const parent = frames.at(-1)?.node;
+        if (parent) parent.lowLink = Math.min(parent.lowLink, node.lowLink);
       }
+      frame = frames.at(-1);
     }
   }
-  const cyclic = steps.filter((s) => !done.has(s.id));
-  for (const s of cyclic) {
-    problems.set(s.id, { kind: "cycle", steps: cyclic.map((c) => c.id) });
-    ordered.push(s);
+
+  // Populate the condensation in input order, which also orders messages and breaks ties between ready components.
+  const components = new Set<Component>();
+  for (const node of nodes.values()) {
+    const component = node.component!;
+    components.add(component);
+    component.members.push(node.step);
+    for (const dependency of node.dependencies) {
+      const prerequisite = dependency.component!;
+      if (prerequisite === component) continue;
+      component.dependencies.add(prerequisite);
+      prerequisite.dependents.add(component);
+    }
+  }
+  const ordered: RunStep[] = [];
+  const inInputOrder = [...components];
+  for (const component of inInputOrder) {
+    const [first] = component.members;
+    if (component.members.length > 1 || (first && first.dependsOn?.includes(first.id))) {
+      const members = component.members.map((step) => step.id);
+      for (const id of members) problems.set(id, { kind: "cycle", steps: members });
+    }
+  }
+  for (let i = 0; i < inInputOrder.length; i++) {
+    const ready = inInputOrder.find((component) => !component.ordered && component.dependencies.size === 0)!;
+    ready.ordered = true;
+    for (const step of ready.members) ordered.push(step);
+    for (const dependent of ready.dependents) dependent.dependencies.delete(ready);
   }
   return { ordered, problems };
 }
@@ -275,13 +344,23 @@ export async function executeSteps(steps: RunStep[], options: ExecuteStepsOption
   const t = translator("runner");
   const emit = options.emit ?? (() => undefined);
   const signal = options.signal;
+  const { deadline, ceiling, logBudget } = options;
+  const scopedSignal = combineSignals(signal, deadline?.signal);
+  const scope = {
+    ...(scopedSignal ? { signal: scopedSignal } : {}),
+    ...(deadline ? { deadline } : {}),
+    ...(ceiling ? { ceiling } : {}),
+    ...(logBudget ? { logBudget } : {}),
+    ...(options.maxLogBytes !== undefined ? { maxLogBytes: options.maxLogBytes } : {}),
+  };
   const graceMs = options.killGraceMs ?? 3000;
   // Fail-fast stops at "the first failure": with one step at a time that step is always the same one.
   const limit = options.failFast ? 1 : Math.max(1, Math.floor(Number.isFinite(options.concurrency) ? (options.concurrency as number) : 1));
   const { ordered, problems } = orderSteps(steps);
   const status = new Map<string, StepStatus>();
   // One slot per step, in plan order: the reports come back in that order whatever finished first.
-  const slots: Array<StepReport | undefined> = new Array<StepReport | undefined>(ordered.length);
+  const slots: Array<StepReport | undefined> = new Array<StepReport | undefined>(steps.length);
+  const slotByStep = new Map(steps.map((step, index) => [step, index]));
   let cancelled = false;
   let failFast: ExecuteStepsResult["failFast"] = null;
 
@@ -290,15 +369,17 @@ export async function executeSteps(steps: RunStep[], options: ExecuteStepsOption
     if (!options.sweepDescendants) return;
     for (const pid of listDescendants(process.pid)) treeStopper(pid, { group: false, graceMs }).stop();
   };
-  signal?.addEventListener("abort", sweep, { once: true });
+  scopedSignal?.addEventListener("abort", sweep, { once: true });
+  const expired = (): boolean => !signal?.aborted && deadline?.expired() === true;
+  const budgetReason = (key: string): string => t(key, { seconds: deadline!.totalSeconds });
 
-  const record = (index: number, report: StepReport): void => {
-    slots[index] = report;
+  const record = (report: StepReport): void => {
+    slots[slotByStep.get(report.step)!] = report;
     status.set(report.step.id, report.status);
     for (const s of report.output.stages) emit("stage", { step: report.step.id, stageId: s.id, state: s.state, ...(s.reason ? { reason: s.reason } : {}) });
     if (report.status === "not-run") emit("step-skipped", { step: report.step.id, cause: report.cause ?? null });
-    if (options.failFast && !failFast) {
-      const bad = tripsFailFast(report.output);
+    if (options.failFast && !failFast && report.cause !== "budget") {
+      const bad = tripsFailFast(options.failFastEvidence?.(report.output) ?? report.output);
       if (bad) failFast = { stepId: report.step.id, detail: `${bad.id}: ${bad.state}${bad.state === "completed" ? ` (${bad.blockingViolations ?? 0} blocking)` : ""}` };
     }
     options.onStep?.(report);
@@ -308,15 +389,16 @@ export async function executeSteps(steps: RunStep[], options: ExecuteStepsOption
   const phaseReports: PhaseReport[] = [];
   let phaseFailure: { id: string; reason: string; code: string } | null = null;
   for (const phase of options.phases ?? []) {
-    if (phaseFailure || signal?.aborted) break;
+    if (phaseFailure || signal?.aborted || expired()) break;
     const startedAt = Date.now();
     emit("phase-started", { phase: phase.id, ...(phase.label ? { label: phase.label } : {}) });
     let outcome: PhaseOutcome;
     try {
-      outcome = await phase.run();
+      outcome = await settleOrAbandon(runInScope(scope, () => phase.run()), deadline ? scopedSignal : undefined, graceMs);
     } catch (error) {
       outcome = { ok: false, code: "PHASE_CRASHED", reason: error instanceof Error ? error.message : String(error), details: {} };
     }
+    if (expired()) outcome = { ...outcome, ok: false, code: RUN_BUDGET_CODE, reason: budgetReason("runner_budget_stopped") };
     const durationMs = Date.now() - startedAt;
     const status: PhaseReport["status"] = signal?.aborted ? "cancelled" : outcome.ok ? "succeeded" : "failed";
     emit("phase-finished", { phase: phase.id, status, durationMs, details: outcome.details, ...(outcome.reason ? { reason: outcome.reason } : {}), ...(outcome.code ? { code: outcome.code } : {}) });
@@ -324,15 +406,25 @@ export async function executeSteps(steps: RunStep[], options: ExecuteStepsOption
     if (status === "failed") phaseFailure = { id: phase.id, reason: outcome.reason ?? phase.id, code: outcome.code ?? "PHASE_FAILED" };
   }
 
-  /** Why the step does not start, decided right before it would start (after its dependencies ended); null: it starts. */
-  const notStarting = (step: RunStep): StepReport | null => {
-    if (phaseFailure && !signal?.aborted) {
-      const detail = t("runner_blocked_preflight", { detail: phaseFailure.reason });
-      return { step, status: "not-run", cause: "preflight", output: notRun(skeletonOf(step), step.id, "blocked", "preflight", detail, { problems: [{ code: phaseFailure.code, message: phaseFailure.reason }] }) };
-    }
+  const stoppedBeforeStart = (step: RunStep): StepReport | null => {
     if (signal?.aborted) {
       cancelled = true;
       return { step, status: "not-run", cause: "cancelled", output: notRun(skeletonOf(step), step.id, "cancelled", "cancelled", t("runner_not_run_cancelled")) };
+    }
+    if (expired()) {
+      const detail = budgetReason("runner_not_run_budget");
+      return { step, status: "not-run", cause: "budget", output: notRun(skeletonOf(step), step.id, "blocked", "budget", detail) };
+    }
+    return null;
+  };
+
+  /** Why the step does not start, decided right before it would start (after its dependencies ended); null: it starts. */
+  const notStarting = (step: RunStep): StepReport | null => {
+    const stopped = stoppedBeforeStart(step);
+    if (stopped) return stopped;
+    if (phaseFailure) {
+      const detail = t("runner_blocked_preflight", { detail: phaseFailure.reason });
+      return { step, status: "not-run", cause: "preflight", output: notRun(skeletonOf(step), step.id, "blocked", "preflight", detail, { problems: [{ code: phaseFailure.code, message: phaseFailure.reason }] }) };
     }
     if (failFast) {
       const ff = failFast as { stepId: string; detail: string };
@@ -347,7 +439,23 @@ export async function executeSteps(steps: RunStep[], options: ExecuteStepsOption
     }
     const badDeps = (step.dependsOn ?? []).filter((d) => status.get(d) !== "succeeded");
     if (badDeps.length > 0) {
-      const detail = t("runner_blocked_dependency", { steps: badDeps.join(", "), states: badDeps.map((d) => `${d}: ${status.get(d) ?? "-"}`).join(", ") });
+      const details: string[] = [];
+      const otherDeps: string[] = [];
+      for (const dependency of badDeps) {
+        const problem = problems.get(dependency);
+        if (problem?.kind === "cycle") {
+          details.push(t("runner_blocked_by_cycle", { steps: dependency, cycle: problem.steps.join(", ") }));
+        } else {
+          otherDeps.push(dependency);
+        }
+      }
+      if (otherDeps.length > 0) {
+        details.push(t("runner_blocked_dependency", {
+          steps: otherDeps.join(", "),
+          states: otherDeps.map((d) => `${d}: ${status.get(d) ?? "-"}`).join(", "),
+        }));
+      }
+      const detail = details.join(" ");
       return { step, status: "not-run", cause: "dependency", output: notRun(skeletonOf(step), step.id, "blocked", "dependency", detail, { steps: badDeps }) };
     }
     // The engine vanished during an earlier step: nothing else starts, and the step says why.
@@ -363,12 +471,14 @@ export async function executeSteps(steps: RunStep[], options: ExecuteStepsOption
     }
     let found: PreflightProblem[] = [];
     try {
-      found = step.preflight?.() ?? [];
+      found = runInScope(scope, () => step.preflight?.() ?? []);
       // Under the launcher the tool lives in the image: a binary the host does not have is not a problem of the step.
       if (options.launcher) found = found.filter((p) => !HOST_TOOL_PROBLEMS.has(p.code));
     } catch (error) {
       found = [{ code: "PREREQUISITE_MISSING", message: error instanceof Error ? error.message : String(error) }];
     }
+    const stoppedDuringPreflight = stoppedBeforeStart(step);
+    if (stoppedDuringPreflight) return stoppedDuringPreflight;
     if (found.length > 0) {
       const detail = t("runner_blocked_preflight", { detail: found.map((p) => p.message).join("; ") });
       const problemsOut = found.map((p) => ({ code: p.code, message: p.message }));
@@ -396,8 +506,7 @@ export async function executeSteps(steps: RunStep[], options: ExecuteStepsOption
         runInScope(
           {
             stepId: step.id,
-            ...(signal ? { signal } : {}),
-            ...(options.maxLogBytes !== undefined ? { maxLogBytes: options.maxLogBytes } : {}),
+            ...scope,
             killGraceMs: graceMs,
             ...(options.launcher
               ? {
@@ -417,7 +526,7 @@ export async function executeSteps(steps: RunStep[], options: ExecuteStepsOption
           },
           () => step.run(),
         ),
-        signal,
+        scopedSignal,
         graceMs,
       );
     } catch (error) {
@@ -434,6 +543,7 @@ export async function executeSteps(steps: RunStep[], options: ExecuteStepsOption
       // A log that cannot be annotated stays as the adapter wrote it.
     }
     let stepStatus: StepStatus;
+    let cause: NotRunCause | undefined;
     const killedAtLimit = options.launcher ? processes.some((p) => p.exitCode === KILLED_EXIT && !p.timedOut && !p.cancelled) : false;
     if (signal?.aborted) {
       // Stopped while running: whatever the step produced does not count.
@@ -441,6 +551,22 @@ export async function executeSteps(steps: RunStep[], options: ExecuteStepsOption
       output = notRun(output, step.id, "cancelled", "cancelled", t("runner_cancelled_running"));
       output.stages = output.stages.map((s) => (INERT.has(s.state) ? s : { ...s, execution: { ...execution, ...(s.execution?.notRun ? { notRun: s.execution.notRun } : {}) } }));
       stepStatus = "failed";
+      cause = "cancelled";
+    } else if (expired()) {
+      const base = skeletonOf(step);
+      const reason = budgetReason("runner_budget_stopped");
+      output = {
+        ...base,
+        findings: [],
+        logs: output.logs,
+        outputs: output.outputs,
+        stages: base.stages.map((s) => INERT.has(s.state) ? s : {
+          ...s, state: "timeout", reason, interpreted: false,
+          execution: { ...execution, timedOut: true, cancelled: false, reasonCode: RUN_BUDGET_CODE },
+        }),
+      };
+      stepStatus = "failed";
+      cause = "budget";
     } else if (options.launcher?.engineLost?.()) {
       // The engine disappeared while the step ran: whatever the tool said proves nothing. The step ends incomplete
       // (an errored stage, never completed, never a violation), with the shared reason code.
@@ -457,7 +583,7 @@ export async function executeSteps(steps: RunStep[], options: ExecuteStepsOption
     } else if (killedAtLimit) {
       // The kernel ended a process of the step at the container's memory limit: the tool did not finish, so what it
       // printed proves nothing. Incomplete, with the limit and the hint to run fewer checks at a time.
-      const memoryMb = step.resources?.memoryMb ?? DEFAULT_RESOURCES.memoryMb;
+      const memoryMb = clampResources(step.resources, ceiling).memoryMb!;
       const detail = t("runner_memory_limit", { memory: memoryMb, concurrency: limit });
       const base = skeletonOf(step);
       output = {
@@ -479,7 +605,7 @@ export async function executeSteps(steps: RunStep[], options: ExecuteStepsOption
       stepStatus = stepSucceeded(output) ? "succeeded" : "failed";
     }
     emit("step-finished", { step: step.id, status: stepStatus, durationMs: execution.durationMs ?? 0 });
-    return { step, status: stepStatus, output, ...(signal?.aborted ? { cause: "cancelled" as const } : {}) };
+    return { step, status: stepStatus, output, ...(cause ? { cause } : {}) };
   };
 
   // The steps that are running, and whether one of them runs alone.
@@ -503,13 +629,13 @@ export async function executeSteps(steps: RunStep[], options: ExecuteStepsOption
       if (thrown) break;
       const skipped = notStarting(step);
       if (skipped) {
-        record(index, skipped);
+        record(skipped);
         continue;
       }
       if (!shared) aloneRunning = true;
       const running = inflight.size + 1;
       const handle: Promise<void> = runStep(step, running)
-        .then((report) => record(index, report))
+        .then(record)
         .catch((error: unknown) => {
           thrown ??= { error };
         })
@@ -522,11 +648,12 @@ export async function executeSteps(steps: RunStep[], options: ExecuteStepsOption
     // Every step has started or been recorded: wait for the ones still running.
     while (inflight.size > 0) await Promise.race(inflight);
   } finally {
-    signal?.removeEventListener("abort", sweep);
+    scopedSignal?.removeEventListener("abort", sweep);
   }
   if (thrown) throw (thrown as { error: unknown }).error;
   const reports = slots.filter((r): r is StepReport => r !== undefined);
-  return { phases: phaseReports, reports, cancelled, failFast };
+  const budget = { exceeded: expired(), stepId: reports.find((r) => r.cause === "budget" && r.status === "failed")?.step.id ?? null };
+  return { phases: phaseReports, reports, cancelled, failFast, budget };
 }
 
 /** Merges the outputs of the steps, in order. */

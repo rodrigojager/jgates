@@ -161,11 +161,12 @@ test("map: an examined answer counts as AI review of the source, apart, only whe
   assert.equal(det.totals.examinedAiOnly, 0);
   assert.equal(row(det, R.det).state, "examined");
 
-  // A referenced file that no longer exists in the workspace makes that answer count for nothing.
+  // The clean review retains its committed evidence after a working-tree deletion.
   fs.rmSync(path.join(ws.dir, "src", "auth.js"));
   const after = mapOf(ws);
-  assert.notEqual(row(after, R.ai).state, "examined");
-  assert.equal(reviewCheck(after, R.ai).code, "REFERENCE_MISSING");
+  assert.equal(row(after, R.ai).state, "examined");
+  assert.equal(row(after, R.ai).basis, "ai-source-review");
+  assert.equal(reviewCheck(after, R.ai).ran, true);
 });
 
 test("run: a candidate the validation rejects leaves the requirement examined with no violation found and no finding", async (t) => {

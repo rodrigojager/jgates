@@ -13,35 +13,13 @@ import { GateTargetChoice, SaveDefaultButton, savedRequest, targetProblem, useDe
 import { PlanMascots } from "../validations-review/plan-mascots";
 import { ActionBar, FlowSteps, Fold, PageHeader } from "../../components/page";
 import { qualitySteps } from "../../components/flows";
-import { readScope, writeScope, type ScopeChoices } from "../semantic-setup/choices";
+import { handOffToSemanticSetup } from "../semantic-setup/choices";
 import "./choose.css";
 
 export const screen: ScreenMeta = { id: "validations-choose", path: "/validations/choose", area: "validations", navLabel: "vch_nav", navPath: "/validations/choose", order: 31, icon: "sliders" };
 
 const capLabel = (cap: string): string => tOr(`vrev_cap_${cap.replace(/[^a-z0-9]+/gi, "_")}`, cap);
 const catLabel = (cat: string | null): string => (cat ? tOr(`vrev_cat_${cat}`, cat) : t("vrev_cat_none"));
-
-/**
- * The starting scope of the AI review for a target chosen here (the same correspondence as the core's
- * semanticScopeFromQuality): a folder is the selected subject, a commit range is an incremental scope with its two
- * references, the whole workspace is the full scope. The rest of the stored scope (exclusions, uncommitted files) stays
- * as the person left it in the setup. The setup reads it with readScope() when it opens.
- */
-export function semanticScopeOf(request: ValidationRequest, current: ScopeChoices): ScopeChoices {
-  switch (request.target) {
-    case "paths":
-      return { ...current, mode: "selected", subjects: request.path.trim(), subsystems: "" };
-    case "changed":
-      return { ...current, mode: "incremental", base: request.base.trim(), target: "" };
-    case "last-commit":
-      return { ...current, mode: "incremental", base: "HEAD~1", target: "HEAD" };
-    case "compare":
-    case "pr":
-      return { ...current, mode: "incremental", base: request.base.trim(), target: request.head.trim() };
-    default:
-      return { ...current, mode: "full" };
-  }
-}
 
 interface CapRow {
   capability: string;
@@ -239,7 +217,7 @@ export default function ChooseScreen() {
   // A folder target without a folder (or a pull request without its two branches) cannot be reviewed; it is refused here.
   const pathMissing = targetProblem(request) !== null;
   // "Salvar como padrão do projeto" sits in the ActionBar; the choice above shares its state (and its note).
-  const saver = useDefaultSaver(request, () => setVersion((n) => n + 1));
+  const saver = useDefaultSaver(request, choose?.saved?.revision, git !== null, () => setVersion((n) => n + 1));
 
   // Semantic alone uses no Quality profile, check or criteria: those controls are hidden, with the reason, and only the
   // target travels on (as the starting scope of the AI review's setup).
@@ -256,13 +234,12 @@ export default function ChooseScreen() {
       document.getElementById(problem === "path" ? "vch-path" : problem === "refs" ? (request.base.trim() === "" ? "vch-pr-base" : "vch-pr-head") : "vch-continue")?.focus();
       return;
     }
-    writeRequest(request);
     if (semanticOnly) {
       // Semantic only has its own setup (scope, methods, rigor) and needs no Quality profile or history.
-      writeScope(semanticScopeOf(request, readScope()));
-      navigate("/semantic/setup");
+      handOffToSemanticSetup(request, navigate);
       return;
     }
+    writeRequest(request);
     navigate("/validations/review");
   }
   const steps = qualitySteps().map((step) => (step.id === "plan" ? { ...step, onSelect: review } : step));

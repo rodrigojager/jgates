@@ -22,9 +22,10 @@ function quoteArg(arg: string): string {
 export function runCommand(
   command: string,
   args: string[],
-  options: { cwd: string; input?: string; timeoutMs?: number; env?: NodeJS.ProcessEnv },
+  options: { cwd: string; input?: string; timeoutMs?: number; signal?: AbortSignal; env?: NodeJS.ProcessEnv },
 ): Promise<RunCommandResult> {
   return new Promise((resolve, reject) => {
+    options.signal?.throwIfAborted();
     const spawnSpec = commandForSpawn(command, args);
     const child = spawn(spawnSpec.command, spawnSpec.args, {
       cwd: options.cwd,
@@ -37,24 +38,37 @@ export function runCommand(
     let stdout = "";
     let stderr = "";
     let settled = false;
+    const stop = (): void => {
+      child.kill("SIGTERM");
+      child.stdin.destroy();
+      child.stdout.destroy();
+      child.stderr.destroy();
+      setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+      }, 1000).unref();
+      child.unref();
+    };
+    const cleanup = (): void => {
+      clearTimeout(timeout);
+      options.signal?.removeEventListener("abort", onAbort);
+    };
+    const onAbort = (): void => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      stop();
+      reject(options.signal?.reason);
+    };
     const timeout = options.timeoutMs
       ? setTimeout(() => {
-        if (!settled) {
-          settled = true;
-          child.kill("SIGTERM");
-          child.stdin.destroy();
-          child.stdout.destroy();
-          child.stderr.destroy();
-          setTimeout(() => {
-            if (child.exitCode === null) {
-              child.kill("SIGKILL");
-            }
-          }, 1000).unref();
-          child.unref();
-          resolve({ code: 124, stdout, stderr: `${stderr}\nCommand timed out.`.trim() });
-        }
-        }, options.timeoutMs)
+        if (settled) return;
+        settled = true;
+        cleanup();
+        stop();
+        resolve({ code: 124, stdout, stderr: `${stderr}\nCommand timed out.`.trim() });
+      }, options.timeoutMs)
       : undefined;
+    options.signal?.addEventListener("abort", onAbort, { once: true });
 
     child.stdout.setEncoding("utf8");
     child.stderr.setEncoding("utf8");
@@ -65,18 +79,14 @@ export function runCommand(
       stderr += chunk;
     });
     child.on("error", (error) => {
-      if (timeout) {
-        clearTimeout(timeout);
-      }
+      cleanup();
       if (!settled) {
         settled = true;
         reject(error);
       }
     });
     child.on("close", (code) => {
-      if (timeout) {
-        clearTimeout(timeout);
-      }
+      cleanup();
       if (!settled) {
         settled = true;
         resolve({ code, stdout, stderr });

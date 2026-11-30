@@ -76,7 +76,7 @@ test("the context freezes the policy, marks tool output as data and names the re
   assert.match(data, /F401/);
   assert.match(data, /pytest#unit/);
   assert.match(text, /Aprovação reduzida: 1 verificação/);
-  assert.match(text, /jgates run --profile minimal --scope workspace --json/);
+  assert.match(text, /jgates run --gates quality --profile minimal --json/);
   assert.match(text, new RegExp(`jgates report ${RUN_ID} --format json`));
   // A metric that was not measured is never a zero.
   assert.match(text, /coverage\.lines: não medida \(no report\)/);

@@ -51,6 +51,7 @@ export interface SemanticGateConfig {
   includeUntracked: boolean;
   maxContextChars: number;
   maxFileChars: number;
+  maxFileBytes: number;
   maxDiffChars: number;
   contextStrategy: "single" | "chunked" | "auto";
   outputDir: string;
@@ -125,7 +126,40 @@ export interface FileContext {
   truncated?: boolean;
 }
 
+export interface ScopeRevision {
+  baseRef: string;
+  headRef: string;
+  baseSha: string;
+  headSha: string;
+  mergeBase: string;
+}
+
+export interface ExcludingRule {
+  source: string;
+  pattern: string;
+}
+
+export interface RequestedPathReport {
+  path: string;
+  state: "selected" | "missing" | "empty" | "fully-excluded";
+  listed: number;
+  selected: number;
+  excludedBy?: ExcludingRule;
+}
+
+export interface ScopeReport {
+  view: "worktree" | "revision";
+  revision?: ScopeRevision;
+  requested: RequestedPathReport[];
+  listedCount: number;
+  excludedCount: number;
+  omitted: (ExcludingRule & { path: string })[];
+  emptyReason?: "unchanged" | "fully-excluded";
+}
+
 export interface GitReviewContext {
+  scopeReport: ScopeReport;
+  revision?: ScopeRevision;
   repoRoot: string;
   scope: "changed" | "full" | "paths";
   paths: string[];
@@ -159,7 +193,24 @@ export interface SemanticFinding {
   confirmation?: FindingConfirmation;
 }
 
+export interface ChunkOutcome {
+  label: string;
+  files: string[];
+  result: GateResult;
+}
+
+export interface BlockerRecord {
+  id: string;
+  chunk: string;
+  files: string[];
+  source: "hard-blocker" | "blocking-finding";
+  text: string;
+  disposition: "retained" | "adjudicated";
+  reason?: string;
+}
+
 export interface GateResult {
+  scopeReport?: ScopeReport;
   gate: "semantic";
   status: GateStatus;
   score: number;
@@ -169,6 +220,8 @@ export interface GateResult {
   changesReviewed: string;
   scoreAppliesTo: "changed-files" | "entire-project" | "selected-paths";
   hardBlockers: string[];
+  blockerLedger?: BlockerRecord[];
+  consolidation?: "deterministic" | "synthesis" | "staged-synthesis";
   scoreBreakdown: ScoreBreakdownItem[];
   commandsExecuted: CommandRecord[];
   findings: SemanticFinding[];
@@ -185,6 +238,7 @@ export interface GateResult {
 }
 
 export interface ProviderRequest {
+  signal?: AbortSignal;
   prompt: string;
   system: string;
   config: SemanticGateConfig;

@@ -7,6 +7,8 @@ export * from "./fingerprint.js";
 export * from "./anchor.js";
 export * from "./waivers.js";
 export * from "./baseline.js";
+export * from "./against-base.js";
+export * from "./component.js";
 export * from "./sarif.js";
 export * from "./metrics.js";
 export * from "./previous.js";

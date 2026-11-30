@@ -21,7 +21,7 @@ import { pytestManifest } from "./manifest.js";
 import { baseTestName, scanProperties } from "./properties.js";
 import { probePytest } from "./probe.js";
 import { describeSelection, detectIntegration, resolveIntegrationSelection } from "../../core/selection/tests.js";
-import { runModeOf, wantedCapabilities, type RunMode } from "../test-common/index.js";
+import { judgeCoverage, planExecution, recordExecution, runModeOf, wantedCapabilities, type ExecutionContract, type RunMode } from "../test-common/index.js";
 
 const ADAPTER_ID = pytestManifest.id;
 const WORKSPACE = "{workspace}";
@@ -32,7 +32,7 @@ type Rec = Record<string, unknown>;
 const isRec = (v: unknown): v is Rec => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** What the plan records about an instance (the plan hash covers it) and the run reads back. */
-interface PytestContract {
+interface PytestContract extends ExecutionContract {
   /** unit: the suite without the integration selection; integration: only the selection. */
   mode: RunMode;
   selection: string;
@@ -95,8 +95,9 @@ function planPytest(input: ExternalPlanInput): ExternalPlan {
   const component = isRec(body) && typeof body.component === "string" ? body.component : null;
   const capabilities = selectedCapabilities(input);
   const { mode, integrationElsewhere } = runModeOf(capabilities);
+  const execution = planExecution(input.config, mode, component);
   const coverageSelected = mode !== "integration" && capabilities.has("coverage");
-  const probe = probePytest(input.env, cwdAbs);
+  const probe = probePytest(input.env, cwdAbs, { checkCoverage: coverageSelected });
   // The integration selection: the unit run leaves it out, an instance with only `integration` runs it alone.
   const selection = resolveIntegrationSelection({ stack: "python", config: input.config, tool: input.tool, adapter: ADAPTER_ID, scanDir: cwdAbs });
   const detection = detectIntegration(cwdAbs, selection);
@@ -163,6 +164,7 @@ function planPytest(input: ExternalPlanInput): ExternalPlan {
   } else availability = { status: "available", reason: null };
 
   const contract: PytestContract = {
+    ...execution.contract,
     mode,
     selection: described,
     integrationElsewhere,
@@ -192,6 +194,7 @@ function planPytest(input: ExternalPlanInput): ExternalPlan {
       ...(mode === "integration" || detection.present ? [tt(mode === "integration" ? (detection.present ? "test_condition_integration" : "test_no_integration") : "test_condition_unit_excludes", { selection: described })] : []),
       ...(coverageInCommand ? [t("pytest_condition_coverage", { source: coverageSource === "config" ? (config.file ?? "config") : coverageSource })] : []),
       ...(hasSrc ? [t("pytest_condition_pythonpath", { dir: `${root ? `${root}/` : ""}src` })] : []),
+      ...execution.conditions,
     ],
     output: { format: "junit-xml", schema: null },
     effects: { executesProjectCode: true },
@@ -204,6 +207,7 @@ const relToRun = (runDir: string, p: string): string => path.relative(runDir, p)
 function contractOf(invocation: Plan["invocations"][number]): PytestContract {
   const c = (invocation.contract ?? {}) as Partial<PytestContract>;
   return {
+    ...(c.executionLimits ? { executionLimits: c.executionLimits } : {}),
     mode: c.mode === "integration" || c.mode === "tests" ? c.mode : "unit",
     selection: typeof c.selection === "string" ? c.selection : "-",
     integrationElsewhere: c.integrationElsewhere === true,
@@ -299,10 +303,11 @@ async function runPytest(context: AdapterContext, plan: Plan, tool: string): Pro
 
   if (result.spawnError) return withLogs(all("blocked", t("pytest_blocked", { detail: `${result.spawnError.code}: ${result.spawnError.message}` })));
   if (result.timedOut) return withLogs(all("timeout", t("pytest_timeout", { seconds: timeoutSeconds })));
-  // 0: all passed; 1: some tests failed. Anything else (2 interrupted, 3 internal, 4 usage, 5 no tests, a signal) proves nothing.
-  if (result.exitCode !== 0 && result.exitCode !== 1) {
+  // Exit 5 can only be reconciled with a valid, empty test report. It gives no coverage evidence.
+  const noTestsExit = result.exitCode === 5;
+  if (result.exitCode !== 0 && result.exitCode !== 1 && !(noTestsExit && testItem)) {
     const detail = result.stderr.trim().split(/\r?\n/).slice(-3).join(" ") || String(result.signal ?? "");
-    const reason = result.exitCode === 5 ? t("pytest_no_tests") : t("pytest_exit_error", { code: result.exitCode ?? "-", detail });
+    const reason = noTestsExit ? t("pytest_no_tests") : t("pytest_exit_error", { code: result.exitCode ?? "-", detail });
     return withLogs({
       ...base,
       stages: items.map((i) => stageFor(i, "error", i === coverageItem ? `${t("pytest_cov_blocked_by_exit")} ${reason}` : reason, { interpreted: false, nativeStatus: `exit ${result.exitCode ?? "-"}` })),
@@ -321,7 +326,7 @@ async function runPytest(context: AdapterContext, plan: Plan, tool: string): Pro
   if (ownerItem) {
     const untrusted = (detail: string, native: string): void => {
       for (const item of [testItem, propertiesItem].filter((i): i is PlanItem => i !== undefined)) {
-        stages.push(stageFor(item, "completed", t("pytest_invalid_junit", { detail }), { interpreted: false, nativeStatus: native }));
+        stages.push(stageFor(item, noTestsExit ? "error" : "completed", t("pytest_invalid_junit", { detail }), { interpreted: false, nativeStatus: native }));
       }
     };
     let xml: string | null = null;
@@ -333,8 +338,10 @@ async function runPytest(context: AdapterContext, plan: Plan, tool: string): Pro
     if (xml !== null) {
       const junit = parseJunit(xml);
       const bad = junit.failed + junit.errors;
-      if (!junit.ok || junit.total === 0) {
+      if (!junit.ok || (junit.total === 0 && (!testItem || Object.values(junit.unlisted).some((count) => count > 0)))) {
         untrusted(junit.problem ?? "no test case", `exit ${result.exitCode}`);
+      } else if (noTestsExit && junit.total > 0) {
+        untrusted(t("pytest_no_tests"), "exit 5");
       } else if (result.exitCode === 1 && bad === 0) {
         for (const item of [testItem, propertiesItem].filter((i): i is PlanItem => i !== undefined)) stages.push(stageFor(item, "completed", t("pytest_exit_mismatch"), { interpreted: false, nativeStatus: "exit 1" }));
       } else {
@@ -380,10 +387,17 @@ async function runPytest(context: AdapterContext, plan: Plan, tool: string): Pro
         if (testItem) {
           const n = owned(testItem);
           const reason = t("pytest_reason_tests", { version: version ?? "?", total: junit.total, failed: junit.failed, errors: junit.errors, skipped: junit.skipped });
-          stages.push(stageFor(testItem, "completed", contract.mode === "integration" ? `${reason} (${contract.selection})` : reason, { blockingViolations: n, findings: n, nativeStatus: `exit ${result.exitCode}` }));
+          const stage = stageFor(testItem, "completed", contract.mode === "integration" ? `${reason} (${contract.selection})` : reason, { blockingViolations: n, findings: n, nativeStatus: `exit ${result.exitCode}` });
+          stages.push(recordExecution(stage, findings, {
+            counts: { executed: junit.total - junit.skipped, skipped: junit.skipped },
+            limits: contract.executionLimits, sawFailure: bad > 0,
+            adapter: ADAPTER_ID, tool, version, component: contract.component,
+          }));
         }
         if (propertiesItem) {
-          if (propertyTotal === 0) stages.push(stageFor(propertiesItem, "not_applicable", tt("test_reason_no_properties", { framework: "Hypothesis" })));
+          if (noTestsExit) stages.push(stageFor(propertiesItem, "error", t("pytest_no_tests"), { interpreted: false, nativeStatus: "exit 5" }));
+          else if (junit.total === 0) stages.push(stageFor(propertiesItem, "completed", t("pytest_invalid_junit", { detail: "no test case" }), { interpreted: false, nativeStatus: "exit 0" }));
+          else if (propertyTotal === 0) stages.push(stageFor(propertiesItem, "not_applicable", tt("test_reason_no_properties", { framework: "Hypothesis" })));
           else {
             const n = owned(propertiesItem);
             stages.push(stageFor(propertiesItem, "completed", tt("test_reason_properties", { framework: "Hypothesis", total: propertyTotal, failed: propertyFailed }), { blockingViolations: n, findings: n, nativeStatus: `exit ${result.exitCode}` }));
@@ -406,7 +420,9 @@ async function runPytest(context: AdapterContext, plan: Plan, tool: string): Pro
       stages.push(stageFor(coverageItem, state, reason, extra));
       metrics.push(notMeasured(reason));
     };
-    if (!contract.coverageInCommand) {
+    if (noTestsExit) {
+      unmeasured("error", `${t("pytest_cov_blocked_by_exit")} ${t("pytest_no_tests")}`, { interpreted: false, nativeStatus: "exit 5" });
+    } else if (!contract.coverageInCommand) {
       unmeasured("blocked", t("pytest_cov_missing", { python: command.executable }));
     } else {
       let text: string | null = null;
@@ -417,27 +433,32 @@ async function runPytest(context: AdapterContext, plan: Plan, tool: string): Pro
         problem = (error as Error).message;
       }
       const reading = text === null ? null : parseCoverageJson(text);
-      if (reading === null || !reading.ok) {
-        unmeasured("completed", t("pytest_cov_unreadable", { detail: reading?.problem ?? problem }), { interpreted: false, nativeStatus: `exit ${result.exitCode}` });
-      } else if (reading.statements === 0) {
+      const basis = reading?.branch ? "lines+branches" : "lines";
+      const format = "coverage.py json";
+      const judgement = judgeCoverage(reading?.ok
+        ? { ok: true, covered: reading.covered, total: reading.statements, basis, format }
+        : { ok: false, problem: reading?.problem ?? problem }, contract.minimum);
+      if (judgement.kind === "unreadable" || judgement.kind === "invalid") {
+        unmeasured("completed", t("pytest_cov_unreadable", { detail: judgement.problem }), { interpreted: false, nativeStatus: `exit ${result.exitCode}` });
+      } else if (judgement.kind === "unmeasured") {
         unmeasured("completed", t("pytest_cov_empty"), { interpreted: false, nativeStatus: `exit ${result.exitCode}` });
       } else {
-        const exclusions = [t("pytest_exclusion_source", { source: contract.coverageSource ?? "-" }), ...(reading.excluded > 0 ? [t("pytest_exclusion_pragma", { count: reading.excluded })] : [])];
+        const { covered, total: statements, percent, below } = judgement;
+        const excluded = reading?.excluded ?? 0;
+        const exclusions = [t("pytest_exclusion_source", { source: contract.coverageSource ?? "-" }), ...(excluded > 0 ? [t("pytest_exclusion_pragma", { count: excluded })] : [])];
         const metric = ratioMetric({
           id: "coverage.lines",
           label: t("pytest_metric_coverage"),
-          numerator: reading.covered,
-          denominator: reading.statements,
+          numerator: covered,
+          denominator: statements,
           ...withComponent,
           scope,
           origin: ADAPTER_ID,
-          basis: reading.branch ? "lines+branches" : "lines",
+          basis,
           exclusions,
-          format: "coverage.py json",
+          format,
         });
         metrics.push(metric);
-        const percent = metric.value as number;
-        const below = contract.minimum !== null && percent < contract.minimum;
         if (below) {
           findings.push({
             stageId: coverageItem.id,
@@ -447,7 +468,7 @@ async function runPytest(context: AdapterContext, plan: Plan, tool: string): Pro
             category: "tests",
             severity: "error",
             normalizedSeverity: "high",
-            message: t("pytest_cov_below", { component: contract.component ?? ".", percent, covered: reading.covered, statements: reading.statements, minimum: contract.minimum as number, source: contract.minimumSource ?? "-" }),
+            message: t("pytest_cov_below", { component: contract.component ?? ".", percent, covered, statements, minimum: contract.minimum as number, source: contract.minimumSource ?? "-" }),
             fingerprint: contentHash({ tool: ADAPTER_ID, rule: "coverage-below-minimum", component: contract.component, minimum: contract.minimum }),
             origin: ADAPTER_ID,
             blocking: true,
@@ -457,8 +478,8 @@ async function runPytest(context: AdapterContext, plan: Plan, tool: string): Pro
         }
         const reason =
           contract.minimum !== null
-            ? t("pytest_cov_reason", { percent, covered: reading.covered, statements: reading.statements, minimum: contract.minimum })
-            : t("pytest_cov_reason_nomin", { percent, covered: reading.covered, statements: reading.statements });
+            ? t("pytest_cov_reason", { percent, covered, statements, minimum: contract.minimum })
+            : t("pytest_cov_reason_nomin", { percent, covered, statements });
         stages.push(stageFor(coverageItem, "completed", reason, { blockingViolations: below ? 1 : 0, findings: below ? 1 : 0, nativeStatus: `exit ${result.exitCode}` }));
       }
     }

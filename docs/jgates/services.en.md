@@ -2,7 +2,7 @@
 
 Some checks need something running: a database for the integration tests, the application itself for the end-to-end tests (Playwright), the API contract (Schemathesis), the dynamic security scan (ZAP) and the migration checks. JGates starts those **services** from your own Docker Compose files, only for the validation, on an isolated network, and shuts them down at the end. Compose files are for services: they never install a tool (the tools come from the [tools image](getting-started.en.md) or from [your own image](extension.en.md)).
 
-Services are optional. A project without a compose file still gets every check that needs no running service; a check that needs one shows as "does not apply here", with the reason and the action "Set up the services", and never blocks.
+A project without a Compose file still gets the checks that need no running service. An optional runtime check with an unavailable target reports the reason and offers to set up services. A required runtime check with an unavailable target blocks the plan from starting.
 
 ## What JGates detects
 
@@ -54,6 +54,10 @@ When upgrading an existing `jgates.yml`, remove `compose: []` if it relied on au
 3. The steps that need services join the run's internal network and reach them by name. Ports are not published to your machine, so a run never collides with the stack you are running.
 4. JGates waits for the compose healthchecks and for the `health` path of the target. If they do not answer within the time limit, the dependent steps are `incomplete` with the reason `SERVICES_NOT_READY` and the logs of the services are attached.
 5. At the end, including on cancellation and failure, JGates attempts to remove the run's Compose project and its volumes. A container engine failure can leave resources behind.
+
+The run network also connects consumers to services that declare named networks. The Compose override retains the declared networks and adds the shared network. Unsupported network topology is reported for the checks that need those services. An unavailable target blocks a required runtime check before execution.
+
+Cancellation stops the startup client before teardown and waits for cleanup. A failed teardown keeps the Compose project registered for retry. The cleanup report names the project and any remaining failure.
 
 ## Effects on your machine
 

@@ -62,6 +62,7 @@
   "extension_test_blocked": "A ferramenta {instance} ainda não pode rodar: {blockers}",
   "extension_test_building": "Construindo a sua imagem primeiro.",
   "extension_test_ok": "A ferramenta {instance} rodou e o relatório dela está limpo (sem achados).",
+  "extension_test_failed": "A ferramenta {instance} falhou na verificação. {reason}",
   "extension_test_findings": "A ferramenta {instance} rodou e o relatório dela tem {count, plural, one {# achado} other {# achados}}; {blocking, plural, =0 {nenhum bloqueia} one {# bloqueia} other {# bloqueiam}}.",
   "extension_test_unreadable": "A ferramenta {instance} rodou, mas o resultado não pôde ser lido: {reason}",
   "extension_test_sample": "  {rule}  {where}  {message}",

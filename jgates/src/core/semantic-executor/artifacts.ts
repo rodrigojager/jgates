@@ -4,9 +4,9 @@
 // about its own progress outside the artifact is never taken.
 import { normalizeScopePath } from "../semantic-scope/index.js";
 import { candidateInput, type CandidateInput } from "./host-tools.js";
-import { CONFIRMATIONS, type ArtifactCheck, type ArtifactCheckContext, type ArtifactContract, type Confirmation, type Evidence } from "./types.js";
+import { CONFIRMATIONS, SEVERITY_SHAPE, type ArtifactCheck, type ArtifactCheckContext, type ArtifactContract, type Confirmation, type Evidence } from "./types.js";
 
-export const EXPLORATION_SHAPE = `{"summary": "what you examined and concluded", "examined": ["workspace-relative paths you actually read"], "gaps": [{"path": "optional path", "reason": "what you could not examine and why"}], "candidates": [{"title": "...", "path": "...", "line": 12, "severity": "blocking|important|suggestion|nit", "category": "...", "rationale": "..."}]}`;
+export const EXPLORATION_SHAPE = `{"summary": "what you examined and concluded", "examined": ["workspace-relative paths you actually read"], "gaps": [{"path": "optional path", "reason": "what you could not examine and why"}], "candidates": [{"title": "...", "path": "...", "line": 12, "severity": "${SEVERITY_SHAPE}", "category": "...", "rationale": "..."}]}`;
 export const VERDICT_SHAPE = `{"candidateId": "C1", "confirmation": "confirmed|rejected|needs-validation", "reason": "why", "evidence": [{"path": "workspace-relative path you read", "line": 12, "note": "what it shows"}]}`;
 
 export function artifactShape(contract: ArtifactContract): string {

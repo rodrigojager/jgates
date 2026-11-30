@@ -39,6 +39,7 @@ interface HelperResponse {
   ok: boolean;
   text?: string;
   changed?: boolean;
+  verified?: boolean;
   exists?: boolean;
   fields?: unknown;
   version?: string;
@@ -51,7 +52,7 @@ export interface TomlCodecOptions {
   env?: NodeJS.ProcessEnv;
 }
 
-function unavailableReason(key: "codecs_toml_no_python" | "codecs_toml_needs_image" | "codecs_toml_no_tomlkit" | "failed", detail = ""): string {
+function unavailableReason(key: "codecs_toml_no_python" | "codecs_toml_needs_image" | "codecs_toml_no_tomlkit" | "codecs_toml_insert_needs_image" | "failed", detail = ""): string {
   const t = translator("codecs-toml");
   const reason = key === "failed" ? t("codecs_toml_helper_failed", { reason: detail }) : t(key);
   return t("codecs_toml_unavailable", { reason });
@@ -66,12 +67,17 @@ function callContainerHelper(request: Record<string, unknown>, env: NodeJS.Proce
 }
 
 function parseResponse(stdout: string, stderr: string, status: number | null): CallResult {
-  let response: HelperResponse;
+  let decoded: unknown;
   try {
-    response = JSON.parse(stdout.trim()) as HelperResponse;
+    decoded = JSON.parse(stdout.trim());
   } catch {
     const detail = (stderr || stdout || `exit ${status}`).trim().split("\n").pop() ?? "";
     return { kind: "unavailable", reason: unavailableReason("failed", detail) };
+  }
+  const response = decoded as HelperResponse | null;
+  if (response?.schemaVersion !== 1 || typeof response.ok !== "boolean") {
+    const message = translator("codecs-toml")("codecs_toml_invalid_response");
+    return { kind: "response", response: { schemaVersion: 1, ok: false, error: { code: "BAD_RESPONSE", message } } };
   }
   if (!response.ok && response.error?.code === "TOMLKIT_MISSING") {
     return { kind: "unavailable", reason: unavailableReason("codecs_toml_no_tomlkit") };
@@ -173,25 +179,27 @@ export function createTomlCodec(options: TomlCodecOptions = {}): Codec {
     let current = text;
     let currentValue: unknown = before.response.fields;
     for (const edit of edits) {
-      const intents: Array<{ path: Array<string | number>; op: "set" | "delete"; value?: unknown }> = [];
+      if (edit.path.length === 0) {
+        throw new CodecError("BAD_EDIT", t("codecs_toml_bad_edit", { reason: "the TOML root cannot be replaced" }));
+      }
+      const intent: Omit<FieldEdit, "index"> & { index?: number | null } = { path: edit.path, op: edit.op };
       if (edit.op === "insert") {
         const target = valueAt(currentValue, edit.path);
         if (!Array.isArray(target)) throw new CodecError("BAD_EDIT", t("codecs_toml_bad_edit", { reason: "insert needs an array at the path" }));
-        const next = [...target];
-        const at = edit.index === undefined ? next.length : Math.min(Math.max(edit.index, 0), next.length);
-        next.splice(at, 0, edit.value);
-        intents.push({ path: edit.path, op: "set", value: next });
-      } else if (edit.path.length === 0) {
-        throw new CodecError("BAD_EDIT", t("codecs_toml_bad_edit", { reason: "the TOML root cannot be replaced" }));
-      } else {
-        intents.push(edit.op === "set" ? { path: edit.path, op: "set", value: edit.value } : { path: edit.path, op: "delete" });
+        intent.index = edit.index === undefined ? null : Math.trunc(Math.min(Math.max(edit.index, 0), target.length)) || 0;
       }
-      const call = callHelper({ operation: "apply", text: current, intents }, envOf());
+      if (edit.op !== "delete") intent.value = edit.value;
+      const env = envOf();
+      const call = callHelper({ operation: "apply", text: current, intents: [intent] }, env);
       if (call.kind === "unavailable") throw new CodecError("UNSUPPORTED", call.reason, { reason: TOML_UNAVAILABLE });
       if (!call.response.ok || typeof call.response.text !== "string") {
         const e = call.response.error;
+        if (edit.op === "insert" && e?.code === "BAD_INTENT" && e.message === "intent 0 must be {path, op, value}" && !sidecarRuntime(env).native) {
+          throw new CodecError("UNSUPPORTED", unavailableReason("codecs_toml_insert_needs_image"), { reason: TOML_UNAVAILABLE });
+        }
         throw new CodecError(e?.code === "BAD_INTENT" ? "BAD_EDIT" : "PATCH_FAILED", e?.message ?? t("codecs_toml_patch_failed"), { code: e?.code });
       }
+      if (call.response.verified !== true) throw new CodecError("PATCH_FAILED", t("codecs_toml_patch_failed"));
       current = call.response.text;
       currentValue = call.response.fields;
     }

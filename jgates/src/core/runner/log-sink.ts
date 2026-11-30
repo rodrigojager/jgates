@@ -1,6 +1,8 @@
 // A log file with a size limit: the process output goes to disk as it arrives (never held whole in memory), is cut
 // at the limit, and the file ends with a marker saying how much was kept and how much was dropped.
 import fs from "node:fs";
+import { translator } from "../../i18n/index.js";
+import { BYTES_PER_MEGABYTE, type RunLogBudget } from "./budgets.js";
 
 export const TRUNCATION_MARKER = "[jgates] output truncated";
 
@@ -39,11 +41,13 @@ export class BoundedLog {
   private fd: number | null;
   private kept = 0;
   private seen = 0;
+  private poolTruncated = false;
 
   constructor(
     readonly file: string,
     private readonly limit: number,
     header?: string,
+    private readonly pool?: RunLogBudget,
   ) {
     this.fd = fs.openSync(file, "w", 0o600);
     if (header) fs.writeSync(this.fd, header);
@@ -59,17 +63,24 @@ export class BoundedLog {
   }
 
   write(chunk: Buffer): void {
+    const room = this.limit - this.seen;
     this.seen += chunk.length;
-    if (this.fd === null || this.kept >= this.limit) return;
-    const room = this.limit - this.kept;
-    const part = chunk.length <= room ? chunk : chunk.subarray(0, room);
-    fs.writeSync(this.fd, part);
-    this.kept += part.length;
+    if (this.fd === null || room <= 0) return;
+    const eligible = Math.min(chunk.length, room);
+    const granted = this.pool?.take(eligible) ?? eligible;
+    this.poolTruncated ||= granted < eligible;
+    if (granted > 0) {
+      fs.writeSync(this.fd, chunk.subarray(0, granted));
+      this.kept += granted;
+    }
   }
 
   close(footer?: string): void {
     if (this.fd === null) return;
-    if (this.truncated) {
+    if (this.poolTruncated && this.pool) {
+      const marker = translator("runner")("runner_log_budget_marker", { megabytes: this.pool.limitBytes / BYTES_PER_MEGABYTE });
+      fs.writeSync(this.fd, `\n${marker}\n`);
+    } else if (this.truncated) {
       fs.writeSync(this.fd, `\n${TRUNCATION_MARKER}: kept ${this.kept} of ${this.seen} bytes (limit ${this.limit} bytes)\n`);
     }
     if (footer) fs.writeSync(this.fd, footer);

@@ -62,6 +62,16 @@ const adapterStages = [
   ["trivy-sbom#sbom"],
 ];
 
+function restoreAdapterFixture(project) {
+  write(project, "dotnet/NuGet.Config", '<configuration><packageSources><clear /></packageSources></configuration>\n');
+  docker("run", "--rm", "--network", "none", "--label", "jproject.project=jgates",
+    "--env", "HOME=/tmp", "--env", "DOTNET_CLI_HOME=/tmp", "--env", "DOTNET_NOLOGO=1",
+    "--env", "DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1", "--env", "DOTNET_CLI_TELEMETRY_OPTOUT=1",
+    "--mount", `type=bind,source=${project},target=/workspace`, "--workdir", "/workspace/dotnet",
+    "--entrypoint", "dotnet", image, "restore", "FormatFixture.csproj", "--configfile", "NuGet.Config", "--packages", "/tmp");
+  assert.ok(fs.existsSync(path.join(project, "dotnet", "obj", "project.assets.json")));
+}
+
 function populateAdapters(project, side) {
   const copy = (suite, stack, file, dest = file) => {
     write(project, dest, fs.readFileSync(path.join(fixtures, "..", suite, stack, side, file)));
@@ -69,6 +79,8 @@ function populateAdapters(project, side) {
   copy("lint-stacks", "shell", "deploy.sh", "scripts/deep/deploy.sh");
   copy("lint-stacks", "docker", "Dockerfile", "containers/deep/Containerfile");
   for (const file of ["FormatFixture.csproj", "Program.cs"]) copy("format-check", "csharp", file, `dotnet/${file}`);
+  // The explicitly configured formatter runs at the workspace root and needs a solution there.
+  write(project, "Parity.slnx", '<Solution><Project Path="dotnet/FormatFixture.csproj" /></Solution>\n');
   for (const file of ["config/app.json", "config/deep/stack.yaml"]) copy("format-check", "data", file);
   copy("build-check", "python", "app.py", "python/app.py");
   write(project, "python/pyproject.toml", '[project]\nname = "parity-types"\nversion = "0.1.0"\n');
@@ -82,6 +94,7 @@ function populateAdapters(project, side) {
     "    checks:", "      capability:unit: { enabled: false }", "      capability:coverage: { enabled: false }", "",
   ].join("\n"));
   write(project, ".jgates/tools.yml", "schemaVersion: 1\ntools:\n  trivy-sbom:\n    adapter: trivy\n    capabilities: [sbom]\n");
+  restoreAdapterFixture(project);
 }
 
 function populate(project, side, tools, profile, concurrency) {
@@ -93,10 +106,11 @@ function populate(project, side, tools, profile, concurrency) {
       if (id === "syft" && relative === "package-lock.json") continue; // Reuse the Grype lockfile.
       const target = fixturePath(id, relative);
       assert.ok(!fs.existsSync(path.join(project, target)), `fixture collision: ${id}/${relative}`);
-      const data = fs.readFileSync(path.join(dir, relative));
+      // These fixtures declare LF. Preserve the repository text when Git checks it out with CRLF.
+      const data = fs.readFileSync(path.join(dir, relative), "utf8").replaceAll("\r\n", "\n");
       // Helm reports a missing icon, while Kubescape still gets a valid chart and can scan its deployment.
       if (id === "kubescape" && relative === "Chart.yaml" && side === "bad") {
-        write(project, target, data.toString("utf8").replace(/^icon:.*\r?\n/m, ""));
+        write(project, target, data.replace(/^icon:.*\n/m, ""));
       } else {
         write(project, target, data);
       }
@@ -222,7 +236,7 @@ function parityContext(t) {
         assert.fail(`jgates ${verb} exit ${result.status}: ${result.stderr}\n${result.stdout.slice(0, 2000)}`);
       }
     };
-    return { cli, verify() {
+    return { cli, dir, verify() {
       assert.deepEqual(tree(dir), before, `${name}: project files changed`);
       assert.deepEqual(docker("ps", "-aq", "--filter", `label=org.jgates.workspace=${id}`), [], `${name}: containers remained after jgates run`);
     } };
@@ -300,9 +314,19 @@ test("V2-105 (adapter parity): Strict findings and CycloneDX artifact", { timeou
   const { project } = parityContext(t);
   for (const side of ["bad", "clean"]) {
     await t.test(`Strict parity of completed adapters (${side})`, () => {
-      const { cli, verify } = project(`adapters-${side}`, (dir) => populateAdapters(dir, side));
+      const { cli, dir, verify } = project(`adapters-${side}`, (dir) => populateAdapters(dir, side));
       const planned = cli("plan");
       assert.equal(planned.code, 0, JSON.stringify(planned.doc.blockers ?? planned.doc));
+      const formatter = planned.doc.plan.invocations.find(({ id }) => id === "dotnet-format");
+      assert.equal(formatter?.contract?.coverage, "full", JSON.stringify(formatter));
+      const synced = cli("internal", ["sync"]);
+      assert.equal(synced.code, 0, JSON.stringify(synced.doc));
+      // Incremental source sync excludes obj. Seed this disposable volume with the same Linux restore evidence.
+      docker("run", "--rm", "--network", "none", "--label", "jproject.project=jgates",
+        "--mount", `type=bind,source=${path.join(dir, "dotnet", "obj")},target=/restored,readonly`,
+        "--mount", `type=volume,source=${synced.doc.sync.volume},target=/workspace`,
+        "--entrypoint", "node", image, "-e",
+        "require('node:fs').cpSync('/restored', '/workspace/dotnet/obj', { recursive: true })");
       const selected = new Set(adapterStages.map(([id]) => id));
       const { willRun, notApplicableOrDisabled } = planned.doc.plan.groups;
       assert.deepEqual(sorted(willRun.filter(({ id }) => selected.has(id)).map(({ id }) => id)), sorted(selected),
@@ -312,7 +336,10 @@ test("V2-105 (adapter parity): Strict findings and CycloneDX artifact", { timeou
       const { code, doc } = cli("run", ["--no-interactive", ...skip]);
       verify();
       assert.equal(code, side === "bad" ? 1 : 0, JSON.stringify({
-        findings: doc.findings?.map(keyOf), unfinished: doc.stages?.filter(({ state }) => state !== "completed"),
+        error: doc.error, blockers: doc.blockers, details: doc.details,
+        findings: doc.findings?.map(keyOf),
+        unfinished: doc.stages?.filter(({ state, interpreted }) => state !== "completed" || interpreted === false),
+        unsatisfied: doc.unsatisfied, analyzed: doc.analyzed,
       }));
       assert.equal(doc.decision, side === "bad" ? "failed" : "passed");
       const completed = (doc.stages ?? []).filter(({ state }) => state === "completed").map(({ id }) => id);

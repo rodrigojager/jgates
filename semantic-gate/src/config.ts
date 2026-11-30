@@ -18,6 +18,7 @@ export const defaultConfig: SemanticGateConfig = {
   includeUntracked: true,
   maxContextChars: 160_000,
   maxFileChars: 50_000,
+  maxFileBytes: 1_048_576,
   maxDiffChars: 60_000,
   contextStrategy: "auto",
   outputDir: ".quality/semantic-gate",
@@ -399,6 +400,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv): Record<string, unknown> {
   setIfPresent(config, "head", env.SEMANTIC_GATE_HEAD);
   setIfPresent(config, "maxContextChars", env.SEMANTIC_GATE_MAX_CONTEXT_CHARS);
   setIfPresent(config, "maxFileChars", env.SEMANTIC_GATE_MAX_FILE_CHARS);
+  setIfPresent(config, "maxFileBytes", env.SEMANTIC_GATE_MAX_FILE_BYTES);
   setIfPresent(config, "maxDiffChars", env.SEMANTIC_GATE_MAX_DIFF_CHARS);
   setIfPresent(config, "contextStrategy", env.SEMANTIC_GATE_CONTEXT_STRATEGY);
   setIfPresent(config, "outputDir", env.SEMANTIC_GATE_OUTPUT_DIR);
@@ -545,6 +547,7 @@ function normalizeConfig(input: Record<string, unknown>, cliOptions: CliOptions 
   output.threshold = numberValue(input.threshold, defaultConfig.threshold, "threshold");
   output.maxContextChars = numberValue(input.maxContextChars, defaultConfig.maxContextChars, "maxContextChars");
   output.maxFileChars = numberValue(input.maxFileChars, defaultConfig.maxFileChars, "maxFileChars");
+  output.maxFileBytes = numberValue(input.maxFileBytes, defaultConfig.maxFileBytes, "maxFileBytes");
   output.maxDiffChars = numberValue(input.maxDiffChars, defaultConfig.maxDiffChars, "maxDiffChars");
   output.timeoutMs = numberValue(input.timeoutMs, defaultConfig.timeoutMs, "timeoutMs");
   // Sampling temperature is sent only when the user sets it: current reasoning models (OpenAI GPT-5 and later,

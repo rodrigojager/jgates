@@ -1,4 +1,5 @@
 import { Pill } from "../../components/common";
+import type { ReviewHeadline } from "../../../../src/core/semantic/report-text";
 import { formatDateTime } from "../../components/format";
 import { Icon } from "../../components/icons";
 import { formatLocale, t, tOr } from "../../i18n";
@@ -27,6 +28,7 @@ export interface SemanticReport {
   reason: string | null;
   /** The reason as facts to word here (null: `reason` is shown as recorded). */
   explanation?: Explanation | null;
+  headline?: ReviewHeadline | null;
   summary: string | null;
   rigor: string | null;
   methods: string[];
@@ -37,11 +39,11 @@ export interface SemanticReport {
     examinedNow: string[];
     reused: string[];
     unresolved: Array<{ id: string; reason: string }>;
-    outOfScope: Array<{ id: string; reason: string }>;
+    outOfScope: Array<{ id: string; reason: string; code?: string }>;
     withFindings: string[];
   };
   scope: { subjects: number; toExamine: number; covered: number; repositoryFiles: number; claim: string | null; completion: number | null; repositoryCoverage: number | null; inheritedCoverage: string | null };
-  investigation: { basis: string | null; subjects: number; examined: number; notExamined: number; gaps: Array<Record<string, unknown>> } | null;
+  investigation: { basis: string | null; subjects: number; examined: number; notExamined: number; evidence?: { observed: number; declared: number; available: number } | null; gaps: Array<Record<string, unknown>> } | null;
   findings: Array<{ severity: string; confirmation: string; category: string; message: string; path: string | null; line: number | null } & ReproFinding>;
   /** The ASVS review's answers (null when the run did not run that method). */
   asvsReview?: AsvsReviewReport | null;
@@ -60,9 +62,10 @@ export interface SemanticReport {
   severity: Record<string, number>;
   usage: {
     calls: number;
+    units?: { turns: number; processes: number; processTurns: number; processesWithoutTurns: number } | null;
     durationMs: number | null;
     cost: { reported: boolean; perCall: number | null; total: number | null } | null;
-    tokens: { input: number; output: number; reported: boolean } | null;
+    tokens: { input: number; output: number; reported: boolean; overrun?: number } | null;
     budget: { limits: Record<string, unknown> | null; reserve: Record<string, unknown> | null; exhausted: { dimension?: string; stage?: string; message?: string } | null } | null;
   };
 }
@@ -88,13 +91,16 @@ function UnitList({ id, title, hint, items, testId }: { id: string; title: strin
         <details>
           <summary>{t("semres_units_show")}</summary>
           <ul className="small" style={{ margin: 0, paddingLeft: 18 }}>
-            {items.slice(0, 300).map((u) => (
-              <li key={u.id}>
-                <code>{u.id}</code>
-                {/* A reason with a code has its own text in the person's language; the others are shown as recorded. */}
-                {u.code || u.reason ? <span className="muted"> · {u.code ? tOr(`semres_unit_reason_${u.code}`, u.reason ?? u.code) : u.reason}</span> : null}
-              </li>
-            ))}
+            {items.slice(0, 300).map((u) => {
+              const codeText = u.code ? tOr(`semres_unit_reason_${u.code}`, u.reason ? "" : u.code) : "";
+              return (
+                <li key={u.id}>
+                  <code>{u.id}</code>
+                  {codeText ? <span className="muted"> · {codeText}</span> : null}
+                  {u.reason && u.reason !== codeText ? <span className="muted"> · {u.reason}</span> : null}
+                </li>
+              );
+            })}
           </ul>
         </details>
       ) : null}
@@ -107,6 +113,7 @@ export function SemanticResultsView({ report }: { report: SemanticReport }) {
   const decision = report.decision ?? "-";
   const u = report.units;
   const exhausted = report.usage.budget?.exhausted ?? null;
+  const { units, tokens } = report.usage;
   // What the server runs now: the other methods of the same selection, or any other review. Shown here, and the start
   // actions of this result wait for it.
   const working = useActiveWork();
@@ -217,7 +224,12 @@ export function SemanticResultsView({ report }: { report: SemanticReport }) {
           </div>
         ) : null}
         {report.investigation ? (
-          <p className="small muted">{t("semres_investigation_coverage", { examined: report.investigation.examined, subjects: report.investigation.subjects, gaps: report.investigation.gaps.length })}</p>
+          <>
+            <p className="small muted">{t("semres_investigation_coverage", { examined: report.investigation.examined, subjects: report.investigation.subjects, gaps: report.investigation.gaps.length })}</p>
+            <p className="small muted">{report.investigation.evidence
+              ? t("semres_investigation_evidence", report.investigation.evidence)
+              : t("semres_investigation_evidence_unavailable")}</p>
+          </>
         ) : null}
       </section>
 
@@ -267,8 +279,8 @@ export function SemanticResultsView({ report }: { report: SemanticReport }) {
             </table>
           </div>
         )}
-        {/* The same hand-over a queue's final report gives: the findings of this review for a coding agent, or as a document. */}
-        {report.lifecycle !== "running" && report.findings.length > 0 ? (
+        {/* Copy and export the saved report even when the review stopped before recording a finding. */}
+        {report.lifecycle !== "running" ? (
           <div className="stack semfin" style={{ gap: 8 }}>
             <h3>{t("semfin_handover_title")}</h3>
             <HandOver load={() => loadFinalReport("run", report.runId)} />
@@ -280,9 +292,20 @@ export function SemanticResultsView({ report }: { report: SemanticReport }) {
         <h2 id="semres-usage">{t("semres_usage_title")}</h2>
         <dl className="kv" data-testid="semres-usage">
           <dt>{t("semres_usage_calls")}</dt>
-          <dd>{report.usage.calls}</dd>
+          <dd>
+            {units ? <>
+              {units.turns > 0 || units.processes === 0 ? <div>{t("semres_usage_turns", { count: units.turns })}</div> : null}
+              {units.processes > 0 ? <div>{t("semres_usage_processes", { count: units.processes })}</div> : null}
+              {units.processes > units.processesWithoutTurns ? <div>{t("semres_usage_process_turns", { count: units.processTurns })}</div> : null}
+              {units.processesWithoutTurns > 0 ? <div>{t("semres_usage_process_turns_unknown", { count: units.processesWithoutTurns })}</div> : null}
+            </> : t("semres_usage_units_unavailable", { count: report.usage.calls })}
+          </dd>
           <dt>{t("semres_usage_tokens")}</dt>
           <dd>{report.usage.tokens ? t(report.usage.tokens.reported ? "semres_usage_tokens_value" : "semres_usage_tokens_estimated", { input: report.usage.tokens.input, output: report.usage.tokens.output }) : "-"}</dd>
+          {tokens?.overrun ? <>
+            <dt>{t("semres_usage_token_overrun")}</dt>
+            <dd>{tokens.overrun}</dd>
+          </> : null}
           <dt>{t("semres_usage_cost")}</dt>
           <dd>{report.usage.cost?.reported && report.usage.cost.total !== null ? String(report.usage.cost.total) : t("semres_usage_cost_unreported")}</dd>
           <dt>{t("semres_usage_duration")}</dt>

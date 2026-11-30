@@ -153,8 +153,10 @@ export interface FieldLookup {
   found: boolean;
   pointer: string;
   value?: unknown;
-  /** The field, when the pointer is a leaf. */
+  /** The field that owns the value and its provenance. */
   field?: ResolvedField;
+  /** The owning field's pointer when the value is inside an opaque field. */
+  from?: string;
   /** The leaves under the pointer, when it is an object. */
   fields?: Record<string, ResolvedField>;
   suggestion?: string;

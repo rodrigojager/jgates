@@ -9,6 +9,8 @@ export interface GraphNode {
   language?: string;
   /** Id of the workspace component the node belongs to. */
   component?: string;
+  /** Possible component ids when the file has no unique owner. */
+  ownerCandidates?: string[];
   /** Workspace-relative path with forward slashes; absent for virtual or external modules. */
   path?: string;
 }
@@ -27,12 +29,19 @@ export interface UnresolvedDependency {
   reason?: string;
 }
 
+export interface DiscoveryCoverage {
+  complete: boolean;
+  limit: number;
+  visited: number;
+}
+
 export interface ExtractorCoverage {
   extractor?: string;
   version?: string;
   /** false: the extractor itself says it saw only part of the project. */
   complete?: boolean;
   reason?: string;
+  discovery?: DiscoveryCoverage;
 }
 
 export interface NormalizedGraph {
@@ -79,6 +88,15 @@ export interface ArchitectureContract {
   rules?: ArchitectureRule[];
 }
 
+export type RuleEvaluator = "native" | "graph";
+
+export interface ArchitectureRulePlan {
+  ruleId: string;
+  evaluator: RuleEvaluator | null;
+  code: "disabled" | "native-config" | "layer-language" | "tool-unavailable" | null;
+  detail: string | null;
+}
+
 export type CoverageStatus = "complete" | "partial" | "empty";
 
 export interface CoverageReason {
@@ -95,6 +113,7 @@ export interface GraphCoverage {
   unresolved: number;
   unresolvedSample: UnresolvedDependency[];
   reasons: CoverageReason[];
+  discovery?: DiscoveryCoverage;
 }
 
 export interface ArchitectureFinding {
@@ -113,15 +132,23 @@ export interface ArchitectureFinding {
   metadata: Record<string, unknown>;
 }
 
-/** passed: verified and no blocking violation. failed: a blocking violation. incomplete: not proven (partial/empty graph or bridge failure) for a required check. */
+/** A blocking violation fails. Missing evidence leaves a required check incomplete. */
 export type ArchitectureState = "passed" | "failed" | "incomplete";
+
+export interface ArchitecturePolicies {
+  evaluated: number;
+  native: number;
+  declared: number;
+  graphOnly: boolean;
+}
 
 export interface ArchitectureEvaluation {
   state: ArchitectureState;
-  /** true only when the graph coverage is complete: the absence of findings then means the absence of violations. */
+  /** Whether the sidecar verified complete graph coverage. */
   verified: boolean;
   required: boolean;
   coverage: GraphCoverage;
+  policies: ArchitecturePolicies;
   rules: Array<{ id: string; kind: RuleKind; evaluated: boolean; findings: number }>;
   findings: ArchitectureFinding[];
   /** Why the state is not plain passed, in the catalog language. */

@@ -72,6 +72,8 @@
   "ws_list": "Workspaces conhecidos",
   "ws_current": "Aberto",
   "ws_missing": "Pasta não encontrada",
+  "ws_relink_storage": "Revincular em Armazenamento",
+  "ws_relink_command_hint": "Para usar o comando abaixo, substitua <new folder> pelo novo caminho entre aspas.",
   "ws_no_branch": "sem Git",
   "ws_open": "Abrir {name}",
   "ws_open_short": "Abrir",

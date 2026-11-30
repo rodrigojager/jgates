@@ -211,7 +211,7 @@ test("on a result the preparation steps are not links and both Validar de novo r
 
       await page.getByTestId("result-validate-again").click();
       await expect(page).toHaveURL(/#\/validations\/review$/);
-      expect(await storedRequest(page)).toMatchObject({ gates: "quality", profile: "minimal", target: "paths", path: "demo", skip: ["capability:lint"] });
+      expect(await storedRequest(page)).toMatchObject({ gates: "quality", profile: "minimal", target: "paths", paths: ["demo"], skip: ["capability:lint"] });
     },
     (fixture) => writeStoredRun(fixture),
   );

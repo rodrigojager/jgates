@@ -2,6 +2,7 @@
 // a run without a results list, or (when required) a result without a rule, a message or a location proves nothing.
 // An empty `results` list is the clean answer. Severity comes from the CVSS-like `security-severity` when present,
 // otherwise from the SARIF level; an unknown level is never a favorable one.
+import { translator, type Locale } from "../../i18n/index.js";
 import type { NormalizedSeverity } from "../run/types.js";
 
 type Rec = Record<string, unknown>;
@@ -31,12 +32,15 @@ export interface SarifFinding {
 export interface SarifRead {
   ok: boolean;
   findings: SarifFinding[];
+  failedInvocations: string[];
   driverName: string | null;
   driverVersion: string | null;
   problem?: string;
 }
 
 export interface SarifOptions {
+  /** Language of failed invocation details. Default "en". */
+  locale?: Locale;
   /** Every run's tool.driver.name must match (CodeQL: /codeql/i). */
   driver?: RegExp;
   /** Prefix for the paths (a component root), so they stay relative to the workspace. Default ".". */
@@ -72,9 +76,10 @@ function uriToPath(uri: string, root: string): string {
 }
 
 export function readSarif(text: string, opts: SarifOptions = {}): SarifRead {
+  const t = translator("generic-command", opts.locale ?? "en");
   const root = opts.root ?? ".";
   const requireLocation = opts.requireLocation ?? true;
-  const fail = (problem: string): SarifRead => ({ ok: false, findings: [], driverName: null, driverVersion: null, problem });
+  const fail = (problem: string): SarifRead => ({ ok: false, findings: [], failedInvocations: [], driverName: null, driverVersion: null, problem });
   let doc: unknown;
   try {
     doc = JSON.parse(text);
@@ -84,19 +89,30 @@ export function readSarif(text: string, opts: SarifOptions = {}): SarifRead {
   if (!isRec(doc) || !Array.isArray(doc.runs) || typeof doc.version !== "string" || !doc.version.startsWith("2.1")) return fail("the document is not SARIF 2.1.0 (no version 2.1.x and runs list)");
   if (doc.runs.length === 0) return fail("the SARIF has no run");
   const findings: SarifFinding[] = [];
+  const failedInvocations: string[] = [];
   let driverName: string | null = null;
   let driverVersion: string | null = null;
   for (const [runIndex, run] of doc.runs.entries()) {
-    const driver = isRec(run) && isRec(run.tool) && isRec(run.tool.driver) ? run.tool.driver : null;
-    if (!driver) return fail(`run ${runIndex} has no tool.driver`);
+    if (!isRec(run) || !isRec(run.tool) || !isRec(run.tool.driver)) return fail(`run ${runIndex} has no tool.driver`);
+    const driver = run.tool.driver;
     const name = String(driver.name ?? "");
     if (opts.driver && !opts.driver.test(name)) return fail(`run ${runIndex} is not a ${opts.driver.source.replace(/\\/g, "")} run (tool.driver.name)`);
-    if (!Array.isArray((run as Rec).results)) return fail(`run ${runIndex} has no results list`);
+    if (!Array.isArray(run.results)) return fail(`run ${runIndex} has no results list`);
+    const invocations: unknown[] = Array.isArray(run.invocations) ? run.invocations : [];
+    for (const invocation of invocations) {
+      if (!isRec(invocation) || invocation.executionSuccessful !== false) continue;
+      const notifications: unknown[] = Array.isArray(invocation.toolExecutionNotifications)
+        ? invocation.toolExecutionNotifications : [];
+      const detail = notifications.filter(isRec)
+        .map((notification) => isRec(notification.message) ? str(notification.message.text) : null)
+        .find((message) => message !== null);
+      failedInvocations.push(t("generic_sarif_failed_invocation", { run: runIndex, detail: detail ?? "executionSuccessful=false" }));
+    }
     driverName = str(driver.name) ?? driverName;
     driverVersion = str(driver.semanticVersion) ?? str(driver.version) ?? driverVersion;
     const rules: Rec[] = Array.isArray(driver.rules) ? driver.rules.filter(isRec) : [];
     const ruleById = new Map<string, Rec>(rules.flatMap((r) => (str(r.id) ? [[r.id as string, r] as [string, Rec]] : [])));
-    for (const [index, result] of ((run as Rec).results as unknown[]).entries()) {
+    for (const [index, result] of (run.results as unknown[]).entries()) {
       if (!isRec(result)) return fail(`result ${index} is not an object`);
       const ruleRef = isRec(result.rule) ? str(result.rule.id) : null;
       const ruleId = str(result.ruleId) ?? ruleRef;
@@ -138,5 +154,5 @@ export function readSarif(text: string, opts: SarifOptions = {}): SarifRead {
       });
     }
   }
-  return { ok: true, findings, driverName, driverVersion };
+  return { ok: true, findings, failedInvocations, driverName, driverVersion };
 }

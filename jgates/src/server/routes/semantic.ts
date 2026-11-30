@@ -106,8 +106,7 @@ function providerChoices(current: unknown): Array<{ name: string; kind: "http" |
   return choices;
 }
 
-function formView(server: ServerContext): Rec {
-  const l = load(server);
+function formView(l: Loaded): Rec {
   const governed = modeOf().mode === "governed";
   const fields = FIELDS.map((spec) => {
     const present = Object.prototype.hasOwnProperty.call(l.block, spec.id) && l.block[spec.id] !== null;
@@ -142,13 +141,20 @@ function formView(server: ServerContext): Rec {
 
 function semanticView(server: ServerContext): Rec {
   const state = readSemanticState(server.projectDir);
+  const loaded = load(server);
   const s = state.settings;
+  const saved = (field: string): string | null => {
+    const value = loaded.block[field];
+    return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
+  };
+  const savedProvider = state.disabled ? saved("provider") : null;
   return {
     state: state.state,
-    provider: state.provider,
-    model: state.model,
-    reasoningEffort: s?.reasoningEffort ?? null,
-    variant: s?.variant ?? null,
+    enabled: !state.disabled,
+    provider: savedProvider ? (knownProvider(savedProvider)?.id ?? savedProvider) : state.provider,
+    model: state.disabled ? saved("model") : state.model,
+    reasoningEffort: state.disabled ? saved("reasoningEffort") : s?.reasoningEffort ?? null,
+    variant: state.disabled ? saved("variant") : s?.variant ?? null,
     scope: state.scope,
     problems: state.problems,
     effective: state.effective ? publicResolution(state.effective) : null,
@@ -158,7 +164,7 @@ function semanticView(server: ServerContext): Rec {
     configFile: ROOT_FILE,
     configKey: SECTION.join("."),
     requestFlag: "--semantic",
-    form: formView(server),
+    form: formView(loaded),
   };
 }
 
@@ -258,8 +264,8 @@ export const routes: RouteDefinition[] = [
     // The provider step of the Semantic area: saves the project's provider and model in jgates.yml >
     // extensions.semantic-gate (creating the block when absent; comments and the other keys stay as they are). A known
     // provider is written by its id (an alias becomes the id), a connection of the preferences by its name; model null
-    // removes the project's model (the user's default or the CLI's own applies). A block with `enabled: false` is turned
-    // on: choosing a provider is asking for the review. Same revision and governed-mode rules as PUT /api/config/semantic.
+    // removes the project's model (the user's default or the CLI's own applies). Only an explicit enable value changes
+    // the switch. Same revision and governed-mode rules as PUT /api/config/semantic.
     method: "PUT",
     path: "/api/config/semantic/provider",
     body: {
@@ -270,13 +276,14 @@ export const routes: RouteDefinition[] = [
         model: { anyOf: [{ type: "string", minLength: 1, maxLength: 200, pattern: NO_CONTROL }, { type: "null" }] },
         reasoningEffort: { anyOf: [modelOptionSchema, { type: "null" }] },
         variant: { anyOf: [modelOptionSchema, { type: "null" }] },
+        enable: { type: "boolean" },
       },
       required: ["expectedRevision", "provider", "model"],
       additionalProperties: false,
     },
     handler({ body, server }) {
       assertWritable();
-      const request = body as { expectedRevision: string | null; provider: string; model: string | null; reasoningEffort?: string | null; variant?: string | null };
+      const request = body as { expectedRevision: string | null; provider: string; model: string | null; reasoningEffort?: string | null; variant?: string | null; enable?: boolean };
       const l = load(server);
       if (l.revision !== request.expectedRevision) {
         throw new HttpError(409, "REVISION_CONFLICT", t("server_semantic_conflict", { file: ROOT_FILE }), t("server_semantic_conflict_fix"), { currentRevision: l.revision });
@@ -304,7 +311,7 @@ export const routes: RouteDefinition[] = [
         if (value === undefined && !providerChanged && !modelChanged) continue;
         intents.push(value == null ? { field, op: "inherit" } : { field, op: "set", value });
       }
-      if (l.block.enabled === false) intents.push({ field: "enabled", op: "set", value: true });
+      if (request.enable !== undefined) intents.push({ field: "enabled", op: "set", value: request.enable });
       const { edits, changes } = editsFor(l, intents, [...FIELDS, ...modelOptionFields]);
       if (edits.length > 0) patchConfigFile(server, ROOT_FILE, "root", edits, request.expectedRevision);
       server.log(`semantic provider ${edits.length > 0 ? "saved" : "unchanged"}: ${provider}`);

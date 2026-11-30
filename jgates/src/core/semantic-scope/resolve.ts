@@ -18,7 +18,7 @@ import { contentHash, workspaceId } from "../ids/index.js";
 import { validateGateRecord } from "../gates/schemas.js";
 import { commitSourceIdentity, computeSourceIdentity } from "../gates/source.js";
 import type { ScopeDirtyInput, ScopeEnd, ScopeSpec, ScopeSubject } from "../gates/types.js";
-import { gitContext, resolveCommit } from "../snapshot/index.js";
+import { emptyTreeId, gitContext, NOT_TEXT, resolveCommit, resolveComparisonBase } from "../snapshot/index.js";
 import { findSemanticRun, listSemanticRuns } from "../semantic/store.js";
 import { isExcluded } from "../../adapters/semantic-gate/mask.js";
 import { translator } from "../../i18n/index.js";
@@ -43,12 +43,11 @@ import {
   type ScopeUnknown,
   type SemanticScopeResolution,
   type TargetDescription,
+  type ReuseEntry,
 } from "./types.js";
 
 const t = translator("semantic-scope");
 
-/** Files whose content no reviewer reads as text: not applicable units of a full scope. */
-const NOT_TEXT = /\.(png|jpe?g|gif|bmp|ico|webp|avif|svgz|pdf|zip|gz|tgz|bz2|xz|7z|rar|jar|war|class|exe|dll|so|dylib|o|a|woff2?|ttf|otf|eot|mp3|mp4|wav|ogg|webm|mov|avi|sqlite|db|bin|lockb)$/i;
 const MAX_UNKNOWNS = 500;
 const LIMIT_CAP = { maxFiles: 10_000, maxDepth: 10, maxBytes: 1024 * 1024 * 1024 };
 
@@ -207,7 +206,7 @@ export function resolveWithWorkspace(options: ResolveScopeOptions): { resolution
   }
   if (mode === "full" && subjects.length > 0) blockers.push(blocker("SCOPE_SUBJECTS_NOT_APPLICABLE"));
   if (mode === "selected" && subjects.length === 0) blockers.push(blocker("SCOPE_SUBJECTS_REQUIRED"));
-  if (mode !== "incremental" && (request.base || request.target || (request.dirty !== undefined && request.dirty !== "none"))) blockers.push(blocker("SCOPE_COMPARISON_NOT_APPLICABLE", { mode }));
+  if (mode !== "incremental" && (request.base || (request.dirty !== undefined && request.dirty !== "none"))) blockers.push(blocker("SCOPE_COMPARISON_NOT_APPLICABLE", { mode }));
   if (mode === "incremental" && !request.base) blockers.push(blocker("SCOPE_BASE_REQUIRED"));
   const excluded = (p: string): string | null => exclusions.find((g) => matchesPath(p, g) || isExcluded(p, [g])) ?? null;
 
@@ -237,7 +236,31 @@ export function resolveWithWorkspace(options: ResolveScopeOptions): { resolution
   let changeKinds = new Map<string, ChangeKind>();
   let workingDirty: Set<string> | null = null;
 
-  if (blockers.length === 0 && mode !== "incremental") {
+  if (blockers.length === 0 && mode !== "incremental" && request.target) {
+    const ref = request.target;
+    const commit = resolveCommit(git, workspacePath, ref, env);
+    if (!git.repository || !commit) {
+      blockers.push(blocker("SCOPE_REF_UNRESOLVED", { ref }));
+    } else {
+      targetView = commitView(workspacePath, git, commit, env);
+      target = { kind: "commit", commit, overlay: [] };
+      let sourceId: string | null = null;
+      let repositoryId: string | null = null;
+      try {
+        const source = commitSourceIdentity(workspacePath, commit, env);
+        sourceId = source.id;
+        repositoryId = source.repository?.id ?? null;
+      } catch {
+        warnings.push(warning("SCOPE_SOURCE_UNKNOWN"));
+      }
+      if (commit === git.head) {
+        const dirty = dirtyEntries(workspacePath, git, env);
+        if (dirty?.truncated) unknown("STATUS_TRUNCATED", ".", "git status");
+        if (dirty && !dirty.truncated) workingDirty = new Set(dirty.entries.map((d) => pathKey(d.path)));
+      }
+      ends = { base: null, target: { ref, commit, sourceId }, dirtyInputs: [], repositoryId };
+    }
+  } else if (blockers.length === 0 && mode !== "incremental") {
     targetView = workingTreeView(workspacePath, git, env);
     let sourceId: string | null = null;
     let repositoryId: string | null = null;
@@ -259,13 +282,25 @@ export function resolveWithWorkspace(options: ResolveScopeOptions): { resolution
     const repo = git as RepoContext;
     const baseRef = String(request.base);
     const targetRef = request.target ? String(request.target) : "HEAD";
-    const baseCommit = resolveCommit(repo, workspacePath, baseRef, env);
+    // Sequence planning passes pinned object IDs, including the canonical empty tree.
+    const comparison = resolveComparisonBase(repo, workspacePath, baseRef, env);
+    const base = comparison.ok ? comparison.revision
+      : comparison.code === "REF_UNKNOWN" && /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(baseRef) && baseRef === emptyTreeId(repo, workspacePath, env)
+        ? { kind: "empty-tree" as const, tree: baseRef }
+        : null;
     const targetCommit = resolveCommit(repo, workspacePath, targetRef, env);
-    if (!baseCommit) blockers.push(blocker("SCOPE_REF_UNRESOLVED", { ref: baseRef }));
+    if (!base && !comparison.ok) {
+      if (comparison.code === "BASE_PARENT_NOT_FETCHED") {
+        const planText = translator("plan");
+        const message = planText("plan_base_parent_not_fetched", { ref: baseRef, commit: comparison.commit ?? "" });
+        blockers.push({ code: comparison.code, message: message + " " + planText("plan_base_parent_not_fetched_fix") });
+      } else blockers.push(blocker("SCOPE_REF_UNRESOLVED", { ref: baseRef }));
+    }
     if (!targetCommit) blockers.push(blocker("SCOPE_REF_UNRESOLVED", { ref: targetRef }));
     const dirtyRequest = request.dirty ?? "none";
-    if (baseCommit && targetCommit && dirtyRequest !== "none" && targetCommit !== repo.head) blockers.push(blocker("SCOPE_DIRTY_REQUIRES_HEAD_TARGET", { ref: targetRef }));
-    if (baseCommit && targetCommit && blockers.length === 0) {
+    if (base && targetCommit && dirtyRequest !== "none" && targetCommit !== repo.head) blockers.push(blocker("SCOPE_DIRTY_REQUIRES_HEAD_TARGET", { ref: targetRef }));
+    if (base && targetCommit && blockers.length === 0) {
+      const baseCommit = base.kind === "commit" ? base.commit : base.tree;
       const dirty = dirtyEntries(workspacePath, repo, env);
       if (dirty?.truncated) unknown("STATUS_TRUNCATED", ".", "git status");
       workingDirty = dirty ? new Set(dirty.entries.map((d) => pathKey(d.path))) : null;
@@ -305,9 +340,8 @@ export function resolveWithWorkspace(options: ResolveScopeOptions): { resolution
       let targetSource: string | null = null;
       let repositoryId: string | null = null;
       try {
-        const b = commitSourceIdentity(workspacePath, baseCommit, env);
+        if (base.kind === "commit") baseSource = commitSourceIdentity(workspacePath, base.commit, env).id;
         const tg = commitSourceIdentity(workspacePath, targetCommit, env);
-        baseSource = b.id;
         repositoryId = tg.repository?.id ?? null;
         targetSource = dirtyInputs.length > 0 ? contentHash({ v: 1, commitSource: tg.id, dirty: dirtyInputs.map((d) => [d.path, d.change, d.sha256]) }) : tg.id;
       } catch {
@@ -393,12 +427,14 @@ export function resolveWithWorkspace(options: ResolveScopeOptions): { resolution
       }
     }
   }
-  const reusedIds = new Set((reuse?.reused ?? []).map((r) => pathKey(r.id)));
+  const priorByPath = new Map(reuse?.reused.map((entry) => [pathKey(entry.id), entry]));
   for (const s of subjectsOut) {
-    if (reusedIds.has(pathKey(s.path)) && s.change === "unchanged") {
+    const prior = priorByPath.get(pathKey(s.path));
+    if (prior && s.change === "unchanged") {
       s.disposition = "reused";
-      const r = reuse?.reused.find((x) => pathKey(x.id) === pathKey(s.path));
-      if (r) s.reasons.push(...r.reasons);
+      s.reasons.push(...prior.reasons);
+    } else if (prior) {
+      s.reasons.push(reason("REUSE_SUBJECT_CHANGED"));
     }
     if (reuse?.pending.has(s.path)) s.reasons.push(reason("PRIOR_UNRESOLVED_RETURNS", { runId: reuse.baselineRunId ?? "-" }));
   }
@@ -593,9 +629,18 @@ export function resolveWithWorkspace(options: ResolveScopeOptions): { resolution
   }
 
   function finish(input: FinishInput): SemanticScopeResolution {
+    const subjectsByPath = new Map(input.subjectsOut.map((subject) => [pathKey(subject.path), subject]));
+    const carried: ReuseEntry[] = [];
+    const reexamined: ReuseEntry[] = [];
+    for (const entry of input.reuse?.reused ?? []) {
+      const subject = subjectsByPath.get(pathKey(entry.id));
+      if (subject?.disposition === "reused") carried.push(entry);
+      else if (subject && subject.change !== "unchanged") reexamined.push({ id: entry.id, reasons: [reason("REUSE_SUBJECT_CHANGED")] });
+    }
     const reuseReport = {
       baselineRunId: input.reuse?.baselineRunId ?? input.baselineRunId ?? null,
-      reused: input.reuse?.reused ?? [],
+      reused: carried,
+      ...(reexamined.length > 0 ? { reexamined } : {}),
       invalidated: input.reuse?.invalidated ?? [],
       notCarried: input.reuse?.notCarried ?? [],
     };

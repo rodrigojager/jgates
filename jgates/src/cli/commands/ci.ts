@@ -31,8 +31,8 @@ import type { RunEvent } from "../../core/events/index.js";
 import { ADAPTER_ID } from "../../adapters/quality-bridge/index.js";
 import { BuiltinError } from "../../builtin/index.js";
 import { encodePointer, resolveConfig } from "../../core/config/resolve/index.js";
-import { toSarif } from "../../core/results/index.js";
-import type { Plan, PlanScopeKind } from "../../core/plan/index.js";
+import { againstBaseSummary, toSarif } from "../../core/results/index.js";
+import { planStops, type Plan, type PlanScopeKind } from "../../core/plan/index.js";
 import { blockVault } from "../../core/secrets/index.js";
 import { blockUserPreferences } from "../../core/providers/index.js";
 
@@ -226,8 +226,8 @@ export const command: CommandModule = {
       if (error instanceof BuiltinError) return reportError(ctx, ctx.json, "BUILTIN_INVALID", error.message, null, 4);
       throw error;
     }
-    if (plan.blocked || !plan.approvable) {
-      const blockers = plan.blocked ? [plan.blocked, ...plan.blockers] : plan.blockers;
+    const blockers = planStops(plan);
+    if (blockers.length > 0) {
       const message = t("ci_plan_not_approvable", { code: blockers[0]?.code ?? "-", detail: blockers.map((b) => b.message).join(" ") });
       const fix = t("ci_plan_not_approvable_fix");
       if (ctx.json) writeJson(ctx, { ...errorPayload("PLAN_NOT_APPROVABLE", message, fix, EXIT_USAGE), executed: false, blockers });
@@ -251,7 +251,11 @@ export const command: CommandModule = {
     // Inside the tools image the job is the container: no engine, so the dependencies are installed natively (frozen
     // only) before the checks that need them and the advisory data is read from where the job mounted it.
     const inImage = stepMode(process.env) === "in-image";
-    const nativeDeps = inImage ? createNativeDeps({ plan, configDir: policy.bundle.dir }) : null;
+    const depsByPlan = new Map<Plan, ReturnType<typeof createNativeDeps>>();
+    const nativeDepsOf = (activePlan: Plan): ReturnType<typeof createNativeDeps> => {
+      if (!depsByPlan.has(activePlan)) depsByPlan.set(activePlan, createNativeDeps({ plan: activePlan, configDir: policy.bundle.dir }));
+      return depsByPlan.get(activePlan) ?? null;
+    };
     let result: RunResult;
     try {
       result = await withCancellation((signal) =>
@@ -279,16 +283,20 @@ export const command: CommandModule = {
           runFiles: governedRunFiles(plan, policy),
           plan,
           // The plan's steps with what the run can trust marked, plus the report of the suppressions in the code.
-          steps: (context) => {
-            const governed = governSteps(context, plan, planSteps(context, plan));
+          steps: (context, activePlan = plan) => {
+            const governed = governSteps(context, activePlan, planSteps(context, activePlan));
             if (!inImage) return governed;
             // A check does not start without its dependencies (DEPENDENCIES_*) nor on advisory data older than the policy
             // allows (DATA_STALE / DATA_MISSING).
+            const nativeDeps = nativeDepsOf(activePlan);
             const withDeps = nativeDeps ? nativeDeps.gate(governed) : governed;
-            const data = createDataRun({ plan, env: process.env, runDir: context.runDir, maxAgeDays: dataMaxAgeDaysOf(policy.bundle.dir), version: ctx.version });
+            const data = createDataRun({ plan: activePlan, env: process.env, runDir: context.runDir, maxAgeDays: dataMaxAgeDaysOf(policy.bundle.dir), version: ctx.version });
             return data ? data.gate(withDeps) : withDeps;
           },
-          ...(nativeDeps ? { phases: (context: AdapterContext) => [nativeDeps.phase(context)] } : {}),
+          ...(inImage ? { phases: (context: AdapterContext, activePlan = plan) => {
+            const nativeDeps = nativeDepsOf(activePlan);
+            return nativeDeps ? [nativeDeps.phase(context)] : [];
+          } } : {}),
           disabled: planDisabled(plan),
           waivers: policy.waivers,
           cache: true,
@@ -296,7 +304,7 @@ export const command: CommandModule = {
           neverPassReduced: true,
           // A self-reported stage (the project's tests, MSBuild, coverage) approves alone only if the policy says so.
           selfReportedSatisfies: policy.trustSelfReported,
-          summarize: (r) => summary(t, r),
+          summarize: (r) => summary(t, r) + againstBaseSummary(r),
           signal,
           failFast,
           ownsProcess: true,

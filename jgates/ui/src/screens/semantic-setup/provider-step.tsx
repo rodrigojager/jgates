@@ -253,6 +253,7 @@ export function ProviderPicker({ semantic, onSaved, onReload, onCancel, saveLabe
   const chosenCli = isCliChoice ? cliById.get(choice as string) : undefined;
   const userWritable = providers.data?.writable === true && secrets.data?.writable === true;
   const editable = semantic.form.editable;
+  const disabled = semantic.enabled === false;
 
   // Nothing chosen yet: the first agent CLI that is ready is preselected (the shortest path).
   useEffect(() => {
@@ -371,8 +372,8 @@ export function ProviderPicker({ semantic, onSaved, onReload, onCancel, saveLabe
                     : null;
   const canSave = editable && blockReason === null && readiness !== null && savable(readiness) && !busy;
 
-  const save = async () => {
-    if (!choice) return;
+  const save = async (enable?: boolean) => {
+    if (!canSave || !choice) return;
     setBusy(true);
     setError(null);
     try {
@@ -382,6 +383,7 @@ export function ProviderPicker({ semantic, onSaved, onReload, onCancel, saveLabe
         model: model?.trim() || (variant ? effectiveModel : null),
         reasoningEffort: effort,
         variant,
+        ...(enable !== undefined ? { enable } : {}),
       });
       toast(t(r.save.status === "saved" ? "semprov_saved" : "semprov_unchanged", { summary: providerChoice(r.semantic), file: semantic.form.file }), "ok");
       onSaved(r.semantic);
@@ -443,8 +445,14 @@ export function ProviderPicker({ semantic, onSaved, onReload, onCancel, saveLabe
     <section className="card flat stack semprov" aria-labelledby={titleId} data-testid="semprov-step">
       <div>
         <h2 id={titleId}>{t("semprov_title")}</h2>
-        <p className="small muted">{t("semprov_lead", { file: semantic.form.file })}</p>
+        {!disabled ? <p className="small muted">{t("semprov_lead", { file: semantic.form.file })}</p> : null}
       </div>
+      {disabled ? (
+        <div className="notice warn" role="status">
+          <Icon name="alert" />
+          <p className="small">{t("semprov_disabled", { file: semantic.form.file })}</p>
+        </div>
+      ) : null}
       {semantic.form.locked ? (
         <div className="notice warn" role="status" data-testid="semprov-locked">
           <Icon name="lock" />
@@ -560,7 +568,13 @@ export function ProviderPicker({ semantic, onSaved, onReload, onCancel, saveLabe
           {editable ? (
             <button type="button" className="btn primary" disabled={!canSave} data-testid="semprov-save" onClick={() => void save()}>
               {busy ? <Spinner /> : <Icon name="check" />}
-              {saveLabel}
+              {disabled ? t("semprov_keep_off") : saveLabel}
+            </button>
+          ) : null}
+          {editable && disabled ? (
+            <button type="button" className="btn" disabled={!canSave} onClick={() => void save(true)}>
+              <Icon name="check" />
+              {t("semprov_turn_on")}
             </button>
           ) : null}
           {onCancel ? (

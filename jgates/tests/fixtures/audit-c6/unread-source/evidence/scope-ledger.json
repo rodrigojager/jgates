@@ -1,0 +1,6 @@
+{
+  "units": [
+    { "id": "catalog.js", "state": "clean" },
+    { "id": "prices.js", "state": "unresolved", "reason": { "code": "NOT_EXAMINED", "message": "The subject was not examined." } }
+  ]
+}

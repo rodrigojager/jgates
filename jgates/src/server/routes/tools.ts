@@ -210,7 +210,7 @@ function supersede(plan: CustomToolPlan, old: string | undefined): { plan: Custo
 /**
  * The plan of an own tool bound to the revision of every file it was built from (the reviewed-save contract). The
  * preview calls it without `expected` and answers the revisions it read; the save passes the revisions of the review,
- * and the plan it writes is then the one the person saw or nothing is written.
+ * and each changed file is checked again just before replacement.
  */
 function reviewedCustomPlan(projectDir: string, body: unknown, expected?: Record<string, string | null>) {
   const request = customRequest(body);
@@ -221,9 +221,9 @@ function reviewedCustomPlan(projectDir: string, body: unknown, expected?: Record
   const revisions = expected ?? Object.fromEntries(Object.entries(files).map(([file, absolute]) => [file, readRevision(absolute).hash]));
   const planned = supersede(customGuarded(() => planCustomTool(projectDir, request)), (body as { supersedes?: string }).supersedes);
   // planCustomTool reads the files itself. They have to be at these revisions still: on a preview so the diff and the
-  // revisions answered describe the same content, on a save as the last check before the write.
+  // revisions answered describe the same content, on a save before any file is staged for replacement.
   assertReviewedRevisions(revisions, files);
-  return { ...planned, revisions };
+  return { ...planned, revisions, files };
 }
 
 /** What the six-step dialog needs to edit an own tool: its entry of tools.yml in the dialog's terms. */
@@ -267,15 +267,19 @@ const languageKey = (language: string): string => {
 
 /** The languages of the project's components, from the cached discovery. */
 function projectLanguages(projectDir: string): Set<string> {
-  const out = new Set<string>();
+  return new Set(discoveredLanguages(projectDir).map(languageKey));
+}
+
+function discoveredLanguages(projectDir: string): string[] {
   try {
     const inventory = projectInventory(projectDir);
-    for (const l of inventory.languages) out.add(languageKey(l));
-    for (const c of inventory.classifications) if (c.language) out.add(languageKey(c.language));
+    const names = new Set(inventory.languages.map((language) => language.toLowerCase()));
+    for (const c of inventory.classifications) if (c.language) names.add(c.language.toLowerCase());
+    return [...names].sort();
   } catch {
     // A project that cannot be discovered has no languages: the catalogue is then shown whole.
+    return [];
   }
-  return out;
 }
 
 const STATUS: Record<InstanceErrorCode, number> = {
@@ -337,7 +341,8 @@ export const routes: RouteDefinition[] = [
       const image = imageToolCatalogue(process.env);
       // The retired quality bridge is not a catalogue entry; what ships in the image says so, with its version.
       const modes = new Map(buildMatrix().adapters.map((a) => [a.id, a.distribution?.mode ?? null]));
-      const languages = projectLanguages(server.projectDir);
+      const displayLanguages = discoveredLanguages(server.projectDir);
+      const languages = new Set(displayLanguages.map(languageKey));
       // The engine's tools say where they belong (section, group, tier, what they are for) and what they are for in both
       // languages; "this project" for them is the file census (a PHP project sees the PHP tools), not the languages.
       const engine = new Map(loadLinters().map((l) => [l.descriptor.id, l.descriptor]));
@@ -363,7 +368,7 @@ export const routes: RouteDefinition[] = [
             network: d.run.network,
           };
         });
-      return { status: 200, json: { schemaVersion: 1, status: "OK", projectLanguages: [...languages].sort(), adapters } };
+      return { status: 200, json: { schemaVersion: 1, status: "OK", projectLanguages: displayLanguages, adapters } };
     },
   },
   {
@@ -529,8 +534,14 @@ export const routes: RouteDefinition[] = [
     handler({ body, server }) {
       // The body schema requires `revisions`; a caller that reaches the handler without them (the routes are also
       // called in process) is refused like one whose files moved, never written unreviewed.
-      const { plan, superseded } = reviewedCustomPlan(server.projectDir, body, (body as { revisions?: Record<string, string | null> }).revisions ?? {});
-      const written = writeCustomTool(server.projectDir, plan);
+      const { plan, superseded, revisions, files } = reviewedCustomPlan(server.projectDir, body, (body as { revisions?: Record<string, string | null> }).revisions ?? {});
+      const written = writeCustomTool(server.projectDir, plan, {
+        verify: ({ file }) => {
+          const absolute = files[file];
+          if (absolute === undefined) throw refuseMsg(409, "REVISION_CONFLICT", "route_revision_conflict", { file });
+          assertReviewedRevisions({ [file]: revisions[file] ?? null }, { [file]: absolute });
+        },
+      });
       // The saved tool was not tested as it is now, and a superseded name must not leave a record behind.
       const tested = readTested(server);
       const stale = [plan.id, ...(superseded ? [superseded] : [])].filter((id) => id in tested);

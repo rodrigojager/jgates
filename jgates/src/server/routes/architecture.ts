@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { listRuns } from "../../core/artifacts/index.js";
-import { ARCHITECTURE_FILE, architectureReferenceProblems, readArchitecture, type ArchitectureRule } from "../../core/architecture/index.js";
+import { ARCHITECTURE_FILE, COVERAGE_ARTIFACT, architectureReferenceProblems, readArchitecture, readCoverageArtifact, rulePlanOf, type ArchitectureRule } from "../../core/architecture/index.js";
 import { patchYamlText, readRevision, type YamlEdit } from "../../core/codecs/yaml/index.js";
 import { parseYamlText, validateDocument } from "../../core/config/load/index.js";
 import { unifiedDiff } from "../../core/documents/diff.js";
@@ -13,7 +13,9 @@ import { defaultReadDir, walkProject } from "../../core/discovery/walk.js";
 import { writeBytesAtomic } from "../../core/documents/atomic.js";
 import { cachedProject } from "../../core/cache/project.js";
 import { onlyFileProblems, resolveReadable } from "../../core/config/resolve/index.js";
+import { externalAdapter } from "../../core/plan/adapters.js";
 import { resolveSelection } from "../../core/selection/index.js";
+import { resolveToolBindings } from "../../core/tools/index.js";
 import { HttpError, refuseMsg } from "../http.js";
 import type { RouteDefinition, ServerContext } from "../types.js";
 import { assertWritable, conflict, patchConfigFile } from "./templates.js";
@@ -24,8 +26,8 @@ type Rec = Record<string, unknown>;
 
 const HASH_PATTERN = "^[0-9a-f]{64}$";
 const GENERATED = [
-  { tool: "import-linter", dir: "import-linter", file: "importlinter.ini", format: "ini" },
-  { tool: "dependency-cruiser", dir: "dependency-cruiser", file: "depcruise.config.cjs", format: "javascript" },
+  { tool: "dependency-cruiser", file: "depcruise.config.cjs", format: "javascript" },
+  { tool: "import-linter", file: "importlinter.ini", format: "ini" },
 ];
 const MAX_TEXT = 20_000;
 
@@ -42,60 +44,64 @@ function summary(rule: ArchitectureRule): Rec {
   }
 }
 
-/** Files named `name` under a folder, shallowest first (the outputs of one run hold one folder per instance). */
-function findFiles(root: string, name: string, depth = 3): string[] {
-  const out: string[] = [];
-  const walk = (dir: string, level: number): void => {
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
-    for (const e of entries) {
-      if (e.isFile() && e.name === name) out.push(path.join(dir, e.name));
-      else if (e.isDirectory() && level < depth) walk(path.join(dir, e.name), level + 1);
-    }
-  };
-  walk(root, 0);
-  return out;
-}
-
 /** What the most recent run that wrote architecture outputs saw: coverage, unresolved dependencies, generated configuration. */
 function lastRunEvidence(server: ServerContext): Rec {
+  const empty = { runId: null, startedAt: null, coverage: [], generated: [] };
   let runs;
   try {
-    runs = listRuns(server.home, server.workspace.id).slice(0, 15);
+    runs = listRuns(server.home, server.workspace.id);
   } catch {
-    return { runId: null, coverage: [], generated: [] };
+    return empty;
   }
   for (const run of runs) {
     const outputs = path.join(run.dir, "outputs");
     const coverage: Rec[] = [];
-    for (const tool of GENERATED) {
-      for (const file of findFiles(path.join(outputs, tool.dir), "coverage.json")) {
+    const generated: Rec[] = [];
+    let hasArchitecture = false;
+    for (const { tool, file, format } of GENERATED) {
+      const toolDir = path.join(outputs, tool);
+      let entries: fs.Dirent[];
+      try {
+        entries = fs.readdirSync(toolDir, { withFileTypes: true });
+      } catch {
+        continue;
+      }
+      hasArchitecture = true;
+      const instances = entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort();
+      for (const instance of instances) {
+        const dir = path.join(toolDir, instance);
+        const identity = { tool, instance };
+        const read = readCoverageArtifact(path.join(dir, COVERAGE_ARTIFACT), identity);
+        if (read.ok) {
+          const { state, verified, coverage: graph, policies, discovery } = read.artifact;
+          const { status, extractor, nodes, edges, unresolved, unresolvedSample, reasons } = graph;
+          coverage.push({
+            ...identity, shape: read.shape, problem: null, problemDetail: null, state, verified,
+            status, extractor, nodes, edges, unresolved, sample: unresolvedSample, reasons,
+            policies: policies ?? null, discovery: discovery ?? graph.discovery ?? null,
+          });
+        } else {
+          coverage.push({
+            ...identity, shape: null, problem: read.problem, problemDetail: read.detail, state: null, verified: null,
+            status: null, extractor: null, nodes: null, edges: null, unresolved: null, sample: [], reasons: [],
+            policies: null, discovery: null,
+          });
+        }
+        const config = path.join(dir, file);
         try {
-          const c = JSON.parse(fs.readFileSync(file, "utf8")) as Rec;
-          coverage.push({ tool: tool.tool, status: c.status ?? null, extractor: c.extractor ?? null, nodes: c.nodes ?? 0, edges: c.edges ?? 0, unresolved: c.unresolved ?? 0, sample: Array.isArray(c.unresolvedSample) ? c.unresolvedSample.slice(0, 20) : [], reasons: Array.isArray(c.reasons) ? c.reasons : [] });
+          const text = fs.readFileSync(config, "utf8");
+          generated.push({
+            ...identity, file: path.relative(run.dir, config).split(path.sep).join("/"), format,
+            text: text.slice(0, MAX_TEXT), truncated: text.length > MAX_TEXT,
+          });
         } catch {
-          // A damaged coverage file is a gap in the evidence, not a reason to hide the screen.
+          // An instance can use a project-owned configuration and have no generated file.
         }
       }
     }
-    const generated: Rec[] = [];
-    for (const tool of GENERATED) {
-      const [file] = findFiles(path.join(outputs, tool.dir), tool.file);
-      if (!file) continue;
-      try {
-        const text = fs.readFileSync(file, "utf8");
-        generated.push({ tool: tool.tool, file: path.relative(run.dir, file).split(path.sep).join("/"), format: tool.format, text: text.slice(0, MAX_TEXT), truncated: text.length > MAX_TEXT });
-      } catch {
-        // Same: unreadable generated file is simply not shown.
-      }
-    }
-    if (coverage.length > 0 || generated.length > 0) return { runId: run.runId, startedAt: run.startedAt, coverage, generated };
+    if (hasArchitecture) return { runId: run.runId, startedAt: run.startedAt, coverage, generated };
   }
-  return { runId: null, startedAt: null, coverage: [], generated: [] };
+  return empty;
 }
 
 function describe(server: ServerContext): Rec {
@@ -116,7 +122,38 @@ function describe(server: ServerContext): Rec {
       const pair = item?.capabilities?.find((p) => p.capability === "architecture");
       return { id: t.id, component: t.component ?? null, enabled: pair?.enabled ?? false };
     });
-  const active = tools.filter((t) => t.enabled);
+  const active = new Set(tools.filter((t) => t.enabled && capability?.enabled !== false).map((t) => t.id));
+  const plans = resolveToolBindings(server.projectDir).instances.filter((instance) => active.has(instance.id)).map((instance) => {
+    const tool = instance.id;
+    try {
+      const plan = externalAdapter(instance.adapter)?.plan({
+        dir: server.projectDir,
+        env: process.env,
+        tool,
+        capability: "architecture",
+        componentRoot: instance.componentRoot,
+        timeoutSeconds: 1800,
+        config: resolved.config,
+      });
+      const rules = plan?.availability.status === "available" ? rulePlanOf(plan.contract) : null;
+      return { tool, rules: new Map(rules?.map((rule) => [rule.ruleId, rule])), reason: plan?.availability.reason ?? null };
+    } catch (error) {
+      return { tool, rules: new Map<string, never>(), reason: error instanceof Error ? error.message : null };
+    }
+  });
+  const available = tools.map((t) => t.id);
+  const coverageOf = (rule: ArchitectureRule) => {
+    const by: string[] = [];
+    const unable: Array<{ tool: string; code: string; detail: string | null }> = [];
+    if (rule.enabled !== false) {
+      for (const { tool, rules, reason } of plans) {
+        const entry = rules.get(rule.id);
+        if (entry?.evaluator) by.push(tool);
+        else unable.push({ tool, code: entry?.code ?? "tool-unavailable", detail: entry?.detail ?? reason });
+      }
+    }
+    return { covered: by.length > 0, by, unable, available };
+  };
 
   const contract = read.declaration.contract;
   const rules = (contract.rules ?? []).map((rule, index) => ({
@@ -130,7 +167,7 @@ function describe(server: ServerContext): Rec {
     ...summary(rule),
     saveTo: { file: ARCHITECTURE_FILE, path: `architecture.rules[${index}].enabled` },
     origin: { layer: "project", source: "project", file: ARCHITECTURE_FILE, path: `architecture.rules[${index}].enabled` },
-    coverage: { covered: rule.enabled !== false && active.length > 0 && capability?.enabled !== false, by: active.map((t) => t.id), available: tools.map((t) => t.id) },
+    coverage: coverageOf(rule),
   }));
   return { ...base, valid: true, problems: [], layers: (contract.layers ?? []).map((l) => ({ id: l.id, label: l.label ?? l.id, paths: l.paths ?? [], modules: l.modules ?? [], component: l.component ?? null })), rules, tools, evidence: lastRunEvidence(server) };
 }

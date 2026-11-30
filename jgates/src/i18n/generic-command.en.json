@@ -29,5 +29,17 @@
   "generic_reason_report_clean": "{executable} ended with code {code}; the {format} report {file} has {total, plural, one {# result} other {# results}}, none at or above {failOn}.",
   "generic_reason_report_disagrees": "The {format} report {file} has no results, but {executable} ended with code {code}, outside the success codes ({expected}): an empty report is not trusted.",
   "generic_finding_test_failed": "Test failed: {test}: {message}",
-  "generic_finding_test_error": "Test error: {test}: {message}"
+  "generic_finding_test_error": "Test error: {test}: {message}",
+  "generic_reason_report_partial": "The {format} report {file} is partial. {detail}",
+  "generic_finding_unlisted_failures": "JUnit reports {failures} unlisted failures and {errors} unlisted errors.",
+  "generic_junit_unlisted_tests": "JUnit reports {tests, plural, one {# unlisted test case} other {# unlisted test cases}}.",
+  "generic_junit_no_suite": "no <testsuite> element",
+  "generic_junit_invalid": "not a valid JUnit document",
+  "generic_junit_unfinished": "the JUnit report ends before </{element}>",
+  "generic_junit_declared_fewer": "a JUnit suite declares {declared}, lists {listed}",
+  "generic_junit_bad_count": "a JUnit suite has an invalid {key} count",
+  "generic_checkstyle_no_root": "no <checkstyle> element",
+  "generic_checkstyle_invalid": "not a Checkstyle document",
+  "generic_checkstyle_unfinished": "unfinished Checkstyle document",
+  "generic_sarif_failed_invocation": "SARIF run {run} recorded an unsuccessful invocation ({detail})."
 }

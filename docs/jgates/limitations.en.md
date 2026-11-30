@@ -20,7 +20,7 @@ This page gathers what JGates does not do yet, what was not tested and the contr
 - **macOS.** No test ran on a real Mac. The compatibility matrix shows "not tested on a real machine" in the macOS column for every adapter. The data folder path on macOS (`~/Library/Application Support/jgates`) exists in the code and is covered by a unit test only.
 - **Windows.** The automatic suite runs on Linux. On one Windows 10 machine with Docker Desktop, the first-run flow was checked by hand: the global install from the `npm pack` tarball (with `jgates` on the `Path`), `init`, `plan`, `run` and `ui`. The suite itself still has failures of its own on Windows (paths compared with a different letter case, checks that need POSIX: `0600` permissions, cancellation by process group, symlinks); the tests that depend on Windows are marked and skip elsewhere, with the reason. The `winget` command of the Docker recipe was not run. Before relying on JGates on another Windows machine, run the suite there (`node scripts/smoke-install.mjs` repeats the installation proof).
 - **Engines other than Docker.** The checks use the Docker command line. Rancher Desktop and Podman Desktop are expected to work through their `docker` command or `JGATES_CONTAINER_RUNTIME`, but only Docker was exercised.
-- **Screen reader and new Review screens.** Earlier accessibility checks used axe (WCAG 2.2 AA, no critical or serious violation in the light, dark and system themes), the keyboard and reduced motion. No real screen reader was used. The new Review controls have passed UI typechecks only; real keyboard/Esc, theme, language, responsive and axe verification is still pending.
+- **Screen reader and new Review screens.** Earlier accessibility checks used axe (WCAG 2.2 AA, no critical or serious violation in the light, dark and system themes), the keyboard and reduced motion. No real screen reader was used. Targeted browser tests exercise the review flows in both languages. A full keyboard, theme, responsive layout and axe review is pending.
 - **Direct installation from GitHub.** `npm install --prefix <folder> git+https://github.com/rodrigojager/jgates` and `npm install git+https://github.com/rodrigojager/jgates` inside a project were checked by hand with a local clone (`git+file://`, npm 11), including in a folder with a space in its path: `jgates --version` worked. They are not in the automatic suite, and the download from GitHub itself was not exercised. The path the suite tests is the `npm pack` tarball (see [getting started](getting-started.en.md)).
 - **The public tools image targets Linux x86-64 (`linux/amd64`).** For machines without registry access, use `jgates tools export` and `import` to transfer the image.
 
@@ -78,17 +78,9 @@ The semantic gate is optional, stays on the host and is described in [semantic g
 - **Licenses not verified offline.** The licenses of the scanners in the images (Gitleaks, Trivy, OSV-Scanner, Checkov, editorconfig-checker, ls-lint, protolint and others) come from what the upstream project declares and are marked "upstream, not re-verified offline" in `THIRD_PARTY_NOTICES.md`. Check the upstream `LICENSE` before redistributing an image.
 - `axe-core` and `@axe-core/playwright` are MPL-2.0 and serve the tests only; they do not enter `dist/`.
 
-## Controls marked as unavailable in the interface
-
-The four `execution.budgets.*` controls under **Execution** in **Project > Rules and configuration** save their limits in the file. The engine does not apply these limits. Each control carries the `data-control-unavailable` attribute and shows the reason in the field.
-
-What already works: `execution.failFast` (acts as `--fail-fast`), `execution.dataMaxAgeDays` and `coverage.minimum`, with a minimum per component. Without a `coverage.minimum`, the component's own `fail_under` (`.coveragerc`, `pyproject.toml`, `setup.cfg` or `tox.ini`) is the minimum.
-
 ## Result and interface
 
-- **Filter by component in the findings.** The findings list of the result screen would show a component filter only if some finding had `component`; the `finding` in `result.json` has no such field (only the metrics do), so the filter never appears. Adding it needs a new field in the result and the adapters filling it.
 - **Governed mode detected by a variable.** The interface knows the mode is governed from the `JGATES_POLICY_DIR` variable in the server environment. In that mode the fields are locked and the write routes answer 403 `GOVERNED_LOCKED`.
-- **Two plan review blocks only in the interface.** A required template without a component and an unavailable tool or architecture block the run button, but the CLI and `POST /api/runs` still accept the plan.
 - **Batch saving.** A tool area saves one file at a time.
 - **Policy mode.** With `jgates ui --policy <folder>` the interface edits the CI policy folder; the screens that validate a project (plan and run) are unavailable in that mode (409 `POLICY_MODE_UNAVAILABLE`).
 

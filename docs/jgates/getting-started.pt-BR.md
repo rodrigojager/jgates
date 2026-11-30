@@ -256,3 +256,11 @@ jgates run --profile standard --scope changed --base main --no-interactive --jso
 ```
 
 Uma execução com `reduced: true` (algo que o perfil exige foi desligado só naquela execução) nunca fecha o ciclo como aprovada. Veja [templates e perfis](templates-and-profiles.pt-BR.md).
+
+## Descoberta, toolchains e atualizações
+
+A composição de um workspace npm segue os padrões compatíveis, incluindo chaves, classes de caracteres e exclusões. Padrões incompatíveis ou descoberta incompleta exibem a lacuna. O preparo de dependências Go busca checksums dentro do módulo ou workspace responsável. O catálogo de Ferramentas mostra as linguagens descobertas no projeto. Se a imagem estiver pronta e só faltarem os dados de segurança, Ferramentas oferece uma ação para preparar apenas os bancos de dados.
+
+O preparo do Python avalia as restrições de versão do pacote contra as distribuições fixadas disponíveis. O preparo do Node resolve aliases LTS compatíveis, por nome ou posição relativa, e informa aliases desconhecidos. A configuração guiada pode avançar direto para Projeto quando o ambiente está pronto. Dependências inicialmente puladas podem ser preparadas depois. A configuração mostra Pronto ou Falhou conforme o resultado do preparo.
+
+Para atualizações, um nome de referência simples dá preferência à branch de mesmo nome. Uma referência totalmente qualificada de branch ou tag seleciona aquela referência exata. A atualização informa a referência e o commit escolhidos, inclusive o commit indicado por uma tag anotada.

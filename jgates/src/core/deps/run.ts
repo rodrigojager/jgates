@@ -184,21 +184,23 @@ export function createDepsRun(input: DepsRunInput): DepsRun | null {
       );
     },
     stepEnvironment(stepId) {
-      const ready = [...(unitsOfStep.get(stepId) ?? [])].map((id) => results.get(id)).filter((o): o is UnitOutcome => !!o && (o.status === "installed" || o.status === "reused") && !!o.recipe && !!o.volume);
+      const ready = [...(unitsOfStep.get(stepId) ?? [])].map((id) => results.get(id)).filter((o): o is UnitOutcome & { recipe: NonNullable<UnitOutcome["recipe"]> } =>
+        !!o && (o.status === "installed" || o.status === "reused") && !!o.recipe && (!!o.volume || o.toolchains.length > 0)
+      );
       if (ready.length === 0) return null;
       const mounts: EngineMount[] = [];
       const env: Record<string, string> = {};
       const prefix: string[] = [];
       for (const o of ready) {
-        const recipe = o.recipe as NonNullable<UnitOutcome["recipe"]>;
-        mounts.push({ type: "volume", source: o.volume as string, target: recipe.target });
+        const recipe = o.recipe;
+        if (o.volume && recipe.target !== null) mounts.push({ type: "volume", source: o.volume, target: recipe.target });
         for (const [k, v] of Object.entries(recipe.stepEnv)) if (!(k in env)) env[k] = v;
         prefix.push(...recipe.pathPrefix);
       }
-      mounts.push({ type: "volume", source: cacheVolume, target: CACHE_TARGET });
+      if (mounts.length > 0) mounts.push({ type: "volume", source: cacheVolume, target: CACHE_TARGET });
       // Pinned language versions and Playwright browsers live in the toolchain volume (read-only for steps).
       const toolchains = ready.find((o) => o.toolchains.length > 0 && o.toolchainsVolume);
-      if (toolchains) mounts.push(toolchainMount(toolchains.toolchainsVolume as string));
+      if (toolchains?.toolchainsVolume) mounts.push(toolchainMount(toolchains.toolchainsVolume));
       env.PATH = [...prefix, pathOfImage].join(":");
       return { mounts, env };
     },

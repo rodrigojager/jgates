@@ -7,6 +7,7 @@
   "asvs_level_label": "ASVS level",
   "asvs_level": "Level {level}",
   "asvs_level_short": "L{level}",
+  "asvs_level_saved": "Level {level} is now this project's choice and was written to .jgates/asvs.json.",
   "asvs_deterministic_only": "Deterministic checks only",
   "asvs_level_source_option": "Showing level {level} for this view. The project's recorded level is not changed.",
   "asvs_level_source_project": "Level {level}, as recorded for this project.",

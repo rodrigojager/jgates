@@ -9,9 +9,9 @@ import type { RunResult } from "../core/run/types.js";
 import type { ServerContext } from "./types.js";
 
 /** The frozen run artifact, never the current workspace configuration. Do not follow symlinks. */
-export function frozenPlan(server: ServerContext, runId: string | null): Plan | null {
-  if (!runId) return null;
-  const dir = path.join(workspaceDir(server.home, server.workspace.id), "runs", runId);
+export function frozenPlan(server: ServerContext, runId: string | null, runDir?: string): Plan | null {
+  const dir = runDir ?? (runId ? path.join(workspaceDir(server.home, server.workspace.id), "runs", runId) : null);
+  if (!dir) return null;
   const file = path.join(dir, "plan.json");
   try {
     if (!fs.lstatSync(dir).isDirectory() || !fs.lstatSync(file).isFile()) return null;
@@ -21,10 +21,11 @@ export function frozenPlan(server: ServerContext, runId: string | null): Plan | 
 }
 
 export function runMascots(server: ServerContext, runId: string | null, result: RunResult | null, options: {
-  plan?: Plan | null; events?: RunEvent[]; running?: boolean; orphan?: boolean; cancelRequested?: boolean;
+  plan?: Plan | null; events?: RunEvent[]; running?: boolean; orphan?: boolean; cancelRequested?: boolean; runDir?: string;
 } = {}) {
-  const events = options.events ?? (runId ? readEvents(path.join(workspaceDir(server.home, server.workspace.id), "runs", runId, "events.jsonl"), { runId }).events : []);
-  const snapshot = projectMascots({ plan: frozenPlan(server, runId) ?? options.plan ?? null, result, runId,
+  const dir = options.runDir ?? (runId ? path.join(workspaceDir(server.home, server.workspace.id), "runs", runId) : undefined);
+  const events = options.events ?? (dir && runId ? readEvents(path.join(dir, "events.jsonl"), { runId }).events : []);
+  const snapshot = projectMascots({ plan: frozenPlan(server, runId, dir) ?? options.plan ?? null, result, runId,
     events, running: options.running === true && (!result || result.partial === true),
     orphan: options.orphan === true });
   snapshot.cancelling = snapshot.cancelling || (options.cancelRequested === true && options.running === true && (!result || result.partial === true));

@@ -5,5 +5,7 @@
   "codecs_toml_helper_failed": "the TOML helper failed: {reason}",
   "codecs_toml_patch_failed": "The TOML edit did not produce the expected document; nothing was written.",
   "codecs_toml_bad_edit": "Invalid TOML edit: {reason}",
-  "codecs_toml_needs_image": "it runs in the JGates tools image, not on this machine"
+  "codecs_toml_needs_image": "it runs in the JGates tools image, not on this machine",
+  "codecs_toml_insert_needs_image": "update the JGates tools image to enable TOML array insertion",
+  "codecs_toml_invalid_response": "The TOML helper returned an invalid response."
 }

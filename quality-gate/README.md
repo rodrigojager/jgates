@@ -15,6 +15,8 @@ quality-gate . --scope paths --path docs --output .quality/reports/docs
 ```
 
 - `--scope changed` (the default) checks what changed in Git; `--base <ref>` and `--head <ref>` set the range. `full` checks the whole project and `paths` checks the folders given with `--path` (which requires `--scope paths`).
+- `--scope-only` resolves the scope and writes `quality-scope.json` without projecting files or running any check. The scope projection is removed when the run ends; `--keep-scope` (or `QUALITY_GATE_KEEP_SCOPE=1`) keeps it for diagnosis.
+- The PowerShell launcher `quality-gate.ps1` delegates to the Node launcher (Node is required) and has the same default scope, `changed`; it used to force `full`, and `--scope full` keeps that behavior.
 - Files are filtered with `.gitignore`, `.jgates.ignore` and `.quality-gate.ignore` (gitignore-style `!path` re-inclusion works), and with `--exclude`, `--include` and `--ignore-file`.
 - The headless `--json --no-interactive` mode for agents and scripts never prompts; `--ci` is the headless mode for pipelines.
 - Under `--output` the gate writes `quality-report.json`, `quality-report.md` and `quality-scope.json`. Each report carries `scoreAppliesTo` (`changed-files`, `entire-project` or `selected-paths`): never present the score of a changed scope as the score of the whole project.

@@ -146,14 +146,17 @@ test("ESLint: the plan declares that the step executes project code, so the cach
   }
 });
 
-test("ESLint: without any eslint.config the stage is blocked with the instruction, never passed", () => {
+test("ESLint: without any eslint.config preflight blocks the run and names the missing config", () => {
   const p = project({ tools: "schemaVersion: 1\ntools:\n  eslint:\n    adapter: eslint\n    capabilities: [lint]\n", files: { "src/index.ts": WITH_VAR } });
   try {
     const ran = p.run("--only", "tool:eslint");
     assert.notEqual(ran.code, 0, ran.out + ran.err);
-    assert.notEqual(ran.doc.decision, "passed");
-    assert.equal(stageOf(ran.doc, "eslint#lint").state, "blocked");
-    assert.match(stageOf(ran.doc, "eslint#lint").reason, /eslint\.config/);
+    assert.equal(ran.doc.error.code, "PLAN_NOT_APPROVABLE");
+    assert.equal(ran.doc.executed, false);
+    assert.equal(ran.doc.stages, undefined);
+    const blocker = ran.doc.blockers.find(({ items }) => items.includes("eslint#lint"));
+    assert.equal(blocker?.code, "TOOL_UNAVAILABLE");
+    assert.match(blocker.message, /eslint\.config/);
   } finally {
     p.cleanup();
   }
@@ -213,7 +216,7 @@ test("jscpd: the duplications of a fixture come out with the config the user cho
     assert.ok(item);
     assert.equal(item.availability.status, "available", item.availability.reason);
     assert.ok(item.configFiles.some((f) => f.file === "jscpd.config.json" && /^sha256:/.test(f.sha256)));
-    assert.ok(item.command.args.includes("--config") && item.command.args.includes("{workspace}/jscpd.config.json"));
+    assert.equal(item.command.args[item.command.args.indexOf("--config") + 1], "{runDir}/outputs/jscpd/jscpd/effective-config.json");
     assert.equal(item.effects.executesProjectCode, false);
 
     const ran = p.run("--only", "tool:jscpd");

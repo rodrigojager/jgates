@@ -192,6 +192,8 @@
   "route_file_exists_plain": "O arquivo {file} já existe.",
   "route_file_outside_project": "O arquivo {file} aponta para fora do projeto.",
   "route_file_too_large": "O arquivo passa do limite de 1 MiB.",
+  "route_ref_prompt_missing": "O caminho {file} do prompt da revisão por IA não existe ou não aponta para um arquivo.",
+  "route_ref_prompt_outside": "Use um caminho relativo dentro da pasta de configuração para o prompt {file} da revisão por IA.",
   "route_model_check_failed": "O modelo de {file} não passou na checagem.",
   "route_yaml_not_saved": "O {file} não foi salvo: {detail}",
   "route_yaml_not_saved_fix": "Corrija o texto (o rascunho continua guardado) ou salve assim mesmo, sabendo que o plano deixará de ser aprovável.",

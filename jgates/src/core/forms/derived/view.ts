@@ -62,6 +62,17 @@ const tfOrNull = (key: string | undefined): string | null => {
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const hasOwn = (o: Record<string, unknown>, k: string) => Object.prototype.hasOwnProperty.call(o, k);
+
+/** A patterned entry uses its specific controls instead of the fallback for arbitrary keys. */
+function mapEntrySchema(map: Described, key: string): unknown {
+  const patterns = map.schema.patternProperties;
+  if (isObject(patterns)) {
+    for (const [pattern, schema] of Object.entries(patterns)) {
+      if (new RegExp(pattern, "u").test(key)) return schema;
+    }
+  }
+  return map.entry;
+}
 const BOM = "﻿";
 
 export interface DerivedFormOptions {
@@ -422,7 +433,7 @@ class Builder {
         }
         if (present) for (const k of Object.keys(obj)) if (!hasOwn(props, k)) this.custom(obj[k], [...path, k], gid, k);
       } else if (d.group === "map") {
-        if (present && isObject(value)) for (const k of Object.keys(value)) this.visit(value[k], true, d.entry, [...path, k], [...kinds, "map"], gid, false, k, adapter);
+        if (present && isObject(value)) for (const k of Object.keys(value)) this.visit(value[k], true, mapEntrySchema(d, k), [...path, k], [...kinds, "map"], gid, false, k, adapter);
       } else if (present && Array.isArray(value)) {
         value.forEach((item, i) => this.visit(item, true, d.item, [...path, i], [...kinds, "item"], gid, false, key, adapter));
       }
@@ -442,7 +453,7 @@ class Builder {
       }
       for (const k of Object.keys(value)) if (!hasOwn(inner.properties ?? {}, k)) this.custom(value[k], [...path, k], field.id, k);
     } else if (inner.group === "map" && isObject(value)) {
-      for (const k of Object.keys(value)) this.visit(value[k], true, inner.entry, [...path, k], [...kinds, "map"], field.id, false, k, adapter);
+      for (const k of Object.keys(value)) this.visit(value[k], true, mapEntrySchema(inner, k), [...path, k], [...kinds, "map"], field.id, false, k, adapter);
     } else if (inner.group === "array" && Array.isArray(value)) {
       value.forEach((item, i) => this.visit(item, true, inner.item, [...path, i], [...kinds, "item"], field.id, false, key, adapter));
     }

@@ -260,7 +260,8 @@ test("V2-60 (real engine): setup and a first run of a copy of the real test proj
     assert.equal(projectInfo.status, 200, projectInfo.text);
     const components = projectInfo.json.components.filter((c) => c.language);
     assert.ok(components.length > 0, JSON.stringify(projectInfo.json.components));
-    step = await call("POST", "/api/setup/advance", { step: "project", services: { use: false } });
+    // Advance without an override so any existing services configuration is kept.
+    step = await call("POST", "/api/setup/advance", { step: "project" });
     assert.equal(step.status, 200, step.text);
     assert.equal(step.json.setup.step, "profile");
     assert.deepEqual(step.json.written, [], "no correction was asked for, so nothing is written");
@@ -298,7 +299,10 @@ test("V2-60 (real engine): setup and a first run of a copy of the real test proj
       const data = s.json.setup.jobs.data;
       return data && data.state !== "running" ? data : null;
     }, 1_800_000);
-    assert.equal(dataJob.state, "done", JSON.stringify(dataJob));
+    if (dataJob.state !== "done") {
+      const failedData = await jobEnd(call, dataJob.id, 10_000);
+      assert.equal(dataJob.state, "done", JSON.stringify(failedData.events.slice(-5)));
+    }
     const toolsAfter = await call("GET", "/api/setup/tools?locale=en");
     assert.equal(toolsAfter.json.data.state, "fresh", JSON.stringify(toolsAfter.json.data));
 

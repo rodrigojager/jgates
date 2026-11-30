@@ -9,8 +9,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 // Mutation adapter: a suite that misses a boundary bug leaves surviving mutants and the strengthened suite kills them,
 // with the score as a metric (numerator, denominator) and the survivors as located findings. StrykerJS runs for real
 // when it can be found (JGATES_STRYKER, or the repository node_modules); otherwise the end-to-end test asserts that the
-// stage is blocked with the install guidance, never a favorable result. mutmut does not run natively on Windows: there
-// the stage is asserted to be blocked with that reason; on Linux/macOS with mutmut in JGATES_PYTHON it runs for real.
+// plan stops with the install guidance. mutmut does not run natively on Windows: there the plan stops with that reason;
+// on Linux/macOS with mutmut in JGATES_PYTHON it runs for real.
 // The mutmut parser is also proven on output captured from a real mutmut 3.8.1 run (Linux container).
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -89,18 +89,23 @@ const metric = (result, id) => (result.metrics ?? []).find((m) => m.id === id);
 const stage = (result) => result.stages.find((s) => s.id === "mutation#mutation");
 const found = (result, rule) => result.findings.filter((f) => f.tool === "mutation" && f.ruleId === rule);
 
+function assertUnavailableEngine(run, reason) {
+  assert.notEqual(run.code, 0, run.out + run.err);
+  assert.equal(run.doc.error.code, "PLAN_NOT_APPROVABLE");
+  assert.equal(run.doc.executed, false);
+  assert.equal(run.doc.metrics, undefined);
+  const blocker = run.doc.blockers.find(({ items }) => items.includes("mutation#mutation"));
+  assert.equal(blocker?.code, "TOOL_UNAVAILABLE");
+  assert.match(blocker.message, reason);
+}
+
 test("mutation javascript: the weak suite leaves surviving mutants and the strengthened suite kills them [proves: mutation#mutation, mutation#mutation@javascript]", () => {
   const stryker = findStryker();
   if (!stryker) {
-    // No Stryker on this machine to stand for the image's: with an image that lacks it, the stage is blocked with the
-    // image's cause, never a pass.
+    // An image that lacks Stryker makes the required project tool a plan blocker.
     const p = project({ stack: "js", strong: false, minimum: 90, env: { JGATES_IMAGE_JSON: imageJsonWithout("stryker") } });
     try {
-      const ran = p.run();
-      assert.notEqual(ran.code, 0, "an engine that is not installed is never a favorable result");
-      assert.equal(stage(ran.doc).state, "blocked");
-      assert.match(stage(ran.doc).reason, /StrykerJS.*JGates tools image/i);
-      assert.equal(metric(ran.doc, "mutation.score").measured, false);
+      assertUnavailableEngine(p.run(), /StrykerJS.*JGates tools image/i);
     } finally {
       p.cleanup();
     }
@@ -206,11 +211,7 @@ test("mutation python: the mutmut results are read from real output and the engi
   try {
     const ranWeak = p.run();
     if (!python) {
-      // mutmut cannot run here (Windows, or no mutmut in JGATES_PYTHON): blocked with the reason, no score, never a pass.
-      assert.notEqual(ranWeak.code, 0);
-      assert.equal(stage(ranWeak.doc).state, "blocked");
-      assert.match(stage(ranWeak.doc).reason, /does not run natively on Windows|mutmut is not installed|no Python to run mutmut|mutmut is not in the JGates tools image/i);
-      assert.equal(metric(ranWeak.doc, "mutation.score").measured, false);
+      assertUnavailableEngine(ranWeak, /does not run natively on Windows|mutmut is not installed|no Python to run mutmut|mutmut is not in the JGates tools image/i);
       return;
     }
     assert.equal(ranWeak.code, 1, ranWeak.out + ranWeak.err);

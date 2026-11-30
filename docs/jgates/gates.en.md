@@ -19,6 +19,8 @@ jgates run --gates semantic --dry-run
 Semantic after Quality, whether the Quality prerequisite would hold. The interface shows the same plan in a new validation (the gates
 are chosen in **What to validate**, and **Plan** shows the plan of both) and in the sequence overview.
 
+With `--semantic`, the Quality dry run also reports whether the advisory AI review is configured, off or invalid. Configuration problems appear in the preview.
+
 ## Run identity and sequences
 
 - Quality runs are `run_...`, Semantic runs are `sem_...`, a sequence is `seq_...`. A run ID never serves both gates.
@@ -32,7 +34,7 @@ are chosen in **What to validate**, and **Plan** shows the plan of both) and in 
 Semantic starts automatically only after a complete, current, non-reduced Quality approval. Otherwise the sequence
 stops with a reason code and the Semantic run is not created: `QUALITY_FAILED`, `QUALITY_INCOMPLETE`, `QUALITY_REDUCED`,
 `QUALITY_INVALID`, `QUALITY_CANCELLED`, `QUALITY_ERROR`, `QUALITY_TIMEOUT`, `QUALITY_PARTIAL`, `SOURCE_CHANGED`,
-`SOURCE_UNVERIFIABLE`, `QUALITY_SCOPE_*`, `SEMANTIC_SETTINGS_CHANGED` and `QUALITY_COVERAGE_MISSING`.
+`SOURCE_UNVERIFIABLE`, `QUALITY_SCOPE_*`, `SEMANTIC_SETTINGS_CHANGED`, `QUALITY_REVISION_MISMATCH` (the Quality run analyzed a different revision or local-changes state than the AI review's target) and `QUALITY_COVERAGE_MISSING`.
 
 ```bash
 jgates run --gates quality,semantic --manual-advance
@@ -45,6 +47,26 @@ jgates run --gates quality,semantic --reuse-quality
 - `--reuse-quality` reuses an earlier Quality run instead of running Quality again, only when it is still current for the
   same source and scope; the sequence records that provenance.
 - `--advance` continues a waiting sequence once the prerequisite is met.
+
+Cancelling a sequence requests a stop of the active phase and leaves each completed run's decision intact. The sequence can reconcile a saved cancellation after its worker exits, including on Windows. Cancellation during a CLI sequence returns exit code 130.
+
+## Quality scope, comparisons and replay
+
+The CLI and interface use the project's saved target: `selection.scope`, `selection.paths` and `selection.base` of `jgates.yml`. `jgates run` without `--scope` follows them too. Explicit CLI flags take precedence. A combined plan shows the resolved target for both gates and the exact AI provider and model. The Quality prerequisite covers the expanded review subjects and binds the source state, comparison endpoints and reviewed settings. Drift requires a fresh plan or approval. A required template without a component, an unavailable required tool or an unavailable required architecture check blocks start in the CLI, API and interface. Explicitly optional checks stay optional.
+
+For a changed scope, JGates compares results against the base when a tool needs the whole project. New findings can block even in untouched files. The result lists pre-existing findings separately, and JGates reuses a comparable base result for the same commit and plan. When the base cannot be checked, the result is incomplete. Full scope still judges the full project.
+
+A root commit compares against the empty tree. A shallow checkout with an unavailable parent reports the missing base. Revision runs read configuration from the pinned commit and honor its committed line-ending attributes. Unreadable inputs, enumeration errors and unresolved in-scope Git LFS objects leave attribution incomplete. Results and History disclose included worktree changes and local files.
+
+History repeats the saved request with its selection, scope and options. Copy for the agent uses the analyzed Git revisions when available. Older runs disclose missing request fields. An in-place worktree command depends on the current files.
+
+Exported plans use canonical SHA-256 digests for configuration and artifacts. Replay checks those digests and recognizes equivalent workspace paths on Windows. If engine preparation is still needed, the replayed plan keeps the recovery action. Use `jgates config validate --revision <ref>` to check configuration from a Git commit. Configuration lookups report the origin of a value inherited from a broader setting.
+
+## Standalone Quality command
+
+The standalone `quality-gate` accepts explicit Git ranges and path selections. Use `--scope-only` to inspect selected paths and omissions without running tools. Ranges use pinned Git contents. The scope distinguishes missing, empty, fully excluded and unchanged selections. Exclusions use gitignore-style patterns and explicit inclusions can restore excluded paths. Paths preserve spaces and accents. Temporary projections are cleaned after success, failure or cancellation unless you request retention with `--keep-scope` (or `QUALITY_GATE_KEEP_SCOPE=1`).
+
+The PowerShell launcher `quality-gate.ps1` delegates to the Node launcher (Node is required), forwards arguments and exit status, and uses the same local fallback. Its default scope is `changed`, like the Node launcher; it used to force `full`, and `--scope full` keeps that behavior. `--no-pull` makes Docker run the selected image with `--pull=never`. The image must already be local, or the bundled build must be enabled and available.
 
 ## Semantic runs
 

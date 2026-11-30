@@ -345,7 +345,7 @@ export function ProfileCards({
               </span>
             </div>
             <p className="small mono-id">
-              <code>{card.id}</code>
+              {t("cfgp_create_id")}{" "}<code>{card.id}</code>
               {card.extends ? (
                 <>
                   {" "}

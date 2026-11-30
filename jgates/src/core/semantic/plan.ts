@@ -7,16 +7,20 @@ import path from "node:path";
 import { listRuns } from "../artifacts/index.js";
 import { resolveHome } from "../home/index.js";
 import { contentHash, workspaceId } from "../ids/index.js";
+import { computeSourceIdentity } from "../gates/source.js";
 import { readSemanticState, semanticPackageAvailable } from "../../adapters/semantic-gate/index.js";
+import { investigationBackendOf, type InvestigationBackendKind } from "../providers/index.js";
+import { resolveSecret } from "../secrets/index.js";
 import { translator } from "../../i18n/index.js";
 // The registry of investigation modules (importing it registers every built-in module, the security-audit baseline too).
 import { investigationModuleFor, SEMANTIC_MODULES, unavailableModules } from "../semantic-modules/index.js";
 import { REPRODUCTION_METHOD, confirmByReproductionModule } from "../semantic-modules/reproduction/index.js";
 import { ASVS_REVIEW_METHOD, ASVS_REVIEW_REFUSALS } from "../semantic-modules/asvs-review/index.js";
-import { DEFAULT_CALLS, type InvestigationModule } from "../semantic-executor/index.js";
+import { decideApplicability, DEFAULT_CALLS, settingsRefusalOf, type InvestigationModule, type UnmetPrerequisite } from "../semantic-executor/index.js";
 import { TEST_RECIPES } from "../regressions/runner.js";
 import { prepareScopeRun, resolveSemanticScope, scopeControls, type ScopeControls, type ScopeRequest, type SemanticPurpose, type SemanticRigor, type SemanticScopeResolution } from "../semantic-scope/index.js";
 import { semanticRunsDir } from "./store.js";
+import { qualityInputFreshness, type QualityInputFreshness } from "./quality.js";
 
 const t = translator("semantic");
 const ts = translator("semantic-scope");
@@ -78,7 +82,9 @@ export function semanticMethodCatalog(): SemanticMethodInfo[] {
 /** Whether a method of the plan applies to this scope, as its module's own check answers before any context starts. */
 export interface MethodApplicability {
   /** always: the module has no check. unchecked: not previewed (method unavailable, or the scope is blocked). */
-  state: "applicable" | "not-applicable" | "always" | "unchecked" | "error";
+  state: "applicable" | "not-applicable" | "always" | "unchecked" | "error" | "unavailable";
+  unmet?: UnmetPrerequisite[];
+  withheld?: Array<{ path: string; code: string; reason: string }>;
   code?: string;
   missing?: string;
   reason?: string;
@@ -127,6 +133,8 @@ export interface ReproductionPlan extends ReproductionSelection {
 export interface AsvsReviewPlan {
   /** The Quality run whose map decided what is not examined (null when the plan was refused). */
   qualityRun: string | null;
+  /** Freshness of the Quality input used by this preview, when a run was selected. */
+  qualityInput?: QualityInputFreshness;
   asvsVersion: string | null;
   level: number | null;
   /** How many requirements the run will review. */
@@ -240,19 +248,18 @@ function reproductionSelection(raw: SemanticPlanRequest["reproduction"]): { valu
 
 /**
  * The applicability of each method, as its module's own check answers on this scope (host-only, nothing is sent): the
- * same check the run does before any context starts, here without the run's provider settings (their read refusals).
+ * same decision the run uses before starting its contexts.
  */
 function previewApplicability(
   ids: readonly string[],
-  options: { workspacePath: string; resolution: SemanticScopeResolution; rigor: SemanticRigor; env: NodeJS.ProcessEnv; home: string; wsId: string; reproduction: ReproductionSelection | null; records?: Map<string, Record<string, unknown>> },
+  options: { workspacePath: string; resolution: SemanticScopeResolution; rigor: SemanticRigor; env: NodeJS.ProcessEnv; home: string; wsId: string; reproduction: ReproductionSelection | null; backend: InvestigationBackendKind | null; settings: Parameters<typeof settingsRefusalOf>[1]; records?: Map<string, Record<string, unknown>> },
 ): Map<string, MethodApplicability> {
   const out = new Map<string, MethodApplicability>();
-  const moduleOf = (id: string): InvestigationModule | null => moduleForMethod(id, options.reproduction);
-  const checked = ids.filter((id) => typeof moduleOf(id)?.applicability === "function");
+  const modules = new Map(ids.map((id) => [id, moduleForMethod(id, options.reproduction)]));
+  const checked = ids.filter((id) => modules.get(id));
   for (const id of ids) {
-    const module = moduleOf(id);
     if (!methodAvailable(id)) out.set(id, { state: "unchecked", reason: "the method is not available in this build" });
-    else if (!module?.applicability) out.set(id, { state: "always" });
+    else if (!modules.get(id)) out.set(id, { state: "always" });
   }
   if (checked.length === 0) return out;
   if (options.resolution.blockers.length > 0) {
@@ -266,7 +273,12 @@ function previewApplicability(
     for (const id of checked) out.set(id, { state: "unchecked", reason: `the scope could not be prepared: ${error instanceof Error ? error.message.slice(0, 200) : String(error)}` });
     return out;
   }
-  const readable = (p: string): boolean => prep.guard.check(p).allowed;
+  const withheld = prep.toExamine.flatMap((path) => {
+    const refusal = settingsRefusalOf(path, options.settings);
+    return refusal ? [{ path, code: refusal.code, reason: refusal.message }] : [];
+  });
+  const allowedBySettings = (p: string): boolean => settingsRefusalOf(p, options.settings) === null;
+  const readable = (p: string): boolean => prep.guard.check(p).allowed && allowedBySettings(p);
   const readFile = (p: string): string | null => {
     try {
       return readable(p) ? prep.guard.read(p) : null;
@@ -277,14 +289,19 @@ function previewApplicability(
   // A folder that is never created: a module that looks at earlier runs sees the workspace's Semantic history.
   const runDir = path.join(semanticRunsDir(options.home, options.wsId), "plan-preview");
   for (const id of checked) {
-    const module = moduleOf(id);
-    try {
-      const answer = module!.applicability!({ scope: prep, rigor: options.rigor, runDir, workspacePath: options.workspacePath, env: options.env, home: options.home, readableFiles: () => prep.guard.readable(), readable, readFile });
-      if (answer.applicable && answer.record) options.records?.set(id, answer.record);
-      out.set(id, answer.applicable ? { state: "applicable" } : { state: "not-applicable", code: answer.code, missing: answer.missing, reason: answer.reason.slice(0, 600) });
-    } catch (error) {
-      out.set(id, { state: "error", code: "APPLICABILITY_CHECK_FAILED", reason: error instanceof Error ? error.message.slice(0, 300) : String(error) });
-    }
+    const module = modules.get(id)!;
+    const answer = decideApplicability(module, { scope: prep, rigor: options.rigor, runDir, workspacePath: options.workspacePath, env: options.env, home: options.home, readableFiles: () => prep.guard.readable().filter(allowedBySettings), readable, readFile }, options.backend);
+    if (answer.record) options.records?.set(id, answer.record);
+    const first = answer.unmet[0];
+    const state = !first ? (module.applicability || module.inFocus ? "applicable" : "always")
+      : first.kind === "backend" ? "unavailable"
+      : first.code === "APPLICABILITY_CHECK_FAILED" ? "error" : "not-applicable";
+    out.set(id, {
+      state,
+      unmet: answer.unmet,
+      ...(first ? { code: first.code, missing: first.missing, reason: first.reason } : {}),
+      ...(withheld.length > 0 ? { withheld } : {}),
+    });
   }
   return out;
 }
@@ -314,14 +331,12 @@ export function buildSemanticPlan(request: SemanticPlanRequest): SemanticPlan {
     problems: state.problems,
   };
   const blockers: SemanticPlan["blockers"] = [];
-  const providerOk = state.state === "configured";
-  if (!providerOk) {
-    blockers.push(
-      state.state === "off"
-        ? { code: "SEMANTIC_NOT_CONFIGURED", message: t("semantic_blocker_not_configured") }
-        : { code: "SEMANTIC_SETTINGS_INVALID", message: t("semantic_blocker_invalid", { problems: state.problems.join("; ") }) },
-    );
-  }
+  const keyName = state.effective?.apiKeyEnv.value;
+  if (state.disabled) blockers.push({ code: "SEMANTIC_DISABLED", message: t("semantic_blocker_disabled") });
+  else if (state.state === "off") blockers.push({ code: "SEMANTIC_NOT_CONFIGURED", message: t("semantic_blocker_not_configured") });
+  else if (state.state === "invalid") blockers.push({ code: "SEMANTIC_SETTINGS_INVALID", message: t("semantic_blocker_invalid", { problems: state.problems.join("; ") }) });
+  else if (keyName && !resolveSecret(keyName, { env })) blockers.push({ code: "SEMANTIC_CREDENTIAL_MISSING", message: t("semantic_blocker_credential_missing", { name: keyName }) });
+  const providerOk = blockers.length === 0;
   const packageOk = semanticPackageAvailable(env);
   if (!packageOk) blockers.push({ code: "SEMANTIC_PACKAGE_MISSING", message: t("semantic_blocker_package") });
   let attached: string | null = null;
@@ -360,7 +375,7 @@ export function buildSemanticPlan(request: SemanticPlanRequest): SemanticPlan {
   else if (selected.value && !reproductionPlanned) blockers.push({ code: "SEMANTIC_REPRODUCTION_WITHOUT_METHOD", message: t("semantic_blocker_reproduction_without_method", { method: REPRODUCTION_METHOD }) });
   const selection: ReproductionSelection | null = reproductionPlanned ? ("value" in selected && selected.value ? selected.value : { from: null, findings: [] }) : null;
   const records = new Map<string, Record<string, unknown>>();
-  const applicability = previewApplicability(methodIds, { workspacePath, resolution, rigor, env, home, wsId, reproduction: selection, records });
+  const applicability = previewApplicability(methodIds, { workspacePath, resolution, rigor, env, home, wsId, reproduction: selection, backend: investigationBackendOf(state.provider, state.effective?.kind === "connection"), settings: s ?? { excludes: [], include: [] }, records });
   let reproduction: ReproductionPlan | null = null;
   if (selection) {
     const record = records.get(REPRODUCTION_METHOD) ?? null;
@@ -388,8 +403,23 @@ export function buildSemanticPlan(request: SemanticPlanRequest): SemanticPlan {
     }
     const units = Array.isArray(record?.units) ? (record.units as Array<{ id?: unknown; requirements?: unknown }>).map((u) => ({ id: String(u.id ?? "-"), requirements: Array.isArray(u.requirements) ? u.requirements.map(String) : [] })) : [];
     const requirements = units.flatMap((u) => u.requirements);
+    const qualityRun = typeof record?.qualityRun === "string" ? record.qualityRun : null;
+    const quality = qualityRun === null ? null : resolveQualityRun(home, wsId, qualityRun);
+    let qualityInput: QualityInputFreshness | undefined;
+    if (qualityRun !== null) {
+      let current: ReturnType<typeof computeSourceIdentity> | null = null;
+      if (quality) {
+        try {
+          current = computeSourceIdentity(workspacePath, { env });
+        } catch {
+          // A failed source read leaves freshness unknown while settings can still be compared.
+        }
+      }
+      qualityInput = quality ? qualityInputFreshness(quality, current, workspacePath) : { source: "unknown", settings: "unknown", changed: [] };
+    }
     asvsReview = {
-      qualityRun: typeof record?.qualityRun === "string" ? record.qualityRun : null,
+      qualityRun,
+      ...(qualityInput ? { qualityInput } : {}),
       asvsVersion: typeof record?.asvsVersion === "string" ? record.asvsVersion : null,
       level: typeof record?.level === "number" ? record.level : null,
       count: requirements.length,

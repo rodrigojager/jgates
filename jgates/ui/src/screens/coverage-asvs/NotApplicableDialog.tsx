@@ -2,7 +2,7 @@
 // be written to .jgates/asvs.json shown before saving (from the same code as the write: a preview request), then the write.
 // The undo is offered by the screen after the write.
 import { useEffect, useRef, useState } from "react";
-import { api } from "../../api";
+import { SessionLostError, api } from "../../api";
 import { DiffView } from "../../components/DiffView";
 import { Dialog, ErrorNotice, Spinner } from "../../components/common";
 import { Icon } from "../../components/icons";
@@ -35,6 +35,7 @@ export interface Written {
 export function NotApplicableDialog({ target, revision, lang, onClose, onWritten }: { target: Target; revision: string; lang: string; onClose: () => void; onWritten: (info: Written) => void }) {
   const [reason, setReason] = useState(() => (target.reason ?? "").slice(0, REASON_MAX));
   const [previewError, setPreviewError] = useState<unknown>(null);
+  const [previewAttempt, setPreviewAttempt] = useState(0);
   const [loadingPreview, setLoadingPreview] = useState(false);
   const [saveError, setSaveError] = useState<unknown>(null);
   const [saving, setSaving] = useState(false);
@@ -43,11 +44,12 @@ export function NotApplicableDialog({ target, revision, lang, onClose, onWritten
 
   const trimmed = reason.trim();
   const payload = { action: "not-applicable" as const, id: target.id, reason, expectedRevision: revision };
-  const { reviewed, review } = useReviewedSave<typeof payload, Preview>(payload);
+  const { reviewed, review, clear } = useReviewedSave<typeof payload, Preview>(payload);
   const preview = reviewed?.preview;
   const endpoint = `/api/coverage/asvs/decisions?lang=${encodeURIComponent(lang)}`;
   const valid = trimmed.length >= REASON_MIN && trimmed.length <= REASON_MAX;
   const dirty = trimmed !== (target.reason ?? "").slice(0, REASON_MAX).trim() && trimmed !== "";
+  const refreshPreview = () => setPreviewAttempt((attempt) => attempt + 1);
   const requestClose = (): void => {
     if (saving) return;
     if (!dirty) onClose();
@@ -84,7 +86,7 @@ export function NotApplicableDialog({ target, revision, lang, onClose, onWritten
       live = false;
       clearTimeout(timer);
     };
-  }, [valid, endpoint, review]);
+  }, [valid, endpoint, review, previewAttempt]);
 
   const submit = async (): Promise<void> => {
     if (!reviewed || saving || confirmDiscard || loadingPreview) return;
@@ -94,6 +96,7 @@ export function NotApplicableDialog({ target, revision, lang, onClose, onWritten
       const r = await api<Written>("POST", endpoint, { ...reviewed.payload, expectedRevision: reviewed.preview.revision, reviewHash: reviewed.preview.reviewHash });
       onWritten({ undo: r.undo });
     } catch (e) {
+      if (e instanceof SessionLostError) clear();
       setSaveError(e);
       setSaving(false);
     }
@@ -138,7 +141,7 @@ export function NotApplicableDialog({ target, revision, lang, onClose, onWritten
               <Spinner /> {t("asvs_na_entry_loading")}
             </p>
           ) : previewError ? (
-            <ErrorNotice error={previewError} />
+            <ErrorNotice error={previewError} onRetry={refreshPreview} />
           ) : preview ? (
             <>
               <p className="small">{preview.created ? t("asvs_na_entry_created", { file: FILE }) : t("asvs_na_entry_added", { file: FILE })}</p>
@@ -148,7 +151,7 @@ export function NotApplicableDialog({ target, revision, lang, onClose, onWritten
             </>
           ) : null}
         </section>
-        {saveError ? <ErrorNotice error={saveError} /> : null}
+        {saveError ? <ErrorNotice error={saveError} onRetry={saveError instanceof SessionLostError ? refreshPreview : undefined} /> : null}
         <div className="row wrap">
           <button type="button" className="btn primary" disabled={!reviewed || saving || loadingPreview || confirmDiscard} onClick={() => void submit()} data-testid="asvs-na-save">
             {saving ? <Spinner /> : <Icon name="check" />}

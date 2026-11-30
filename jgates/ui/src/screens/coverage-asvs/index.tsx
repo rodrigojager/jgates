@@ -142,6 +142,7 @@ export default function CoverageAsvsScreen() {
   const [undo, setUndo] = useState<UndoInfo | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<unknown>(null);
+  const [savedLevel, setSavedLevel] = useState<number | null>(null);
   const run = query.get("run") ?? "";
   const semanticRun = query.get("semanticRun") ?? "";
 
@@ -167,6 +168,7 @@ export default function CoverageAsvsScreen() {
   }, [map, focusId, widened, viewLevel]);
 
   const guarded = async (work: () => Promise<void>): Promise<void> => {
+    setSavedLevel(null);
     setBusy(true);
     setActionError(null);
     try {
@@ -179,6 +181,7 @@ export default function CoverageAsvsScreen() {
   };
 
   const chooseLevel = (level: number): void => {
+    setSavedLevel(null);
     // The switch records the project's choice when the project may be written; in governed mode it only changes the view.
     if (governed || !map || map.decisions.level === level || (map.decisions.level === null && level === 1 && !map.decisions.exists)) {
       setViewLevel(level);
@@ -187,9 +190,20 @@ export default function CoverageAsvsScreen() {
     // Written first, then shown: the map that follows is read after the write, so it carries the file's new revision.
     void guarded(async () => {
       await api("POST", `/api/coverage/asvs/decisions?lang=${lang}`, { action: "level", level, expectedRevision: map.decisions.revision });
+      setSavedLevel(level);
       if (viewLevel === level) loaded.reload();
       else setViewLevel(level);
     });
+  };
+
+  const openDecision = (next: Target): void => {
+    setSavedLevel(null);
+    setTarget(next);
+  };
+
+  const changeFilter = (next: State | null): void => {
+    setSavedLevel(null);
+    setFilter(next);
   };
 
   const doUndo = (): void => {
@@ -239,6 +253,12 @@ export default function CoverageAsvsScreen() {
       {loaded.loading && !map ? <Loading /> : null}
       {loaded.error ? <ErrorNotice error={loaded.error} onRetry={loaded.reload} /> : null}
       {actionError ? <ErrorNotice error={actionError} /> : null}
+      {!governed && savedLevel !== null ? (
+        <div className="notice ok" role="status">
+          <Icon name="check" />
+          <p>{t("asvs_level_saved", { level: savedLevel })}</p>
+        </div>
+      ) : null}
       {governed ? (
         <div className="notice" role="status" id="asvs-governed-note" data-testid="asvs-governed-note">
           <Icon name="lock" />
@@ -262,16 +282,17 @@ export default function CoverageAsvsScreen() {
                 ))}
               </div>
               <label className="asvs-switch">
-                <input type="checkbox" checked={deterministicOnly} onChange={(e) => setDeterministicOnly(e.target.checked)} data-testid="asvs-deterministic-only" />
+                <input type="checkbox" checked={deterministicOnly} onChange={(e) => { setSavedLevel(null); setDeterministicOnly(e.target.checked); }} data-testid="asvs-deterministic-only" />
                 <span>{t("asvs_deterministic_only")}</span>
               </label>
               <label className="asvs-switch">
-                <input type="checkbox" checked={withSuggestion} onChange={(e) => setWithSuggestion(e.target.checked)} data-testid="asvs-with-suggestion" />
+                <input type="checkbox" checked={withSuggestion} onChange={(e) => { setSavedLevel(null); setWithSuggestion(e.target.checked); }} data-testid="asvs-with-suggestion" />
                 <span>{t("asvs_only_suggestion")}</span>
               </label>
             </div>
             <p className="small muted" data-testid="asvs-level-source">
-              {governed ? t("asvs_level_governed") : t(`asvs_level_source_${map.levelSource}`, { level: map.level })}
+              {governed ? t("asvs_level_governed") : savedLevel === null || (map.level === savedLevel && map.levelSource === "project")
+                ? t(`asvs_level_source_${map.levelSource}`, { level: map.level }) : null}
             </p>
             <dl className="kv" data-testid="asvs-runs">
               <dt>{t("asvs_run_quality")}</dt>
@@ -321,7 +342,7 @@ export default function CoverageAsvsScreen() {
             </h2>
             <div className="asvs-counters" role="group" aria-label={t("asvs_counters_label")} data-testid="asvs-counters">
               {STATES.map((state) => (
-                <button type="button" key={state} className={`asvs-counter s-${key(state)}`} aria-pressed={filter === state} data-testid={`asvs-counter-${state}`} data-count={map.totals[TOTAL_KEY[state]]} onClick={() => setFilter(filter === state ? null : state)}>
+                <button type="button" key={state} className={`asvs-counter s-${key(state)}`} aria-pressed={filter === state} data-testid={`asvs-counter-${state}`} data-count={map.totals[TOTAL_KEY[state]]} onClick={() => changeFilter(filter === state ? null : state)}>
                   <span className="asvs-counter-count">{map.totals[TOTAL_KEY[state]]}</span>
                   <span className="asvs-counter-name">
                     <Icon name={STATE_ICON[state]} />
@@ -336,7 +357,7 @@ export default function CoverageAsvsScreen() {
               {filter !== null ? (
                 <>
                   {" "}
-                  <button type="button" className="btn" onClick={() => setFilter(null)} data-testid="asvs-filter-clear">
+                  <button type="button" className="btn" onClick={() => changeFilter(null)} data-testid="asvs-filter-clear">
                     <Icon name="x" />
                     {t("asvs_filter_clear")}
                   </button>
@@ -367,10 +388,10 @@ export default function CoverageAsvsScreen() {
                   <h2 id={`asvs-ch-${chapter.id}`}>
                     {chapter.id} {chapter.name}
                   </h2>
-                  <GroupDecision group={chapter} kind="chapter" governed={governed} busy={busy} onOpen={setTarget} onRemove={removeDecision} />
+                  <GroupDecision group={chapter} kind="chapter" governed={governed} busy={busy} onOpen={openDecision} onRemove={removeDecision} />
                 </div>
                 {chapter.decision ? <p className="small muted">{t("asvs_decision", { id: chapter.id, date: chapter.decision.recorded, reason: chapter.decision.reason })}</p> : null}
-                {chapter.suggestion ? <SuggestionLine id={chapter.id} label={`${chapter.id} ${chapter.name}`} kind="chapter" suggestion={chapter.suggestion} governed={governed} busy={busy} onOpen={setTarget} /> : null}
+                {chapter.suggestion ? <SuggestionLine id={chapter.id} label={`${chapter.id} ${chapter.name}`} kind="chapter" suggestion={chapter.suggestion} governed={governed} busy={busy} onOpen={openDecision} /> : null}
                 {chapter.sections.map((section) => {
                   const list = sections.get(section.id);
                   if (!list) return null;
@@ -380,13 +401,13 @@ export default function CoverageAsvsScreen() {
                         <h3 id={`asvs-sec-${section.id}`}>
                           {section.id} {section.name}
                         </h3>
-                        <GroupDecision group={section} kind="section" governed={governed} busy={busy} onOpen={setTarget} onRemove={removeDecision} />
+                        <GroupDecision group={section} kind="section" governed={governed} busy={busy} onOpen={openDecision} onRemove={removeDecision} />
                       </div>
                       {section.decision ? <p className="small muted">{t("asvs_decision", { id: section.id, date: section.decision.recorded, reason: section.decision.reason })}</p> : null}
-                      {section.suggestion && !chapter.suggestion ? <SuggestionLine id={section.id} label={`${section.id} ${section.name}`} kind="section" suggestion={section.suggestion} governed={governed} busy={busy} onOpen={setTarget} /> : null}
+                      {section.suggestion && !chapter.suggestion ? <SuggestionLine id={section.id} label={`${section.id} ${section.name}`} kind="section" suggestion={section.suggestion} governed={governed} busy={busy} onOpen={openDecision} /> : null}
                       <ul className="asvs-rows">
                         {list.map((row) => (
-                          <RequirementRow key={row.id} row={row} governed={governed} busy={busy} onNotApplicable={setTarget} onRemove={removeDecision} focused={row.id === focusId} sharedSuggestion={Boolean(section.suggestion || chapter.suggestion)} />
+                          <RequirementRow key={row.id} row={row} governed={governed} busy={busy} onNotApplicable={openDecision} onRemove={removeDecision} focused={row.id === focusId} sharedSuggestion={Boolean(section.suggestion || chapter.suggestion)} />
                         ))}
                       </ul>
                     </div>

@@ -432,16 +432,23 @@ test("generic-command: the command runs in the step container and its exit code 
   assert.notEqual(lost.decision, "passed", summary(lost));
 });
 
-test("codeql: the image carries no CodeQL, so the stage is blocked with the reason and the run never passes", () => {
+test("codeql: the image carries no CodeQL, so a required check is refused before the run starts", () => {
   for (const dir of ["bad", "clean"]) {
     const p = makeProject({ copy: path.join(FIXTURES, "codeql", dir), tools: toolsYml("codeql", "codeql", "dataflow", "    enabled: true\n    language: python\n") });
-    const { doc } = p.run("codeql");
-    const stage = doc.stages.find((s) => s.id.startsWith("codeql#"));
-    assert.ok(stage, summary(doc));
-    assert.notEqual(stage.state, "completed", summary(doc));
-    assert.notEqual(doc.decision, "passed", summary(doc));
-    assert.ok(stage.reason, "the stage says why");
-    assert.equal(found(doc, "codeql").length, 0);
+    const before = treeHash(p.project);
+    const ran = p.cli(["run", "--cwd", p.project, "--no-interactive", "--json", "--only", "tool:codeql"]);
+    assert.equal(ran.status, 3, ran.stdout + ran.stderr);
+    const doc = JSON.parse(ran.stdout);
+    assert.equal(doc.code, "PLAN_NOT_APPROVABLE");
+    assert.equal(doc.executed, false);
+    assert.equal(doc.stages, undefined);
+    assert.equal(doc.findings, undefined);
+    const blocker = doc.blockers.find((item) => item.code === "TOOL_UNAVAILABLE");
+    assert.ok(blocker, ran.stdout);
+    assert.match(blocker.message, /CodeQL CLI is not available/);
+    assert.match(blocker.message, /tools prepare-codeql --accept-terms/);
+    assert.equal(treeHash(p.project), before);
+    assert.equal(docker(["ps", "-aq", "--filter", `label=org.jgates.workspace=${p.ws}`]).out.trim(), "");
   }
 });
 

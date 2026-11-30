@@ -113,6 +113,8 @@
   "cft_w_arg_add": "Adicionar argumento",
   "cft_w_review_title": "Revisão",
   "cft_w_review_help": "Estes são os arquivos que mudam. Nada é gravado antes de você confirmar.",
+  "cft_credit_eligible": "{tool} pode cobrir {capability} com esta evidência: {evidence}.",
+  "cft_credit_ineligible": "{tool} não pode cobrir {capability} com esta evidência: {evidence}.",
   "cft_w_new_file": "(arquivo novo)",
   "cft_w_to_review": "Revisar",
   "cft_w_next": "Avançar",

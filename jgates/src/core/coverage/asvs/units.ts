@@ -32,7 +32,7 @@ import { SECURITY_AUDIT_METHOD } from "../../semantic-modules/cloudflare/index.j
 import { validateLedger, type LedgerUnit } from "../../semantic-modules/cloudflare/ledger.js";
 import { LEDGER_FILE } from "../../semantic-modules/cloudflare/prior.js";
 import { ASVS_REVIEW_METHOD, type MappingUnit } from "./mapping.js";
-import { ASVS_REVIEW_LEDGER_FILE, readAsvsReviewLedger, type AsvsReviewVerdict } from "./review-ledger.js";
+import { ASVS_REVIEW_LEDGER_FILE, readAsvsReviewLedger, type AsvsReviewVerdict, type ReviewedSource } from "./review-ledger.js";
 
 export const CHECK_UNIT_STATES = ["completed", "off", "error", "timed-out", "blocked", "not-selected", "not-applicable"] as const;
 export type CheckUnitState = (typeof CHECK_UNIT_STATES)[number];
@@ -117,6 +117,8 @@ export interface SemanticRunRecord {
   defaults: unknown;
   /** evidence/asvs-review/requirements-ledger.json, when present. */
   asvsReview?: unknown;
+  /** Absent for a working-tree fallback, null when a recorded revision could not be opened. */
+  source?: ReviewedSource | null;
 }
 
 export interface CheckUnitsInput {
@@ -458,7 +460,7 @@ function readLedger(raw: unknown): { units: LedgerUnit[] } | { code: string; rea
 
 /** The `semantic-requirement` units of a finished `asvs-review` run, one per answered requirement; or why the ledger gives none. */
 function requirementUnits(record: SemanticRunRecord, run: CheckUnitRun, input: CheckUnitsInput, out: CheckUnitList): { code: string; reason: string } | null {
-  const read = readAsvsReviewLedger(record.asvsReview ?? null, { workspaceDir: input.workspaceDir ?? null, ...(input.asvsVersion !== undefined ? { asvsVersion: input.asvsVersion } : {}) });
+  const read = readAsvsReviewLedger(record.asvsReview ?? null, { workspaceDir: input.workspaceDir ?? null, ...(record.source === undefined ? {} : { source: record.source }), ...(input.asvsVersion !== undefined ? { asvsVersion: input.asvsVersion } : {}) });
   if (!read.ok) return { code: read.code, reason: read.reason };
   const ids = [...read.verdicts.keys()].sort((a, b) => a.localeCompare(b, "en", { numeric: true }));
   for (const id of ids) {

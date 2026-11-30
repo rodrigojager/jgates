@@ -11,25 +11,22 @@ import { t } from "../../i18n";
 
 const POLICY_FILE = ".jgates/policy.yml";
 
-/** The rule keys whose `enabled` and `threshold` the engine reads (the minimum coverage of the test adapters). */
-const MINIMUM_RULE = /^(coverage|mutation)\.minimum(\.|$)/;
+/** The threshold rules whose `enabled` and `threshold` the engine reads. */
+const MINIMUM_RULE = /^(?:(?:coverage|mutation)\.minimum(?:\.|$)|tests\.(?:unit|tests|integration|e2e)\.(?:executed\.minimum|skipped\.maximum(?:Percent)?)(?:\.[A-Za-z0-9._:/-]+)?$)/;
+const SELECTOR = /^(?:category|capability|tool|rule|pii|architecture|component):[A-Za-z0-9._/:-]+$/;
 
-/**
- * What the engine reads of policy.yml: `requiredEvidence`, `rules.<selector>.locked` and, for the minimum-coverage
- * rules, `enabled` and `threshold`. The `exceptions` list and the `severity` of any rule are only stored (the plan
- * review lists them), and so is the `enabled` of every other rule key: nothing decides anything from them yet.
- * `data-control-unavailable` is how the product marks a control that changes nothing (see the execution screen).
- */
+/** The controls that need a local availability note. The plan explains the effect of the configured values. */
 export function notAppliedByEngine(field: { path: ReadonlyArray<string | number> }): boolean {
   const [head, rule, key] = field.path;
   if (head === "exceptions") return true;
   if (head !== "rules") return false;
-  if (key === "severity") return true;
-  return key === "enabled" && !(typeof rule === "string" && MINIMUM_RULE.test(rule));
+  return key === "enabled" && !(typeof rule === "string" && (MINIMUM_RULE.test(rule) || SELECTOR.test(rule)));
 }
 
-/** The reason shown on a control the engine does not read; null for one it does. */
-const unavailableReason = (field: { path: ReadonlyArray<string | number> }): string | null => (notAppliedByEngine(field) ? t("pol_not_applied") : null);
+function unavailableReason(field: { path: ReadonlyArray<string | number> }): string | null {
+  if (field.path[0] === "exceptions") return t("pol_exceptions_governed_only");
+  return notAppliedByEngine(field) ? t("pol_not_applied") : null;
+}
 
 /**
  * The policy file of this project as a form (rules, required evidence, exceptions), derived from its schema and written

@@ -75,7 +75,7 @@ jgates semantic run --method asvs-review
 
 - Before anything starts, the plan says how many requirements it will review (by ASVS chapter, one fresh context each), the Quality run whose map decided that, and the most model calls it may spend. The screen asks you to confirm that cost before **Start** is enabled.
 - It needs a finished Quality run. Without one it is not applicable, with the reason `ASVS_REVIEW_NO_QUALITY_RUN` and no model call: validate the project first. It is also not applicable, with a reason, when nothing is left to review or the coverage map cannot be read.
-- For each requirement the model answers **examined** (the files and lines it read, and whether it found a violation) or **not examinable** with the reason: it concerns the running system, it concerns a person or process, or it is outside the scope. The host rejects an examined answer that names a file the context did not read or a line the file does not have; that answer counts for nothing and its reason is kept in the run's gaps.
+- For each requirement the model answers **examined** (the files and lines it read, and whether it found a violation) or **not examinable** with the reason: it concerns the running system, it concerns a person or process, or it is outside the scope. The host rejects an examined answer that names a file without examination evidence or a line outside the recorded source. The run records the reason as a gap.
 - The result lists the requirements examined and those not examinable, with their reasons, and says that this is an AI review of the source. A candidate violation is a lead that stays `needs-validation` until a person validates it.
 - The ASVS map counts an examined answer apart from the deterministic checks, as an AI review of the source, and only where a reviewed mapping entry allows it; a not-examinable answer gives nothing. It is never a statement that a requirement is met.
 
@@ -150,3 +150,13 @@ jgates tools distribution
   it only when units of its attack-class block were examined in that run, always with the basis "AI review of the
   source", counted apart from the deterministic checks. A unit that a model proposed as not applicable never makes a
   requirement not applicable.
+
+## Evidence, prerequisites and conclusions
+
+A method with a missing prerequisite explains it in Preview, the queue, the terminal and the report. Phases that never start are skipped. An active phase that errors retains its error. The summary shows source coverage and candidate progress separately. The JSON decision and CLI exit code reflect the same queue outcome.
+
+The scope ledger records whether a subject was available, declared examined by the review artifacts or observed in execution. Selected subjects with missing evidence remain unresolved, even at zero calls. The report groups omission reasons by path. Differential review examines removed files using their base contents. Missing or over-limit base contents leave required coverage incomplete. An eligible prior review can supply coverage for unchanged subjects. A changed subject needs re-examination and shows why.
+
+An invalid candidate response gets one repair tied to that candidate within the existing budget. A failed repair keeps the candidate diagnostic and the other valid decisions. ASVS citations must refer to actual lines in the recorded source revision. The review distinguishes stale Quality source and settings and shows the linked run before consent.
+
+Post-patch validation confirms a fix when the same named case fails before the patch and passes afterward under a compatible runner. Skipped, TODO-only, missing and unrelated cases are inconclusive. A proposal that only reads the code is shown as source-only evidence.

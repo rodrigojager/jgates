@@ -1,4 +1,5 @@
 import { applyEdits, modify, parse, parseTree, printParseErrorCode, type FormattingOptions, type Node, type ParseError, type ParseOptions } from "jsonc-parser";
+import { translator } from "../../../i18n/index.js";
 import {
   applyEditsToValue,
   CodecError,
@@ -54,6 +55,39 @@ function diagnose(text: string, errors: ParseError[]): CodecDiagnostic[] {
   return errors.map((e) => ({ code: printParseErrorCode(e.error), message: printParseErrorCode(e.error), offset: e.offset, ...lineColumn(text, e.offset) }));
 }
 
+const t = translator("codecs-json");
+
+function duplicateKeys(text: string, tree: Node | undefined): CodecDiagnostic[] {
+  const issues: CodecDiagnostic[] = [];
+  function visit(node: Node, path: string): void {
+    if (node.type === "array") {
+      node.children?.forEach((child, index) => visit(child, `${path}[${index}]`));
+    } else if (node.type === "object") {
+      const seen = new Map<string, number>();
+      for (const property of node.children ?? []) {
+        const [key, value] = property.children ?? [];
+        if (!key || !value) continue;
+        const name = String(key.value);
+        const keyPath = /^[\w$-]+$/.test(name) ? (path ? `${path}.${name}` : name) : `${path}[${JSON.stringify(name)}]`;
+        const firstOffset = seen.get(name);
+        if (firstOffset === undefined) {
+          seen.set(name, key.offset);
+        } else {
+          const first = lineColumn(text, firstOffset);
+          const second = lineColumn(text, key.offset);
+          const message = t("codecs_json_duplicate_key", {
+            path: keyPath, first: `${first.line}:${first.column}`, second: `${second.line}:${second.column}`,
+          });
+          issues.push({ code: "DUPLICATE_KEY", message, offset: key.offset, ...second });
+        }
+        visit(value, keyPath);
+      }
+    }
+  }
+  if (tree) visit(tree, "");
+  return issues;
+}
+
 function kindOf(node: Node): ValueKind {
   switch (node.type) {
     case "object":
@@ -92,7 +126,8 @@ function read(input: string, options?: CodecOptions): CodecDocument {
   const value = parse(text, [], parseOptions(dialect));
   const fields: FieldInfo[] = [];
   if (tree) collect(text, tree, [], fields);
-  return { ok: errors.length === 0 && tree !== undefined, dialect, value, fields, errors: diagnose(text, errors), warnings: [], documents: 1 };
+  const issues = errors.length ? diagnose(text, errors) : duplicateKeys(text, tree);
+  return { ok: issues.length === 0 && tree !== undefined, dialect, value, fields, errors: issues, warnings: [], documents: 1 };
 }
 
 /** Indentation style of the file, so inserted text looks like the rest. */
@@ -141,6 +176,10 @@ function apply(input: string, edits: readonly FieldEdit[], options?: CodecOption
   const dialect = resolveDialect(options);
   const { bom, text: original } = stripBom(input);
   const before = ensureValid(original, dialect);
+  const duplicate = duplicateKeys(original, parseTree(original, [], parseOptions(dialect)))[0];
+  if (duplicate) {
+    throw new CodecError("PARSE", duplicate.message, { line: duplicate.line, column: duplicate.column });
+  }
   if (edits.length === 0) return { text: input, changed: false, warnings: [] };
 
   const formattingOptions = detectFormatting(original);

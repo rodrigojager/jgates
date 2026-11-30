@@ -181,7 +181,7 @@ test("without a binding Ruff's own resolution picks the configuration file; ruff
   }
 });
 
-test("with Ruff absent from the tools image the stage is blocked and the decision is incomplete, never passed; the cause is the image, not a host install", () => {
+test("with Ruff absent from the tools image the explicit required check stops the run and points to image setup", () => {
   const p = project({ JGATES_PYTHON: path.join(os.tmpdir(), "jgates-no-such-venv", "bin", "python"), JGATES_IMAGE_JSON: imageJsonWithout("ruff") });
   try {
     const planned = p.plan();
@@ -190,18 +190,16 @@ test("with Ruff absent from the tools image the stage is blocked and the decisio
     assert.equal(item.availability.status, "unavailable");
     assert.match(item.availability.reason, /jgates setup/);
     assert.doesNotMatch(item.availability.reason, /pip install|doctor --fix/);
-    const shared = planned.doc.plan.warnings.filter((w) => w.code === "TOOL_MISSING");
-    assert.equal(shared.length, 1, JSON.stringify(planned.doc.plan.warnings));
-    assert.match(shared[0].message, /ruff/);
+    const blockers = [planned.doc.plan.blocked, ...planned.doc.plan.blockers].filter(Boolean);
+    const toolBlockers = blockers.filter((blocker) => blocker.code === "TOOL_UNAVAILABLE" && blocker.items.includes("ruff#lint"));
+    assert.equal(toolBlockers.length, 1, JSON.stringify(blockers));
+    assert.match(toolBlockers[0].message, /jgates setup/);
 
     const ran = p.run();
-    assert.equal(ran.code, 2, ran.out + ran.err);
-    assert.equal(ran.doc.decision, "incomplete");
-    assert.notEqual(ran.doc.decision, "passed");
-    const stage = ran.doc.stages.find((s) => s.id === "ruff#lint");
-    assert.equal(stage.state, "blocked");
-    assert.match(stage.reason, /jgates setup/);
-    assert.deepEqual(ruffFindings(ran.doc), []);
+    assert.equal(ran.code, 3, ran.out + ran.err);
+    assert.equal(ran.doc.code, "PLAN_NOT_APPROVABLE");
+    assert.equal(ran.doc.executed, false);
+    assert.deepEqual(ran.doc.blockers, blockers);
   } finally {
     p.cleanup();
   }

@@ -83,6 +83,28 @@
         "effective": { "$ref": "#/$defs/scopeKind" },
         "paths": { "$ref": "#/$defs/strings" },
         "base": { "type": ["string", "null"] },
+        "baseKind": { "enum": ["commit", "empty-tree", null] },
+        "origin": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["from", "source", "file", "path"],
+          "properties": {
+            "from": { "enum": ["call", "saved", "builtin"] },
+            "source": { "type": ["string", "null"] },
+            "file": { "type": ["string", "null"] },
+            "path": { "type": ["string", "null"] }
+          }
+        },
+        "againstBase": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["base", "baseKind", "items"],
+          "properties": {
+            "base": { "type": "string" },
+            "baseKind": { "enum": ["commit", "empty-tree"] },
+            "items": { "$ref": "#/$defs/strings" }
+          }
+        },
         "head": { "type": ["string", "null"] },
         "note": { "type": ["string", "null"] }
       }
@@ -313,6 +335,86 @@
     "approvable": { "type": "boolean" },
     "blocked": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/blocker" }] },
     "blockers": { "type": "array", "items": { "$ref": "#/$defs/blocker" } },
+    "budgets": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["totalSeconds", "memoryMegabytes", "processes", "logMegabytes", "unbounded"],
+      "properties": {
+        "totalSeconds": { "type": ["integer", "null"], "minimum": 1 },
+        "memoryMegabytes": { "type": ["integer", "null"], "minimum": 1 },
+        "processes": { "type": ["integer", "null"], "minimum": 1 },
+        "logMegabytes": { "type": ["integer", "null"], "minimum": 1 },
+        "unbounded": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["subject", "budgets", "reason"],
+            "properties": {
+              "subject": { "type": "string" },
+              "budgets": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "enum": ["memoryMegabytes", "processes"] } },
+              "reason": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "policyRules": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["severities", "blockFrom", "effects"],
+      "properties": {
+        "severities": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["key", "match", "severity"],
+            "properties": {
+              "key": { "type": "string" },
+              "match": {
+                "type": "object",
+                "additionalProperties": false,
+                "minProperties": 1,
+                "dependentRequired": { "rule": ["tool"] },
+                "properties": {
+                  "tool": { "type": "string" },
+                  "rule": { "type": "string" },
+                  "category": { "type": "string" }
+                }
+              },
+              "severity": { "enum": ["error", "blocking"] }
+            }
+          }
+        },
+        "blockFrom": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["category", "atLeast"],
+          "properties": {
+            "category": { "const": "security" },
+            "atLeast": { "enum": ["info", "low", "medium", "high", "critical", "unknown"] }
+          }
+        },
+        "effects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["key", "field", "value", "file", "path", "applied", "reason"],
+            "properties": {
+              "key": { "type": "string" },
+              "field": { "enum": ["severity", "enabled", "exceptions"] },
+              "value": {},
+              "file": { "type": ["string", "null"] },
+              "path": { "type": ["string", "null"] },
+              "applied": { "type": "boolean" },
+              "reason": { "enum": ["raises", "selection", "governed-waiver", "adr-0011", "adr-0026", "local-run"] }
+            }
+          }
+        }
+      }
+    },
     "warnings": {
       "type": "array",
       "items": {
@@ -433,11 +535,12 @@
           "type": "object",
           "additionalProperties": false,
           "required": ["requested", "effective", "context"],
-          "properties": { "requested": { "$ref": "#/$defs/scopeKind" }, "effective": { "$ref": "#/$defs/scopeKind" }, "context": { "$ref": "#/$defs/strings" } }
+          "properties": { "requested": { "$ref": "#/$defs/scopeKind" }, "effective": { "$ref": "#/$defs/scopeKind" }, "context": { "$ref": "#/$defs/strings" }, "against": { "const": "base" } }
         },
         "requirement": { "enum": ["required", "conditional", "optional"] },
         "conditions": { "$ref": "#/$defs/strings" },
         "limitations": { "$ref": "#/$defs/strings" },
+        "uncredited": { "type": "string" },
         "reason": {
           "type": "object",
           "additionalProperties": false,
@@ -539,7 +642,8 @@
             "writesOutputs": { "type": "boolean" },
             "mayChangeCode": { "type": "boolean" },
             "executesProjectCode": { "type": "boolean" },
-            "workspaceWrites": { "$ref": "#/$defs/strings" }
+            "workspaceWrites": { "$ref": "#/$defs/strings" },
+            "workspaceWriteNotes": { "type": "object", "additionalProperties": { "type": "string" } }
           }
         },
         "limits": {
@@ -663,6 +767,7 @@
           "required": ["kind", "adapter", "tools", "template", "templateState", "files", "docs"],
           "properties": {
             "kind": { "enum": ["none", "prepare-tool", "prepare-image", "prepare-codeql", "add-files", "add-template", "configure-tool", "configure-services", "enable-check", "add-extension-tool"] },
+            "affects": { "$ref": "#/$defs/strings" },
             "settings": { "$ref": "#/$defs/strings" },
             "prepareNext": { "type": "boolean" },
             "command": { "type": "string" },
@@ -682,7 +787,24 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["code", "message"],
-      "properties": { "code": { "type": "string" }, "message": { "type": "string" }, "items": { "$ref": "#/$defs/strings" } }
+      "properties": {
+        "code": { "type": "string" },
+        "message": { "type": "string" },
+        "items": { "$ref": "#/$defs/strings" },
+        "action": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kind", "label"],
+          "properties": {
+            "kind": { "enum": ["command", "link", "route", "none"] },
+            "label": { "type": "string" },
+            "command": { "type": "string" },
+            "url": { "type": "string" },
+            "route": { "type": "string" }
+          }
+        },
+        "details": { "type": "string" }
+      }
     },
     "changes": {
       "type": "object",

@@ -20,7 +20,7 @@ import type { AdapterContext, AdapterOutput, ResultFinding, ResultMetric } from 
 import { declaredNodePackage, declaredPythonPackage } from "../playwright/index.js";
 import { AREA, RUN_DIR, WORKSPACE, componentDirOf, instanceBody, isRec, readJsonFile, readText, runInstance, sha256File, tail, type KitContract } from "../playwright/kit.js";
 import { performanceManifest } from "./manifest.js";
-import { compareBenchmarks, parseBencher, parseBenchmarkDotNet, parseGoBench, parsePytestBenchmark, parseVitestBench, type BenchReading } from "./normalize.js";
+import { analyzeBenchmarks, benchmarkId, parseBencher, parseBenchmarkDotNet, parseGoBench, parsePytestBenchmark, parseVitestBench, type BenchReading } from "./normalize.js";
 
 export { performanceManifest } from "./manifest.js";
 export { compareBenchmarks, matchesName, parseBencher, parseBenchmarkDotNet, parseGoBench, parsePytestBenchmark, parseVitestBench } from "./normalize.js";
@@ -30,7 +30,6 @@ export const HARNESSES = ["pytest-benchmark", "vitest-bench", "go-bench", "crite
 export type Harness = (typeof HARNESSES)[number];
 const DEFAULT_REGRESSION_PERCENT = 20;
 const MAX_METRICS = 200;
-const MAX_FINDINGS = 100;
 const TOOL_OF: Record<Harness, string> = { "pytest-benchmark": "pytest-benchmark", "vitest-bench": "vitest bench", "go-bench": "go test -bench", criterion: "criterion", benchmarkdotnet: "BenchmarkDotNet" };
 
 interface PerfContract extends KitContract {
@@ -106,12 +105,12 @@ export function readBaseline(abs: string): Record<string, number> | null {
   const doc = readJsonFile(abs);
   if (!doc) return null;
   const values = isRec(doc.benchmarks) ? doc.benchmarks : doc;
-  const out: Record<string, number> = {};
+  const entries: [string, number][] = [];
   for (const [name, v] of Object.entries(values)) {
     if (typeof v !== "number" || !Number.isFinite(v) || v < 0) return null;
-    out[name] = v;
+    entries.push([name, v]);
   }
-  return out;
+  return Object.fromEntries(entries);
 }
 
 function commandOf(env: NodeJS.ProcessEnv, executable: string): { executable: string; prefix: string[]; problem: string | null } {
@@ -206,6 +205,7 @@ function planPerformance(input: ExternalPlanInput): ExternalPlan {
     else {
       baseline = readBaseline(abs);
       if (!baseline) baselineProblem = t("perf_baseline_invalid", { file: at(settings.baseline) });
+      else if (!Object.values(baseline).some((value) => value > 0)) baselineProblem = t("perf_baseline_empty", { file: at(settings.baseline) });
       configFiles.push(settings.baseline);
     }
   }
@@ -268,12 +268,12 @@ function filesUnder(dir: string, accept: (name: string) => boolean): string[] {
 }
 
 /** The benchmarks a harness reported. */
-export function readHarness(harness: Harness, outDir: string, stdout: string): BenchReading {
+export function readHarness(harness: Harness, outDir: string, stdout: string, workspaceView?: string): BenchReading {
   switch (harness) {
     case "pytest-benchmark":
       return parsePytestBenchmark(readText(path.join(outDir, "benchmark.json")));
     case "vitest-bench":
-      return parseVitestBench(readText(path.join(outDir, "bench.json")));
+      return parseVitestBench(readText(path.join(outDir, "bench.json")), workspaceView);
     case "go-bench":
       return parseGoBench(stdout);
     case "criterion":
@@ -283,9 +283,11 @@ export function readHarness(harness: Harness, outDir: string, stdout: string): B
   }
 }
 
-const round = (n: number): number => Math.round(n * 1e6) / 1e6;
 /** A time in milliseconds as the language writes it (comma decimals in pt-BR). */
-const ms = (n: number): string => n.toLocaleString(getLocale() === "pt-BR" ? "pt-BR" : "en-US", { maximumFractionDigits: n < 1 ? 6 : 3 });
+const ms = (n: number): string => n.toLocaleString(getLocale() === "pt-BR" ? "pt-BR" : "en-US", n > 0 && n < 1e-6
+  ? { notation: "scientific", maximumSignificantDigits: 3 }
+  : { maximumFractionDigits: n < 1 ? 6 : 3 });
+const preview = (ids: string[]): string => ids.slice(0, 5).join(", ") || "—";
 
 async function runPerformance(context: AdapterContext, planDoc: Plan, tool: string): Promise<AdapterOutput> {
   return runInstance<PerfContract>(ADAPTER_ID, context, planDoc, tool, async (run) => {
@@ -299,18 +301,30 @@ async function runPerformance(context: AdapterContext, planDoc: Plan, tool: stri
     const native = `exit ${result.exitCode ?? "-"}`;
     const name = TOOL_OF[harness];
     if (result.exitCode !== 0) return run.all("error", t("perf_failed", { harness: name, code: result.exitCode ?? "-", detail: tail(result.stderr || result.stdout) || "-" }), { interpreted: false, nativeStatus: native });
-    const reading = readHarness(harness, run.outDir, result.stdout);
+    const reading = readHarness(harness, run.outDir, result.stdout, run.view(context.workspacePath));
     if (!reading.ok || result.truncated) return run.all("error", t("perf_no_report", { harness: name, detail: result.truncated ? "output truncated" : (reading.problem ?? "-") }), { interpreted: false, nativeStatus: native });
     const benchmarks = reading.benchmarks;
-    if (benchmarks.length === 0) return run.all("completed", t("perf_no_benchmarks", { harness: name }), { interpreted: false, nativeStatus: native });
-    fs.writeFileSync(path.join(run.outDir, "baseline-candidate.json"), `${JSON.stringify({ benchmarks: Object.fromEntries(benchmarks.map((b) => [b.name, round(b.meanMs)])) }, null, 2)}\n`, { mode: 0o600 });
+    const baseline = run.contract.baseline ?? null;
+    if (benchmarks.length === 0 && baseline === null) return run.all("completed", t("perf_no_benchmarks", { harness: name }), { interpreted: false, nativeStatus: native });
+    const ids = new Set<string>();
+    const duplicates = new Set<string>();
+    for (const b of benchmarks) {
+      const id = benchmarkId(b);
+      if (ids.has(id)) duplicates.add(id);
+      ids.add(id);
+    }
+    if (duplicates.size > 0) return run.all("completed", t("perf_duplicate_ids", { count: duplicates.size, ids: preview([...duplicates]) }), { interpreted: false, nativeStatus: native });
+    if (benchmarks.length > 0) {
+      const candidate = Object.fromEntries(benchmarks.map((b) => [benchmarkId(b), b.meanMs]));
+      fs.writeFileSync(path.join(run.outDir, "baseline-candidate.json"), `${JSON.stringify({ benchmarks: candidate }, null, 2)}\n`, { mode: 0o600 });
+    }
 
     const item = run.items[0] as Plan["groups"]["willRun"][number];
     const component = run.contract.component;
     const scope = component ? "component" : "workspace";
     const withComponent = component ? { component } : {};
-    const checks = compareBenchmarks(benchmarks, run.contract.budgets ?? {}, run.contract.baseline ?? null, run.contract.maxRegressionPercent ?? DEFAULT_REGRESSION_PERCENT);
-    const findings: ResultFinding[] = checks.slice(0, MAX_FINDINGS).map((c) => ({
+    const { checks, baseline: comparison } = analyzeBenchmarks(benchmarks, run.contract.budgets ?? {}, baseline, run.contract.maxRegressionPercent ?? DEFAULT_REGRESSION_PERCENT);
+    const findings: ResultFinding[] = checks.map((c) => ({
       stageId: item.id,
       tool: ADAPTER_ID,
       ...(run.version ? { toolVersion: run.version } : {}),
@@ -334,12 +348,31 @@ async function runPerformance(context: AdapterContext, planDoc: Plan, tool: stri
     const metrics: ResultMetric[] = [
       { id: "performance.benchmarks", label: t("perf_metric_benchmarks"), unit: "count", value: benchmarks.length, ...withComponent, scope, origin: ADAPTER_ID },
       { id: "performance.breaches", label: t("perf_metric_breaches"), unit: "count", value: checks.length, ...withComponent, scope, origin: ADAPTER_ID },
-      ...benchmarks.slice(0, MAX_METRICS).map((b): ResultMetric => ({ id: `performance.mean.${b.name}`, label: b.name, unit: "ms", value: round(b.meanMs), basis: "mean per iteration", format: name, ...withComponent, scope, origin: ADAPTER_ID })),
+      ...benchmarks.slice(0, MAX_METRICS).map((b): ResultMetric => ({ id: `performance.mean.${benchmarkId(b)}`, label: b.name, unit: "ms", value: b.meanMs, basis: "mean per iteration", format: name, ...withComponent, scope, origin: ADAPTER_ID })),
     ];
-    const reason = t("perf_reason", { harness: name, version: run.version ?? "?", count: benchmarks.length, breaches: checks.length });
+    const reasons = [t("perf_reason", { harness: name, version: run.version ?? "?", count: benchmarks.length, breaches: checks.length })];
+    const interpreted = comparison?.compared !== 0;
+    if (baseline !== null && comparison !== null) {
+      const inventories = { baseline: Object.keys(baseline), current: [...ids] };
+      fs.writeFileSync(path.join(run.outDir, "comparison.json"), `${JSON.stringify({ ...inventories, ...comparison }, null, 2)}\n`, { mode: 0o600 });
+      metrics.push({ id: "performance.comparisons", label: t("perf_metric_comparisons"), unit: "count", value: comparison.compared, ...withComponent, scope, origin: ADAPTER_ID });
+      if (!interpreted) {
+        reasons.push(t("perf_no_comparable", {
+          baselineCount: inventories.baseline.length, baselineIds: preview(inventories.baseline),
+          currentCount: inventories.current.length, currentIds: preview(inventories.current),
+        }));
+      } else if (comparison.retired.length > 0 || comparison.added.length > 0) {
+        reasons.push(t("perf_baseline_overlap", {
+          compared: comparison.compared, retiredCount: comparison.retired.length, retiredIds: preview(comparison.retired),
+          addedCount: comparison.added.length, addedIds: preview(comparison.added),
+        }));
+      }
+      if (comparison.unusable.length > 0) reasons.push(t("perf_zero_baseline", { ids: preview(comparison.unusable) }));
+      if (comparison.ambiguous.length > 0) reasons.push(t("perf_ambiguous_legacy", { ids: preview(comparison.ambiguous) }));
+    }
     return {
       ...run.base(),
-      stages: run.items.map((i) => run.stage(i, "completed", reason, { blockingViolations: findings.length, findings: findings.length, nativeStatus: native })),
+      stages: run.items.map((i) => run.stage(i, "completed", reasons.join(" "), { ...(!interpreted ? { interpreted: false } : {}), blockingViolations: findings.length, findings: findings.length, nativeStatus: native })),
       findings,
       metrics,
     };

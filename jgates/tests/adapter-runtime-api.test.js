@@ -84,7 +84,7 @@ const stageOf = (doc, id) => doc?.stages?.find((s) => s.id === id);
 const itemOf = (planned, id) => planned.doc?.plan?.groups?.willRun?.find((i) => i.id === id);
 const stOpts = { stageId: "schemathesis#api-contract", version: "4.33.1", specPath: "openapi.yaml", target: "http://127.0.0.1:1" };
 
-test("runtime checks without a target: Schemathesis and ZAP are blocked with the reason, never passed", () => {
+test("required runtime checks without a target refuse to start with the matching plan blocker", () => {
   const ws = setup(toolsYml(stTool(), zapTool()));
   try {
     const planned = ws.plan();
@@ -95,15 +95,18 @@ test("runtime checks without a target: Schemathesis and ZAP are blocked with the
       assert.match(item.availability.reason, /target/, id);
       assert.equal(item.network, true, id);
     }
+    const { blocked, blockers } = planned.doc.plan;
+    const planBlockers = blocked ? [blocked, ...blockers] : blockers;
     for (const [only, id] of [["schemathesis", "schemathesis#api-contract"], ["zap", "zap#dast"]]) {
+      const blocker = planBlockers.find((entry) => entry.items.includes(id));
+      assert.ok(blocker, `${id} has a plan blocker`);
+      assert.equal(blocker.code, "TOOL_UNAVAILABLE", id);
+      assert.match(blocker.message, /tools\.<instance>\.target/, id);
       const result = ws.run(only);
-      const stage = stageOf(result.doc, id);
-      assert.ok(stage, `${id}: ${result.out}${result.err}`);
-      assert.equal(stage.state, "blocked", id);
-      assert.equal(stage.nativeStatus, "no-target", id);
-      assert.match(stage.reason, /tools\.<instance>\.target/, id);
-      assert.notEqual(result.doc.decision, "passed", id);
-      assert.equal(result.doc.findings.length, 0, id);
+      assert.equal(result.code, 3, `${id}: ${result.out}${result.err}`);
+      assert.equal(result.doc.code, "PLAN_NOT_APPROVABLE", id);
+      assert.equal(result.doc.executed, false, id);
+      assert.deepEqual(result.doc.blockers, [blocker], id);
     }
   } finally {
     ws.cleanup();

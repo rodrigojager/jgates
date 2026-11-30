@@ -21,6 +21,9 @@ export function planServices(input: PlanServicesInput): PlanServices {
   const warnings: PlanServices["warnings"] = [];
   for (const problem of selection.discovery?.problems ?? []) warnings.push({ code: "SERVICES_COMPOSE_UNREADABLE", message: t("services_compose_unreadable", { detail: problem }) });
   if (selection.unknown.length > 0) warnings.push({ code: "SERVICES_UNKNOWN", message: t("services_unknown", { service: selection.unknown.join(", ") }) });
+  for (const entry of selection.unreachable) {
+    warnings.push({ code: "SERVICES_NETWORK_UNSUPPORTED", message: t("services_network_unsupported", entry) });
+  }
   for (const effect of selection.hostEffects) {
     const projectBind = effect.kind === "bind-mount" && effect.insideProject === true;
     const writable = projectBind && selection.writable.includes(effect.service);

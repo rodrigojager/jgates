@@ -21,6 +21,10 @@ Incompleto não é reprovado: significa que falta evidência. Veja o motivo de c
 
 - **`ENGINE_NOT_INSTALLED`.** Nenhum motor compatível com o Docker foi encontrado. Instale um (Docker Desktop, Rancher Desktop, Podman Desktop ou o Docker Engine no Linux), ou aponte `JGATES_CONTAINER_RUNTIME` para o executável dele, e rode `jgates setup`.
 - **`ENGINE_STOPPED`.** O motor está instalado, mas não está rodando. Inicie-o (num terminal, `jgates setup --yes` o inicia quando isso não pede senha de administrador) e rode de novo.
+- **`ENGINE_UNREACHABLE`.** O JGates não conseguiu acessar o endpoint configurado. Confira `DOCKER_HOST` ou
+  `DOCKER_CONTEXT`, abra Ambiente para ver os detalhes da conexão e tente novamente com `jgates status`.
+- **`IMAGE_UNANSWERED`.** O motor não respondeu à consulta sobre a imagem de ferramentas. A imagem já pode estar
+  presente. Tente novamente com `jgates status`. Só reconstrua a imagem se confirmar que ela precisa ser substituída.
 - **O `docker` pede `sudo` no Linux.** O seu usuário precisa entrar no grupo `docker` (`sudo usermod -aG docker $USER` e uma sessão nova). O JGates não faz isso por você.
 - **`ENGINE_LOST`.** O motor parou durante a execução, então as verificações que estavam rodando ficam incompletas. Inicie-o e rode de novo.
 - **`UNSUPPORTED_PLATFORM`.** O motor roda outra plataforma que não Linux amd64 (um motor arm64, por exemplo). O JGates usa só imagens `linux/amd64` nesta versão.
@@ -42,9 +46,11 @@ O JGates explica por que algo não rodou com um código fixo, um texto no seu id
 
 - **`ENGINE_NOT_INSTALLED`**: sem motor; instale um ou defina `JGATES_CONTAINER_RUNTIME`.
 - **`ENGINE_STOPPED`**: o motor está parado; inicie-o.
+- **`ENGINE_UNREACHABLE`** — [Confira o endpoint configurado](#o-motor-de-contêineres) e rode `jgates status`.
 - **`ENGINE_LOW_MEMORY`**: o motor tem menos memória do que uma verificação do plano precisa; aumente-a nos recursos do motor.
 - **`DISK_LOW`**: falta espaço livre para baixar as ferramentas; abra o Armazenamento ou libere espaço.
 - **`IMAGE_MISSING`**: a imagem de ferramentas não foi baixada; `jgates setup`.
+- **`IMAGE_UNANSWERED`** — A consulta sobre a imagem ficou sem resposta. [Repita a consulta](#o-motor-de-contêineres) com `jgates status`.
 - **`IMAGE_PULLING`**: o download está em andamento; continue configurando.
 - **`IMAGE_PULL_FAILED`**: o download parou; `jgates setup` de novo.
 - **`IMAGE_VERSION_MISMATCH`**: a imagem é de outra versão do JGates; `jgates setup`.
@@ -63,6 +69,13 @@ O JGates explica por que algo não rodou com um código fixo, um texto no seu id
 - **`NOT_APPLICABLE_TO_PROJECT`**: a verificação não se aplica a este projeto; ela nunca bloqueia.
 - **`MUTATION_TESTS_FAILING`**: o teste de mutação não rodou porque os testes do próprio projeto falham; ele precisa deles passando para começar. Corrija os testes que falham e rode de novo.
 - **`HOST_EXECUTION_REFUSED`**: um passo rodaria fora do contêiner, então o JGates o recusou. Não há ação para você: reporte como um defeito.
+- **`INPUTS_UNREADABLE`**: um arquivo analisado não pôde ser lido, então a execução não pode ser vinculada ao commit. Corrija a permissão ou remova o arquivo e rode de novo.
+- **`INPUTS_NOT_MATERIALIZED`**: um arquivo Git LFS do escopo é apenas um ponteiro, sem o conteúdo. Baixe-o (`git lfs pull`) e rode de novo.
+- **`BASE_PARENT_NOT_FETCHED`**: um clone raso não tem o commit pai da base. Busque-o (`git fetch --deepen=1`) e tente de novo.
+- **`BASE_COMPARISON_UNAVAILABLE`**: uma ferramenta precisa do projeto inteiro e a base não pôde ser verificada, então seu resultado bloqueante fica incompleto em vez de julgado. Deixe a base disponível e rode de novo.
+- **`RUN_BUDGET_EXCEEDED`**: a execução atingiu o orçamento de tempo (`execution.budgets.totalSeconds`) e as etapas restantes não rodaram. Aumente o orçamento ou reduza o escopo.
+- **`BUDGET_NOT_ENFORCED`**: um aviso do plano. Há limites de memória ou de processos configurados, mas um item roda fora do contêiner, então eles não se aplicam a ele. O aviso nomeia o item.
+- **`PLAN_SCHEMA_INVALID`**: o plano não passou na validação do próprio esquema e não pode ser aprovado. Não há ação para você: reporte como um defeito.
 
 ## O plano é recusado (saída 3)
 
@@ -101,3 +114,9 @@ jgates plan
 ## macOS
 
 O macOS não foi testado numa máquina real (veja [limitações](limitations.pt-BR.md)). Se algo falhar, anote o comando, o `runId` e a saída do `jgates status`.
+
+## Quando uma evidência ou um plano exige atenção
+
+Uma verificação obrigatória sem evidência positiva de execução fica incompleta. Procure entradas ilegíveis, uma base de comparação indisponível, um alvo de serviço ausente, uma descoberta truncada ou um relatório que diverge da saída da ferramenta. Um denominador de cobertura vazio aparece como não medido. Achados bloqueantes conhecidos continuam contando quando outras evidências faltam.
+
+Um bloqueio estrutural no Plano também impede a execução pela CLI e pela API. Se o código ou as configurações revisadas mudaram em um plano combinado, atualize-o antes de iniciar. Se o agendador informar um ciclo de dependências, corrija o ciclo indicado. As verificações que dependem dele informam que foram bloqueadas pelo ciclo. Uma dependência desconhecida é informada separadamente.
