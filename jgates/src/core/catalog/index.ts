@@ -127,6 +127,8 @@ export interface AdapterManifest {
   license: string;
   kind?: "tool" | "composite";
   subchecks?: Subcheck[];
+  /** Rules a person can switch per instance (`rule:<instance>/<id>`); the label is the English fallback. */
+  selectableRules?: Array<{ id: string; label: string }>;
   limitations?: string[];
   /** Capability-by-stack support; every capability needs at least one row (checked by verifyMatrix). */
   stackSupport?: StackSupport[];
@@ -253,6 +255,7 @@ export const CORE_CAPABILITIES: CatalogEntry[] = [
   cap("format-check", "quality", "Verificação de formato", "Confere a formatação sem alterar arquivos."),
   cap("duplication", "quality", "Duplicação", "Detecta código duplicado."),
   cap("secrets", "security", "Segredos", "Procura credenciais e chaves no código."),
+  cap("agent-config", "security", "Configuração de agentes", "O que os agentes de código podem fazer no projeto: servidores MCP, permissões, hooks, skills e arquivos de instruções."),
   cap("secrets-history", "security", "Segredos no histórico Git", "Procura credenciais e chaves nos commits do histórico Git, não só na árvore atual."),
   cap("pii", "security", "Dados pessoais", "Procura dados pessoais em código e dados."),
   cap("sast", "security", "SAST", "Análise estática de segurança do código."),
@@ -310,6 +313,13 @@ export function subcheckLabel(adapterId: string, sub: { id: string; label: strin
   const key = `subcheck_${adapterId}_${sub.id}_label`;
   const value = translator("catalog")(key);
   return value === key ? sub.label : value;
+}
+
+/** The label of an adapter's selectable rule in the current language (its own catalog), or the one in its manifest. */
+export function ruleLabel(adapterId: string, rule: { id: string; label: string }): string {
+  const key = `rule_${rule.id}_label`;
+  const value = translator(adapterId)(key);
+  return value === key ? rule.label : value;
 }
 
 /**

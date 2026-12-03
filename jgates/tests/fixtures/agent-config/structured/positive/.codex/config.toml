@@ -1,0 +1,10 @@
+model = "gpt-5"
+
+[mcp_servers.fetch]
+command = "pipx"
+args = ["run", "mcp-server-fetch"]
+env = { SERVICE_PASSWORD = "s4fixture-plain-token-d4" }
+
+[mcp_servers.remote]
+url = "http://mcp.example.net/mcp"
+http_headers = { "X-Api-Key" = "s4fixture-plain-token-e5" }

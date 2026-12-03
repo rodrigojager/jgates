@@ -1,6 +1,24 @@
 # Changelog
 
-## Unreleased
+## 0.4.0 (2026-12-02)
+
+### Agent configuration and environment files
+
+Two blocking checks were added, on in the base template and in every profile: `agent-config` (new capability Agent configuration, category security) and `env-files` (capability Secrets). The files that set what coding agents may do in a project (MCP server lists, agent settings, hooks, skills, commands and instruction files) and the project's env files were the one surface no check looked at, so a change that added an MCP server with a plaintext token, a hook that pipes `curl` into a shell, or a `NEXT_PUBLIC_` secret passed every check. `agent-config` finds permission bypasses, pre-approved shells, MCP servers that auto-start, are unpinned, use plain HTTP or hold plaintext secrets, remote scripts piped to a shell, instructions that read credential files, invisible Unicode and prompt-injection text; `env-files` finds secrets behind public build prefixes, real values in example env files, committed env files and an ignore file that does not cover them. Both read only the project, in the JGates process, within size, line, nesting and time limits; a file they cannot read leaves the check incomplete, and no secret value leaves them. Their rules are derived from safe-anything v1.2.0 (MIT).
+
+#### Behaviour that changes for existing projects
+
+- A project with one of these problems now fails: high and medium findings block. Prompt-injection findings appear under To review and block only when a policy raises them (`rule:agent-config/agent-config.prompt-injection` with `severity: error`).
+- To turn off a rule, switch it off in the profile editor or add `rule:agent-config/<rule>: { enabled: false }` (or `rule:env-files/<rule>`) to the profile's `checks` in `.jgates/profiles.yml`; `tool:agent-config` and `tool:env-files` turn off a whole check. To accept one occurrence, waive the finding (**Waive**, or `jgates waivers add`) with a reason and an end date.
+- New tool settings: `instructionFiles` (extra instruction files for `agent-config`) and `publicPrefixes` (extra public build prefixes for `env-files`), in the tool page form.
+- Build output is not read: both checks skip the folders file-size skips plus `.nuxt`, `.svelte-kit`, `.output` and `coverage` (`agent-config` still reads such folders inside agent trees, for example `.claude/skills/build/`), and `env-files` skips minified bundles (`*.min.js`), so a generated file past the line limit does not leave the check incomplete.
+- In a policy, the rule part of a `rule:` key is the finding's full rule id (`agent-config.prompt-injection`); `security.block-from` does not reach these checks, whose categories are `agent-config` and `secrets`.
+
+#### Also in this change
+
+- The tool page of both checks shows their rules, severities, what they read and the origin of the rules (new read-only route `GET /api/tool-rules/:adapter`).
+- New runtime dependency `smol-toml` 1.9.1 (BSD-3-Clause) to read Codex's TOML in-process; development dependency `lagune` 0.21.0 proves every regular expression of these checks safe in the test suite.
+- A few rule forms come from safe-anything's later commit `e62c6a7` (Arabic injection phrases, PowerShell downloaders, the wider hidden-Unicode class, wrapped commands and Python pinning in `mcp-unpinned`), credited in `THIRD_PARTY_NOTICES.md`.
 
 ### Functional audit and hands-on QA fixes
 

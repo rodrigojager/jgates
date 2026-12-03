@@ -32,6 +32,8 @@ import { dotnetAnalyzersManifest } from "./dotnet-analyzers/manifest.js";
 import { shellcheckManifest } from "./shellcheck/manifest.js";
 import { hadolintManifest } from "./hadolint/manifest.js";
 import { fileSizeManifest } from "./file-size/manifest.js";
+import { agentConfigManifest } from "./agent-config/manifest.js";
+import { envFilesManifest } from "./env-files/manifest.js";
 import { goTestManifest } from "./go-test/manifest.js";
 import { dotnetTestManifest } from "./dotnet-test/manifest.js";
 import { jestManifest } from "./jest/manifest.js";
@@ -54,5 +56,14 @@ export function manifestResources(adapterId: string): AdapterManifest["resources
  * binding) is unchanged. The descriptor tools of the linter engine (src/builtin/linters/) follow, in id order.
  */
 export function builtinManifests(): AdapterManifest[] {
-  return [qualityBridgeManifest, ruffManifest, builtinPiiManifest, eslintManifest, vitestManifest, semgrepManifest, pytestManifest, genericCommandManifest, dependencyCruiserManifest, importLinterManifest, gitleaksManifest, trivyManifest, osvScannerManifest, checkovManifest, jscpdManifest, zizmorManifest, oasdiffManifest, codeqlManifest, buildCheckManifest, schemathesisManifest, zapManifest, mutationManifest, supplyChainManifest, govulncheckManifest, cargoAuditManifest, cargoTestManifest, formatCheckManifest, golangciLintManifest, clippyManifest, dotnetAnalyzersManifest, shellcheckManifest, hadolintManifest, fileSizeManifest, goTestManifest, dotnetTestManifest, jestManifest, playwrightManifest, migrationDriftManifest, performanceManifest, dotnetVulnerableManifest, ...loadLinters().map(linterManifest)];
+  return [qualityBridgeManifest, ruffManifest, builtinPiiManifest, eslintManifest, vitestManifest, semgrepManifest, pytestManifest, genericCommandManifest, dependencyCruiserManifest, importLinterManifest, gitleaksManifest, trivyManifest, osvScannerManifest, checkovManifest, jscpdManifest, zizmorManifest, oasdiffManifest, codeqlManifest, buildCheckManifest, schemathesisManifest, zapManifest, mutationManifest, supplyChainManifest, govulncheckManifest, cargoAuditManifest, cargoTestManifest, formatCheckManifest, golangciLintManifest, clippyManifest, dotnetAnalyzersManifest, shellcheckManifest, hadolintManifest, fileSizeManifest, agentConfigManifest, envFilesManifest, goTestManifest, dotnetTestManifest, jestManifest, playwrightManifest, migrationDriftManifest, performanceManifest, dotnetVulnerableManifest, ...loadLinters().map(linterManifest)];
+}
+
+/**
+ * The selectable rules of the built-in adapters that declare them, by adapter id (rule:<instance>/<id>). It reads only
+ * the manifests of those adapters, which import the RULE_IDS of their rule modules: loading them builds those rule
+ * tables, but no rule is evaluated and no linter descriptor is loaded.
+ */
+export function selectableRulesByAdapter(): ReadonlyMap<string, ReadonlyArray<{ id: string; label: string }>> {
+  return new Map([agentConfigManifest, envFilesManifest].filter((m) => (m.selectableRules ?? []).length > 0).map((m) => [m.id, m.selectableRules ?? []] as const));
 }

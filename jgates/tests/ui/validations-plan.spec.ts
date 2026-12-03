@@ -188,7 +188,7 @@ test("the group 'requisitos sem cobertura' is shown even when everything that ru
 
 test("blocker: nenhuma verificação selecionada", async ({ page }) => {
   await withServer(page, null, async () => {
-    await review(page, { ...REQ, skip: ["capability:file-size", "capability:lint", "capability:secrets", "capability:architecture", "capability:properties", "capability:integration"] });
+    await review(page, { ...REQ, skip: ["capability:file-size", "capability:lint", "capability:secrets", "capability:architecture", "capability:properties", "capability:integration", "capability:agent-config"] });
     await expectBlocker(page, "PLAN_EMPTY", /nenhuma verificação/i);
   });
 });
@@ -313,7 +313,7 @@ test("Revisar with strict lists every capability of the catalog: will run, not a
     await expect(states).toBeVisible();
     await expect(states.getByTestId("capability-summary")).toContainText("não se aplica");
     // Every capability of the catalog is listed, none silently missing.
-    await expect(states.getByTestId("capability-state")).toHaveCount(31);
+    await expect(states.getByTestId("capability-state")).toHaveCount(32);
     for (const cap of ["spelling", "links", "sbom"]) {
       await expect(capRow(page, cap), cap).toHaveAttribute("data-state", "run");
     }
@@ -412,7 +412,7 @@ test("Escolher lists every capability too: not applicable ones with the reason, 
     await page.locator('[data-profile="strict"]').click();
     await page.getByTestId("customize").locator("summary").click();
     const customize = page.getByTestId("customize");
-    await expect(customize.getByTestId("capability-state")).toHaveCount(31, { timeout: 60_000 });
+    await expect(customize.getByTestId("capability-state")).toHaveCount(32, { timeout: 60_000 });
     await expect(customize.locator('[data-capability="e2e"]')).toContainText("Não se aplica aqui");
     await expect(customize.locator('[data-capability="mutation"]')).toContainText("Não se aplica aqui");
     await expect(customize.getByTestId("capability-summary")).toContainText("vão rodar");

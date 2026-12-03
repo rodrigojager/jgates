@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "github": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-github"],
+      "env": {
+        "GITHUB_PERSONAL_ACCESS_TOKEN": "s4fixture-plain-token-a1"
+      }
+    },
+    "remote": {
+      "url": "http://mcp.example.net/mcp",
+      "headers": { "Authorization": "Bearer s4fixture-plain-token-b2" }
+    }
+  }
+}

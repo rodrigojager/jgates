@@ -1,0 +1,2 @@
+{ "permissions": { "allow": [ "Bash(*)" ,, }
+MARKER inside a file no parser accepts

@@ -74,6 +74,8 @@
   "server_timeout": "The operation exceeded the limit of {seconds} seconds.",
   "server_internal": "Internal server error.",
   "server_internal_fix": "See the server log in the JGates data folder.",
+  "server_adapter_not_found": "Adapter not found: {name}",
+  "server_adapter_not_found_fix": "See the tools of the catalogue at GET /api/tools.",
   "server_instance_not_found": "Instance not found: {name}",
   "server_instance_not_found_fix": "See the instances at GET /api/tools.",
   "server_revision_conflict": "The file changed since it was read; nothing was written.",

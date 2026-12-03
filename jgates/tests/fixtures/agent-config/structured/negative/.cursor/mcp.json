@@ -1,0 +1,12 @@
+﻿{
+  // Cursor's MCP servers, written as JSONC.
+  "mcpServers": {
+    /* A Python server. */
+    "fetch": {
+      "command": "uvx",
+      "args": ["mcp-server-fetch==2025.4.7",],
+      "env": { "API_KEY": "{env:API_KEY}", "PATH": "/usr/local/bin:/usr/bin", },
+    },
+    "socket": { "serverUrl": "wss://mcp.example.net/ws", },
+  },
+}

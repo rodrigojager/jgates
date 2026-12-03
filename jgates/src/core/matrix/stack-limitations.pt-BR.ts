@@ -15,6 +15,7 @@ const chromium = ["Apenas Chromium."];
 
 // Entries follow the order of the English limitations in each manifest row.
 export const STACK_LIMITATIONS_PT_BR: Readonly<Record<string, readonly string[]>> = withDerived({
+  "agent-config#agent-config@any": ["Lê apenas os arquivos de agentes do projeto, nunca a configuração de agentes da própria pessoa."],
   "build-check#typecheck@csharp": ["O dotnet build compila o arquivo de projeto do componente. A solução inteira fica fora da compilação."],
   "build-check#typecheck@fsharp": ["O teste de dotnet build cobre apenas C#. Projetos F# ainda não têm um cenário de teste."],
   "build-check#typecheck@go": ["Executa go build ./... e, se a compilação for bem-sucedida, go vet ./..."],
@@ -53,6 +54,7 @@ export const STACK_LIMITATIONS_PT_BR: Readonly<Record<string, readonly string[]>
   "dotnet-test#properties@csharp": ["Detecção estática de [Property] e Prop.ForAll."],
   "dotnet-test#unit@csharp": ["Validado com .NET SDK 10.0.403 real da imagem de ferramentas e xUnit 2."],
   "dotnet-vulnerable#dependencies@csharp": ["Validado com o .NET SDK real da imagem de ferramentas consultando nuget.org."],
+  "env-files#secrets@any": ["Julga nomes de variáveis e contexto em arquivos de ambiente e no código de front-end, nunca o formato de uma chave."],
   "eslint#lint@javascript": javascriptOnly,
   "file-size#file-size@any": ["Mede apenas linhas por arquivo. Os limites de bytes por arquivo e de tamanho da alteração ficam a cargo da ponte de qualidade até sua desativação."],
   "format-check#format-check@csharp": ["O dotnet format verifica toda a formatação de uma solução ou projeto restaurado (C# e Visual Basic). Sem restauração, só verifica regras de espaços em branco."],

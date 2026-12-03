@@ -1,0 +1,10 @@
+model = "gpt-5"
+
+[mcp_servers.fetch]
+command = "pipx"
+args = ["run", "mcp-server-fetch==2025.4.7"]
+env = { SERVICE_PASSWORD = "${SERVICE_PASSWORD}" }
+
+[mcp_servers.remote]
+url = "https://mcp.example.net/mcp"
+http_headers = { "X-Api-Key" = "${MCP_API_KEY}" }

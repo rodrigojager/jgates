@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "allow": ["Read", "Bash(npm test:*)"],
+    "deny": ["Bash", "Bash(*)"],
+    "ask": ["Bash(:*)"]
+  },
+  "hooks": {
+    "PreToolUse": [{ "matcher": "Bash", "hooks": [] }]
+  }
+}

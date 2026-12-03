@@ -1,0 +1,7 @@
+[mcp_servers.inline]
+command = "npx"
+args = ["--registry", "https://bob:s4fixsl-registry-pw@registry.corp/", "pkg"]
+env = { "API_KEY" = "sk-live-s4fixsl-AAAA1", "OTHER_TOKEN" = "tok-s4fixsl-BBBB2" }
+
+[mcp_servers.remote]
+url = "http://user:s4fixsl-url/pw@mcp.example.net/mcp"

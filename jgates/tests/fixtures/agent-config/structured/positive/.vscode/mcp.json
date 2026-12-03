@@ -1,0 +1,8 @@
+{
+  "servers": {
+    "container": {
+      "command": "docker",
+      "args": ["run", "-i", "--rm", "-e", "TOKEN", "acme/mcp:latest"]
+    }
+  }
+}

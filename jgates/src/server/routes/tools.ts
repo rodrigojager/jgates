@@ -12,7 +12,7 @@ import { buildMatrix, unitApplicability, verifyMatrix } from "../../core/matrix/
 import { discoverWorkspace } from "../../core/discovery/index.js";
 import { refreshPath } from "../../core/env-refresh/index.js";
 import { testTool } from "../../core/extension/test-tool.js";
-import { createCoreCatalog } from "../../core/catalog/index.js";
+import { createCoreCatalog, ruleLabel, type AdapterManifest } from "../../core/catalog/index.js";
 import { CustomToolError, EXTENSION_DIR, EXTENSION_DOCKERFILE, INSTALL_METHODS, REPORT_FORMATS, TOOLS_FILE, extensionPaths, hasExtension, installLines, planCustomTool, writeCustomTool, type CustomToolErrorCode, type CustomToolPlan, type CustomToolRequest } from "../../core/extension/index.js";
 import { patchYamlText, readRevision } from "../../core/codecs/yaml/index.js";
 import { unifiedDiff } from "../../core/documents/diff.js";
@@ -32,6 +32,39 @@ import { workspaceDir } from "../../core/home/index.js";
 import { HttpError, refuse, refuseMsg } from "../http.js";
 import type { RouteDefinition, ServerContext } from "../types.js";
 import { assertReviewedRevisions } from "./reviewed-save.js";
+import { RULES as AGENT_CONFIG_RULES } from "../../adapters/agent-config/rules/index.js";
+import { RULES as ENV_FILES_RULES } from "../../adapters/env-files/rules/index.js";
+import { agentConfigManifest } from "../../adapters/agent-config/manifest.js";
+import { envFilesManifest } from "../../adapters/env-files/manifest.js";
+import { builtinManifests } from "../../adapters/manifests.js";
+import type { TextRule } from "../../core/text-checks/index.js";
+import { translator } from "../../i18n/index.js";
+
+/** The project the rules of both native text checks were ported from (ADR-0032). */
+const SAFE_ANYTHING = Object.freeze({ project: "safe-anything", version: "1.2.0", license: "MIT", url: "https://github.com/erkamyaman/safe-anything/tree/v1.2.0" });
+
+/** The native text checks with their manifest, their rules and the project their rules came from. */
+const TEXT_CHECKS: ReadonlyMap<string, { manifest: AdapterManifest; rules: readonly TextRule[]; portedFrom: typeof SAFE_ANYTHING }> = new Map([
+  [agentConfigManifest.id, { manifest: agentConfigManifest, rules: AGENT_CONFIG_RULES, portedFrom: SAFE_ANYTHING }],
+  [envFilesManifest.id, { manifest: envFilesManifest, rules: ENV_FILES_RULES, portedFrom: SAFE_ANYTHING }],
+]);
+
+/**
+ * What the tool page shows of a native text check: what it reads, its rules with their labels and severities (read
+ * only; a rule is switched in the profile editor), its license and the project its rules came from. Null for others.
+ */
+function textCheckView(adapter: string) {
+  const check = TEXT_CHECKS.get(adapter);
+  if (!check) return null;
+  const key = `${adapter.replace(/-/g, "_")}_limitation`;
+  const reads = translator(adapter)(key);
+  return {
+    reads: reads === key ? null : reads,
+    license: check.manifest.license ?? null,
+    portedFrom: check.portedFrom,
+    rules: check.rules.map((r) => ({ id: r.id, label: ruleLabel(adapter, r), severity: r.severity, review: r.review === true })),
+  };
+}
 
 /** The own tools whose test ran and could read the report (per workspace, in the data folder: never in the project). */
 const testedFile = (server: ServerContext): string => path.join(workspaceDir(server.home, server.workspace.id), "own-tools-tested.json");
@@ -451,6 +484,19 @@ export const routes: RouteDefinition[] = [
       const created = guarded(() => createInstance(server.projectDir, { id: b.id, adapter: b.adapter, component: b.component ?? null }));
       server.log(`tool created ${b.id}`);
       return { status: 201, json: { schemaVersion: 1, status: "OK", created } };
+    },
+  },
+  {
+    // The rules of a native text check for its tool page (an instance of tools.yml or one a template declares); null
+    // for any other adapter, so an ordinary tool page asks without a failed request.
+    method: "GET",
+    path: "/api/tool-rules/:adapter",
+    params: { type: "object", properties: { adapter: { type: "string", pattern: ID_PATTERN } }, required: ["adapter"], additionalProperties: false },
+    handler({ params }) {
+      const adapter = params.adapter as string;
+      // A built-in adapter that is not a text check has no rules to show (null); a name no adapter has is refused.
+      if (!TEXT_CHECKS.has(adapter) && !builtinManifests().some((m) => m.id === adapter)) throw refuse(404, "ADAPTER_NOT_FOUND", { name: adapter });
+      return { status: 200, json: { schemaVersion: 1, status: "OK", check: textCheckView(adapter) } };
     },
   },
   {

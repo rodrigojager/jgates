@@ -1,0 +1,18 @@
+{
+  "text_checks_setting_list": "The instance {tool} must set {option} to a list of at most {entries} non-empty texts of at most {chars} characters each; it has {value}.",
+  "text_checks_condition_limits": "Limits: files up to {fileMiB} MiB, lines up to {lineKiB} KiB, nesting up to {depth} levels, {seconds} s for the whole check; past a limit a file is not assessed and the check is incomplete.",
+  "text_checks_condition_rules": "Rules on: {enabled} of {total}.",
+  "text_checks_condition_rule_off": "Rule off: {rule} ({id}), decided by {origin}.",
+  "text_checks_no_invocation": "The plan has no {adapter} invocation for the instance {tool}.",
+  "text_checks_blocked": "The {adapter} check could not run.",
+  "text_checks_failed": "The {adapter} analysis failed: {detail}",
+  "text_checks_reason_completed": "{files, plural, one {# file read} other {# files read}}, {rules, plural, one {# rule run} other {# rules run}}, {count, plural, one {# finding} other {# findings}}",
+  "text_checks_reason_unassessed": "{count, plural, one {# file not assessed} other {# files not assessed}}, so the check is incomplete: {details}",
+  "text_checks_unassessed_too_large": "over the size limit{detail}; make the file smaller or exclude it",
+  "text_checks_unassessed_line_too_long": "a line over the length limit{detail}; break the line or exclude the file",
+  "text_checks_unassessed_too_deep": "nested past the depth limit{detail}; flatten the structure",
+  "text_checks_unassessed_unreadable": "unreadable{detail}; check its permissions",
+  "text_checks_unassessed_unparseable": "does not parse{detail}; fix its syntax so it reads as JSON with comments or TOML",
+  "text_checks_unassessed_encoding": "unsupported encoding{detail}; save it as UTF-8",
+  "text_checks_unassessed_time_budget": "not reached within the time budget{detail}; exclude generated folders"
+}

@@ -251,7 +251,7 @@ test("the built-in adapters that only read the project are marked one by one, an
   const descriptors = new Map(loadLinters().map((l) => [l.descriptor.id, l.descriptor]));
   for (const [id, d] of descriptors) assert.equal(builtinManifests().find((m) => m.id === id)?.effects.onlyReadsProject === true, d.run.readOnly && !d.run.executesProjectCode && (d.run.workspaceWrites ?? []).length === 0, id);
   const marked = builtinManifests().filter((m) => m.effects.onlyReadsProject === true && !descriptors.has(m.id)).map((m) => m.id).sort();
-  assert.deepEqual(marked, ["builtin-pii", "cargo-audit", "checkov", "file-size", "gitleaks", "hadolint", "import-linter", "jscpd", "oasdiff", "osv-scanner", "ruff", "semgrep", "shellcheck", "supply-chain", "trivy", "zizmor"]);
+  assert.deepEqual(marked, ["agent-config", "builtin-pii", "cargo-audit", "checkov", "env-files", "file-size", "gitleaks", "hadolint", "import-linter", "jscpd", "oasdiff", "osv-scanner", "ruff", "semgrep", "shellcheck", "supply-chain", "trivy", "zizmor"]);
   for (const m of builtinManifests().filter((x) => x.effects.onlyReadsProject === true)) {
     assert.equal(m.effects.executesProjectCode, false, m.id);
     assert.equal(m.effects.mayChangeCode, false, m.id);

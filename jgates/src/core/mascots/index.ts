@@ -41,6 +41,7 @@ const CAPABILITY_PLACEMENT: Readonly<Record<string, { domain: MascotDomain; sub:
   dataflow: { domain: "security", sub: "injection" },
   secrets: { domain: "security", sub: "secrets" },
   "secrets-history": { domain: "security", sub: "secrets" },
+  "agent-config": { domain: "security", sub: "hardening" },
   pii: { domain: "security", sub: "privacy" },
   dast: { domain: "security", sub: "runtime-evidence" },
   dependencies: { domain: "dependencies", sub: "vulnerabilities" },

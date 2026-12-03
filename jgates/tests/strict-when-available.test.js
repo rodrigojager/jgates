@@ -258,7 +258,7 @@ test("profiles.schema.json accepts `when: available` and rejects any other value
 
 test("builtin:strict: unit and coverage required, every other core capability not required by standard is on when available", () => {
   const strict = builtinProfileBody(getBuiltinProfile("builtin:strict")).checks;
-  const standard = new Set(["file-size", "lint", "secrets", "sast", "dependencies", "duplication", "iac", "pii"]);
+  const standard = new Set(["file-size", "lint", "secrets", "agent-config", "sast", "dependencies", "duplication", "iac", "pii"]);
   assert.deepEqual(strict["capability:unit"], { enabled: true });
   assert.deepEqual(strict["capability:coverage"], { enabled: true });
   for (const cap of CORE_CAPABILITIES.map((c) => c.id)) {

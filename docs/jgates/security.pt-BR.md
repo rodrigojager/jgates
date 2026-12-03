@@ -111,6 +111,62 @@ jgates hooks uninstall <hook>
 - **Windows.** O gancho é um script `sh`, que o Git para Windows roda no Git Bash; os caminhos são gravados com barras normais.
 - `git commit --no-verify` pula o gancho, como em qualquer gancho do Git.
 
+## Configuração de agentes e arquivos de ambiente
+
+Os agentes de código agem conforme o que o projeto diz a eles: quais servidores MCP sobem, quais comandos rodam sem perguntar, quais hooks disparam, quais skills e instruções eles leem. Os arquivos de ambiente do projeto alimentam os builds. Duas verificações do JGates leem esses arquivos: `agent-config` (capacidade **Configuração de agentes**, categoria segurança) e `env-files` (capacidade **Segredos**). As duas estão no template base e ligadas em todo perfil, rodam dentro do processo do JGates (sem contêiner, sem rede, sem código do projeto) e só leem.
+
+**O que é lido.** Só o projeto, nunca a sua própria configuração de agentes na sua pasta pessoal. A varredura pula pastas de controle de versão, `node_modules`, `vendor`, `dist`, `build`, `target`, `obj`, ambientes virtuais, caches de ferramentas, saída de build de frameworks (`.next`, `.nuxt`, `.svelte-kit`, `.output`, `coverage`), `.jgates` e o `workspace.exclude` do projeto (o agent-config ainda entra numa dessas pastas dentro de uma árvore de agente, por exemplo `.claude/skills/build/`; o env-files também pula bundles minificados como `*.min.js`), entra nas outras pastas com ponto e não segue links simbólicos.
+
+- `agent-config`: listas de servidores MCP (`.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, `.gemini/settings.json`, `opencode.json` e afins), as configurações do Claude Code (`.claude/settings*.json`), do Codex (`.codex/config.toml`) e do Zed (`.zed/settings.json`), skills (`SKILL.md`, `.claude/skills/`, `.agents/skills/`) e arquivos de instruções, comandos e hooks (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.cursorrules`, `.github/instructions/`, `.claude/commands/`, `.claude/hooks/`, `.cursor/rules/`, `.kiro/steering/` e afins) de Claude Code, Codex, Cursor, VS Code e GitHub, Gemini CLI, OpenCode, Windsurf, Cline, Roo Code, Kiro e Zed. A configuração `instructionFiles` acrescenta padrões de caminho dos seus próprios arquivos de instruções.
+- `env-files`: arquivos de ambiente (`.env`, `.env.*`, `*.env`, `.envrc`), os modelos deles (`.env.example`, `.sample`, `.template`, `.dist`), o `.gitignore` da raiz e o código de front-end que lê variáveis públicas. A configuração `publicPrefixes` acrescenta prefixos de build a `NEXT_PUBLIC_`, `VITE_`, `EXPO_PUBLIC_` e os outros padrões.
+
+**As regras.** Achados de severidade alta e média bloqueiam, como nas outras ferramentas de segurança; um achado em **Para revisar** não bloqueia.
+
+| Verificação | Regra | Severidade | Encontra |
+| --- | --- | --- | --- |
+| `agent-config` | `bypass-permissions` | alta | Um agente configurado para executar toda ação sem perguntar. |
+| `agent-config` | `mcp-auto-approve` | alta | O Claude Code configurado para subir todo servidor MCP do projeto sem perguntar. |
+| `agent-config` | `remote-script` | alta | Um script baixado e passado direto para um shell ou interpretador. |
+| `agent-config` | `prompt-injection` | Para revisar | Texto de instrução que manda o agente ignorar as próprias regras ou esconder ações. |
+| `agent-config` | `sensitive-file-access` | alta | Instruções do agente que leem arquivos de credenciais (chaves SSH, credenciais de nuvem, cofres de senhas). |
+| `agent-config` | `hidden-unicode` | alta | Caracteres invisíveis ou de direção de texto num arquivo de agente. |
+| `agent-config` | `unrestricted-shell` | alta | Permissões do Claude Code que pré-aprovam qualquer comando de shell. |
+| `agent-config` | `mcp-unpinned` | média | Um servidor MCP iniciado de um pacote ou imagem sem versão exata. |
+| `agent-config` | `mcp-plaintext-secret` | alta | Uma credencial de servidor MCP escrita em texto puro em vez de uma referência a variável. |
+| `agent-config` | `mcp-insecure-url` | alta | Um servidor MCP remoto acessado por `http://` ou `ws://`. |
+| `env-files` | `public-env-secret` | alta | Uma variável cujo nome diz que é um segredo atrás de um prefixo público de build. |
+| `env-files` | `env-example-value` | alta | Um arquivo de ambiente de exemplo com o que parece um valor de segredo real. |
+| `env-files` | `env-file` | alta | Um arquivo de ambiente com valor de segredo que o Git rastreia ou não ignora. |
+| `env-files` | `not-ignored` | média | Um projeto com arquivos de ambiente cujo `.gitignore` da raiz não ignora `.env`. |
+
+O `env-files` julga nomes e contexto, nunca o formato de uma chave: isso é com os scanners de segredos (Gitleaks). Nenhum achado, log, resultado, exportação ou resumo para o agente traz o valor de um segredo: o achado nomeia a variável ou a chave, e a evidência vem mascarada.
+
+**Desligar uma regra.** Em **Projeto > Regras e configuração**, o editor de perfil lista as regras de cada verificação sob a ferramenta; desligar uma grava o seletor em `.jgates/profiles.yml`. A página da ferramenta mostra as regras e leva até lá. Em YAML:
+
+```yaml
+checks:
+  rule:agent-config/hidden-unicode: { enabled: false }
+  tool:env-files: { enabled: false }   # a verificação inteira
+```
+
+`--skip rule:agent-config/hidden-unicode` desliga uma regra só naquele run (o run fica `reduced` quando o perfil a exige).
+
+**Fazer o prompt-injection bloquear.** Os achados dele são achados Revisar, porque esse texto muitas vezes é um aviso contra injeção. Uma política pode elevá-los a bloqueantes em `.jgates/policy.yml` (ou no formulário dele na tela **Política**, `#/policy`):
+
+```yaml
+rules:
+  rule:agent-config/agent-config.prompt-injection:
+    severity: error
+```
+
+Na política, a parte da regra na chave é o id completo da regra do achado (`agent-config.prompt-injection`), enquanto os perfis e o `--skip` usam o nome curto (`rule:agent-config/prompt-injection`). O `security.block-from` não alcança esses achados: ele vale para a categoria `security`, e essas verificações relatam as categorias `agent-config` e `secrets`; use uma chave `rule:`, `tool:` ou `category:`.
+
+**Dispensar uma ocorrência.** **Dispensar** no achado (ou **Marcar como revisado** num achado Revisar, ou `jgates waivers add`) grava uma dispensa por ocorrência, com motivo e data final, em `.jgates/waivers.json`. A ocorrência é identificada pela ferramenta, pela regra, pelo arquivo e pelo que a regra encontrou, nunca por um valor, e continua dispensada quando linhas sem relação mudam de lugar. O CI governado aplica só as dispensas da política fixada.
+
+**Limites** (ADR-0033). Essas verificações leem arquivos que qualquer pessoa pode ter escrito, então limitam o próprio trabalho: um arquivo é lido até 2 MiB, uma linha até 64 KiB, JSON, JSONC e TOML até 64 níveis de aninhamento, e a verificação inteira tem um orçamento de 10 segundos. Um arquivo acima de um limite, uma configuração que não é interpretada ou arquivos não alcançados no orçamento não são achados e nunca passam em silêncio: são nomeados com o motivo, e a etapa fica incompleta (uma verificação exigida deixa então o run incompleto). Toda expressão regular que essas verificações rodam sobre o texto do projeto está declarada no código delas, escrita para o motor com retrocesso do JavaScript e provada segura por uma análise de autômatos na suíte de testes; uma regra que precisa de mais de uma linha é um passo de parser, não um padrão.
+
+As regras são derivadas do [safe-anything](https://github.com/erkamyaman/safe-anything) v1.2.0, com algumas formas do commit posterior `e62c6a7` (MIT), creditado em `THIRD_PARTY_NOTICES.md`; os textos, ids e impressões digitais são do próprio JGates.
+
 ## Cadeia de suprimentos
 
 As dependências diretas ficam em versões travadas no lockfile, com origem e integridade conferidas; as ferramentas Python usam `==`; a imagem de ferramentas tem a base por digest e todo binário baixado enquanto ela é construída é conferido por `sha256`. O teste `jgates/tests/server-routes-security.test.js` confere essas travas (lockfile, digests das imagens, versões Python), e as licenças estão em `THIRD_PARTY_NOTICES.md`. Instale o CLI pelo repositório no GitHub ou por uma release. O setup baixa a imagem de ferramentas correspondente do GitHub Container Registry pelo digest.

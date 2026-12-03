@@ -1,0 +1,10 @@
+# A TOML agent configuration.
+approval_policy = "never"
+
+[mcp_servers.docs]
+command = "npx"
+args = ["docs-server@latest"]
+
+[mcp_servers."quoted.name"]
+url = "http://example.invalid/mcp"
+env = { TOKEN = "fixture-not-a-secret-value" }

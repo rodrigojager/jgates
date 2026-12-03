@@ -1,0 +1,1 @@
+{"mcpServers":{"one":{"command":"npx","args":["-y","pkg@1.0.0"],"env":{"API_KEY":"sk-live-s4fixsl-CCCC3","OTHER_TOKEN":"tok-s4fixsl-DDDD4"}},"tarball":{"command":"npx","args":["https://carol:s4fixsl-tarball-pw@registry.corp/pkg.tgz"]}}}

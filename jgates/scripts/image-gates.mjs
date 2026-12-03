@@ -54,6 +54,8 @@ export const NOT_IN_IMAGE = {
   compiler: "build-check drives the compiler of each stack (tsc, go, cargo, dotnet, mypy, pyright), each one checked on its own",
   formatter: "format-check drives the formatter of each stack (ruff, prettier, gofmt, cargo fmt, dotnet format), each one checked on its own",
   "jgates-file-size": "the built-in file-size check, versioned with JGates itself",
+  "jgates-agent-config": "the built-in agent configuration check, versioned with JGates itself",
+  "jgates-env-files": "the built-in environment files check, versioned with JGates itself",
   "generic-command": "runs whatever command the user registers",
   "quality-gate": "the legacy bridge adapter, versioned with JGates itself",
   "quality-sidecar-pii": "the built-in PII scan, versioned with JGates itself",
@@ -535,7 +537,7 @@ export function checkScan({ report }) {
 // cannot run in an offline container without services (SMOKE_EXEMPT), or belong to an adapter that a policy is refused
 // from using by design (the trust table: excluded). A row with none of the three fails the gate before anything runs.
 
-const PROFILE_CAPABILITIES = ["file-size", "lint", "secrets", "sast", "dependencies", "duplication", "iac", "unit", "coverage", "pii", "typecheck", "format-check", "integration", "properties", "tests", "mutation", "performance", "migration", "ci-cd", "supply-chain"];
+const PROFILE_CAPABILITIES = ["file-size", "lint", "secrets", "sast", "dependencies", "duplication", "iac", "unit", "coverage", "pii", "typecheck", "format-check", "integration", "properties", "tests", "mutation", "performance", "migration", "ci-cd", "supply-chain", "agent-config"];
 const git = (cwd, ...args) => spawnSync("git", ["-c", "user.name=JGates", "-c", "user.email=smoke@example.invalid", ...args], { cwd, encoding: "utf8" });
 
 function writeTree(dir, files) {
@@ -601,6 +603,20 @@ export const SMOKE_GROUPS = [
     covers: rowsOf("builtin-pii", ["pii"], ["any"]),
     bad: { files: { "README.md": "demo\n", "data/people.txt": "customer document 529.982.247-25 on file\n" } },
     clean: { files: { "README.md": "demo\n", "data/people.txt": "customer document on file\n" } },
+  },
+  {
+    id: "agent-config",
+    caps: ["agent-config"],
+    covers: rowsOf("agent-config", ["agent-config"], ["any"]),
+    bad: { files: { "README.md": "demo\n", ".claude/settings.json": '{ "permissions": { "defaultMode": "bypassPermissions" } }\n' } },
+    clean: { files: { "README.md": "demo\n", "CLAUDE.md": "Run the tests before each commit.\n", ".claude/settings.json": '{ "permissions": { "allow": ["Bash(npm test:*)"] } }\n' } },
+  },
+  {
+    id: "env-files",
+    caps: ["secrets"],
+    covers: rowsOf("env-files", ["secrets"], ["any"]),
+    bad: { files: { "README.md": "demo\n", ".gitignore": ".env\n", "src/client.js": "export const key = process.env.NEXT_PUBLIC_API_SECRET;\n" } },
+    clean: { files: { "README.md": "demo\n", ".gitignore": ".env\n", ".env.example": "API_KEY=\n", "src/client.js": "export const url = process.env.NEXT_PUBLIC_SUPABASE_URL;\n" } },
   },
   {
     id: "ruff",

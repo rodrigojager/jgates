@@ -21,9 +21,10 @@ JGates brings together permissively licensed tools for automated checks. The Qua
 ### What's covered
 
 - **At least 27 programming and scripting languages** across the tool catalog, including Python, TypeScript, Go, Rust, C#, Java, PHP, C, and C++. Tools also cover infrastructure and formats such as Terraform, Dockerfiles, OpenAPI, JSON, and YAML. The checks available depend on the stack and the files in your project.
-- **168 programs in one tools image** and **141 integrations listed individually** in the compatibility matrix. Pick the tools you need and see how each one runs.
-- **31 types of checks**, from lint, secrets, and architecture to build and types, API contracts, test coverage, and software bills of materials.
+- **168 programs in one tools image** and **143 integrations listed individually** in the compatibility matrix. Pick the tools you need and see how each one runs.
+- **32 types of checks**, from lint, secrets, and architecture to build and types, API contracts, test coverage, and software bills of materials.
 - **711 original Semgrep security checks** across eight programming languages, plus HTML and configuration files. The same pack includes 113 separate signals that help identify technologies in use.
+- **Agent configuration and env files**: the files that set what coding agents may do in the project (MCP servers, permissions, hooks, skills and instructions of Claude Code, Codex, Cursor, VS Code, Gemini CLI and others) and the project's env files are checked on every run, for permission bypasses, pre-approved shells, unpinned or insecure MCP servers, plaintext secrets, remote scripts piped to a shell, hidden text, and secrets behind public build prefixes or committed in env files. See [security](docs/jgates/security.en.md#agent-configuration-and-environment-files).
 
 <details>
 <summary>See the 27 languages counted</summary>
@@ -106,7 +107,7 @@ git clone https://github.com/rodrigojager/jgates.git
 cd jgates
 npm install
 npm pack
-npm install --global ./jgates-0.3.0.tgz
+npm install --global ./jgates-0.4.0.tgz
 jgates setup
 ```
 
@@ -257,9 +258,10 @@ O JGates reúne ferramentas de licença permissiva para verificações automatiz
 ### O que está coberto
 
 - **Pelo menos 27 linguagens de programação e de script** no catálogo de ferramentas, incluindo Python, TypeScript, Go, Rust, C#, Java, PHP, C e C++. As ferramentas também cobrem infraestrutura e formatos como Terraform, Dockerfiles, OpenAPI, JSON e YAML. As verificações disponíveis dependem da stack e dos arquivos do seu projeto.
-- **168 programas em uma imagem de ferramentas** e **141 integrações listadas uma a uma** na matriz de compatibilidade. Escolha as ferramentas de que você precisa e veja como cada uma roda.
-- **31 tipos de verificação**, de lint, segredos e arquitetura a build e tipos, contratos de API, cobertura de testes e inventários de componentes de software (SBOM).
+- **168 programas em uma imagem de ferramentas** e **143 integrações listadas uma a uma** na matriz de compatibilidade. Escolha as ferramentas de que você precisa e veja como cada uma roda.
+- **32 tipos de verificação**, de lint, segredos e arquitetura a build e tipos, contratos de API, cobertura de testes e inventários de componentes de software (SBOM).
 - **711 verificações de segurança originais para o Semgrep** em oito linguagens de programação, além de HTML e arquivos de configuração. O mesmo pacote inclui 113 sinais separados que ajudam a identificar as tecnologias em uso.
+- **Configuração de agentes e arquivos de ambiente**: os arquivos que definem o que os agentes de código podem fazer no projeto (servidores MCP, permissões, hooks, skills e instruções de Claude Code, Codex, Cursor, VS Code, Gemini CLI e outros) e os arquivos de ambiente do projeto são verificados em todo run, atrás de permissões desligadas, shells pré-aprovados, servidores MCP sem versão fixa ou inseguros, segredos em texto puro, scripts remotos passados direto para um shell, texto escondido e segredos atrás de prefixos públicos de build ou commitados em arquivos de ambiente. Veja [segurança](docs/jgates/security.pt-BR.md#configuração-de-agentes-e-arquivos-de-ambiente).
 
 <details>
 <summary>Veja as 27 linguagens contadas</summary>
@@ -342,7 +344,7 @@ git clone https://github.com/rodrigojager/jgates.git
 cd jgates
 npm install
 npm pack
-npm install --global ./jgates-0.3.0.tgz
+npm install --global ./jgates-0.4.0.tgz
 jgates setup
 ```
 

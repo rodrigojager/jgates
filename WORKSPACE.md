@@ -123,5 +123,20 @@ One row per folder (and relevant subfolder) of this repository. Keep it portable
 - `jgates/tests/fixtures/linters/rumdl/clean/notes.md`
 - `jgates/tests/fixtures/linters/vale/bad/style.md`
 - `jgates/tests/fixtures/linters/vale/clean/style.md`
+- `jgates/tests/fixtures/agent-config/patterns/negative/.claude/skills/helper/SKILL.md`
+- `jgates/tests/fixtures/agent-config/patterns/negative/.cursor/rules/setup.md`
+- `jgates/tests/fixtures/agent-config/patterns/negative/.github/prompts/release.prompt.md`
+- `jgates/tests/fixtures/agent-config/patterns/negative/AGENTS.md`
+- `jgates/tests/fixtures/agent-config/patterns/negative/CLAUDE.md`
+- `jgates/tests/fixtures/agent-config/patterns/negative/docs/install.md`
+- `jgates/tests/fixtures/agent-config/patterns/positive/.claude/skills/helper/SKILL.md`
+- `jgates/tests/fixtures/agent-config/patterns/positive/.cursor/rules/setup.md`
+- `jgates/tests/fixtures/agent-config/patterns/positive/.github/prompts/release.prompt.md`
+- `jgates/tests/fixtures/agent-config/patterns/positive/AGENTS.md`
+- `jgates/tests/fixtures/agent-config/patterns/positive/CLAUDE.md`
+- `jgates/tests/fixtures/agent-config/patterns/single/CLAUDE.md`
+- `jgates/tests/fixtures/agent-config/ui/CLAUDE.md`
+- `jgates/tests/fixtures/agent-config/wiring/CLAUDE.md`
+- `jgates/tests/fixtures/text-checks/project/docs/AGENTS.md`
 
 AI working artifacts live outside this repository, in the container's `_work/` folder.

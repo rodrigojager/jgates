@@ -74,6 +74,8 @@
   "server_timeout": "A operação passou do limite de {seconds} segundos.",
   "server_internal": "Erro interno do servidor.",
   "server_internal_fix": "Veja o log do servidor na pasta de dados do JGates.",
+  "server_adapter_not_found": "Adaptador não encontrado: {name}",
+  "server_adapter_not_found_fix": "Veja as ferramentas do catálogo em GET /api/tools.",
   "server_instance_not_found": "Instância não encontrada: {name}",
   "server_instance_not_found_fix": "Veja as instâncias em GET /api/tools.",
   "server_revision_conflict": "O arquivo mudou desde a leitura; nada foi gravado.",

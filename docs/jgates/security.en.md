@@ -111,6 +111,62 @@ jgates hooks uninstall <hook>
 - **Windows.** The hook is a `sh` script, which Git for Windows runs in Git Bash; the paths are written with forward slashes.
 - `git commit --no-verify` skips the hook, as with any Git hook.
 
+## Agent configuration and environment files
+
+Coding agents act on what the project tells them: which MCP servers start, which commands run without asking, which hooks fire, which skills and instructions they read. The project's env files feed its builds. Two checks of JGates read these files: `agent-config` (capability **Agent configuration**, category security) and `env-files` (capability **Secrets**). Both are in the base template and on in every profile, run inside the JGates process (no container, no network, no project code) and only read.
+
+**What is read.** Only the project, never your own agent configuration in your home folder. The walk skips version control folders, `node_modules`, `vendor`, `dist`, `build`, `target`, `obj`, virtual environments, tool caches, framework build output (`.next`, `.nuxt`, `.svelte-kit`, `.output`, `coverage`), `.jgates` and the project's `workspace.exclude` (agent-config still enters such a folder inside an agent tree, for example `.claude/skills/build/`; env-files also skips minified bundles such as `*.min.js`), enters the other dot folders and does not follow symbolic links.
+
+- `agent-config`: MCP server lists (`.mcp.json`, `.cursor/mcp.json`, `.vscode/mcp.json`, `.gemini/settings.json`, `opencode.json` and the like), Claude Code settings (`.claude/settings*.json`), Codex (`.codex/config.toml`) and Zed (`.zed/settings.json`) settings, skills (`SKILL.md`, `.claude/skills/`, `.agents/skills/`), and instruction files, commands and hooks (`CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, `.cursorrules`, `.github/instructions/`, `.claude/commands/`, `.claude/hooks/`, `.cursor/rules/`, `.kiro/steering/` and the like) of Claude Code, Codex, Cursor, VS Code and GitHub, Gemini CLI, OpenCode, Windsurf, Cline, Roo Code, Kiro and Zed. The `instructionFiles` setting adds path patterns of your own instruction files.
+- `env-files`: env files (`.env`, `.env.*`, `*.env`, `.envrc`), their templates (`.env.example`, `.sample`, `.template`, `.dist`), the root `.gitignore` and the front-end code that reads public variables. The `publicPrefixes` setting adds build prefixes to `NEXT_PUBLIC_`, `VITE_`, `EXPO_PUBLIC_` and the other defaults.
+
+**The rules.** High and medium findings block, like the other security tools; a finding under **To review** does not.
+
+| Check | Rule | Severity | Finds |
+| --- | --- | --- | --- |
+| `agent-config` | `bypass-permissions` | high | An agent set to run every action without asking. |
+| `agent-config` | `mcp-auto-approve` | high | Claude Code set to start every project MCP server without asking. |
+| `agent-config` | `remote-script` | high | A script downloaded and piped straight into a shell or interpreter. |
+| `agent-config` | `prompt-injection` | To review | Instruction text that tells the agent to override its rules or hide actions. |
+| `agent-config` | `sensitive-file-access` | high | Agent instructions that read credential files (SSH keys, cloud credentials, password stores). |
+| `agent-config` | `hidden-unicode` | high | Invisible or text-direction characters in an agent file. |
+| `agent-config` | `unrestricted-shell` | high | Claude Code permissions that pre-approve every shell command. |
+| `agent-config` | `mcp-unpinned` | medium | An MCP server started from a package or image with no exact version. |
+| `agent-config` | `mcp-plaintext-secret` | high | An MCP server credential written in plain text instead of a variable reference. |
+| `agent-config` | `mcp-insecure-url` | high | A remote MCP server reached over `http://` or `ws://`. |
+| `env-files` | `public-env-secret` | high | A variable whose name says it is a secret behind a public build prefix. |
+| `env-files` | `env-example-value` | high | An example env file that holds what looks like a real secret value. |
+| `env-files` | `env-file` | high | An env file with a secret value that Git tracks or does not ignore. |
+| `env-files` | `not-ignored` | medium | A project with env files whose root `.gitignore` does not ignore `.env`. |
+
+`env-files` judges names and context, never the shape of a key: the secret scanners (Gitleaks) judge that. No finding, log, result, export or summary for the agent carries a secret's value: a finding names the variable or the key, and its evidence is masked.
+
+**Switch a rule off.** In **Project > Rules and configuration**, the profile editor lists the rules of each check under its tool; switching one off writes the selector to `.jgates/profiles.yml`. The tool page shows the rules and links there. In YAML:
+
+```yaml
+checks:
+  rule:agent-config/hidden-unicode: { enabled: false }
+  tool:env-files: { enabled: false }   # the whole check
+```
+
+`--skip rule:agent-config/hidden-unicode` turns a rule off for one run only (the run is `reduced` when the profile requires it).
+
+**Make prompt-injection block.** Its findings are Review findings, because such text is often a warning against injection. A policy can raise them to blocking in `.jgates/policy.yml` (or in its form on the **Policy** screen, `#/policy`):
+
+```yaml
+rules:
+  rule:agent-config/agent-config.prompt-injection:
+    severity: error
+```
+
+In a policy the rule part of the key is the finding's full rule id (`agent-config.prompt-injection`), while profiles and `--skip` use the short name (`rule:agent-config/prompt-injection`). `security.block-from` does not reach these findings: it applies to category `security`, and these checks report categories `agent-config` and `secrets`; use a `rule:`, `tool:` or `category:` key instead.
+
+**Waive one occurrence.** **Waive** on the finding (or **Mark as reviewed** for a Review finding, or `jgates waivers add`) writes a per-occurrence waiver with a reason and an end date to `.jgates/waivers.json`. The occurrence is identified by the tool, the rule, the file and what the rule matched, never by a value, so it stays waived when unrelated lines move. Governed CI applies only the waivers of the pinned policy.
+
+**Limits** (ADR-0033). These checks read files anyone could have written, so they bound their work: a file is read up to 2 MiB, a line up to 64 KiB, JSON, JSONC and TOML up to 64 levels of nesting, and the whole check has a 10-second budget. A file past a limit, a configuration that does not parse, or files not reached in the budget are not findings and are never passed in silence: they are named with the reason, and the stage is incomplete (a required check then makes the run incomplete). Every regular expression these checks run on project text is declared in their code, written for JavaScript's backtracking engine, and proven safe by an automaton analysis in the test suite; a rule that needs more than one line is a parser step, not a pattern.
+
+The rules are derived from [safe-anything](https://github.com/erkamyaman/safe-anything) v1.2.0, with a few forms of its later commit `e62c6a7` (MIT), credited in `THIRD_PARTY_NOTICES.md`; their texts, ids and fingerprints are JGates's own.
+
 ## Supply chain
 
 Direct dependencies sit at versions pinned in the lockfile, with origin and integrity checked; the Python tools use `==`; the tools image has its base by digest and every binary downloaded while it is built is checked with `sha256`. The test `jgates/tests/server-routes-security.test.js` checks these pins (lockfile, image digests, Python versions), and the licenses are in `THIRD_PARTY_NOTICES.md`. Install the CLI from the GitHub repository or a release. Setup downloads the matching tools image from GitHub Container Registry by digest.

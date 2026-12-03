@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "jgatesVersion": "0.3.0",
-  "imageVersion": "0.3.0-dev",
+  "jgatesVersion": "0.4.0",
+  "imageVersion": "0.4.0",
   "architecture": "x86_64",
   "stacks": [
     "python",
@@ -75,7 +75,7 @@
     "import-linter": "2.16",
     "isort": "9.0.2",
     "java": "21.0.13",
-    "jgates": "0.3.0",
+    "jgates": "0.4.0",
     "jq": "1.7",
     "jscpd": "5.4.3",
     "jsonlint": "17.0.1",

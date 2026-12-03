@@ -1,0 +1,16 @@
+{
+  "env_files_label": "Environment files (.env)",
+  "env_files_limitation": "Reads the project's env files (.env, .env.*, *.env, .envrc), their templates, the root .gitignore and the front-end code that reads public variables. Judges variable names and context, never the shape of a key, and never shows a value. Skips version control folders (.git, .hg, .svn), node_modules, vendor, virtual environments, tool caches, build output (dist, build, target, obj, coverage, .next, .nuxt, .svelte-kit, .output, .gradle), .jgates and the project's exclusions. A file past a limit leaves the check incomplete.",
+  "rule_public-env-secret_label": "A secret behind a public build prefix",
+  "rule_public-env-secret_message": "{name} has a public build prefix but its name says it holds a secret: the build copies public variables into the browser or app bundle, where anyone who loads the app can read the value.",
+  "rule_public-env-secret_fix": "Drop the public prefix and use the value only in server code (an API route, a server action or a backend); let the browser call your server instead of holding the secret.",
+  "rule_env-example-value_label": "An example env file holds a real secret value",
+  "rule_env-example-value_message": "The example env file gives {name} what looks like a real secret value: example files are committed and shared, so everyone who can read the repository gets that secret.",
+  "rule_env-example-value_fix": "Revoke the value at its provider, leave the variable empty or put a placeholder such as your-key-here in the example file, and keep real values only in an ignored .env.",
+  "rule_env-file_label": "An env file with a secret value is part of the project",
+  "rule_env-file_message": "This env file gives {name} a secret value and is part of the project's files (tracked by Git, or not ignored), so one commit or push publishes the secret with the code.",
+  "rule_env-file_fix": "Revoke the value at its provider, remove the file from Git (git rm --cached), ignore it in .gitignore and keep a .env.example without values for the others.",
+  "rule_not-ignored_label": "The ignore file does not cover env files",
+  "rule_not-ignored_message": "The project has env files but {file} does not ignore .env, so real secrets are one git add away from the repository.",
+  "rule_not-ignored_fix": "Add .env and .env.* to the root .gitignore, with !.env.example so the example file stays tracked."
+}

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "base",
   "label": "Base",
-  "description": "Base de qualquer stack: dados pessoais, SAST (Semgrep), segredos (Gitleaks), dependências (OSV-Scanner e Trivy), IaC (Checkov), duplicação (jscpd) e tamanho de arquivo, cada um como uma ferramenta própria na imagem de ferramentas. A ponte com o quality-gate saiu dos planos; o lint e os testes vêm dos templates de cada stack.",
+  "description": "Base de qualquer stack: dados pessoais, SAST (Semgrep), segredos (Gitleaks, e env-files para arquivos de ambiente), dependências (OSV-Scanner e Trivy), IaC (Checkov), duplicação (jscpd), tamanho de arquivo e configuração de agentes (agent-config), cada um como uma ferramenta própria. A ponte com o quality-gate saiu dos planos; o lint e os testes vêm dos templates de cada stack.",
   "config": {
     "workspace": {
       "exclude": [".git/**"]
@@ -43,6 +43,18 @@
         "adapter": "file-size",
         "enabled": true,
         "capabilities": ["file-size"]
+      },
+      "agent-config": {
+        "adapter": "agent-config",
+        "enabled": true,
+        "tier": "core",
+        "capabilities": ["agent-config"]
+      },
+      "env-files": {
+        "adapter": "env-files",
+        "enabled": true,
+        "tier": "core",
+        "capabilities": ["secrets"]
       },
       "builtin-pii": {
         "adapter": "builtin-pii",

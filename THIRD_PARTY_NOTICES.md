@@ -31,6 +31,7 @@ Runtime (`dependencies`):
 | `react` | 19.3.1 | MIT | Keep the MIT notice (Meta Platforms, Inc.). |
 | `react-dom` | 19.3.1 | MIT | Keep the MIT notice (Meta Platforms, Inc.). |
 | `recast` | 0.24.0 | MIT | Keep the MIT notice. |
+| `smol-toml` | 1.9.1 | BSD-3-Clause | Keep the BSD-3-Clause notice (Copyright (c) Squirrel Chat et al.). Reads TOML for the native text checks. |
 | `three` | 0.187.0 | MIT | Keep the MIT notice (`jgates/ui/public/licenses/three.txt`). |
 | `yaml` | 2.9.1 | ISC | Keep the ISC notice. |
 
@@ -49,6 +50,7 @@ Development and build (`devDependencies`, not shipped in `dist/`, except what Vi
 | `dependency-cruiser` | 18.7.0 | MIT | Dev tool, also driven as a user-facing adapter. Keep the MIT notice. |
 | `eslint` | 10.13.0 | MIT | Dev tool. Not redistributed. |
 | `jscpd` | 5.3.3 | MIT | Dev tool, also driven as an adapter. Keep the MIT notice. |
+| `lagune` | 0.21.0 | Apache-2.0 | Test only (the ReDoS analysis of ADR-0033). Not redistributed. |
 | `typescript` | 5.9.3 | Apache-2.0 | Build only. Not redistributed. |
 | `vite` | 8.3.5 | MIT | Build only. Its runtime helpers that end up in the UI bundle keep the MIT notice. |
 | `vitest` | 5.0.5 | MIT | Test only. Not redistributed. |
@@ -160,6 +162,17 @@ the MIT license. Its `LICENSE` (the upstream MIT text), `NOTICE.md` (what was ke
 `jgates-pack.json` (source, revision, SPDX) travel with it. The Semantic `security-audit` method
 (`jgates/src/core/semantic-modules/cloudflare`) is built from that material; the upstream validators and tests are not
 shipped (their checks are reimplemented in the module).
+
+## safe-anything (rules of agent-config and env-files)
+
+The rules of the native checks `agent-config` (`jgates/src/adapters/agent-config/`) and `env-files`
+(`jgates/src/adapters/env-files/`) are derived from [safe-anything](https://github.com/erkamyaman/safe-anything)
+v1.2.0 (`src/rules/agent.rs`, `src/rules/secrets.rs`, `docs/agent-setups.md`, `docs/rules.md` and their tests),
+with a few forms taken from its later commit `e62c6a7` (the Arabic injection phrases, the PowerShell downloaders, the
+wider hidden-Unicode class and the wrapped-command and Python pinning logic of `mcp-unpinned`), same license,
+Copyright (c) 2026 Erkam Yaman (erkamyaman), under the MIT license. The behaviour was ported, not the code: the rules,
+their patterns, messages, ids and fixtures are rewritten in TypeScript for JGates, and no file of safe-anything is
+shipped. Keep the MIT notice of safe-anything with copies of these two checks.
 
 ## Trail of Bits skills (adapted, CC BY-SA 4.0)
 

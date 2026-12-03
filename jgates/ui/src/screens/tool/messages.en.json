@@ -48,5 +48,19 @@
   "tools_err_OVERRIDE_UNREADABLE": "Could not read the source file.",
   "tools_err_BINDING_PATH_INVALID": "The path must be relative to the workspace, with no backslash, no . or .. and not leaving it.",
   "tools_err_BINDING_NOT_FOUND": "The instance does not declare that file.",
-  "tool_declared_by_template": "The instance {tool} comes from a template of jgates.yml, so it has no entry in .jgates/tools.yml yet. Its settings are saved there, in tools.{tool}, and add to what the template declares."
+  "tool_declared_by_template": "The instance {tool} comes from a template of jgates.yml, so it has no entry in .jgates/tools.yml yet. Its settings are saved there, in tools.{tool}, and add to what the template declares.",
+  "tool_rules_title": "Rules of this check",
+  "tool_rules_reads": "What it reads",
+  "tool_rules_list": "Rules ({count})",
+  "tool_rules_severity": "Severity",
+  "tool_rules_severity_high": "High",
+  "tool_rules_severity_medium": "Medium",
+  "tool_rules_severity_low": "Low",
+  "tool_rules_review": "To review",
+  "tool_rules_blocking": "Findings of high and medium rules block the approval; low ones only inform. Findings marked To review block only when a policy raises them.",
+  "tool_rules_license": "License",
+  "tool_rules_origin": "Origin of the rules",
+  "tool_rules_origin_value": "Ported from {project} v{version} ({license})",
+  "tool_rules_switch": "Every rule is on by default. To switch one off or on, use the profile editor, which shows where each choice comes from:",
+  "tool_rules_switch_link": "open the profile editor"
 }

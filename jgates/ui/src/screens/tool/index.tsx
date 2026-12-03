@@ -712,6 +712,7 @@ export default function ToolScreen({ params }: { params: Record<string, string> 
       {tools.loading && !instance ? <Loading /> : null}
       {failure ? <DeclaredInstance id={id} /> : tools.error ? <ErrorNotice error={tools.error} onRetry={tools.reload} /> : null}
       {instance ? <ToolHeader instance={instance} execution={execution.data?.execution ?? null} loading={execution.loading} /> : null}
+      {instance ? <CheckRulesPanel adapter={instance.adapter} /> : null}
       {instance?.adapter === "generic-command" ? <OwnToolPanel id={id} tested={origins.data ? id in origins.data.tested : null} onEdit={() => setEditing(true)} onTested={reloadAll} /> : null}
       {instance ? <ToolTabs instance={instance} onChanged={reloadAll} /> : null}
       {execution.data?.execution ? <ExecutionPanel execution={execution.data.execution} /> : null}
@@ -769,8 +770,81 @@ function DeclaredInstance({ id }: { id: string }) {
         <Icon name="info" />
         <p className="small">{t("tool_declared_by_template", { tool: id })}</p>
       </div>
+      <CheckRulesPanel adapter={adapter} />
       <OptionsTab instance={{ id, adapter, hasForm: true }} active openFile={() => undefined} />
     </div>
+  );
+}
+
+interface CheckRulesView {
+  reads: string | null;
+  license: string | null;
+  portedFrom: { project: string; version: string; license: string; url: string };
+  rules: Array<{ id: string; label: string; severity: "high" | "medium" | "low"; review: boolean }>;
+}
+
+const SEVERITY_TONE: Record<string, "red" | "gold" | "blue"> = { high: "red", medium: "gold", low: "blue" };
+
+/**
+ * A native text check (agent-config, env-files): what it reads, its rules with their severities, its license and the
+ * project its rules came from. Read only: a rule is switched in the profile editor, where the origin of the choice shows.
+ */
+function CheckRulesPanel({ adapter }: { adapter: string }) {
+  const view = useAsync(() => api<{ check: CheckRulesView | null }>("GET", "/api/tool-rules/" + encodeURIComponent(adapter)).catch(() => null), "tool-rules:" + adapter);
+  const check = view.data?.check;
+  if (!check) return null;
+  return (
+    <section className="card flat stack" aria-labelledby="check-rules-title" data-testid="check-rules">
+      <h2 id="check-rules-title">{t("tool_rules_title")}</h2>
+      {check.reads ? (
+        <div className="stack tight">
+          <h3>{t("tool_rules_reads")}</h3>
+          <p className="small" data-testid="check-reads">{check.reads}</p>
+        </div>
+      ) : null}
+      <h3>{t("tool_rules_list", { count: check.rules.length })}</h3>
+      <ul className="stack tight" data-testid="check-rule-list">
+        {check.rules.map((rule) => (
+          <li key={rule.id} className="between wrap" data-rule={rule.id}>
+            <span className="grow">
+              {rule.label}
+              <br />
+              <code className="small muted">{rule.id}</code>
+            </span>
+            <span className="row wrap">
+              <Pill tone={SEVERITY_TONE[rule.severity] ?? "blue"}>
+                <Icon name={rule.severity === "low" ? "info" : "alert"} />
+                <span className="sr-only">{t("tool_rules_severity")}: </span>
+                {t(`tool_rules_severity_${rule.severity}`)}
+              </Pill>
+              {rule.review ? (
+                <Pill tone="blue">
+                  <Icon name="eye" />
+                  {t("tool_rules_review")}
+                </Pill>
+              ) : null}
+            </span>
+          </li>
+        ))}
+      </ul>
+      <p className="small">{t("tool_rules_blocking")}</p>
+      <dl className="kv">
+        <dt>{t("tool_rules_license")}</dt>
+        <dd data-testid="check-license">{check.license ?? "-"}</dd>
+        <dt>{t("tool_rules_origin")}</dt>
+        <dd data-testid="check-origin">
+          <a href={check.portedFrom.url} target="_blank" rel="noreferrer noopener">
+            {t("tool_rules_origin_value", { project: check.portedFrom.project, version: check.portedFrom.version, license: check.portedFrom.license })}
+          </a>
+        </dd>
+      </dl>
+      <p className="small">
+        {t("tool_rules_switch")}{" "}
+        <a href="#/config" data-testid="check-profile-link">
+          {t("tool_rules_switch_link")}
+        </a>
+      </p>
+    </section>
   );
 }
 

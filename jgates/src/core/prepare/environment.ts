@@ -147,8 +147,9 @@ function probeAdapter(manifest: AdapterManifest, env: NodeJS.ProcessEnv, project
     if (sidecar.problem === "sidecar_missing") return { executable: sidecar.interpreter, version: null, problem: "not_found", detail: "quality-sidecar" };
     return { executable: sidecar.interpreter, version: sidecar.version, problem: null, detail: "" };
   }
-  // The supply-chain check reads the lockfiles in-process: nothing to prepare.
-  if (manifest.id === "supply-chain" || manifest.id === "file-size") return { executable: "builtin", version: null, problem: null, detail: "" };
+  // The native checks run in-process (supply-chain reads the lockfiles, file-size, agent-config and env-files read the
+  // project's files): nothing to prepare.
+  if (manifest.id === "supply-chain" || manifest.id === "file-size" || manifest.id === "agent-config" || manifest.id === "env-files") return { executable: "builtin", version: null, problem: null, detail: "" };
   if (manifest.id === "builtin-pii") return { executable: "builtin", version: null, problem: null, detail: "" };
   return null;
 }

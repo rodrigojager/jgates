@@ -1,4 +1,5 @@
 import { qualityBridgeManifest } from "../../adapters/quality-bridge/manifest.js";
+import { selectableRulesByAdapter } from "../../adapters/manifests.js";
 import { createCoreCatalog, type AdapterManifest } from "../catalog/index.js";
 import { suggestName } from "../config/load/schema.js";
 import { toolTierOf, type Tier } from "./tiers.js";
@@ -52,6 +53,8 @@ export interface UniverseOptions {
   manifests?: AdapterManifest[];
   /** Rules that adapters can turn off, by tool instance. */
   rules?: Record<string, string[]>;
+  /** The selectable rules of each adapter, by adapter id, used when `rules` is absent (default: the built-in manifests'). */
+  selectableRules?: ReadonlyMap<string, ReadonlyArray<{ id: string }>>;
   /** Extra component ids. */
   components?: string[];
 }
@@ -105,6 +108,14 @@ export function buildUniverse(config: Record<string, unknown>, inventory?: Inven
 
   const rules: Universe["rules"] = [];
   for (const [tool, list] of Object.entries(options.rules ?? {})) for (const id of list) rules.push({ tool, id });
+  // Without an explicit list, every configured instance of an adapter that declares selectable rules offers them.
+  if (options.rules === undefined) {
+    const selectable = options.selectableRules ?? selectableRulesByAdapter();
+    for (const id of keysOf(configured)) {
+      const adapter = isRecordOf((configured as Record<string, unknown>)[id]).adapter;
+      for (const rule of typeof adapter === "string" ? (selectable.get(adapter) ?? []) : []) rules.push({ tool: id, id: rule.id });
+    }
+  }
 
   const components = new Set<string>(options.components ?? []);
   for (const c of inventory?.classifications ?? []) if (typeof c.id === "string" && c.id !== "") components.add(c.id);

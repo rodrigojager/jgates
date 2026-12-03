@@ -48,5 +48,19 @@
   "tools_err_OVERRIDE_UNREADABLE": "Não foi possível ler o arquivo de origem.",
   "tools_err_BINDING_PATH_INVALID": "O caminho precisa ser relativo ao workspace, sem barra invertida, sem . nem .. e sem sair dele.",
   "tools_err_BINDING_NOT_FOUND": "A instância não declara esse arquivo.",
-  "tool_declared_by_template": "A instância {tool} vem de um template do jgates.yml, por isso ainda não tem entrada no .jgates/tools.yml. As configurações dela são salvas lá, em tools.{tool}, e se somam ao que o template declara."
+  "tool_declared_by_template": "A instância {tool} vem de um template do jgates.yml, por isso ainda não tem entrada no .jgates/tools.yml. As configurações dela são salvas lá, em tools.{tool}, e se somam ao que o template declara.",
+  "tool_rules_title": "Regras desta verificação",
+  "tool_rules_reads": "O que ela lê",
+  "tool_rules_list": "Regras ({count})",
+  "tool_rules_severity": "Severidade",
+  "tool_rules_severity_high": "Alta",
+  "tool_rules_severity_medium": "Média",
+  "tool_rules_severity_low": "Baixa",
+  "tool_rules_review": "Para revisar",
+  "tool_rules_blocking": "Achados de regras de severidade alta e média bloqueiam a aprovação; os de severidade baixa só informam. Achados marcados Para revisar só bloqueiam quando uma política os eleva.",
+  "tool_rules_license": "Licença",
+  "tool_rules_origin": "Origem das regras",
+  "tool_rules_origin_value": "Portadas de {project} v{version} ({license})",
+  "tool_rules_switch": "Toda regra vem ligada. Para desligar ou religar uma, use o editor de perfis, que mostra de onde vem cada escolha:",
+  "tool_rules_switch_link": "abrir o editor de perfis"
 }

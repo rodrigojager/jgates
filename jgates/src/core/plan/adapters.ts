@@ -37,6 +37,8 @@ import { dotnetAnalyzersAdapter } from "../../adapters/dotnet-analyzers/index.js
 import { shellcheckAdapter } from "../../adapters/shellcheck/index.js";
 import { hadolintAdapter } from "../../adapters/hadolint/index.js";
 import { fileSizeAdapter } from "../../adapters/file-size/index.js";
+import { agentConfigAdapter } from "../../adapters/agent-config/index.js";
+import { envFilesAdapter } from "../../adapters/env-files/index.js";
 import { goTestAdapter } from "../../adapters/go-test/index.js";
 import { dotnetTestAdapter } from "../../adapters/dotnet-test/index.js";
 import { jestAdapter } from "../../adapters/jest/index.js";
@@ -146,6 +148,8 @@ const REGISTRY = new Map<string, ExternalAdapter>([
   [shellcheckAdapter.manifest.id, shellcheckAdapter],
   [hadolintAdapter.manifest.id, hadolintAdapter],
   [fileSizeAdapter.manifest.id, fileSizeAdapter],
+  [agentConfigAdapter.manifest.id, agentConfigAdapter],
+  [envFilesAdapter.manifest.id, envFilesAdapter],
   [goTestAdapter.manifest.id, goTestAdapter],
   [dotnetTestAdapter.manifest.id, dotnetTestAdapter],
   [jestAdapter.manifest.id, jestAdapter],

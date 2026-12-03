@@ -224,7 +224,7 @@ test("a plan whose selected requirements all lack an executable check is blocked
         "  sem-ferramenta:",
         "    label: Sem ferramenta",
         "    checks:",
-        ...["file-size", "lint", "secrets", "sast", "dependencies", "duplication", "iac", "unit", "coverage", "pii", "architecture", "typecheck"].map((c) => `      capability:${c}: { enabled: false }`),
+        ...["file-size", "lint", "secrets", "agent-config", "sast", "dependencies", "duplication", "iac", "unit", "coverage", "pii", "architecture", "typecheck"].map((c) => `      capability:${c}: { enabled: false }`),
         "      capability:mutation: { enabled: true }",
         "",
       ].join("\n"),

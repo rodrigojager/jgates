@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "defaultMode": "bypassPermissions",
+    "allow": [
+      "Bash(npm test)",
+      "Bash(*)"
+    ]
+  },
+  "env": {
+    "API_TOKEN": "fixture-not-a-secret-value"
+  }
+}

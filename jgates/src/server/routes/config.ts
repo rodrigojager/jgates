@@ -9,9 +9,9 @@
 import { buildPlan, type Plan, type PlanItem } from "../../core/plan/index.js";
 import { findNativeMinimum } from "../../adapters/pytest/coverage.js";
 import { categoryRank, projectMascots } from "../../core/mascots/index.js";
-import { builtinManifests } from "../../adapters/manifests.js";
+import { builtinManifests, selectableRulesByAdapter } from "../../adapters/manifests.js";
 import { cachedProject, invalidateProjectCache, fileDiagnostics, onlyFileProblems, projectInventory, projectResolveReadable } from "../../core/cache/project.js";
-import { localizedAdapterName, createCoreCatalog, subcheckLabel } from "../../core/catalog/index.js";
+import { localizedAdapterName, createCoreCatalog, ruleLabel, subcheckLabel } from "../../core/catalog/index.js";
 import { encodePointer, type ResolvedField, type ResolveResult } from "../../core/config/resolve/index.js";
 import { withEngineFacts } from "../../core/engine/facts.js";
 import { listProfiles, setPolicyRules, setProfileChecks, type PolicyChange } from "../../core/profiles/index.js";
@@ -187,6 +187,13 @@ function buildView(source: ConfigSource, ref: string) {
     if (typeof adapter === "string" && adapter !== "generic-command") return labels.get(adapter) ?? labels.get(id) ?? id;
     return labels.get(id) ?? id;
   };
+  // A selectable rule shows the label of its adapter's manifest in the current language; any other rule, its id.
+  const selectable = selectableRulesByAdapter();
+  const ruleLabelOf = (toolId: string, ruleId: string): string => {
+    const adapter = toolsConfig[toolId]?.adapter;
+    const rule = typeof adapter === "string" ? selectable.get(adapter)?.find((r) => r.id === ruleId) : undefined;
+    return rule && typeof adapter === "string" ? ruleLabel(adapter, rule) : ruleId;
+  };
   // The capabilities of the catalogue, then the own ones (x-custom:<name>) the universe added to their category.
   const known = new Map(catalog.capabilities.map((c) => [c.id, c] as const));
   const capabilitiesOf = (category: string) =>
@@ -207,7 +214,7 @@ function buildView(source: ConfigSource, ref: string) {
               .filter((r) => r.tool === tool.id)
               .map((r) => {
                 const sel = `rule:${r.tool}/${r.id}`;
-                return { id: r.id, label: r.id, ...itemView(byKey.get(sel), saveFor(sel)) };
+                return { id: r.id, label: ruleLabelOf(tool.id, r.id), ...itemView(byKey.get(sel), saveFor(sel)) };
               });
             return {
               id: tool.id,

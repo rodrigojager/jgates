@@ -54,7 +54,7 @@ A profile chooses the capabilities that count. The three built-in ones inherit f
 
 | Profile | Turns on | Inherits from |
 | --- | --- | --- |
-| `minimal` (Essential) | lint, file size and secrets | - |
+| `minimal` (Essential) | lint, file size, secrets and agent configuration | - |
 | `standard` (Balanced, the `init` default) | plus SAST, dependencies, duplication, IaC and personal data | `minimal` |
 | `strict` (Rigorous) | plus unit tests and coverage, required; and every other check for which a tool exists, in the "where a tool exists" mode (below) | `standard` |
 

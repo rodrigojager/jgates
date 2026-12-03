@@ -3,12 +3,13 @@
   "profiles": {
     "minimal": {
       "label": "Essencial",
-      "description": "O mínimo antes de cada commit: lint, tamanho de arquivo e segredos.",
+      "description": "O mínimo antes de cada commit: lint, tamanho de arquivo, segredos e configuração de agentes.",
       "tier": "core",
       "checks": {
         "capability:file-size": { "enabled": true },
         "capability:lint": { "enabled": true, "when": "available" },
         "capability:secrets": { "enabled": true },
+        "capability:agent-config": { "enabled": true },
         "capability:sast": { "enabled": false },
         "capability:dependencies": { "enabled": false },
         "capability:duplication": { "enabled": false },

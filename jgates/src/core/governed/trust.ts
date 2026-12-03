@@ -147,6 +147,16 @@ const HAND_ADAPTER_TRUST: Readonly<Record<string, CiTrust>> = {
     config: "the policy's instance (the maxLines limit); the analysis reads the files as data and no configuration file of the project",
     suppressions: "none: the analysis honors no comment or ignore file of the analyzed code",
   },
+  "agent-config": {
+    treatment: "trusted",
+    config: "the policy's instance options (instructionFiles) and its rule selection; the agent files of the analyzed tree are read as data, never as configuration of the check",
+    suppressions: "none: only the waivers of the policy apply; no comment or file of the analyzed code turns a rule off",
+  },
+  "env-files": {
+    treatment: "trusted",
+    config: "the policy's instance options (publicPrefixes) and its rule selection; the env files and the root .gitignore of the analyzed tree are read as data, never as configuration of the check",
+    suppressions: "none: only the waivers of the policy apply; no comment or file of the analyzed code turns a rule off",
+  },
   "supply-chain": {
     treatment: "trusted",
     config: "the policy's instance; the analysis is an offline read of the lockfiles and manifests, with no configuration file of the project",

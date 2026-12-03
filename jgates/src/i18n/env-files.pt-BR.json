@@ -1,0 +1,16 @@
+{
+  "env_files_label": "Arquivos de ambiente (.env)",
+  "env_files_limitation": "Lê os arquivos de ambiente do projeto (.env, .env.*, *.env, .envrc), seus modelos, o .gitignore da raiz e o código de front-end que lê variáveis públicas. Julga nomes de variáveis e contexto, nunca o formato de uma chave, e nunca mostra um valor. Ignora pastas de controle de versão (.git, .hg, .svn), node_modules, vendor, ambientes virtuais, caches de ferramentas, saídas de build (dist, build, target, obj, coverage, .next, .nuxt, .svelte-kit, .output, .gradle), .jgates e as exclusões do projeto. Um arquivo além de um limite deixa a verificação incompleta.",
+  "rule_public-env-secret_label": "Um segredo atrás de um prefixo público de build",
+  "rule_public-env-secret_message": "{name} tem um prefixo público de build, mas o nome diz que guarda um segredo: o build copia as variáveis públicas para o pacote do navegador ou do app, onde qualquer pessoa que abre o app consegue ler o valor.",
+  "rule_public-env-secret_fix": "Tire o prefixo público e use o valor só em código de servidor (uma rota de API, uma server action ou um backend); deixe o navegador chamar o seu servidor em vez de guardar o segredo.",
+  "rule_env-example-value_label": "Um arquivo de ambiente de exemplo guarda um valor secreto real",
+  "rule_env-example-value_message": "O arquivo de ambiente de exemplo dá a {name} o que parece um valor secreto real: arquivos de exemplo são versionados e compartilhados, então todo mundo que lê o repositório recebe esse segredo.",
+  "rule_env-example-value_fix": "Revogue o valor no provedor, deixe a variável vazia ou coloque um marcador como your-key-here no arquivo de exemplo, e guarde os valores reais só num .env ignorado.",
+  "rule_env-file_label": "Um arquivo de ambiente com valor secreto faz parte do projeto",
+  "rule_env-file_message": "Este arquivo de ambiente dá a {name} um valor secreto e faz parte dos arquivos do projeto (versionado pelo Git, ou não ignorado), então um commit ou um push publica o segredo junto com o código.",
+  "rule_env-file_fix": "Revogue o valor no provedor, tire o arquivo do Git (git rm --cached), ignore-o no .gitignore e mantenha um .env.example sem valores para as outras pessoas.",
+  "rule_not-ignored_label": "O arquivo de ignorados não cobre os arquivos de ambiente",
+  "rule_not-ignored_message": "O projeto tem arquivos de ambiente, mas {file} não ignora o .env, então segredos reais estão a um git add de entrar no repositório.",
+  "rule_not-ignored_fix": "Adicione .env e .env.* ao .gitignore da raiz, com !.env.example para que o arquivo de exemplo continue versionado."
+}

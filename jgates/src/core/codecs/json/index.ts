@@ -37,7 +37,8 @@ function resolveDialect(options: CodecOptions | undefined): JsonDialect {
   return dialect as JsonDialect;
 }
 
-function parseOptions(dialect: JsonDialect): ParseOptions {
+/** The parser options of a dialect: JSONC allows comments and trailing commas, JSON neither. */
+export function parseOptions(dialect: JsonDialect): ParseOptions {
   return dialect === "jsonc" ? { allowTrailingComma: true, disallowComments: false } : { allowTrailingComma: false, disallowComments: true };
 }
 

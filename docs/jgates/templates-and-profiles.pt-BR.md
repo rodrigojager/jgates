@@ -54,7 +54,7 @@ Um perfil escolhe as capacidades que contam. Os três embutidos se herdam:
 
 | Perfil | Liga | Herda de |
 | --- | --- | --- |
-| `minimal` (Essencial) | lint, tamanho de arquivo e segredos | - |
+| `minimal` (Essencial) | lint, tamanho de arquivo, segredos e configuração de agentes | - |
 | `standard` (Equilibrado, o padrão do `init`) | mais SAST, dependências, duplicação, IaC e dados pessoais | `minimal` |
 | `strict` (Rigoroso) | mais testes unitários e cobertura, obrigatórios; e todas as outras verificações para as quais existe ferramenta, no modo "onde houver ferramenta" (abaixo) | `standard` |
 

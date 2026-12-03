@@ -415,6 +415,26 @@
             "type": "integer",
             "minimum": 1
           },
+          "instructionFiles": {
+            "description": "agent-config: extra path patterns read as agent instruction files, on top of the agents' own files (for example docs/agents/** or PROMPTS.md); a pattern without a slash matches a name at any depth. At most 50 patterns of at most 200 characters.",
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
+          "publicPrefixes": {
+            "description": "env-files: extra build prefixes that publish a variable to the browser or the app bundle, on top of NEXT_PUBLIC_, VITE_, EXPO_PUBLIC_ and the other defaults (for example MYAPP_PUBLIC_). At most 50 prefixes of at most 200 characters.",
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
           "tsconfig": {
             "description": "build-check (tsc): the tsconfig file to pass to tsc -p, relative to the component (default: tsconfig.json).",
             "$ref": "#/$defs/pathText"

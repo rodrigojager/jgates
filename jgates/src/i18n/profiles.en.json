@@ -65,7 +65,7 @@
   "profiles_saved": "Profile {id} saved to {file} from run {run}: base {from}, {count} selectors switched off.",
   "profiles_usage_save": "Use: jgates profiles save --run <runId> --as <id> [--label <name>] [--replace] [--if-match <hash>]",
   "builtin_profile_minimal_label": "Essential",
-  "builtin_profile_minimal_description": "The minimum before each commit: lint, file size and secrets.",
+  "builtin_profile_minimal_description": "The minimum before each commit: lint, file size, secrets and agent configuration.",
   "builtin_profile_standard_label": "Balanced",
   "builtin_profile_standard_description": "Essential plus SAST, dependencies, duplication, infrastructure as code and personal data, and the main linter of each language and format the project has.",
   "builtin_profile_strict_label": "Strict",

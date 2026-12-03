@@ -161,6 +161,19 @@
         }
       }
     },
+    "selectableRules": {
+      "description": "Rules a person can switch per instance with rule:<instance>/<id>; the label is the English fallback of the adapter's rule_<id>_label text.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "label"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$" },
+          "label": { "type": "string", "minLength": 1 }
+        }
+      }
+    },
     "limitations": { "type": "array", "items": { "type": "string" } },
     "stackSupport": {
       "description": "Capability-by-stack support: one row per capability and stack (a discovery language id or \"any\"). A validated row needs a proving test in core/matrix/evidence.ts.",

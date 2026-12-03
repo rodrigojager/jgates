@@ -1,0 +1,4 @@
+{
+  // The project asks before every action.
+  "permissions": { "allow": ["Read"] }
+}

@@ -507,6 +507,31 @@ const HAND_EVIDENCE: Record<string, AdapterEvidence> = {
     external: { en: "None: shipped with JGates (reads the files in-process, no network)", ptBR: "Nenhuma: vem com o JGates (lê os arquivos no processo, sem rede)" },
     otherTests: [t("adapter-file-size.test.js", "file-size: an unreadable setting blocks the plan and a tree over the walk limit is never counted as clean")],
   },
+  "agent-config": {
+    capabilities: {
+      "agent-config": proven(["any"], t("adapter-agent-config.test.js", "agent-config: the step is planned with its command, limits and conditions and completes with no finding on a clean tree [proves: agent-config#agent-config, agent-config#agent-config@any]")),
+    },
+    limitation: {
+      en: "Reads the project's agent files in-process (MCP server lists, settings, hooks, skills, commands and instruction files of the common coding agents, plus the instructionFiles patterns), never the person's own agent configuration. A file past the size, line or nesting limit, a configuration that does not parse, or a walk past the time budget leaves the stage incomplete with the file named.",
+      ptBR: "Lê os arquivos de agentes do projeto no próprio processo (listas de servidores MCP, configurações, hooks, skills, comandos e arquivos de instruções dos agentes de código comuns, mais os padrões de instructionFiles), nunca a configuração de agentes da própria pessoa. Um arquivo além do limite de tamanho, de linha ou de aninhamento, uma configuração que não se deixa ler ou uma varredura além do tempo disponível deixam a etapa incompleta, com o arquivo nomeado.",
+    },
+    external: { en: "None: shipped with JGates (reads the files in-process, no network)", ptBR: "Nenhuma: vem com o JGates (lê os arquivos no processo, sem rede)" },
+    otherTests: [
+      t("adapter-agent-config.test.js", "agent-config: a broken .mcp.json leaves the stage not interpreted with the file named"),
+      t("adapter-agent-config.test.js", "agent-config: a malformed instructionFiles refuses the plan"),
+    ],
+  },
+  "env-files": {
+    capabilities: {
+      secrets: proven(["any"], t("adapter-env-files.test.js", "env-files: the step is planned with its command, limits and conditions and completes with no finding on a clean tree [proves: env-files#secrets, env-files#secrets@any]")),
+    },
+    limitation: {
+      en: "Reads the project's env files, their templates, the root .gitignore and the front-end code that reads public variables, in-process. Judges variable names and context, never the shape of a key, and never shows a value. A file past the size or line limit, or a walk past the time budget, leaves the stage incomplete with the file named.",
+      ptBR: "Lê no próprio processo os arquivos de ambiente do projeto, seus modelos, o .gitignore da raiz e o código de front-end que lê variáveis públicas. Julga nomes de variáveis e contexto, nunca o formato de uma chave, e nunca mostra um valor. Um arquivo além do limite de tamanho ou de linha, ou uma varredura além do tempo disponível, deixam a etapa incompleta, com o arquivo nomeado.",
+    },
+    external: { en: "None: shipped with JGates (reads the files in-process, no network)", ptBR: "Nenhuma: vem com o JGates (lê os arquivos no processo, sem rede)" },
+    otherTests: [t("adapter-env-files.test.js", "env-files: a malformed publicPrefixes refuses the plan")],
+  },
   jscpd: {
     capabilities: { duplication: proven(["typescript"], t("adapters-quality.test.js", "jscpd: the duplications of a fixture come out")) },
     limitation: {

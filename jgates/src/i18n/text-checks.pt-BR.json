@@ -1,0 +1,18 @@
+{
+  "text_checks_setting_list": "A instância {tool} deve definir {option} como uma lista de no máximo {entries} textos não vazios de no máximo {chars} caracteres cada; ela tem {value}.",
+  "text_checks_condition_limits": "Limites: arquivos de até {fileMiB} MiB, linhas de até {lineKiB} KiB, aninhamento de até {depth} níveis, {seconds} s para a verificação inteira; além de um limite o arquivo não é avaliado e a verificação fica incompleta.",
+  "text_checks_condition_rules": "Regras ligadas: {enabled} de {total}.",
+  "text_checks_condition_rule_off": "Regra desligada: {rule} ({id}), decidida por {origin}.",
+  "text_checks_no_invocation": "O plano não tem invocação de {adapter} para a instância {tool}.",
+  "text_checks_blocked": "A verificação {adapter} não pôde rodar.",
+  "text_checks_failed": "A análise de {adapter} falhou: {detail}",
+  "text_checks_reason_completed": "{files, plural, one {# arquivo lido} other {# arquivos lidos}}, {rules, plural, one {# regra executada} other {# regras executadas}}, {count, plural, one {# achado} other {# achados}}",
+  "text_checks_reason_unassessed": "{count, plural, one {# arquivo não avaliado} other {# arquivos não avaliados}}, então a verificação está incompleta: {details}",
+  "text_checks_unassessed_too_large": "acima do limite de tamanho{detail}; reduza o arquivo ou exclua-o",
+  "text_checks_unassessed_line_too_long": "uma linha acima do limite de comprimento{detail}; quebre a linha ou exclua o arquivo",
+  "text_checks_unassessed_too_deep": "aninhado além do limite de profundidade{detail}; achate a estrutura",
+  "text_checks_unassessed_unreadable": "ilegível{detail}; confira as permissões",
+  "text_checks_unassessed_unparseable": "não se deixa ler{detail}; corrija a sintaxe para que seja lido como JSON com comentários ou TOML",
+  "text_checks_unassessed_encoding": "codificação incompatível{detail}; salve-o em UTF-8",
+  "text_checks_unassessed_time_budget": "não alcançado dentro do tempo disponível{detail}; exclua pastas geradas"
+}

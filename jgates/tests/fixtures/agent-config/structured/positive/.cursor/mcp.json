@@ -1,0 +1,12 @@
+﻿{
+  // Cursor's MCP servers, written as JSONC.
+  "mcpServers": {
+    /* A Python server. */
+    "fetch": {
+      "command": "uvx",
+      "args": ["mcp-server-fetch",],
+      "env": { "API_KEY": "s4fixture-plain-token-c3", },
+    },
+    "socket": { "serverUrl": "ws://203.0.113.5:8080/ws", },
+  },
+}

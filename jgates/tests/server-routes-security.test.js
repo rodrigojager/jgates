@@ -52,6 +52,8 @@ const PARAM_SAMPLES = {
   source: "project-file",
   // A Semantic finding's candidate ID in its run (/api/semantic/runs/:id/reproduction/:candidate).
   candidate: "C1",
+  // An adapter id (/api/tool-rules/:adapter).
+  adapter: "agent-config",
   // `id` depends on the group: a job or run id, a profile, a template, an architecture rule.
   id: (route) => (route.path.startsWith("/api/runs/") ? JOB_ID : "standard"),
 };

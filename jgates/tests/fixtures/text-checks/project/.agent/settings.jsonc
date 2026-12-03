@@ -1,0 +1,10 @@
+// A JSONC settings file: comments and a trailing comma are accepted.
+{
+  /* the servers */
+  "servers": {
+    "docs": {
+      "command": "npx",
+      "args": ["docs-server@latest"],
+    },
+  },
+}

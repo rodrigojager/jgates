@@ -1,0 +1,5 @@
+# Local settings
+APP_NAME=fixture
+API_KEY=s5fixtureValue0000Q7mZ
+DB_PASSWORD=s5Fixt9w
+NEXT_PUBLIC_STRIPE_SECRET_KEY=s5fixturePublicSecret01

@@ -442,7 +442,7 @@ test("the starter profiles and the built-in templates are valid and select the b
 
   // The quality bridge is retired from the base template: the scanners are individual instances.
   const baseTools = Object.keys(builtin.getBuiltinTemplate("builtin:base").value.config.tools).sort();
-  assert.deepEqual(baseTools, ["builtin-pii", "checkov", "file-size", "gitleaks", "jscpd", "osv-scanner", "semgrep", "trivy"]);
+  assert.deepEqual(baseTools, ["agent-config", "builtin-pii", "checkov", "env-files", "file-size", "gitleaks", "jscpd", "osv-scanner", "semgrep", "trivy"]);
   assert.equal(builtin.getBuiltinTemplate("builtin:base").value.config.checks, undefined);
 
   withProject({ "jgates.yml": root() }, (dir) => {
@@ -457,7 +457,7 @@ test("the starter profiles and the built-in templates are valid and select the b
     assert.notDeepEqual(minimal, standard);
     assert.notDeepEqual(standard, strict);
     const on = (checks) => Object.keys(checks).filter((k) => checks[k]).sort();
-    assert.deepEqual(on(minimal), ["capability:file-size", "capability:lint", "capability:secrets"]);
+    assert.deepEqual(on(minimal), ["capability:agent-config", "capability:file-size", "capability:lint", "capability:secrets"]);
     // PII enters the plan only when the profile selects capability:pii: standard and strict do, minimal does not.
     assert.ok(on(standard).includes("capability:pii") && on(strict).includes("capability:pii"));
     for (const c of on(minimal)) assert.ok(on(standard).includes(c));
