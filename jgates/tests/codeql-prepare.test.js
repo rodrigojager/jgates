@@ -272,13 +272,22 @@ test("required CodeQL refuses startup without preparation and mounts the prepare
   // Prepared: both CodeQL processes (database create, analyze) run in step containers with the volume read-only.
   assert.equal((await cli(e.env, ["tools", "prepare-codeql", "--accept-terms", "--json"], dir)).status, 0);
   const ran = await run();
-  assert.ok(ran.steps.length >= 2, JSON.stringify(ran.steps.map((c) => flag(c, "--name"))));
+  assert.equal(ran.steps.length, 2, JSON.stringify(ran.steps.map((c) => flag(c, "--name"))));
+  const databaseMounts = ran.steps.map((step) => mountsOf(step).find((m) => m.endsWith(",dst=/output/cache/codeql")));
+  assert.match(databaseMounts[0] ?? "", /^type=volume,src=jgates-codeql-db-[^,]+,dst=\/output\/cache\/codeql$/);
+  assert.equal(databaseMounts[1], databaseMounts[0], "database create and analyze share one writable volume");
   for (const step of ran.steps) {
     assert.ok(mountsOf(step).includes("type=volume,src=jgates-codeql,dst=/codeql,readonly"), mountsOf(step).join(" | "));
     assert.equal(flag(step, "--network"), "none");
     assert.ok(step.includes("/codeql/codeql/codeql"), "the executable is the one in the volume");
   }
   assert.ok(ran.steps[0].includes("create"), "the database is created first");
+  assert.ok(ran.steps[1].includes("analyze"), "the suite reads that database");
+  assert.ok(ran.steps[1].some((a) => a === "--output=/output/outputs/codeql/codeql/codeql.sarif"));
+  const databaseVolume = databaseMounts[0].split(",")[1].slice("src=".length);
+  const objects = JSON.parse(fs.readFileSync(e.file("objects.json"), "utf8"));
+  assert.equal(objects.volumes.some((v) => v.name === databaseVolume), false, "the scratch database volume is removed");
+  assert.ok(objects.volumes.some((v) => v.name === "jgates-codeql"), "the user's bundle is preserved");
   const recorded = JSON.parse(fs.readFileSync(path.join(ran.result.runDir, "codeql-status.json"), "utf8"));
   assert.equal(recorded.state, "ok");
   assert.equal(recorded.status.sha256, sha(BUNDLE));

@@ -1,9 +1,11 @@
 import type { AdapterManifest } from "../../core/catalog/index.js";
 
+export const CODEQL_DATABASE_DIR = "cache/codeql";
+
 /**
  * CodeQL as its own adapter: interprocedural, cross-file dataflow analysis with query suites (Security). The CodeQL CLI
  * is customer-supplied: its terms restrict use (public repositories and licensed organizational private use), so JGates
- * ships and installs nothing of it. `codeql database create` builds a database under the run folder, then
+ * ships and installs nothing of it. `codeql database create` builds a temporary database, then
  * `codeql database analyze` runs the chosen suite and writes SARIF, which is normalized into findings. Settings of the
  * instance in tools.yml: language (required), suite and buildCommand (compiled languages).
  */
@@ -55,7 +57,7 @@ export const codeqlManifest: AdapterManifest = {
     // HOME stays the customer's: their installed query packs and CodeQL configuration live under it.
     env: ["NO_COLOR"],
     outputPaths: [
-      { path: "cache/codeql/db", purpose: "cache" },
+      { path: `${CODEQL_DATABASE_DIR}/db`, purpose: "cache" },
     ],
     unavoidableWorkspaceWrites: [],
   },

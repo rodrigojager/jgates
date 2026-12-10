@@ -481,7 +481,7 @@ export async function executeRun(opts: RunOptions): Promise<RunResult> {
   let data: DataRun | null = null;
   let codeql: CodeqlRun | null = null;
   // What a step container gets besides the source volume and the run folder: its dependency volumes, the advisory data
-  // (read-only) for the scanners that read a database, and the prepared CodeQL (read-only) for the CodeQL check.
+  // (read-only) for the scanners that read a database, and the prepared CodeQL and its scratch database for the CodeQL check.
   let services: ServicesRun | null = null;
   // A step that uses the run's compose services joins their network (in place of its own).
   const stepEnvironment = (stepId: string): { mounts: EngineMount[]; env: Record<string, string>; network?: string } | null => {
@@ -497,7 +497,7 @@ export async function executeRun(opts: RunOptions): Promise<RunResult> {
       ? createStepLauncher({ env, workspaceId: workspace.id, runId, runDir, projectDir: prep.path, version: opts.version, stepEnvironment, stepImage: stepImageResolver(opts.plan) })
       : null;
   data = opts.plan && launcher ? createDataRun({ plan: opts.plan, env, runDir, maxAgeDays: dataMaxAgeDaysOf(opts.policy?.source.dir ?? prep.path), version: opts.version }) : null;
-  codeql = opts.plan && launcher ? createCodeqlRun({ plan: opts.plan, env, runDir, version: opts.version }) : null;
+  codeql = opts.plan && launcher ? createCodeqlRun({ plan: opts.plan, env, runDir, runId, workspaceId: workspace.id, version: opts.version }) : null;
   // The project's dependencies (after the sync): only when a planned check needs them and the steps run in containers.
   deps =
     !opts.phases && opts.plan && launcher

@@ -1,5 +1,5 @@
 // CodeQL adapter (customer-supplied): per tool instance it plans `codeql database create` (a database of one language
-// under the run folder) followed by `codeql database analyze <suite> --format=sarif-latest` and normalizes the SARIF.
+// in scratch storage) followed by `codeql database analyze <suite> --format=sarif-latest` and normalizes the SARIF.
 // The CodeQL CLI, its query packs and its license are the customer's: a missing tool is a structured setup state naming
 // the tool, the supported versions and the official links, the stage is blocked (never passed) and nothing is installed
 // or downloaded. The plan shows the analyze command; the database command is part of the reviewed contract.
@@ -194,7 +194,7 @@ async function runCodeql(context: AdapterContext, plan: Plan, tool: string): Pro
   for (const [name, value] of Object.entries(command.env)) env[name] = substituteTokens(value, tokens);
   const spec = (args: string[], out: string, err: string) => ({ executable: command.executable, args, cwd, env, stdin: null, timeoutMs: timeoutSeconds * 1000, stdoutFile: out, stderrFile: err });
 
-  // 1. The database. Only the run-owned process is stopped on cancellation; whatever was written stays as partial evidence.
+  // 1. The database. Keep the create logs as partial evidence if the process fails or is cancelled.
   const created = await runSpec(spec(createArgs.map((a) => substituteTokens(a, tokens)), createStdout, createStderr), { parentEnv: context.env });
   base.logs = [relToRun(context.runDir, createStdout), relToRun(context.runDir, createStderr)];
   const stop = (r: typeof created, step: string): AdapterOutput | null => {

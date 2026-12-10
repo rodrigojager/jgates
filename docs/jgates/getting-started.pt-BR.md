@@ -41,7 +41,7 @@ git clone https://github.com/rodrigojager/jgates.git
 cd jgates
 npm install
 npm pack
-npm install --global ./jgates-0.4.0.tgz
+npm install --global ./jgates-0.4.1.tgz
 jgates help
 ```
 
@@ -150,6 +150,8 @@ jgates tools prepare-codeql --accept-terms
 ```
 
 O comando pede que você aceite os termos do CodeQL do GitHub, registra o aceite com a data na pasta do JGates (nunca no projeto), baixa o bundle da versão oficial, confere o SHA-256 e o descompacta no volume `jgates-codeql`, que uma verificação monta somente leitura e sem rede. Preparar ou não é escolha sua; até você fazer isso, a capacidade fica `incomplete` com `CUSTOMER_SUPPLIED`.
+
+Cada verificação cria a base temporária em um volume Docker separado para evitar erros de leitura e escrita no vínculo com pastas do Windows. O JGates remove esse volume ao fim da verificação e mantém os logs e o relatório SARIF no histórico da validação.
 
 ### Máquinas offline
 

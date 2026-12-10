@@ -1,6 +1,6 @@
 {
   "name": "jgates",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "private": true,
   "description": "JGates: governed quality gates for code approval, with a deterministic quality gate, an optional AI semantic gate, a local UI, and CI/headless workflows.",
   "repository": {

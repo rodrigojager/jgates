@@ -5,15 +5,19 @@
 // checksum file of the same release and unpacks it into the `jgates-codeql` volume. A check mounts that volume read-only
 // at /codeql with `--network none`. Until the volume is prepared the dataflow capability is CUSTOMER_SUPPLIED (with the
 // action "Prepare CodeQL") and its step is blocked, never passed.
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { CODEQL_DATABASE_DIR } from "../../adapters/codeql/manifest.js";
 import {
   IMAGE_USER,
   engineCommandSync,
   engineLabels,
   engineRuntime,
   ensureVolume,
+  inspectImage,
   inspectImageSync,
+  removeVolume,
   runInEngine,
   runInEngineSync,
   type EngineContext,
@@ -22,6 +26,7 @@ import {
 import { resolveHome } from "../home/index.js";
 import { resolveReason } from "../reasons/index.js";
 import type { PreflightProblem } from "../runner/preflight.js";
+import { CONTAINER_OUTPUT, stepUser } from "../runner/container.js";
 import type { RunStep } from "../runner/executor.js";
 import type { PlanItem } from "../plan/types.js";
 import { toolsImageTarget } from "../tools-image/index.js";
@@ -172,13 +177,15 @@ export interface CodeqlRunInput {
   plan: { groups: { willRun: PlanItem[] } };
   env: NodeJS.ProcessEnv;
   runDir: string;
-  version?: string;
+  runId: string;
+  workspaceId: string;
+  version: string;
 }
 
 export interface CodeqlRun {
   /** The CodeQL steps get a preflight that blocks them (CUSTOMER_SUPPLIED) when the volume is not prepared. */
   gate(steps: RunStep[]): RunStep[];
-  /** The read-only CodeQL volume of a step that runs CodeQL (checked fresh right before it starts). */
+  /** The read-only bundle and the writable scratch database of the active step. */
   stepEnvironment(stepId: string): { mounts: EngineMount[]; env: Record<string, string> } | null;
 }
 
@@ -188,7 +195,9 @@ export const RUN_CODEQL_FILE = "codeql-status.json";
 export function createCodeqlRun(input: CodeqlRunInput): CodeqlRun | null {
   const steps = new Set(input.plan.groups.willRun.filter((i) => isCodeqlItem(i) && i.availability.status === "available").map((i) => i.tool));
   if (steps.size === 0) return null;
-  const ready = new Set<string>();
+  const context = contextOf(input.env);
+  const labels = engineLabels({ kind: "helper", version: input.version, workspace: input.workspaceId, run: input.runId });
+  const databases = new Map<string, string>();
   return {
     gate(list) {
       return list.map((step) => {
@@ -205,18 +214,33 @@ export function createCodeqlRun(input: CodeqlRunInput): CodeqlRun | null {
             } catch {
               // The record is evidence, not a precondition.
             }
-            if (read.state === "ok") {
-              ready.add(step.id);
-              return own;
-            }
-            ready.delete(step.id);
+            if (read.state === "ok") return own;
             return [...own, { code: "CUSTOMER_SUPPLIED" as PreflightProblem["code"], message: resolveReason("CUSTOMER_SUPPLIED", { tool: "CodeQL" }).message }];
+          },
+          run: async () => {
+            const image = await inspectImage(input.env.JGATES_TOOLS_IMAGE?.trim() || toolsImageTarget(input.env).reference, context);
+            if (!image) throw new Error(translator("codeql")("codeql_prepare_no_image"));
+            const volume = `jgates-codeql-db-${randomUUID()}`;
+            try {
+              await ensureVolume(volume, { labels, helperLabels: labels, image: image.id, owner: stepUser() }, context);
+              databases.set(step.id, volume);
+              return await step.run();
+            } finally {
+              databases.delete(step.id);
+              await removeVolume(volume, context);
+            }
           },
         };
       });
     },
     stepEnvironment(stepId) {
-      return steps.has(stepId) && ready.has(stepId) ? { mounts: [codeqlMount()], env: {} } : null;
+      const database = databases.get(stepId);
+      if (!database) return null;
+      // CodeQL memory-maps this database. Keep it off the host bind mount, which can reject mmap on Docker Desktop.
+      return {
+        mounts: [codeqlMount(), { type: "volume", source: database, target: `${CONTAINER_OUTPUT}/${CODEQL_DATABASE_DIR}` }],
+        env: {},
+      };
     },
   };
 }
