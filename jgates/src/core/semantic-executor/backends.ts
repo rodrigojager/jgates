@@ -257,8 +257,30 @@ export interface AgentCliOptions {
   emit: (type: "process-started" | "process-finished", data: Record<string, unknown>) => void;
 }
 
-export const CLI_NOTE =
-  "You run headless with read-only tools in a folder that holds only the files you may examine. Write nothing, run nothing. Your progress messages are not recorded: only the final JSON artifact counts, and it is validated by the host. End your answer with that JSON object alone.";
+/** The host tools some stage instructions name: registered only in the provider tool loop. */
+const HOST_TOOL_NAMES = "list_files, read_file, search_files, request_context, report_candidate";
+
+/**
+ * How an agent CLI process reads, said where the backend is known: the shared instructions say what to read, this says
+ * with what. The host tools are not registered in the process; each CLI reads the staged folder with the tools its
+ * invocation gives it. Claude Code has no shell, so it gets no permission to run commands; Codex reads through its
+ * shell inside its read-only sandbox, so commands whose only purpose is reading are allowed and everything else is not.
+ */
+export function agentCliNote(provider: AgentCliOptions["provider"]): string {
+  const tools =
+    provider === "claude-code"
+      ? "Your tools are read-only (Read, Grep, Glob). You have no shell: create, modify or delete nothing."
+      : "Your session runs in a read-only sandbox. If you read through the shell, commands whose only purpose is to read the files of this folder or to list or search paths inside it are allowed (for example Get-Content, cat, type, ls, dir, rg, Select-String). Never run, build or test the project's code, install dependencies, create, modify or delete any file, or access the network.";
+  return [
+    `You run headless in a folder that holds only the files you may examine: a copy of the allowed scope that the host staged, with paths relative to it. The host tools these instructions may name (${HOST_TOOL_NAMES}) are not registered in this session: read, list and search the files of this folder with the tools this session gives you, and put every candidate in the final JSON artifact.`,
+    tools,
+    "Never claim to have read a file you did not read: a file you could not read is reported as not read. Your progress messages are not recorded: only the final JSON artifact counts, and it is validated by the host. End your answer with that JSON object alone.",
+  ].join(" ");
+}
+
+/** How the provider tool loop reads: with the host tools offered on each call, inside the scope guard (the executor adds it to that backend's system prompt). */
+export const PROVIDER_TOOLS_NOTE =
+  "Your tools are the host's, offered with each call: read a file with read_file, list paths with list_files and search text with search_files.";
 
 /**
  * What to start for an agent CLI named by its bare command. A process started without a shell does not get the
@@ -365,7 +387,7 @@ export function agentCliBackend(options: AgentCliOptions): InvestigationBackend 
       const check = spec.meter.check(spec.stage.role);
       if (!check.ok) return { status: "budget", text: null, turns: 0, budget: { dimension: check.dimension, message: check.message }, notes };
       const inv = options.gate.agentCliInvocation(options.provider, { ...(options.model ? { model: options.model } : {}), workdir: options.workdir, ...(options.reasoningEffort ? { reasoningEffort: options.reasoningEffort } : {}) });
-      const prompt = `${spec.system}\n\n${spec.brief}\n\n${CLI_NOTE}`;
+      const prompt = `${spec.system}\n\n${spec.brief}\n\n${agentCliNote(options.provider)}`;
       const estimatedInput = estimateTokens(prompt.length);
       if (check.tokensLeft !== null && estimatedInput > check.tokensLeft) {
         const message = translator("semantic")("semantic_token_process_does_not_fit", { estimatedInput, allowance: check.tokensLeft });

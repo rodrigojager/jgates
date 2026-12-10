@@ -107,7 +107,7 @@ git clone https://github.com/rodrigojager/jgates.git
 cd jgates
 npm install
 npm pack
-npm install --global ./jgates-0.4.1.tgz
+npm install --global ./jgates-0.4.2.tgz
 jgates setup
 ```
 
@@ -344,7 +344,7 @@ git clone https://github.com/rodrigojager/jgates.git
 cd jgates
 npm install
 npm pack
-npm install --global ./jgates-0.4.1.tgz
+npm install --global ./jgates-0.4.2.tgz
 jgates setup
 ```
 

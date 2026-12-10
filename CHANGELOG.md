@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.2 (2026-12-10)
+
+### Security audit coverage pass with Codex CLI
+
+The coverage pass of the security audit could end without reading anything on Codex CLI: its instructions asked for the host tool `read_file`, which only the provider tool loop registers, and the agent-CLI note said "run nothing", while Codex reads only through its shell. Codex answered, with exit code 0 and a valid artifact, that it had read none of the listed files, and the audit stayed incomplete. The pass's shared instructions now say what to read, not with which tool; each backend says how: the provider tool loop names `read_file`, `list_files` and `search_files`; Claude Code is told to use Read, Grep and Glob and has no shell; Codex may run commands whose only purpose is to read or list the files of its staged folder, and is still forbidden to run, build or test the project's code, install dependencies, change files or access the network. Both CLIs are told that host tools named in other stages' instructions are not registered in their session. The read-only sandbox, the staged scope, masking and artifact validation are unchanged, and a file no artifact declares as read still leaves the audit incomplete.
+
 ## 0.4.1 (2026-12-09)
 
 ### CodeQL database creation on Docker Desktop

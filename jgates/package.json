@@ -1,6 +1,6 @@
 {
   "name": "@jgates/cli",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "private": true,
   "description": "JGates: governed quality gates for code approval (CLI, core and local server).",
   "repository": {
