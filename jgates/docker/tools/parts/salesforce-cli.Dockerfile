@@ -17,6 +17,7 @@ ARG SALESFORCE_CODE_ANALYZER_SHA512=f98c3542988d887be8e86850fe1879be052b62c44dc1
 # by the same artifact of the fixed release from Maven Central, each verified against its SHA-256 below.
 ARG NETTY_REPLACED=4.1.127.Final
 ARG NETTY_VERSION=4.1.137.Final
+COPY --chmod=0555 installers/salesforce-node-security.sh /tmp/salesforce-node-security.sh
 RUN set -eux; \
     mkdir -p /opt/tools/parts/salesforce-cli /tmp/sf /tmp/node; \
     fetch "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" "${NODE_SHA256_AMD64}" /tmp/node.tar.xz; \
@@ -27,6 +28,7 @@ RUN set -eux; \
     printf '%s\n' '{"name":"jgates-tools-salesforce-cli","version":"0.0.0","private":true}' > /opt/tools/parts/salesforce-cli/package.json; \
     cd /opt/tools/parts/salesforce-cli; \
     npm install --ignore-scripts --omit=dev --no-audit --no-fund --no-package-lock --loglevel=error /tmp/sf/cli.tgz /tmp/sf/plugin.tgz; \
+    /tmp/salesforce-node-security.sh "$PWD"; \
     node -e 'const fs=require("fs");const d="node_modules/@salesforce/cli/";const n="@salesforce/plugin-code-analyzer";const j=JSON.parse(fs.readFileSync(d+"package.json","utf8"));if(!j.oclif.plugins.includes(n))j.oclif.plugins.push(n);delete j.oclif.jitPlugins[n];j.dependencies[n]=process.argv[1];fs.writeFileSync(d+"package.json",JSON.stringify(j,null,2)+"\n");const m=JSON.parse(fs.readFileSync(d+"oclif.manifest.json","utf8"));for(const k of Object.keys(m.commands))if(m.commands[k].pluginName===n)delete m.commands[k];fs.writeFileSync(d+"oclif.manifest.json",JSON.stringify(m))' "${SALESFORCE_CODE_ANALYZER_VERSION}"; \
     lib=node_modules/@salesforce/code-analyzer-sfge-engine/dist/java-lib; \
     printf '%s\n' 'netty-all-4.1.137.Final.jar 3c21d10662148be5e1dc37adea6866faf0e43096a2174c2ef12a4553b45c3af2' \

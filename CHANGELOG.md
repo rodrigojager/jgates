@@ -6,6 +6,10 @@
 
 CodeQL now creates and analyzes its temporary database in a Docker volume dedicated to the check. This avoids the Windows bind-mount I/O error that could stop database creation during TRAP import. JGates removes the database volume when the check ends and keeps the logs and SARIF report in the validation history.
 
+### Tools image security updates
+
+The bundled tools image updates the Debian packages and transitive Node dependencies flagged as critical by the release scan, including the dependencies shipped with Salesforce CLI.
+
 ## 0.4.0 (2026-12-02)
 
 ### Agent configuration and environment files
