@@ -4,12 +4,14 @@ import { ErrorNotice, Pill, Spinner, useAsync } from "../../components/common";
 import { Icon } from "../../components/icons";
 import { useToast } from "../../components/Toast";
 import { t } from "../../i18n";
+import { cliDetail, cliNote } from "../providers/cli-card";
 import { KeyControl } from "../providers/key";
 import { providerPath, type ModelsAnswer, type ProviderEntry, type ProvidersData, type SecretsData, type SecretView } from "../providers/model";
 import { DetectBar } from "./detect-bar";
 import { ModelPicker,type ModelValue } from "./model-picker";
 import "./setup.css";
 import { apiReadiness, CLI_IDS, cliReadiness, isCli, projectModel, providerChoice, providerLabel, savable, useCliStatus, type CliProvider, type Readiness, type SemanticInfo } from "./provider-model";
+import { BrandIcon } from "../../components/brand-icons";
 
 const PILL: Record<Readiness, { tone?: "green" | "gold" | "red" | "blue"; key: string }> = {
   ready: { tone: "green", key: "semprov_state_ready" },
@@ -47,23 +49,6 @@ interface LoginNote {
   display: string;
 }
 
-function cliDetail(cli: CliProvider | undefined, readiness: Readiness): string {
-  if (!cli) return t("semprov_checking");
-  const version = cli.version ? t("semprov_version", { version: cli.version }) : "";
-  switch (readiness) {
-    case "ready":
-      return `${cli.login.method ? t("semprov_ready_method", { method: cli.login.method }) : t("semprov_ready")}${version}`;
-    case "login":
-      return `${t("semprov_login_needed")}${version}`;
-    case "unknown":
-      return `${t(cli.login.reason === "TIMEOUT" ? "semprov_unknown_timeout" : cli.id === "gemini-cli" ? "semprov_unknown_gemini" : "semprov_unknown")}${version}`;
-    case "missing":
-      return t("semprov_missing");
-    default:
-      return t("semprov_checking");
-  }
-}
-
 /** One agent CLI: the radio, its live state, and the one action that moves it forward (Entrar, install, check again). */
 function CliCard({
   id,
@@ -96,12 +81,18 @@ function CliCard({
     <div className="card flat stack tight semprov-card" data-provider={id} data-state={readiness} data-checked={checked}>
       <label className="row semprov-pick">
         <input type="radio" name="semprov-provider" value={id} checked={checked} onChange={onPick} aria-describedby={detailId} />
+        <BrandIcon provider={id} />
         <strong className="grow">{name}</strong>
         <Pill {...(pill.tone ? { tone: pill.tone } : {})}>{checking ? <Spinner /> : null}{t(pill.key)}</Pill>
       </label>
       <p className="small muted" id={detailId}>
         {cliDetail(cli, readiness)}
       </p>
+      {cliNote(id) ? (
+        <p className="small muted" data-testid={`semprov-note-${id}`}>
+          {cliNote(id)}
+        </p>
+      ) : null}
       {cli && readiness === "missing" ? (
         <div className="stack tight">
           <p className="small">{t("semprov_install_how", { name })}</p>
@@ -157,6 +148,7 @@ function ApiCard({ entry, secret, checked, writable, onPick, onChanged }: { entr
     <div className="card flat stack tight semprov-card" data-provider={entry.name} data-state={readiness} data-checked={checked}>
       <label className="row semprov-pick">
         <input type="radio" name="semprov-provider" value={entry.name} checked={checked} onChange={onPick} aria-describedby={detailId} />
+        <BrandIcon provider={entry.kind === "connection" ? "openai-compatible" : entry.name} />
         <strong className="grow">{name}</strong>
         <Pill {...(pill.tone ? { tone: pill.tone } : {})}>{t(pill.key)}</Pill>
       </label>

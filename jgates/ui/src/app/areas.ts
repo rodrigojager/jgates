@@ -22,11 +22,11 @@ export interface Area {
 export const AREAS: Area[] = [
   { id: "overview", path: "/overview", label: "nav_overview", icon: "home", block: "workspace" },
   { id: "workspace", path: "/workspace", label: "nav_workspace", icon: "folder", block: "workspace" },
-  { id: "config", path: "/config", label: "nav_config", icon: "sliders", block: "workspace" },
+  { id: "config", path: "/config", label: "nav_config", icon: "settings", block: "workspace" },
   { id: "validations", path: "/validations", label: "nav_validations", icon: "check-circle", block: "quality" },
   { id: "semantic", path: "/semantic", label: "nav_semantic", icon: "plan", block: "semantic" },
   { id: "help", path: "/help", label: "nav_help", icon: "terminal", block: "foot" },
-  { id: "preferences", path: "/preferences", label: "nav_preferences", icon: "settings", block: "foot" },
+  { id: "preferences", path: "/preferences", label: "nav_preferences", icon: "sliders", block: "foot" },
 ];
 
 export const areaById = (id: string | undefined): Area | undefined => AREAS.find((a) => a.id === id);
@@ -73,6 +73,7 @@ export const NAV: NavGroup[] = [
     items: [
       { id: "new-review", path: "/semantic/setup", label: "nav_new_review", icon: "spark", screens: ["semantic-setup"] },
       { id: "review-history", path: "/semantic", label: "nav_review_history", icon: "history", screens: ["semantic-history", "semantic-run", "semantic-results", "semantic-selection"] },
+      { id: "instructions", path: "/semantic/instructions", label: "nav_instructions", icon: "edit", screens: ["semantic-instructions"] },
       { id: "providers", path: "/semantic/providers", label: "nav_providers", icon: "key", screens: ["providers"] },
     ],
   },
@@ -81,7 +82,7 @@ export const NAV: NavGroup[] = [
     label: "nav_group_project",
     items: [
       { id: "workspace", path: "/workspace", label: "nav_workspace", icon: "folder", screens: ["workspace", "environment"] },
-      { id: "rules", path: "/config", label: "nav_rules", icon: "sliders", screens: ["config-profiles", "config-templates", "config-architecture", "config-execution", "config-yaml", "config-form", "policy", "services", "pii", "dependencies", "extension-image", "semantic-config"] },
+      { id: "rules", path: "/config", label: "nav_rules", icon: "settings", screens: ["config-profiles", "config-templates", "config-architecture", "config-execution", "config-yaml", "config-form", "policy", "services", "pii", "dependencies", "extension-image", "semantic-config"] },
       { id: "tools", path: "/tools", label: "nav_tools_item", icon: "tools", screens: ["tools", "tool"] },
     ],
   },
@@ -89,7 +90,7 @@ export const NAV: NavGroup[] = [
     id: "foot",
     items: [
       { id: "help", path: "/help", label: "nav_help", icon: "help", screens: ["help"] },
-      { id: "preferences", path: "/preferences", label: "nav_preferences", icon: "settings", screens: ["preferences", "storage", "about"] },
+      { id: "preferences", path: "/preferences", label: "nav_preferences", icon: "sliders", screens: ["preferences", "storage", "about"] },
     ],
   },
 ];

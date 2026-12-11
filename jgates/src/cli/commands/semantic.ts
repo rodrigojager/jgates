@@ -1,7 +1,9 @@
 // `jgates semantic plan|run|status|cancel|history`: independent Semantic runs, apart from Quality. A Semantic run has
 // its own sem_ ID, folder and history; it needs no Quality run (a Quality report is attached only with --quality, as
-// evidence with its freshness). `jgates run` stays the Quality run and never calls a provider unless --semantic asks for
-// the advisory review. stdout carries one JSON document with --json; progress goes to stderr; events to events.jsonl.
+// evidence with its freshness). `jgates run` stays the Quality run and never calls a provider. stdout carries one JSON
+// document with --json; progress goes to stderr; events to events.jsonl.
+// `jgates semantic prompts` lists what each method is told and which parts the project changed (.jgates/ai-review),
+// and with --export writes the methods' own texts as the files a project copies and edits.
 import fs from "node:fs";
 import path from "node:path";
 import type { CommandContext, CommandModule } from "../command.js";
@@ -32,6 +34,9 @@ import {
   withReproduction,
   openSelection,
   writeSelection,
+  exportSemanticInstructions,
+  instructionMethods,
+  semanticInstructions,
   type ReproductionSelection,
   type SemanticSelection,
   type SemanticRunRequest,
@@ -43,10 +48,12 @@ import { REPRODUCTION_METHOD } from "../../core/semantic-modules/reproduction/in
 import { createReportText } from "../../core/semantic/report-text.js";
 import type { RunResult } from "../../core/run/types.js";
 import { CONTEXT_POLICIES, SEMANTIC_PURPOSES, SEMANTIC_RIGORS, type ScopeRequest, type SemanticPurpose, type SemanticRigor } from "../../core/semantic-scope/index.js";
+import { INSTRUCTIONS_FOLDER, instructionProblemMessage, type InstructionMethodView, type InstructionPartView, type InstructionsOverview } from "../../core/semantic-instructions/index.js";
 
 const t = translator("semantic");
 const ts = translator("semantic-scope");
-const SUBCOMMANDS = ["plan", "run", "status", "cancel", "history", "methods", "report"] as const;
+const ti = translator("semantic-instructions");
+const SUBCOMMANDS = ["plan", "run", "status", "cancel", "history", "methods", "report", "prompts"] as const;
 const REPORT_FORMATS = ["text", "markdown", "json"] as const;
 
 /** The words of a final report in the language of this call: the same module and catalog the interface uses. */
@@ -197,6 +204,59 @@ function reproductionLines(ctx: CommandContext, runId: string, r: RunReproductio
 
 const FINDING_ID = new RegExp(FINDING_ID_PATTERN);
 
+/** How a part reads in the listing: what it is, and for a stage part which stage. */
+function partLabel(method: InstructionMethodView | null, part: InstructionPartView): string {
+  if (part.part === "global-extra") return ti("instructions_part_global_extra");
+  if (part.part === "objective") return ti("instructions_part_objective");
+  if (part.part === "criteria") return ti("instructions_part_criteria", { stages: method?.criteriaStages.join(", ") ?? "-" });
+  if (part.part === "extra") return ti("instructions_part_extra");
+  return ti(part.mode === "append" ? "instructions_part_stage_append" : "instructions_part_stage", { stage: part.stage?.id ?? "-" });
+}
+
+/** `jgates semantic prompts`: every method with its parts, each one default or customized, and the file that decides it. */
+function promptsText(ctx: CommandContext, overview: InstructionsOverview, methods: readonly InstructionMethodView[]): void {
+  const states = { default: ti("instructions_text_state_default"), customized: ti("instructions_text_state_customized") };
+  const stateWidth = Math.max(states.default.length, states.customized.length);
+  const rows: Array<{ method: InstructionMethodView | null; part: InstructionPartView; label: string }> = [
+    { method: null, part: overview.global, label: partLabel(null, overview.global) },
+    ...methods.flatMap((method) => method.parts.map((part) => ({ method, part, label: partLabel(method, part) }))),
+  ];
+  const labelWidth = Math.max(...rows.map((row) => row.label.length));
+  const line = (row: (typeof rows)[number]): string =>
+    ti("instructions_text_part_line", {
+      state: states[row.part.state].padEnd(stateWidth),
+      part: row.label.padEnd(labelWidth),
+      file: row.part.sameAsDefault ? ti("instructions_text_same_as_default", { file: row.part.file }) : row.part.file,
+    });
+  ctx.stdout(`${ti(`instructions_text_header_${overview.source}`, { dir: overview.dir })}\n`);
+  ctx.stdout(`${line(rows[0] as (typeof rows)[number])}\n`);
+  for (const method of methods) {
+    const state = !method.available ? "instructions_text_method_unavailable" : method.customized ? "instructions_text_method_customized" : "instructions_text_method_default";
+    ctx.stdout(`${ti("instructions_text_method_line", { id: method.id, title: method.title, state: ti(state) })}\n`);
+    for (const row of rows.filter((r) => r.method === method)) ctx.stdout(`${line(row)}\n`);
+  }
+  if (overview.problems.length === 0 && overview.global.state === "default" && !overview.methods.some((m) => m.customized)) ctx.stdout(`${ti("instructions_text_none")}\n`);
+  if (overview.problems.length > 0) {
+    ctx.stderr(`${ti("instructions_text_problems")}\n`);
+    for (const p of overview.problems) ctx.stderr(`  -- ${p.code}: ${instructionProblemMessage(p, ti)}\n`);
+    ctx.stderr(`${ti("instructions_text_problems_fix")}\n`);
+  }
+}
+
+/** The same listing as a document: every state, file and hash, and no text of any part. */
+function promptsJson(overview: InstructionsOverview, methods: readonly InstructionMethodView[]): Record<string, unknown> {
+  const part = (p: InstructionPartView): Record<string, unknown> => ({ part: p.part, mode: p.mode, ...(p.stage ? { stage: p.stage.id } : {}), file: p.file, state: p.state, sha256: p.sha256, sameAsDefault: p.sameAsDefault });
+  return {
+    folder: overview.folder,
+    dir: overview.dir,
+    source: overview.source,
+    limitBytes: overview.limitBytes,
+    global: part(overview.global),
+    methods: methods.map((m) => ({ id: m.id, title: m.title, available: m.available, customized: m.customized, criteriaStages: m.criteriaStages, parts: m.parts.map(part) })),
+    problems: overview.problems.map((p) => ({ code: p.code, file: p.file, method: p.method, message: instructionProblemMessage(p, ti) })),
+  };
+}
+
 function planText(ctx: CommandContext, plan: SemanticPlan): void {
   ctx.stdout(`${t("semantic_text_plan_header", { path: plan.workspace.path })}\n`);
   ctx.stdout(`  ${t("semantic_text_methods", { methods: plan.methods.map((m) => m.id).join(", ") })}\n`);
@@ -207,8 +267,13 @@ function planText(ctx: CommandContext, plan: SemanticPlan): void {
       || (a.reason ? `${a.code ? `${a.code}: ` : ""}${a.reason}` : "");
     ctx.stdout(`    ${t("semantic_text_method_line", { id: m.id, title: m.title, applicability: reasons ? `${label} (${reasons})` : label })}\n`);
     for (const item of a.withheld ?? []) ctx.stdout(`      ${t("semantic_text_applicability_withheld", { reason: item.reason })}\n`);
+    // What the project changed in the method's instructions (.jgates/ai-review): each part with the file that does it.
+    const custom = m.instructions;
+    if (custom?.customized) {
+      ctx.stdout(`      ${ti(`instructions_text_plan_customized_${custom.source}`, { parts: custom.parts.map((p) => `${p.part} (${p.file})`).join(", ") })}\n`);
+    }
   }
-  ctx.stdout(`  ${t("semantic_text_provider", { provider: plan.settings.provider ?? "-", model: plan.settings.model ?? "-", scope: plan.settings.scope ?? "-" })}\n`);
+  ctx.stdout(`  ${t("semantic_text_provider", { provider: plan.settings.provider ?? "-", model: plan.settings.model ?? "-" })}\n`);
   for (const p of plan.prerequisites) ctx.stdout(`  ${p.ok ? "ok " : "-- "} ${p.id}: ${p.message}\n`);
   if (plan.quality.attached) ctx.stdout(`  ${t("semantic_text_quality_attached", { runId: plan.quality.attached })}\n`);
   const r = plan.scope.resolution;
@@ -262,6 +327,8 @@ export const command: CommandModule = {
     { name: "format", type: "string", get description() { return t("semantic_option_format"); } },
     { name: "agent-context", type: "boolean", get description() { return t("semantic_option_agent_context"); } },
     { name: "single", type: "boolean", get description() { return t("semantic_option_single"); } },
+    { name: "export", type: "string", get description() { return ti("instructions_option_export"); } },
+    { name: "force", type: "boolean", get description() { return ti("instructions_option_force"); } },
   ],
   async run(ctx) {
     const usage = (code: string, key: string, params: Record<string, string> = {}): number => reportError(ctx, ctx.json, code, t(key, params), t(`${key}_fix`, params), EXIT_USAGE);
@@ -304,6 +371,37 @@ export const command: CommandModule = {
         ctx.stdout(`  ${t("semantic_text_method_catalog_line", { id: m.id, title: m.title, state: t(m.available ? "semantic_text_method_available" : "semantic_text_method_unavailable"), purposes })}\n`);
       }
       return 0;
+    }
+
+    if (sub === "prompts") {
+      if (ctx.args[1] !== undefined) return usage("UNEXPECTED_ARGUMENT", "semantic_unexpected_argument", { name: ctx.args[1] });
+      const refuse = (code: string, key: string, params: Record<string, string | number> = {}): number => reportError(ctx, ctx.json, code, ti(key, params), ti(`${key}_fix`, params), EXIT_USAGE);
+      const unknown = methods.find((id) => !instructionMethods().some((m) => m.id === id));
+      if (unknown !== undefined) return refuse("UNKNOWN_METHOD", "instructions_unknown_method", { value: unknown });
+      const exportTo = str(ctx, "export");
+      if (ctx.options.force === true && exportTo === undefined) return refuse("FORCE_WITHOUT_EXPORT", "instructions_force_without_export");
+      if (exportTo !== undefined) {
+        // The methods' own texts, as the files a project copies to .jgates/ai-review and edits. Nothing of the project is read.
+        const dir = path.resolve(exportTo);
+        let written: ReturnType<typeof exportSemanticInstructions>;
+        try {
+          written = exportSemanticInstructions(dir, { version: ctx.version, methods, force: ctx.options.force === true });
+        } catch (error) {
+          return refuse("EXPORT_FAILED", "instructions_export_failed", { dir, detail: (error instanceof Error ? error.message : String(error)).slice(0, 300) });
+        }
+        if (!written.ok) return refuse("EXPORT_EXISTS", "instructions_export_exists", { count: written.existing.length, dir, files: `${written.existing.slice(0, 8).join(", ")}${written.existing.length > 8 ? ", ..." : ""}` });
+        if (ctx.json) writeJson(ctx, { ...base, export: { dir: written.dir, files: written.files } });
+        else ctx.stdout(`${ti("instructions_text_exported", { count: written.files.length, dir: written.dir, folder: INSTRUCTIONS_FOLDER })}\n`);
+        return 0;
+      }
+      const overview = semanticInstructions(workspacePath);
+      const shown = methods.length > 0 ? overview.methods.filter((m) => methods.includes(m.id)) : overview.methods;
+      // A file that cannot be used blocks every AI review, so the listing fails with it (the whole folder is checked,
+      // also when --method narrows what is shown).
+      const invalid = overview.problems.length > 0;
+      if (ctx.json) writeJson(ctx, { ...base, status: invalid ? "INVALID" : "OK", instructions: promptsJson(overview, shown) });
+      else promptsText(ctx, overview, shown);
+      return invalid ? EXIT_USAGE : 0;
     }
 
     if (sub === "plan") {

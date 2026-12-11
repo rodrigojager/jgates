@@ -170,6 +170,12 @@ for (const { decision, withFinding } of [
       if (withFinding) await expect(page.getByRole("rowheader", { name: new RegExp(`^${FINDING_TITLE}\\b`) })).toBeVisible();
       await expect(page.getByTestId("semfin-copy")).toBeVisible();
 
+      const jsonIcon = page.getByRole("button", { name: "Export JSON" }).locator("svg path");
+      const markdownIcon = page.getByRole("button", { name: "Export Markdown" }).locator("svg path");
+      await expect(jsonIcon).toBeVisible();
+      await expect(markdownIcon).toBeVisible();
+      expect(await jsonIcon.getAttribute("d")).not.toBe(await markdownIcon.getAttribute("d"));
+
       for (const [button, extension] of [["semfin-json", "json"], ["semfin-markdown", "md"]] as const) {
         const action = page.getByTestId(button);
         await expect(action).toBeVisible();

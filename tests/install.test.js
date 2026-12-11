@@ -45,7 +45,8 @@ test("the tarball carries the compiled jgates, the UI assets and the skill, and 
     assert.ok(has(`jgates/schemas/${schema}`), `schema ${schema}`);
   }
   assert.ok(files.some((f) => f.startsWith("jgates/schemas/catalog/")), "catalog schemas");
-  assert.ok(has("semantic-gate/dist/cli.js") && has("quality-gate/bin/quality-gate.js"), "component commands");
+  assert.ok(has("quality-gate/bin/quality-gate.js"), "component command");
+  assert.ok(has("semantic-gate/dist/providers.js") && !has("semantic-gate/dist/cli.js"), "the provider library, without a command of its own");
   assert.ok(!files.some((f) => f.startsWith("bin/")), "no removed command in the tarball");
 
   const forbidden = [/(^|\/)\.venv\//, /(^|\/)node_modules\//, /(^|\/)\.quality\//, /(^|\/)\.git\//, /\.tgz$/, /\.map$/, /(^|\/)__pycache__\//, /\.pyc$/, /^jgates\/(src|ui|dev-tools|tests|scripts)\//, /^docs\/(?!jgates\/)/, /^\.scratch\//];
@@ -86,7 +87,7 @@ test("the tarball installs in a folder with a space and Unicode and the installe
   assert.ok(dir.includes(UNICODE_DIR_NAME));
   const failed = steps.filter((s) => !s.ok).map((s) => `${s.name}: ${s.detail}`);
   assert.deepEqual(failed, []);
-  for (const required of ["jgates --version", "jgates doctor --json prints a JSON document", "quality-gate --help", "semantic-gate --version", "jgates ui --no-open serves the page", "the HTML and the assets reference no external domain"]) {
+  for (const required of ["jgates --version", "jgates doctor --json prints a JSON document", "quality-gate --help", "jgates ui --no-open serves the page", "the HTML and the assets reference no external domain"]) {
     assert.ok(steps.some((s) => s.name === required && s.ok), `step missing: ${required}`);
   }
 });

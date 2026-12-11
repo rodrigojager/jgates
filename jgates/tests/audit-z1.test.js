@@ -271,7 +271,6 @@ const terminologyKeys = {
     "semfin_rest_advisory", "semfin_agent_title", "semrun_stage_semantic_review",
   ],
   coverage: ["coverage_check_not_reviewed"],
-  run: ["run_text_semantic"],
 };
 
 for (const [area, keys] of Object.entries(terminologyKeys)) {

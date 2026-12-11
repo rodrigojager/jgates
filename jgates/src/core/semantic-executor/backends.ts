@@ -4,13 +4,17 @@
 // provider tool loop: one conversation per context with the provider's tool calling (Anthropic Messages or
 // OpenAI-compatible chat, or the scripted mock); every tool call is executed by the host tools, inside the scope
 // guard. agent CLI: one restricted process per context (Claude Code with read-only tools, Codex in its read-only
-// sandbox) started in a staged copy of the readable scope; its process status is reported as it is, and its claims
-// count only from the validated final artifact. Both stop on the run's signal; the agent CLI's process tree is owned by
-// the run and stopped with it (core/runner), nothing else.
+// sandbox, Antigravity and OpenCode with their own permission rules: reading the staged folder and nothing else)
+// started in a staged copy of the readable scope; its process status is reported as it is, and its claims count only
+// from the validated final artifact. Both stop on the run's signal; the agent CLI's process tree is owned by the run
+// and stopped with it (core/runner), nothing else.
 import fs from "node:fs";
 import path from "node:path";
 import { translator } from "../../i18n/index.js";
-import { npmShimTarget, resolveCliExecutable } from "../providers/cli-status.js";
+import { ANTIGRAVITY_WITHHELD_REASON, antigravityFollows, antigravityInstructionsAbove, withJgatesAntigravityHome } from "../providers/antigravity-home.js";
+import { cliSpec, npmShimBinary, npmShimTarget, parseAntigravityStatus, parseCodexStatus, parseOpencodeStatus, resolveCliExecutable, type LoginState, type RunResult } from "../providers/cli-status.js";
+import { jgatesCodexLoginCommand, withJgatesCodexHome } from "../providers/codex-home.js";
+import { gitRepositoryAbove, opencodeFollows, opencodeManagedConfig, OPENCODE_WITHHELD_REASON, withJgatesOpencodeConfig } from "../providers/opencode-home.js";
 import { DEFAULT_ENV_ALLOWLIST, runSpec, type ExecutionResult } from "../runner/process.js";
 import { runInScope } from "../runner/scope.js";
 import { estimateTokens, turnAllowance, type BudgetMeter, type CallUsage } from "./budget.js";
@@ -94,6 +98,11 @@ export interface InvestigationBackend {
   describe: Record<string, unknown>;
   /** For the CLI, availability is determined by successful staging. */
   stagedFiles?: ReadonlySet<string>;
+  /**
+   * Readable files this backend keeps from its agent, with the reason of each: an agent CLI that would follow a file
+   * as its own instructions is never given it. They stay subjects nobody examined, and their gap carries this reason.
+   */
+  withheldFiles?: ReadonlyMap<string, string>;
   /** Runs before the first context (the agent CLI stages its folder and checks the CLI version). */
   prepare?(signal: AbortSignal): Promise<{ ok: true } | { ok: false; reason: string }>;
   runContext(spec: ContextRunSpec): Promise<ContextRunResult>;
@@ -228,16 +237,25 @@ export function providerToolBackend(options: { callTurn: CallTurn; config: Recor
 
 // ---- agent CLI wrapper ----------------------------------------------------------------------------------------------
 
+/** How an agent CLI speaks (the semantic-gate package's AgentCliOutput). */
+export type AgentCliOutput = "claude-json" | "antigravity-stream-json" | "opencode-json" | "text";
+
 export interface AgentCliGate {
-  agentCliInvocation(provider: string, options: { model?: string; workdir: string; reasoningEffort?: string }): { command: string; args: string[]; output: "claude-json" | "text" };
-  parseAgentCliOutput(output: "claude-json" | "text", stdout: string): { text: string; usage: { inputTokens: number; outputTokens: number } | null; isError: boolean; costUsd: number | null; turns: number | null };
+  /** `env`: variables the invocation itself needs (OpenCode's session configuration); they replace the caller's own. */
+  agentCliInvocation(provider: string, options: { model?: string; workdir: string; reasoningEffort?: string; variant?: string }): { command: string; args: string[]; output: AgentCliOutput; env?: Record<string, string> };
+  /** What is written to the CLI's stdin for a prompt (Antigravity takes it as one NDJSON message). */
+  agentCliStdin(output: AgentCliOutput, prompt: string): string;
+  parseAgentCliOutput(
+    output: AgentCliOutput,
+    stdout: string,
+  ): { text: string; usage: { inputTokens: number; outputTokens: number } | null; isError: boolean; costUsd: number | null; turns: number | null; refused?: Array<{ action: string; target: string | null }>; error?: string };
   CLI_REQUIREMENTS: Record<string, { name: string; minimum: string; update: string; install: string }>;
   parseVersion(output: string): string | undefined;
   compareVersions(a: string, b: string): number;
 }
 
 export interface AgentCliOptions {
-  provider: "claude-code" | "codex-cli";
+  provider: "claude-code" | "codex-cli" | "antigravity-cli" | "opencode";
   gate: AgentCliGate;
   /** The executable (the CLI, or a wrapper such as node). */
   command: string;
@@ -245,6 +263,8 @@ export interface AgentCliOptions {
   prefixArgs: string[];
   model: string | null;
   reasoningEffort?: string;
+  /** OpenCode: the variant of the model (how that CLI names the effort). */
+  variant?: string;
   /** The staged copy of the readable scope (the CLI's working folder). */
   workdir: string;
   /** Where each invocation's stdout/stderr are logged. */
@@ -265,14 +285,26 @@ const HOST_TOOL_NAMES = "list_files, read_file, search_files, request_context, r
  * with what. The host tools are not registered in the process; each CLI reads the staged folder with the tools its
  * invocation gives it. Claude Code has no shell, so it gets no permission to run commands; Codex reads through its
  * shell inside its read-only sandbox, so commands whose only purpose is reading are allowed and everything else is not.
+ * Antigravity has neither a read-only mode nor, for the model, a tool that lists or searches: its session allows only
+ * its file-reading tool inside the staged folder, and a call its permissions refuse ends the session with no answer,
+ * so it is told exactly which call it may make and that nothing else returns. OpenCode is offered only its reading
+ * tools (read, which also lists a folder, glob and grep); a call its permissions refuse (a path outside the folder)
+ * is answered with an error and the session goes on, but the host discards the answer of such a session, so it is
+ * told to stay inside the folder.
  */
 export function agentCliNote(provider: AgentCliOptions["provider"]): string {
+  const antigravity = provider === "antigravity-cli";
   const tools =
     provider === "claude-code"
       ? "Your tools are read-only (Read, Grep, Glob). You have no shell: create, modify or delete nothing."
-      : "Your session runs in a read-only sandbox. If you read through the shell, commands whose only purpose is to read the files of this folder or to list or search paths inside it are allowed (for example Get-Content, cat, type, ls, dir, rg, Select-String). Never run, build or test the project's code, install dependencies, create, modify or delete any file, or access the network.";
+      : antigravity
+        ? "The only tool call this session allows is reading a file of this folder with your file-reading tool (read_file), by its path: take the paths from the lists in these instructions. This session has no tool to list or to search the folder; do not try a shell command for it. Any other tool call (a shell command, writing or editing a file, a web or URL request, an MCP tool, reading a path outside this folder) is refused by the session's permissions, and a refused call ends the session at once, without an answer. Do not start subagents, workflows, swarms or scheduled tasks either, and never ask a question: nobody can answer it."
+        : provider === "opencode"
+          ? "Your tools are read-only (read, glob, grep): read opens a file of this folder, or lists a folder when given its path; glob finds paths and grep searches text. You have no shell and no tool that writes: create, modify or delete nothing. Give every tool only paths inside this folder. The session's permissions refuse a path outside it and every other tool (a skill, a subagent, a web request, a question), and the host discards the whole answer of a session in which a call was refused. Never ask a question: nobody can answer it."
+          : "Your session runs in a read-only sandbox. If you read through the shell, commands whose only purpose is to read the files of this folder or to list or search paths inside it are allowed (for example Get-Content, cat, type, ls, dir, rg, Select-String). Never run, build or test the project's code, install dependencies, create, modify or delete any file, or access the network.";
+  const reading = antigravity ? "read the files of this folder with the one tool this session allows" : "read, list and search the files of this folder with the tools this session gives you";
   return [
-    `You run headless in a folder that holds only the files you may examine: a copy of the allowed scope that the host staged, with paths relative to it. The host tools these instructions may name (${HOST_TOOL_NAMES}) are not registered in this session: read, list and search the files of this folder with the tools this session gives you, and put every candidate in the final JSON artifact.`,
+    `You run headless in a folder that holds only the files you may examine: a copy of the allowed scope that the host staged, with paths relative to it. The host tools these instructions may name (${HOST_TOOL_NAMES}) are not registered in this session: ${reading}, and put every candidate in the final JSON artifact.`,
     tools,
     "Never claim to have read a file you did not read: a file you could not read is reported as not read. Your progress messages are not recorded: only the final JSON artifact counts, and it is validated by the host. End your answer with that JSON object alone.",
   ].join(" ");
@@ -285,13 +317,14 @@ export const PROVIDER_TOOLS_NOTE =
 /**
  * What to start for an agent CLI named by its bare command. A process started without a shell does not get the
  * Windows search for `codex.cmd`: the command is found on PATH as the provider status finds it, and an npm shim is
- * replaced by the script it runs, which the runner hands to Node. A path or a name with an extension is used as given.
+ * replaced by the script it runs, which the runner hands to Node, or by the program it starts (OpenCode 2 ships a
+ * native binary behind its shim). A path or a name with an extension is used as given.
  */
 export function agentCliStart(command: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): string {
   if (platform !== "win32" || /[\\/]/.test(command) || path.extname(command) !== "") return command;
   const file = resolveCliExecutable(command, env, platform);
   if (!file) return command;
-  return npmShimTarget(file) ?? file;
+  return npmShimTarget(file) ?? npmShimBinary(file) ?? file;
 }
 
 
@@ -323,10 +356,37 @@ export function relativizeStagedPaths(text: string | null, workdir: string): { t
   return { text: out, replaced };
 }
 
+/**
+ * Whether the CLI is logged in as JGates starts it (Codex with the JGates Codex home, Antigravity with the JGates
+ * Antigravity home, OpenCode with the environment of a review): its own status command, bounded, outside the run's
+ * events and logs (Antigravity's answer names the account, which is never kept).
+ */
+async function cliLoginState(options: AgentCliOptions, env: NodeJS.ProcessEnv, envAllowlist: readonly string[], signal: AbortSignal, args: readonly string[], parse: (r: RunResult) => { state: LoginState }): Promise<LoginState> {
+  const r = await runInScope({ stepId: "agent-cli-login-status", signal }, () =>
+    runSpec(
+      { executable: options.command, args: [...options.prefixArgs, ...args], cwd: options.workdir, stdin: null, timeoutMs: 15_000, signal },
+      { parentEnv: env, envAllowlist },
+    ),
+  );
+  return parse({ stdout: r.stdout, stderr: r.stderr, code: r.exitCode, timedOut: r.timedOut, error: r.spawnError ? r.spawnError.message : null }).state;
+}
+
+/** "read_file (C:/x/y)" or "command": a refused tool call as the reason of an error names it (the first few, and how many more). */
+const refusalText = (refused: Array<{ action: string; target: string | null }>): string =>
+  `${refused.slice(0, 3).map((r) => (r.target ? `${r.action} (${r.target.slice(0, 120)})` : r.action)).join(", ")}${refused.length > 3 ? ` and ${refused.length - 3} more` : ""}`;
+
 export function agentCliBackend(options: AgentCliOptions): InvestigationBackend {
   const staged = new Set<string>();
+  const withheld = new Map<string, string>();
   let invocation = 0;
-  const run = async (args: string[], stdin: string | null, timeoutMs: number, signal: AbortSignal, label: string): Promise<ExecutionResult & { log: string }> => {
+  // Codex runs with the JGates Codex home, Antigravity with the JGates Antigravity home and OpenCode with the JGates
+  // OpenCode configuration folder (set in prepare): never the person's own ~/.codex, ~/.gemini or ~/.config/opencode
+  // and the instructions in them.
+  let env = options.env;
+  // What of `env` reaches a process. OpenCode's environment is made whole in prepare, the same the provider status
+  // lists its models with: every variable of it reaches the process, and no other.
+  let envAllowlist: readonly string[] = [...DEFAULT_ENV_ALLOWLIST, ...options.extraEnv];
+  const run = async (args: string[], stdin: string | null, timeoutMs: number, signal: AbortSignal, label: string, own?: Record<string, string>): Promise<ExecutionResult & { log: string }> => {
     invocation++;
     const n = String(invocation).padStart(3, "0");
     const safe = label.replace(/[^A-Za-z0-9_.-]+/g, "-");
@@ -350,8 +410,10 @@ export function agentCliBackend(options: AgentCliOptions): InvestigationBackend 
             signal,
             stdoutFile: path.join(options.logsDir, `${n}-${safe}.stdout.log`),
             stderrFile: path.join(options.logsDir, `${n}-${safe}.stderr.log`),
+            // The invocation's own variables (OpenCode's session configuration) are set last: nothing of `env` replaces them.
+            ...(own ? { env: own } : {}),
           },
-          { parentEnv: options.env, envAllowlist: [...DEFAULT_ENV_ALLOWLIST, ...options.extraEnv] },
+          { parentEnv: env, envAllowlist },
         ),
     );
     return { ...result, log };
@@ -362,15 +424,71 @@ export function agentCliBackend(options: AgentCliOptions): InvestigationBackend 
     async prepare(signal) {
       fs.mkdirSync(options.workdir, { recursive: true, mode: 0o700 });
       fs.mkdirSync(options.logsDir, { recursive: true, mode: 0o700 });
+      if (options.provider !== "claude-code") {
+        try {
+          env = options.provider === "codex-cli" ? withJgatesCodexHome(options.env) : options.provider === "opencode" ? withJgatesOpencodeConfig(options.env) : withJgatesAntigravityHome(options.env);
+        } catch (error) {
+          return { ok: false, reason: `${error instanceof Error ? error.message : String(error)} The model was not called.` };
+        }
+      }
+      if (options.provider === "opencode") {
+        envAllowlist = Object.keys(env);
+        // Two things OpenCode loads or reads whatever its environment says. The configuration folder an administrator
+        // manages for the whole machine applies to every OpenCode process; and the Git repository around the folder it
+        // starts in is its project, which its search tools read whole. The staged folder lives in the JGates data
+        // folder, normally outside every repository. A review runs with neither.
+        const managed = opencodeManagedConfig(env);
+        if (managed.length > 0) {
+          return { ok: false, reason: `OpenCode would load ${managed.slice(0, 3).join(", ")}${managed.length > 3 ? ` and ${managed.length - 3} more` : ""}: the configuration folder of this machine applies to every OpenCode process, with no option to turn that off, and a review follows only what JGates gives it. Another provider can run this review. The model was not called.` };
+        }
+        const repository = gitRepositoryAbove(options.workdir);
+        if (repository) {
+          return { ok: false, reason: `OpenCode would read the files of ${repository}: the JGates data folder is inside that Git repository, which this CLI takes as its project and lets its search tools read whole, with no option to turn that off. Put the JGates data folder outside that repository (JGATES_HOME). The model was not called.` };
+        }
+      }
+      if (options.provider === "antigravity-cli") {
+        // Antigravity also follows the instruction files of every folder between the one it starts in and the root of
+        // the Git repository around it. The staged folder lives in the JGates data folder, normally outside every
+        // repository; when it is not, the review does not run with instructions nobody chose for it.
+        const above = antigravityInstructionsAbove(options.workdir);
+        if (above.length > 0) {
+          return { ok: false, reason: `Antigravity CLI would follow ${above.slice(0, 3).join(", ")}${above.length > 3 ? ` and ${above.length - 3} more` : ""}: the JGates data folder is inside a Git repository, and this CLI loads the instruction files of every folder up to the repository root, with no option to turn that off. Put the JGates data folder outside that repository (JGATES_HOME). The model was not called.` };
+        }
+      }
       const requirement = options.gate.CLI_REQUIREMENTS[options.provider];
       const version = await run(["--version"], null, 30_000, signal, "version");
       if (version.cancelled) return { ok: false, reason: "cancelled" };
       const found = options.gate.parseVersion(`${version.stdout}\n${version.stderr}`);
       if (version.exitCode !== 0 || !found) return { ok: false, reason: `Could not read the ${requirement?.name ?? options.provider} version (${version.spawnError ? version.spawnError.message : `exit ${String(version.exitCode)}`}); install it with: ${requirement?.install ?? "-"}. The model was not called.` };
       if (requirement && options.gate.compareVersions(found, requirement.minimum) < 0) return { ok: false, reason: `${requirement.name} ${found} is older than the minimum ${requirement.minimum}; update with: ${requirement.update}. The model was not called.` };
+      // The JGates Codex home has its own login, done once: say so before any stage spends time on it.
+      if (options.provider === "codex-cli" && (await cliLoginState(options, env, envAllowlist, signal, cliSpec("codex-cli").statusArgs, parseCodexStatus)) === "not-logged-in") {
+        return { ok: false, reason: `Codex is not logged in for JGates. Log in once from the AI review settings (Log in), or run: ${jgatesCodexLoginCommand(String(env.CODEX_HOME))}. The model was not called.` };
+      }
+      // Antigravity and OpenCode use the login the person did in the CLI itself (in the system keyring, in OpenCode's
+      // own data folder): say so when there is none.
+      if (options.provider === "antigravity-cli" || options.provider === "opencode") {
+        const login = cliSpec(options.provider);
+        if ((await cliLoginState(options, env, envAllowlist, signal, login.statusArgs, options.provider === "opencode" ? parseOpencodeStatus : parseAntigravityStatus)) === "not-logged-in") {
+          return { ok: false, reason: `${login.name} is not logged in. Log in from the AI review settings (Log in), or run: ${[login.command, ...login.loginArgs].join(" ")}. The model was not called.` };
+        }
+      }
       // The staged folder: only what the guard allows, masked, never a sensitive or excluded file.
       const stagingContext: ContextState = { stage: "staging", label: "staging", seen: new Set(), observed: new Set(), baseDelivered: new Set(), refused: [] };
+      // Antigravity follows the instruction files of the folder it starts in as its own, and OpenCode the AGENTS.md of
+      // its subfolders, and no option turns either off: they are never staged for that CLI, and stay subjects it did
+      // not examine.
+      const follows =
+        options.provider === "antigravity-cli"
+          ? { file: antigravityFollows, reason: ANTIGRAVITY_WITHHELD_REASON }
+          : options.provider === "opencode"
+            ? { file: opencodeFollows, reason: OPENCODE_WITHHELD_REASON }
+            : null;
       for (const p of options.tools.readableFiles()) {
+        if (follows?.file(p)) {
+          withheld.set(p, follows.reason);
+          continue;
+        }
         const r = options.tools.readForBrief(p, stagingContext);
         if (!("text" in r)) continue;
         const target = path.join(options.workdir, ...r.path.split("/"));
@@ -381,12 +499,18 @@ export function agentCliBackend(options: AgentCliOptions): InvestigationBackend 
       return { ok: true };
     },
     stagedFiles: staged,
+    withheldFiles: withheld,
     async runContext(spec) {
       const notes: string[] = [];
       if (spec.signal.aborted) return { status: "cancelled", text: null, turns: 0, notes };
       const check = spec.meter.check(spec.stage.role);
       if (!check.ok) return { status: "budget", text: null, turns: 0, budget: { dimension: check.dimension, message: check.message }, notes };
-      const inv = options.gate.agentCliInvocation(options.provider, { ...(options.model ? { model: options.model } : {}), workdir: options.workdir, ...(options.reasoningEffort ? { reasoningEffort: options.reasoningEffort } : {}) });
+      const inv = options.gate.agentCliInvocation(options.provider, {
+        ...(options.model ? { model: options.model } : {}),
+        workdir: options.workdir,
+        ...(options.reasoningEffort ? { reasoningEffort: options.reasoningEffort } : {}),
+        ...(options.variant ? { variant: options.variant } : {}),
+      });
       const prompt = `${spec.system}\n\n${spec.brief}\n\n${agentCliNote(options.provider)}`;
       const estimatedInput = estimateTokens(prompt.length);
       if (check.tokensLeft !== null && estimatedInput > check.tokensLeft) {
@@ -398,7 +522,7 @@ export function agentCliBackend(options: AgentCliOptions): InvestigationBackend 
       // of its turns the call limit, so the process gets that limit for the turns the context may take, inside what
       // the budget has left.
       const limitMs = Math.min(spec.callTimeoutMs * Math.max(1, spec.maxTurns), check.timeLeftMs);
-      const result = await run(inv.args, prompt, limitMs, spec.signal, spec.label);
+      const result = await run(inv.args, options.gate.agentCliStdin(inv.output, prompt), limitMs, spec.signal, spec.label, inv.env);
       const processInfo = { pid: result.pid, exitCode: result.exitCode, signal: result.signal, cancelled: result.cancelled, timedOut: result.timedOut, durationMs: result.durationMs, stdoutBytes: result.stdoutBytes, stderrBytes: result.stderrBytes };
       if (result.cancelled || spec.signal.aborted) {
         spec.transcript.push({ turn: 1, at: spec.now().toISOString(), role: "process", process: processInfo });
@@ -428,12 +552,28 @@ export function agentCliBackend(options: AgentCliOptions): InvestigationBackend 
         return { status: "timeout", text: null, turns: 1, error, notes, ...tokenDetails };
       }
       if (result.spawnError) return { status: "error", text: null, turns: 1, error: `${options.provider} could not start: ${result.spawnError.message}`, notes, ...tokenDetails };
-      if (result.exitCode !== 0 || parsed.isError) return { status: "error", text: null, turns: 1, error: `${options.provider} exited with ${String(result.exitCode)}${parsed.isError ? " (error result)" : ""}: ${result.stderr.trim().split(/\r?\n/).slice(-3).join(" | ").slice(0, 300)}`, notes, ...tokenDetails };
+      if (result.exitCode !== 0 || parsed.isError) {
+        const said = [parsed.error, result.stderr.trim().split(/\r?\n/).slice(-3).join(" | ")].filter(Boolean).join(" | ").slice(0, 300);
+        return { status: "error", text: null, turns: 1, error: `${options.provider} exited with ${String(result.exitCode)}${parsed.isError ? " (error result)" : ""}: ${said}`, notes, ...tokenDetails };
+      }
+      // A tool call the CLI's own permissions refused. In Antigravity it ended the session there: whatever it wrote
+      // before that is not a final answer. In OpenCode the model was told and the session went on to an answer: an
+      // answer from a session that tried what a review may not do is not used either. Neither is ever read as an
+      // answer, and the reason names the call, in the user's language.
+      if (parsed.refused && parsed.refused.length > 0) {
+        const error = translator("semantic")(options.provider === "opencode" ? "semantic_agent_refused_action_answered" : "semantic_agent_refused_action", {
+          agent: options.gate.CLI_REQUIREMENTS[options.provider]?.name ?? options.provider,
+          stage: spec.stage.label,
+          actions: refusalText(parsed.refused),
+          log: result.log.replace(/\.stderr\.log$/, ".stdout.log"),
+        });
+        return { status: "error", text: null, turns: 1, error, notes, ...tokenDetails };
+      }
       spec.onObserved?.(spec.state.observed);
       spec.state.observed?.clear();
       // The CLI could open any staged file: those are what this context may cite.
       for (const p of staged) spec.state.seen.add(p);
-      // A CLI whose read tool takes absolute paths (Claude Code) may cite a file by its place in the staged folder:
+      // A CLI whose read tool takes absolute paths (Claude Code, OpenCode) may cite a file by its place in the staged folder:
       // that is the scope-relative path of the same file, and is read as such by every stage's checks.
       const relative = relativizeStagedPaths(parsed.text, options.workdir);
       if (relative.replaced > 0) notes.push(`${relative.replaced} path(s) given by their place in the staged folder were read as scope-relative paths`);

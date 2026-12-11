@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import path from "node:path";
 import test from "node:test";
-import { APPROVED, ids, load, plan, setupRepo } from "./fixtures/semantic-scope/helpers.mjs";
+import { ids, load, plan, setupRepo } from "./fixtures/semantic-scope/helpers.mjs";
 
 // V2-27: an incremental (differential) run with no prior audit. The Semantic history is empty; planning an incremental
 // scope from an explicit base still works, and the plan (JSON and text) discloses that the run inherits no repository
 // coverage. The effective subjects are only the differential region (the changed files, including a selected
-// untracked file) and the context only the allowed proposal; the run sends exactly those to the provider and its scope
+// untracked file) and the context only the allowed proposal; the run reads exactly those for the provider and its scope
 // record says the same. A baseline asked for that does not exist inherits nothing either, without blocking the run.
 
 test("V2-27: incremental plan with no prior audit inherits no coverage, says so, and examines only the differential region plus allowed context", async () => {
@@ -52,15 +52,14 @@ test("V2-27: incremental plan with no prior audit inherits no coverage, says so,
       assert.equal(ids(r.spec.units.effective).includes(unrelated), false);
     }
 
-    // The run sends exactly the region plus allowed context and records what it examined.
-    p.answer(APPROVED);
+    // The run reads exactly the region plus allowed context and records what it examined.
+    p.reviewer(planned);
     const run = p.cli("semantic", "run", "--scope", "incremental", "--base", base, "--dirty", "src/routes/export.js", "--json");
     assert.ok(run.doc, run.out + run.err);
     assert.equal(run.doc.decision, "passed", JSON.stringify(run.doc.semanticRun.outcome));
     const sentPaths = [...run.doc.semanticRun.outcome.context.paths].sort();
     assert.deepEqual(sentPaths, [...diffRegion, ...allowed].sort());
-    const prompt = p.sentPrompts().join("\n");
-    assert.equal(prompt.includes("src/routes/health.js"), false);
+    assert.equal(p.sent(run.doc).includes("src/routes/health.js"), false, "nothing about a file outside the region reaches the provider");
     const { loadGateRecord } = await load("core/gates/index.js");
     const record = loadGateRecord("scope", path.join(run.doc.runDir, "scope.json"));
     assert.equal(record.mode, "incremental");

@@ -5,7 +5,7 @@ import path from "node:path";
 import { createFixture, startServer } from "./support";
 
 // The card of the semantic gate in Ferramentas. A freshly initialized workspace shows it off; with a provider in
-// jgates.yml it shows provider, model, scope and limits. Its essential fields are edited through the forms engine
+// jgates.yml it shows provider, model and limits. Its essential fields are edited through the forms engine
 // (Editar o semantic gate): the native file is the source, the save is a minimal patch of jgates.yml with the revision
 // the card was read from, and a file that changed meanwhile is a conflict, as in the other screens.
 
@@ -37,10 +37,10 @@ test("the semantic gate card says Desligado in a workspace that was just initial
   }
 });
 
-test("with a provider in jgates.yml the card shows Configurado with provider, model and scope", async ({ page }) => {
+test("with a provider in jgates.yml the card shows Configurado with provider, model and limits", async ({ page }) => {
   const fixture = createFixture();
   const file = path.join(fixture.dir, "jgates.yml");
-  fs.writeFileSync(file, `${fs.readFileSync(file, "utf8").replace(/\n*$/, "\n")}extensions:\n  semantic-gate:\n    provider: mock\n    model: mock-1\n    scope: full\n`);
+  fs.writeFileSync(file, `${fs.readFileSync(file, "utf8").replace(/\n*$/, "\n")}extensions:\n  semantic-gate:\n    provider: mock\n    model: mock-1\n    timeoutSeconds: 90\n`);
   const server = await startServer(fixture);
   try {
     await openTools(page, server.bootstrapUrl);
@@ -48,7 +48,7 @@ test("with a provider in jgates.yml the card shows Configurado with provider, mo
     await expect(card.getByTestId("semantic-state")).toHaveText("Configurado");
     await expect(card.getByTestId("semantic-provider")).toHaveText("mock");
     await expect(card).toContainText("mock-1");
-    await expect(card).toContainText("Projeto inteiro");
+    await expect(card).toContainText("90 s por chamada, 4 chamadas");
   } finally {
     await server.stop();
     fixture.cleanup();
@@ -84,19 +84,19 @@ test("a connection added in Providers e chaves is chosen in the card and written
     await expect(form.getByTestId("semantic-advanced")).toContainText("docs/jgates/semantic-gate.pt-BR.md");
     await form.getByRole("checkbox", { name: "Usar valor herdado (Provider ou conexão)" }).uncheck();
     await form.getByLabel("Provider ou conexão", { exact: true }).selectOption("litellm-local");
-    await form.getByRole("checkbox", { name: "Usar valor herdado (Escopo)" }).uncheck();
-    await form.getByRole("combobox", { name: "Escopo", exact: true }).selectOption("full");
-    const approval = form.getByRole("region", { name: "Aprovação da revisão por IA" });
-    const threshold = approval.getByRole("spinbutton", { name: "Nota mínima" });
-    const inheritThreshold = approval.getByRole("checkbox", { name: "Usar valor herdado (Nota mínima)" });
-    await expect(threshold).toBeDisabled();
-    await expect(approval).toContainText("90");
-    await inheritThreshold.uncheck();
-    await expect(threshold).toHaveValue("90");
-    await threshold.fill("101");
-    await expect(approval.getByRole("alert")).toBeVisible();
-    await threshold.fill("85");
-    await expect(approval.getByRole("alert")).toHaveCount(0);
+    const limits = form.getByRole("region", { name: "Limites" });
+    await limits.getByRole("checkbox", { name: "Usar valor herdado (Tempo por chamada)" }).uncheck();
+    await limits.getByRole("spinbutton", { name: "Tempo por chamada" }).fill("90");
+    const calls = limits.getByRole("spinbutton", { name: "Chamadas por revisão" });
+    const inheritCalls = limits.getByRole("checkbox", { name: "Usar valor herdado (Chamadas por revisão)" });
+    await expect(calls).toBeDisabled();
+    await expect(limits).toContainText("4");
+    await inheritCalls.uncheck();
+    await expect(calls).toHaveValue("4");
+    await calls.fill("0");
+    await expect(limits.getByRole("alert")).toBeVisible();
+    await calls.fill("12");
+    await expect(limits.getByRole("alert")).toHaveCount(0);
     await expect(form.getByRole("status").filter({ hasText: /não salva/ })).toHaveText("3 alterações não salvas");
     expect((await new AxeBuilder({ page }).include('[data-testid="semantic-card"]').analyze()).violations.filter((v) => v.impact === "critical" || v.impact === "serious")).toEqual([]);
     await form.getByRole("button", { name: "Salvar no jgates.yml" }).click();
@@ -109,18 +109,18 @@ test("a connection added in Providers e chaves is chosen in the card and written
     const text = fs.readFileSync(file, "utf8");
     expect(text.startsWith("# team settings: keep this comment\n")).toBe(true);
     expect(text).toMatch(/semantic-gate:\n\s+provider: litellm-local\n/);
-    expect(text).toContain("scope: full");
-    expect(text).toContain("threshold: 85");
-    await expect(threshold).toHaveValue("85");
+    expect(text).toContain("timeoutSeconds: 90");
+    expect(text).toContain("maxCalls: 12");
+    await expect(calls).toHaveValue("12");
     // Inherit removes the key again (the form never writes a default the user did not choose).
-    await card.getByTestId("semantic-form").getByRole("checkbox", { name: "Usar valor herdado (Escopo)" }).check();
-    await inheritThreshold.check();
+    await card.getByTestId("semantic-form").getByRole("checkbox", { name: "Usar valor herdado (Tempo por chamada)" }).check();
+    await inheritCalls.check();
     await card.getByTestId("semantic-form").getByRole("button", { name: "Salvar no jgates.yml" }).click();
-    await expect.poll(() => fs.readFileSync(file, "utf8").includes("scope:")).toBe(false);
+    await expect.poll(() => fs.readFileSync(file, "utf8").includes("timeoutSeconds:")).toBe(false);
     expect(fs.readFileSync(file, "utf8")).toContain("provider: litellm-local");
-    expect(fs.readFileSync(file, "utf8")).not.toContain("threshold:");
-    await expect(threshold).toBeDisabled();
-    await expect(approval).toContainText("90");
+    expect(fs.readFileSync(file, "utf8")).not.toContain("maxCalls:");
+    await expect(calls).toBeDisabled();
+    await expect(limits).toContainText("4");
   } finally {
     await server.stop();
     fixture.cleanup();

@@ -153,6 +153,30 @@ recorded in each adapter's distribution record (`jgates tools distribution`).
 
 The Quality Gate mascots and the Doctor of the prerequisites bar use Three.js 0.187.0, copyright Three.js authors, under the MIT license. The full license is included at `jgates/ui/public/licenses/three.txt`. Character geometry and animations are procedural local assets.
 
+## Service marks in the local interface
+
+The local interface shows a small mark beside the name of an AI service (`jgates/ui/src/components/brand-icons.tsx`)
+so a person can tell the services apart. Each mark is the vendor's own file, its path unchanged (only the view box is
+squared), in the colours the vendor ships for light and dark backgrounds, never recoloured. These marks are not under
+the MIT license of JGates.
+
+| Mark | Source | Terms | How it is used |
+| --- | --- | --- | --- |
+| OpenAI Blossom (Codex CLI, OpenAI API) | `OAI_OpenAI-Blossom_Black.svg` and `_White.svg` of <https://cdn.openai.com/brand/openai-logos.zip>, linked from <https://openai.com/brand/> (read 2026-12-11) | OpenAI brand guidelines: use only when it directly relates to OpenAI services, exactly as provided, no added colours; the permission is non-exclusive, non-transferable and revocable. | Black on light, white on dark, only beside an OpenAI service. |
+| OpenRouter glyph (OpenRouter API) | `glyph-ink.svg` and `glyph-cloud.svg` of <https://openrouter.ai/brand/logos/transparent/glyph/svg/>, from <https://openrouter.ai/brand> (read 2026-12-11) | OpenRouter brand page: do not stretch, recolour or remix the marks; the glyph is the variant for small sizes. | Ink on light, Cloud on dark. |
+| Claude spark (Claude Code, Claude API / Anthropic API) | `icons/claude.svg` of Simple Icons 16.40.0 (<https://simpleicons.org/?q=claude>, its source <https://claude.ai>; read 2026-12-11) | Anthropic trademark guidelines: <https://www.anthropic.com/legal/trademark-guidelines>. | In its brand colour `#D97757` on both themes. The Claude mark, not the Anthropic one, because Anthropic sells its API under the Claude name. |
+| Google Antigravity mark (Antigravity CLI) | The arch of <https://antigravity.google/favicon.svg> (read 2026-12-11), without the favicon's round backdrop | Google brand terms: <https://partnermarketinghub.withgoogle.com/brands/google/trademarks-and-terms/terms-and-conditions/>. | In its own colours on both themes. |
+| OpenCode logo (OpenCode CLI, OpenCode Zen API) | `opencode-logo-transparent-light.svg` and `-dark.svg` of <https://opencode.ai/brand> (read 2026-12-11) | OpenCode brand page: <https://opencode.ai/brand>. | Light file on light, dark file on dark. |
+
+The Claude, Google Antigravity and OpenCode marks are shown by the decision of the JGates owner (2026-12-11), as a
+nominative reference: each only identifies the service the person chose to run, and JGates does not present itself as
+that service.
+
+OpenAI and the OpenAI logo are trademarks of OpenAI; Claude and Anthropic are trademarks of Anthropic, PBC; Google and
+Google Antigravity are trademarks of Google LLC; OpenCode, OpenRouter, their logos and all other product names and marks
+are trademarks of their respective owners. They are used only to identify the services and do not imply endorsement or
+affiliation.
+
 ## Cloudflare security-audit skill (adapted)
 
 `jgates/vendor/cloudflare-security-audit` adapts the security-audit skill of

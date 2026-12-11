@@ -107,9 +107,6 @@
   "providers_cli_unknown_timeout": "login desconhecido: o comando de status não respondeu a tempo (rode {command} se precisar)",
   "providers_cli_unknown_command_failed": "login desconhecido: o comando de status falhou (rode {command} se precisar)",
   "providers_cli_unknown_unrecognized_output": "login desconhecido: a saída do status não foi reconhecida (rode {command} se precisar)",
-  "providers_cli_unknown_no_credential_found": "login desconhecido: sem comando de status e sem arquivo de credencial (rode {command} para entrar)",
   "providers_cli_unknown_not_installed": "não instalado",
-  "providers_cli_unknown_status_command": "login desconhecido",
-  "providers_cli_unknown_credential_file": "login desconhecido",
-  "providers_cli_unknown_key_variable": "login desconhecido"
+  "providers_cli_unknown_status_command": "login desconhecido"
 }

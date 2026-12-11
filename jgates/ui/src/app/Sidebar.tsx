@@ -73,87 +73,89 @@ export const Sidebar = forwardRef<HTMLElement, { path: string; open: boolean; on
 
   return (
     <aside id="sidebar" ref={ref} className="sidebar" data-open={open ? "true" : "false"} aria-label={t("sidebar_label")} {...(open ? { role: "dialog", "aria-modal": true } : {})}>
-      <div className="brand-row">
-        <div className="brand">
-          <Logo />
-          <span>jgates</span>
-          {info && info.version.startsWith("0.") ? <sup>{t("brand_preview")}</sup> : null}
+      <div className="sidebar-content">
+        <div className="brand-row">
+          <div className="brand">
+            <Logo />
+            <span>jgates</span>
+            {info && info.version.startsWith("0.") ? <sup>{t("brand_preview")}</sup> : null}
+          </div>
+          <button type="button" className="icon-btn drawer-close" aria-label={t("drawer_close")} onClick={onClose}>
+            <Icon name="x" />
+          </button>
         </div>
-        <button type="button" className="icon-btn drawer-close" aria-label={t("drawer_close")} onClick={onClose}>
-          <Icon name="x" />
-        </button>
-      </div>
-      <WorkspaceSwitcher />
-      <nav className="nav" aria-label={t("nav_label")}>
-        {nav.filter((g) => g.id !== "foot").map((group) =>
-          group.label ? (
-            <div key={group.id} className="nav-group" data-group={group.id}>
-              <div className="nav-label" id={`nav-${group.id}`}>
-                {t(group.label)}
+        <WorkspaceSwitcher />
+        <nav className="nav" aria-label={t("nav_label")}>
+          {nav.filter((g) => g.id !== "foot").map((group) =>
+            group.label ? (
+              <div key={group.id} className="nav-group" data-group={group.id}>
+                <div className="nav-label" id={`nav-${group.id}`}>
+                  {t(group.label)}
+                </div>
+                {list(group.items, `nav-${group.id}`)}
               </div>
-              {list(group.items, `nav-${group.id}`)}
-            </div>
-          ) : (
-            <div key={group.id} className="nav-group" data-group={group.id}>
-              <ul className="nav-list">
-                {group.items.map((item) => (
-                  <li key={item.id}>
-                    <NavLink item={item} current={current?.id === item.id} onNavigate={onClose} />
-                  </li>
-                ))}
+            ) : (
+              <div key={group.id} className="nav-group" data-group={group.id}>
+                <ul className="nav-list">
+                  {group.items.map((item) => (
+                    <li key={item.id}>
+                      <NavLink item={item} current={current?.id === item.id} onNavigate={onClose} />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ),
+          )}
+          {legacy.length > 0 ? (
+            <>
+              <div className="nav-label" id="nav-other">
+                {t("nav_section_other")}
+              </div>
+              <ul className="nav-list" aria-labelledby="nav-other">
+                {legacy.map((mod) => {
+                  const target = mod.screen.navPath ?? mod.screen.path;
+                  const active = path === target || path.startsWith(`${target}/`);
+                  return (
+                    <li key={mod.screen.id}>
+                      <a href={`#${target}`} className="nav-item" onClick={onClose} {...(active ? { "aria-current": "page" as const } : {})}>
+                        <Icon name={mod.screen.icon ?? "tools"} />
+                        {t(mod.screen.navLabel as string)}
+                      </a>
+                    </li>
+                  );
+                })}
               </ul>
-            </div>
-          ),
-        )}
-        {legacy.length > 0 ? (
-          <>
-            <div className="nav-label" id="nav-other">
-              {t("nav_section_other")}
-            </div>
-            <ul className="nav-list" aria-labelledby="nav-other">
-              {legacy.map((mod) => {
-                const target = mod.screen.navPath ?? mod.screen.path;
-                const active = path === target || path.startsWith(`${target}/`);
-                return (
-                  <li key={mod.screen.id}>
-                    <a href={`#${target}`} className="nav-item" onClick={onClose} {...(active ? { "aria-current": "page" as const } : {})}>
-                      <Icon name={mod.screen.icon ?? "tools"} />
-                      {t(mod.screen.navLabel as string)}
-                    </a>
-                  </li>
-                );
-              })}
-            </ul>
-          </>
-        ) : null}
-      </nav>
-      <div className="sidebar-foot">
-        {review ? (
-          <a href={`#/semantic/runs/${encodeURIComponent(review.runId)}`} className="nav-item nav-active-work" data-testid="nav-active-review" onClick={onClose}>
-            <span className="dot busy" aria-hidden="true" />
-            <span className="grow">{review.total > 1 ? t("nav_review_running_of", { position: review.position, total: review.total }) : t("nav_review_running")}</span>
-          </a>
-        ) : null}
-        {list(nav.find((g) => g.id === "foot")?.items ?? [])}
-        <a href="#/environment" className="local-card" data-testid="local-card" data-environment={environment} onClick={onClose}>
-          <span className="local-card-head">
-            <img className="local-card-doctor" src={doctorStill} alt="" width={36} height={36} />
-            <span className="grow">
-              <strong data-testid="card-environment">
-                {policyMode || environment === "unknown" ? null : <Icon name={environment === "ready" ? "check-circle" : "alert"} />}
-                {policyMode ? t("card_title") : environment === "ready" ? t("card_env_ready") : environment === "attention" ? t("card_env_attention") : t("nav_environment")}
-              </strong>
-              <span className="small" role="status">
-                {running ? t("card_running") : review ? t("card_review_running") : t("card_idle")}
+            </>
+          ) : null}
+        </nav>
+        <div className="sidebar-foot">
+          {review ? (
+            <a href={`#/semantic/runs/${encodeURIComponent(review.runId)}`} className="nav-item nav-active-work" data-testid="nav-active-review" onClick={onClose}>
+              <span className="dot busy" aria-hidden="true" />
+              <span className="grow">{review.total > 1 ? t("nav_review_running_of", { position: review.position, total: review.total }) : t("nav_review_running")}</span>
+            </a>
+          ) : null}
+          {list(nav.find((g) => g.id === "foot")?.items ?? [])}
+          <a href="#/environment" className="local-card" data-testid="local-card" data-environment={environment} onClick={onClose}>
+            <span className="local-card-head">
+              <img className="local-card-doctor" src={doctorStill} alt="" width={36} height={36} />
+              <span className="grow">
+                <strong data-testid="card-environment">
+                  {policyMode || environment === "unknown" ? null : <Icon name={environment === "ready" ? "check-circle" : "alert"} />}
+                  {policyMode ? t("card_title") : environment === "ready" ? t("card_env_ready") : environment === "attention" ? t("card_env_attention") : t("nav_environment")}
+                </strong>
+                <span className="small" role="status">
+                  {running ? t("card_running") : review ? t("card_review_running") : t("card_idle")}
+                </span>
               </span>
+              <span className={`dot${running || review ? " busy" : environment === "attention" ? " warn" : ""}`} aria-hidden="true" />
             </span>
-            <span className={`dot${running || review ? " busy" : environment === "attention" ? " warn" : ""}`} aria-hidden="true" />
-          </span>
-          <span className="local-card-mode small">
-            <Icon name={governed ? "lock" : "folder"} />
-            {policyMode ? t("card_mode_policy") : governed ? t("card_mode_governed") : t("card_mode_local")}
-          </span>
-        </a>
+            <span className="local-card-mode small">
+              <Icon name={governed ? "lock" : "folder"} />
+              {policyMode ? t("card_mode_policy") : governed ? t("card_mode_governed") : t("card_mode_local")}
+            </span>
+          </a>
+        </div>
       </div>
     </aside>
   );

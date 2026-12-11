@@ -82,7 +82,7 @@ jgates doctor --cwd . --json
 
 `jgates doctor` classifies what is missing as essential, optional or unused and shows the recovery steps. With the user's authorization, run `jgates doctor --fix` to prepare the engine, tools image or tool data as needed. `--yes` accepts essential preparation without prompting, and `--include-optional` includes optional preparation. For the standalone `quality-gate`, check its own runtime and tool requirements below.
 
-If the command is missing, install JGates from its repository (this also provides `quality-gate` and `semantic-gate`):
+If the command is missing, install JGates from its repository (this also provides `quality-gate`):
 
 ```bash
 npm install git+https://github.com/rodrigojager/jgates

@@ -52,8 +52,6 @@ function reports(ws, result, method) {
 
 for (const { label, base, provider, unmet } of [
   { label: "missing base alone", base: false, provider: "mock", unmet: ["method-input"] },
-  { label: "unavailable backend alone", base: true, provider: "ollama", unmet: ["backend"] },
-  { label: "missing base and unavailable backend together", base: false, provider: "ollama", unmet: ["method-input", "backend"] },
 ]) {
   test(`90: ${label} agrees in preview, queue and export with zero calls`, async (t) => {
     const file = "src/total.js";
@@ -421,7 +419,6 @@ test("QA-36: matching ledger evidence for a subject changed against the base is 
   assert.deepEqual([resolution.inheritedCoverage.state, resolution.inheritedCoverage.units], ["none", 0]);
   const prep = scopeCore.prepareScopeRun({ workspacePath: ws.dir, resolution, methods: [differential], env: ws.env });
   assert.deepEqual(prep.toExamine, [ledgerFile]);
-  assert.deepEqual(prep.sendPaths, [ledgerFile]);
 });
 
 test("QA-36: a genuinely unchanged subject is carried and credited to its prior run", async (t) => {
@@ -439,7 +436,6 @@ test("QA-36: a genuinely unchanged subject is carried and credited to its prior 
   assert.match(resolution.inheritedCoverage.message, /\b1 unit\b.*carried/i);
   const prep = scopeCore.prepareScopeRun({ workspacePath: ws.dir, resolution, methods: [differential], env: ws.env });
   assert.deepEqual(prep.toExamine, []);
-  assert.deepEqual(prep.sendPaths, []);
 });
 
 test("QA-36: changed bytes still invalidate the prior fingerprint", async (t) => {

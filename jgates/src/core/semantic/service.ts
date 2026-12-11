@@ -4,8 +4,8 @@
 // when the caller names one, as evidence with its freshness. The CLI (`jgates semantic ...`) and the server routes
 // (server/routes/semantic-runs.ts) drive this same service.
 //
-// Stages of the general review: semantic-context (collect, filter and mask what goes to the provider) and
-// semantic-review (the provider calls and the validated verdict). The decision is computed fail-closed from them by
+// Stages of a run: semantic-context (the scope is prepared: what the review may read) and semantic-review (the
+// method's tool-enabled investigation and its validated verdict). The decision is computed fail-closed from them by
 // the same contract as Quality (core/contract): missing, unfinished or invalid model output is never favorable, a
 // verdict other than APPROVED fails, and a model output that does not validate makes the run invalid.
 //
@@ -25,7 +25,7 @@ import type { GateRunIdentity, SourceIdentity } from "../gates/types.js";
 import { startHeartbeat, HEARTBEAT_FILE } from "../run/heartbeat.js";
 import type { NormalizedSeverity, ResultFinding, ResultSemantic, ResultStage, RunResult } from "../run/types.js";
 import { listDescendants, treeStopper } from "../runner/tree.js";
-import { runSemanticReview, type SemanticDeps, type SemanticProgress } from "../../adapters/semantic-gate/index.js";
+import type { SemanticProgress } from "../../adapters/semantic-gate/index.js";
 import { translator } from "../../i18n/index.js";
 import { finishScopeRun, prepareScopeRun, type ScopeRunPreparation } from "../semantic-scope/index.js";
 import { runInvestigation, type InvestigationDeps, type InvestigationEventType, type InvestigationModule } from "../semantic-executor/index.js";
@@ -75,8 +75,8 @@ export interface SemanticReviewContext {
   signal: AbortSignal;
   onProgress: SemanticProgress;
   /**
-   * The resolved scope of the run: its guard (every read of a module goes through it), the subjects to examine, the
-   * allowed context and the paths a context-only review collects. null only for a plan written before scopes.
+   * The resolved scope of the run: its guard (every read of a module goes through it), the subjects to examine and
+   * the allowed context. null only for a plan written before scopes.
    */
   scope: ScopeRunPreparation | null;
   /** The plan of the run (purpose, rigor, budget, methods). */
@@ -85,7 +85,7 @@ export interface SemanticReviewContext {
   emit: (type: InvestigationEventType, data: Record<string, unknown>) => void;
 }
 
-/** A tool-enabled investigation of the run (core/semantic-executor) instead of the context-only general review. */
+/** How the tool-enabled investigation of the run (core/semantic-executor) is driven. */
 export interface SemanticInvestigationOptions {
   /** The module to run; otherwise the module registered for the plan's method (when there is one). */
   module?: InvestigationModule;
@@ -97,11 +97,16 @@ export interface SemanticInvestigationOptions {
   maxSeconds?: number;
 }
 
-/** A review method: the general review by default; tests (and later executors) pass their own. */
+/** A review method: the investigation of the plan's method by default; tests pass their own. */
 export type SemanticReviewer = (context: SemanticReviewContext) => Promise<ResultSemantic>;
 
 export interface SemanticRunOptions {
   workspacePath: string;
+  /**
+   * Where the review's configuration is read from when it is not the workspace (a CI policy, in governed use): the
+   * same folder the plan was built with. The semantic settings and the instruction files come only from it.
+   */
+  configDir?: string;
   /** Data folder; defaults to resolveHome(). */
   home?: string;
   version: string;
@@ -120,11 +125,9 @@ export interface SemanticRunOptions {
   quality?: string | null;
   /** The plan, when the caller already built it. */
   plan?: SemanticPlan;
-  /** Replaces the general review. */
+  /** Replaces the investigation of the plan's method. */
   review?: SemanticReviewer;
-  /** Seams of the general review (a fake provider in tests). */
-  deps?: SemanticDeps;
-  /** Runs the plan's method as a tool-enabled investigation (also when a module is registered for the method). */
+  /** The module, the seams and the limits of the investigation, instead of the ones the plan's method gives. */
   investigation?: SemanticInvestigationOptions;
   /** The choices this run was started with, kept in its folder so a later run can resume it with the same ones. */
   request?: SemanticRunRequest;
@@ -300,7 +303,7 @@ export async function executeSemanticRun(opts: SemanticRunOptions): Promise<RunR
   const now = opts.now ?? (() => new Date());
   const env = opts.env ?? process.env;
   const home = opts.home ?? resolveHome({ env });
-  const plan = opts.plan ?? buildSemanticPlan({ workspacePath: opts.workspacePath, home, env, now, quality: opts.quality ?? null });
+  const plan = opts.plan ?? buildSemanticPlan({ workspacePath: opts.workspacePath, home, env, now, quality: opts.quality ?? null, ...(opts.configDir ? { configDir: opts.configDir } : {}) });
   if (!plan.ready) throw new SemanticRunError("SEMANTIC_NOT_READY", plan.blockers.map((b) => b.message).join(" "), plan);
   if (opts.runId !== undefined && !isSemanticRunId(opts.runId)) throw new SemanticRunError("BAD_RUN_ID", t("semantic_bad_run_id", { runId: opts.runId }));
 
@@ -416,7 +419,6 @@ export async function executeSemanticRun(opts: SemanticRunOptions): Promise<RunR
           methods: plan.methods.map((m) => m.id).join(","),
           ...(plan.settings.provider ? { provider: plan.settings.provider } : {}),
           ...(plan.settings.model ? { model: plan.settings.model } : {}),
-          ...(plan.settings.scope ? { scope: plan.settings.scope } : {}),
           ...(plan.quality.attached ? { quality: plan.quality.attached } : {}),
         },
         overrides: [],
@@ -526,18 +528,19 @@ export async function executeSemanticRun(opts: SemanticRunOptions): Promise<RunR
     if (type === "stage") checkpoint();
   };
 
-  // A tool-enabled investigation when the caller asks for one or a module is registered for the plan's method; it
+  // The tool-enabled investigation of the module the caller names or the one registered for the plan's method; it
   // needs the resolved scope (its guard decides every read).
   // confirm-by-reproduction gets the earlier run (and findings) its plan names.
   const module = opts.investigation?.module ?? moduleForPlan(plan);
   const investigate: SemanticReviewer | null = module
     ? async (ctx) => {
         if (!ctx.scope) {
-          return { requested: true, state: "unavailable", separateFromDecision: true, provider: plan.settings.provider, model: plan.settings.model, scope: plan.settings.scope, limits: plan.settings.limits, cost: { reported: false, perCall: null, total: null }, calls: 0, reason: "An investigation needs a resolved scope; this plan has none." };
+          return { requested: true, state: "unavailable", separateFromDecision: true, provider: plan.settings.provider, model: plan.settings.model, scope: plan.scope?.resolution?.mode ?? null, limits: plan.settings.limits, cost: { reported: false, perCall: null, total: null }, calls: 0, reason: "An investigation needs a resolved scope; this plan has none." };
         }
         return runInvestigation({
           module,
           workspacePath: ctx.workspacePath,
+          ...(opts.configDir ? { configDir: opts.configDir } : {}),
           runDir: ctx.runDir,
           env: ctx.env,
           signal: ctx.signal,
@@ -553,33 +556,15 @@ export async function executeSemanticRun(opts: SemanticRunOptions): Promise<RunR
         });
       }
     : null;
-  const contextReview: SemanticReviewer = (ctx) =>
-    runSemanticReview(
-      ctx.workspacePath,
-      {
-        env: ctx.env,
-        signal: ctx.signal,
-        onProgress: ctx.onProgress,
-        // Only the subjects to examine and the allowed context reach the provider; the guard decides each file.
-        ...(ctx.scope ? { scope: { paths: ctx.scope.sendPaths, allow: (p: string) => ctx.scope!.allow(p) } } : {}),
-      },
-      opts.deps ?? {},
-    );
-  // A module whose method is also a context-only review (the general review) falls back to it when the provider has
-  // no tool-enabled backend, so providers that only answer one prompt keep their advisory review.
+  // Every method runs as an investigation: a plan whose method has no module (a plan the caller built by hand) sends nothing.
   const review: SemanticReviewer =
     opts.review ??
-    (investigate && module?.contextReviewFallback
-      ? async (ctx) => {
-          const outcome = await investigate(ctx);
-          return outcome.code === "NO_TOOL_BACKEND" ? contextReview(ctx) : outcome;
-        }
-      : investigate) ??
-    contextReview;
+    investigate ??
+    (async () => ({ requested: true, state: "unavailable", separateFromDecision: true, provider: plan.settings.provider, model: plan.settings.model, scope: plan.scope?.resolution?.mode ?? null, limits: plan.settings.limits, cost: { reported: false, perCall: null, total: null }, calls: 0, reason: "No review module is registered for the method of this plan; nothing was sent." }));
   let outcome: ResultSemantic;
   try {
     outcome = controller.signal.aborted
-      ? { requested: true, state: "unavailable", separateFromDecision: true, provider: plan.settings.provider, model: plan.settings.model, scope: plan.settings.scope, limits: plan.settings.limits, cost: { reported: false, perCall: null, total: null }, calls: 0, reason: "cancelled before the review started" }
+      ? { requested: true, state: "unavailable", separateFromDecision: true, provider: plan.settings.provider, model: plan.settings.model, scope: plan.scope?.resolution?.mode ?? null, limits: plan.settings.limits, cost: { reported: false, perCall: null, total: null }, calls: 0, reason: "cancelled before the review started" }
       : await review({ workspacePath: workspace.path, runDir, outputsDir, env, signal: controller.signal, onProgress, scope: scopePrep, plan, emit: emitReviewEvent });
   } catch (error) {
     outcome = {
@@ -588,7 +573,7 @@ export async function executeSemanticRun(opts: SemanticRunOptions): Promise<RunR
       separateFromDecision: true,
       provider: plan.settings.provider,
       model: plan.settings.model,
-      scope: plan.settings.scope,
+      scope: plan.scope?.resolution?.mode ?? null,
       limits: plan.settings.limits,
       cost: { reported: false, perCall: null, total: null },
       calls: 0,

@@ -30,7 +30,7 @@ import type { Plan } from "../plan/types.js";
 import { stepImageResolver } from "../extension/pins.js";
 import { describeAnalysis, planOutputs, prepareAnalysis, verifyInputs, type AnalysisRequest, type PreparedAnalysis } from "./analysis.js";
 import { inputsTraceable, manifestComplete, sourceUnreadable } from "../snapshot/manifest.js";
-import type { AdapterContext, AdapterOutput, CacheableStep, ResultDisabled, ResultPolicy, RunResult, SemanticHook } from "./types.js";
+import type { AdapterContext, AdapterOutput, CacheableStep, ResultDisabled, ResultPolicy, RunResult } from "./types.js";
 import { ChangeAttribution, compareGitStatus, diffManifests, takeGitStatus, takeManifest } from "./workspace-state.js";
 import { startHeartbeat } from "./heartbeat.js";
 import { runCancellation } from "./cancel-request.js";
@@ -126,8 +126,6 @@ export interface RunOptions {
   noWaivers?: boolean;
   /** Extra metrics (unit, numerator, denominator, component, scope, origin). */
   metrics?: RunResult["metrics"];
-  /** The optional semantic review: only present when the run asked for it; runs after the decision. */
-  semantic?: SemanticHook;
   /** Governed runs: the CI policy, recorded in every copy of result.json. */
   policy?: ResultPolicy;
   /** Governed runs: a reduced run never passes (it ends incomplete, exit 2). */
@@ -681,27 +679,6 @@ export async function executeRun(opts: RunOptions): Promise<RunResult> {
   if (entries.length > 0) finalChanges.entries = entries;
   const gitState = compareGitStatus(gitBefore, takeGitStatus(workspace.path, env));
   const result = assemble(output, false, stopped, cancelled, finalChanges, verified, gitState);
-  // The semantic review comes after the decision and cannot change it: whatever it does is only recorded.
-  if (!baseRun && opts.semantic && !cancelled && stopped?.cause !== "budget") {
-    try {
-      result.semantic = await opts.semantic({ workspacePath: prep.path, runDir, env, ...(signal ? { signal } : {}) });
-      // The provenance says with which prompts the semantic review was made (never part of the identity).
-      if (result.semantic.prompts && result.provenance) result.provenance.semanticPrompts = result.semantic.prompts;
-    } catch (error) {
-      result.semantic = {
-        requested: true,
-        state: "unavailable",
-        separateFromDecision: true,
-        provider: null,
-        model: null,
-        scope: null,
-        limits: null,
-        cost: { reported: false, perCall: null, total: null },
-        calls: 0,
-        reason: error instanceof Error ? error.message.slice(0, 300) : "the semantic review failed",
-      };
-    }
-  }
   writePrivateFileAtomic(path.join(runDir, RESULT_FILE), JSON.stringify(result, null, 2) + "\n");
   if (!baseRun) writeRunIdentity(runDir, result, source);
   signal.removeEventListener("abort", onAbort);

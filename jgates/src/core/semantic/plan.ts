@@ -1,4 +1,4 @@
-// The plan of an independent Semantic run: what will run (the methods), with which provider, model, scope and limits,
+// The plan of an independent Semantic run: what will run (the methods), with which provider, model and limits,
 // what it needs first (its own prerequisites: a configured provider and the semantic-gate package) and which Quality
 // report, if any, is attached as evidence. A Semantic-only run never needs a Quality run: the Quality history is not a
 // prerequisite. The plan is deterministic for the same settings (planHash); building it never calls a provider.
@@ -21,24 +21,24 @@ import { TEST_RECIPES } from "../regressions/runner.js";
 import { prepareScopeRun, resolveSemanticScope, scopeControls, type ScopeControls, type ScopeRequest, type SemanticPurpose, type SemanticRigor, type SemanticScopeResolution } from "../semantic-scope/index.js";
 import { semanticRunsDir } from "./store.js";
 import { qualityInputFreshness, type QualityInputFreshness } from "./quality.js";
+import { checkInstructions, instructionProblemMessage, type CustomizedPart, type InstructionSource } from "../semantic-instructions/index.js";
+import { instructionLocation, instructionMethods } from "./instructions.js";
 
 const t = translator("semantic");
 const ts = translator("semantic-scope");
 
-/** The one method of this version: the general review of the semantic-gate package (T15+ add the investigation). */
+/** The general review: the method of the general-review purpose. */
 export const GENERAL_REVIEW = "general-review";
 /** The security-audit baseline (its module arrives with the security baseline; until then a plan names it as unavailable). */
 export const SECURITY_AUDIT = "security-audit";
 
 /** The methods each purpose plans; the scope controls are the same for all of them. */
 export const PURPOSE_METHODS: Readonly<Record<SemanticPurpose, readonly string[]>> = { "general-review": [GENERAL_REVIEW], security: [SECURITY_AUDIT] };
-/** Methods this build can execute as a context-only review (the investigation modules register their own). */
-export const AVAILABLE_METHODS: ReadonlySet<string> = new Set([GENERAL_REVIEW]);
-/** Whether this build can execute a method: a context-only review or a registered investigation module. */
+/** Whether this build can execute a method: its investigation module is registered. */
 export function methodAvailable(id: string): boolean {
-  return AVAILABLE_METHODS.has(id) || investigationModuleFor([id]) !== null;
+  return investigationModuleFor([id]) !== null;
 }
-/** Methods that read the review context from the working tree (a context-only call, or a module's host tools). */
+/** Methods that read the review context from the working tree (through the module's host tools). */
 const WORKING_TREE_METHODS: ReadonlySet<string> = new Set([GENERAL_REVIEW, SECURITY_AUDIT]);
 /**
  * At most this many methods in one selection (each one becomes its own Semantic run): every method of the catalog, so
@@ -48,11 +48,11 @@ export const MAX_SELECTED_METHODS = SEMANTIC_MODULES.length;
 /** A method ID as the CLI, the API and the UI accept it. */
 export const METHOD_ID_PATTERN = "^[a-z][a-z0-9-]{1,63}$";
 
-/** One selectable Semantic method: built-in modules (available or not) and the context-only review. */
+/** One selectable Semantic method: a built-in module, available or not. */
 export interface SemanticMethodInfo {
   id: string;
   title: string;
-  /** Whether this build can execute it (its module was built, or it is a context-only review). */
+  /** Whether this build can execute it (its module was built). */
   available: boolean;
   /** Why it cannot run (its module's material is missing). */
   reason: string | null;
@@ -98,6 +98,18 @@ export interface PlannedMethod {
   selectedBy: "purpose" | "explicit";
   /** The preview of the method's applicability check (the run checks it again with its own settings). */
   applicability: MethodApplicability;
+  /**
+   * Whether the project changes what the method is told (.jgates/ai-review) and which parts: the file and the hash of
+   * each, never the text. The run reads the files again and records what it used.
+   */
+  instructions: PlannedInstructions;
+}
+
+export interface PlannedInstructions {
+  customized: boolean;
+  /** project: the workspace's own files. policy: the files of the CI policy the configuration is read from. */
+  source: InstructionSource;
+  parts: CustomizedPart[];
 }
 
 /** Which earlier run (and, optionally, which of its findings) confirm-by-reproduction starts from (CLI --from, --finding). */
@@ -186,8 +198,7 @@ export interface SemanticPlan {
     state: "off" | "configured" | "invalid";
     provider: string | null;
     model: string | null;
-    scope: string | null;
-    limits: { timeoutSeconds: number; maxContextChars: number; maxCalls: number } | null;
+    limits: { timeoutSeconds: number; maxCalls: number } | null;
     costPerCall: number | null;
     problems: string[];
   };
@@ -204,6 +215,11 @@ export interface SemanticPlan {
 
 export interface SemanticPlanRequest {
   workspacePath: string;
+  /**
+   * Where the review's configuration is read from when it is not the workspace (a CI policy, in governed use): the
+   * semantic settings and the instruction files (.jgates/ai-review) then come only from it.
+   */
+  configDir?: string | null;
   home?: string;
   env?: NodeJS.ProcessEnv;
   now?: () => Date;
@@ -259,7 +275,6 @@ function previewApplicability(
   const checked = ids.filter((id) => modules.get(id));
   for (const id of ids) {
     if (!methodAvailable(id)) out.set(id, { state: "unchecked", reason: "the method is not available in this build" });
-    else if (!modules.get(id)) out.set(id, { state: "always" });
   }
   if (checked.length === 0) return out;
   if (options.resolution.blockers.length > 0) {
@@ -319,14 +334,15 @@ export function buildSemanticPlan(request: SemanticPlanRequest): SemanticPlan {
   const home = request.home ?? resolveHome({ env });
   const workspacePath = path.resolve(request.workspacePath);
   const wsId = workspaceId(workspacePath);
-  const state = readSemanticState(workspacePath, { env });
+  // The folder the review's configuration is read from: the workspace, or a CI policy apart from it (governed use).
+  const location = instructionLocation(workspacePath, request.configDir);
+  const state = readSemanticState(workspacePath, { env, ...(location.governed ? { configDir: location.configDir } : {}) });
   const s = state.settings;
   const settings: SemanticPlan["settings"] = {
     state: state.state,
     provider: state.provider,
     model: state.model,
-    scope: state.scope,
-    limits: s ? { timeoutSeconds: s.timeoutSeconds, maxContextChars: s.maxContextChars, maxCalls: s.maxCalls } : null,
+    limits: s ? { timeoutSeconds: s.timeoutSeconds, maxCalls: s.maxCalls } : null,
     costPerCall: s?.costPerCall ?? null,
     problems: state.problems,
   };
@@ -359,9 +375,18 @@ export function buildSemanticPlan(request: SemanticPlanRequest): SemanticPlan {
   const catalog = semanticMethodCatalog();
   if (methodIds.length > MAX_SELECTED_METHODS) blockers.push({ code: "SEMANTIC_TOO_MANY_METHODS", message: t("semantic_blocker_too_many_methods", { count: methodIds.length, max: MAX_SELECTED_METHODS }) });
   for (const id of methodIds) {
-    if (!catalog.some((m) => m.id === id) && !AVAILABLE_METHODS.has(id)) blockers.push({ code: "SEMANTIC_METHOD_UNKNOWN", message: t("semantic_blocker_method_unknown", { method: id, known: catalog.map((m) => m.id).join(", ") }) });
+    if (!catalog.some((m) => m.id === id)) blockers.push({ code: "SEMANTIC_METHOD_UNKNOWN", message: t("semantic_blocker_method_unknown", { method: id, known: catalog.map((m) => m.id).join(", ") }) });
     else if (!methodAvailable(id)) blockers.push({ code: "SEMANTIC_METHOD_UNAVAILABLE", message: ts("scope_plan_method_unavailable", { method: id }) });
   }
+  // The project's own instructions (.jgates/ai-review of that folder). A file that cannot be used blocks the plan,
+  // whichever method it is for: a review never starts with instructions the person believes are customized and are not.
+  const instructions = checkInstructions(location, instructionMethods());
+  for (const p of instructions.problems) blockers.push({ code: p.code, message: instructionProblemMessage(p) });
+  const instructionsOf = (id: string): PlannedInstructions => {
+    const resolved = instructions.methods.get(id);
+    return { customized: resolved?.customized ?? false, source: instructions.source, parts: resolved?.parts ?? [] };
+  };
+  const backend = investigationBackendOf(state.provider, state.effective?.kind === "connection");
   // The scope is resolved from the scope request alone: purpose, rigor and budget never enter it.
   const resolution = resolveSemanticScope({ workspacePath, request: request.scope ?? null, home, env, methods: methodIds });
   for (const b of resolution.blockers) blockers.push(b);
@@ -375,7 +400,7 @@ export function buildSemanticPlan(request: SemanticPlanRequest): SemanticPlan {
   else if (selected.value && !reproductionPlanned) blockers.push({ code: "SEMANTIC_REPRODUCTION_WITHOUT_METHOD", message: t("semantic_blocker_reproduction_without_method", { method: REPRODUCTION_METHOD }) });
   const selection: ReproductionSelection | null = reproductionPlanned ? ("value" in selected && selected.value ? selected.value : { from: null, findings: [] }) : null;
   const records = new Map<string, Record<string, unknown>>();
-  const applicability = previewApplicability(methodIds, { workspacePath, resolution, rigor, env, home, wsId, reproduction: selection, backend: investigationBackendOf(state.provider, state.effective?.kind === "connection"), settings: s ?? { excludes: [], include: [] }, records });
+  const applicability = previewApplicability(methodIds, { workspacePath, resolution, rigor, env, home, wsId, reproduction: selection, backend, settings: s ?? { excludes: [], include: [] }, records });
   let reproduction: ReproductionPlan | null = null;
   if (selection) {
     const record = records.get(REPRODUCTION_METHOD) ?? null;
@@ -430,13 +455,15 @@ export function buildSemanticPlan(request: SemanticPlanRequest): SemanticPlan {
   }
   const methods: PlannedMethod[] = methodIds.map((id) => {
     const info = catalog.find((m) => m.id === id);
-    return { id, title: info?.title ?? id, available: methodAvailable(id), selectedBy: methodSelection, applicability: applicability.get(id) ?? { state: "unchecked" } };
+    return { id, title: info?.title ?? id, available: methodAvailable(id), selectedBy: methodSelection, applicability: applicability.get(id) ?? { state: "unchecked" }, instructions: instructionsOf(id) };
   });
   const scope = { controls: scopeControls(purpose), resolution };
+  // The instructions a project customized decide the run as well (only then: other plans keep their hash).
+  const customized = methods.filter((m) => m.instructions.customized).map((m) => ({ id: m.id, source: m.instructions.source, parts: m.instructions.parts.map(({ part, mode, sha256 }) => ({ part, mode, sha256 })) }));
   // The hash covers what decides the run: the method IDs, never the applicability preview (the run checks it again).
   // The purpose is only a shortcut for a method list, so it never enters the hash: `--purpose security` and `--method security-audit` plan the same run.
   // The earlier run a reproduction starts from decides that run too (only then: other plans keep their hash).
-  const planHash = contentHash({ v: 2, gate: "semantic", workspace: workspacePath, methods: methodIds.map((id) => ({ id })), settings, quality: attached, rigor, budget, scopeHash: resolution.scopeHash, ...(selection && (selection.from || selection.findings.length > 0) ? { reproduction: selection } : {}) });
+  const planHash = contentHash({ v: 2, gate: "semantic", workspace: workspacePath, methods: methodIds.map((id) => ({ id })), settings, quality: attached, rigor, budget, scopeHash: resolution.scopeHash, ...(selection && (selection.from || selection.findings.length > 0) ? { reproduction: selection } : {}), ...(customized.length > 0 ? { instructions: customized } : {}) });
   return {
     schemaVersion: 1,
     gate: "semantic",

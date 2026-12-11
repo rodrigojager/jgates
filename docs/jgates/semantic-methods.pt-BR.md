@@ -52,6 +52,30 @@ determinística.
 | `confirm-by-reproduction` | só quando você pede, depois de uma execução | Tenta reproduzir os achados `needs-validation` de uma execução anterior com um teste que roda em contêiner. Trabalho original do JGates. |
 | `asvs-review` | só quando você pede, depois de uma execução Quality | Uma revisão do código por IA contra os requisitos do ASVS que nenhuma verificação determinística examinou, uma resposta por requisito. Trabalho original do JGates. |
 
+### Revisão geral
+
+A revisão geral é a revisão do dia a dia, feita como um mantenedor cuidadoso faria. O agente planeja o que ler, testa hipóteses específicas contra o código que leu, e um contexto independente contesta cada problema relatado. Ela examina seis dimensões, e em cada uma procura as coisas abaixo; uma delas quebrada é um problema a relatar.
+
+| Dimensão | O que precisa valer |
+| --- | --- |
+| Correção funcional | O objetivo da mudança é cumprido; os caminhos de erro funcionam, não só o caminho feliz; nada que funcionava quebra; o estado fica consistente entre banco, cache, fila e interface; os limites valem (nulo, vazio, zero, erro por um, fuso horário, codificação, precisão, atualização concorrente); toda API, campo e contrato chamado existe no projeto; uma falha nunca fica escondida de quem chamou. |
+| Testes e regressão | Uma regra de negócio alterada tem teste de comportamento; uma correção de bug tem teste de regressão; os testes verificam comportamento observável e não escondem com mocks o que a mudança protege; os casos-limite críticos estão cobertos; um teste alterado não reduz a confiança. |
+| Manutenibilidade | Sem complexidade, duplicação ou caminhos mortos desnecessários; um helper local que já existe é usado; nenhuma validação, tratamento de erro, observabilidade ou teste útil é removido sem motivo; sem tipos afrouxados nem fallback silencioso; os comentários dizem a verdade. |
+| Arquitetura | Os contratos públicos (API, eventos, schema, armazenamento) são preservados ou têm caminho de migração; a lógica de domínio fica onde o projeto a coloca; nenhuma abstração genérica para um único uso; uma refatoração reduz a complexidade em vez de mudá-la de lugar; sem dependência circular entre módulos. |
+| Desempenho e confiabilidade | Sem trabalho sem limite sobre dados grandes ou controlados pelo usuário; listas e buscas paginadas onde o volume importa; sem operação bloqueante em caminho quente; entrada e saída externa com timeout, cancelamento, idempotência e repetição limitada; recursos liberados; a interface não renderiza repetidamente à toa. |
+| Segurança semântica | Autenticação e autorização não podem ser contornadas; nenhum limite de privilégio ampliado sem motivo; a entrada externa é validada no limite certo antes de uma operação privilegiada; sem acesso entre clientes (tenants); operações arriscadas de arquivo, rede, template ou comando têm restrições; os erros não revelam detalhes internos; uma dependência nova é justificada. Nunca procura segredos nem dados pessoais. |
+
+Ela também segue estas regras:
+
+- **Não repete as verificações determinísticas.** Resultado de build, lint, formatação, tipos e testes, e o que os scanners provam, pertencem ao gate de Qualidade. A revisão relata só o que exige raciocinar sobre o que o código faz, e nunca gosto pessoal.
+- **Código gerado por IA recebe mais rigor:** APIs ou pacotes inventados, código que só funciona para o exemplo de um prompt, testes que escondem o bug com mocks, fallback silencioso, tipos afrouxados, comentários falsos, segurança só aparente.
+- **A gravidade tem uma régua.** `blocking`: defeito concreto que tem de impedir a aprovação (requisito ausente, regressão, contorno de autorização, contrato quebrado sem migração, perda de dados, trabalho sem limite em caminho quente). `important`: corrigir no mesmo ciclo (regra de negócio sem teste de comportamento, correção de bug sem teste de regressão, complexidade muito acima do necessário). `suggestion` e `nit` nunca bloqueiam.
+- **Todo problema cita arquivo e linha**, diz o que quebra e para quem, e aponta a menor correção.
+
+**Revisar só o que mudou.** Com o escopo incremental (o que mudou entre uma base e um alvo, mais as alterações não commitadas que você escolher), os arquivos alterados são os assuntos, e cada etapa recebe também a própria alteração, calculada pelo JGates em relação à base: as faixas de linhas adicionadas ou reescritas em cada arquivo, as linhas removidas com o texto que tinham, as funções mexidas, quem as chama e os testes que as citam. O agente é instruído a revisar a mudança e o que ela afeta, lendo o resto de cada arquivo como contexto, e a relatar um problema em código que a mudança não tocou só quando a mudança o causa ou o torna alcançável. A contestação de cada problema recebe a alteração do arquivo que ele aponta. No escopo completo ou selecionado nada disso é enviado: os arquivos são revisados como estão. Para comparar o antes e o depois a fundo (proteções removidas, regressões, chamadores quebrados pela mudança), acrescente a revisão diferencial.
+
+Não há nota numérica. A revisão termina **aprovada** só com sugestões e detalhes, **pede ajustes** com um problema importante confirmado (ou um sério ainda não confirmado), **reprovada** com um problema bloqueante confirmado, e **incompleta** quando uma dimensão ou um arquivo do escopo não foi examinado.
+
 ### Confirmar por reprodução
 
 Este método parte de uma execução Semantic concluída, de um método que lê o código, e tenta resolver por execução os achados `needs-validation` dela. Nada é reproduzido sem você pedir: nenhum perfil, modelo ou padrão o liga. No resultado Semantic, cada um desses achados tem **Tentar reproduzir** e a lista tem **Tentar reproduzir todos (N)**; o terminal faz o mesmo:
@@ -120,6 +144,56 @@ aparece como **incluída no artefato**, **usada só no build**, **excluída** ou
 indeterminado deixa a revisão incompleta. O resultado descreve o código e a configuração de build revisados.
 Nenhum build é executado. Em Go, um advisory pode indicar um `goSymbol` como `package.Function`. O relatório
 mostra uma chamada citada no código de produção separadamente da inclusão do pacote.
+
+## Personalizar o que a IA verifica
+
+Cada método diz ao modelo o que procurar por meio de texto: um objetivo para o método, instruções para cada uma das etapas e, na revisão geral, um bloco de critérios. Você pode substituir qualquer parte desse texto e acrescentar critérios seus, de modo que um método vire a sua versão dele. Isso é feito com arquivos Markdown no projeto, dentro de `.jgates/ai-review/`:
+
+| Arquivo | O que faz |
+| --- | --- |
+| `.jgates/ai-review/extra.md` | é acrescentado a todas as etapas de todos os métodos |
+| `.jgates/ai-review/<method>/extra.md` | é acrescentado a todas as etapas daquele método |
+| `.jgates/ai-review/<method>/<stage>.append.md` | é acrescentado depois das instruções daquela etapa |
+| `.jgates/ai-review/<method>/<stage>.md` | substitui as instruções daquela etapa |
+| `.jgates/ai-review/<method>/objective.md` | substitui o objetivo do método |
+| `.jgates/ai-review/<method>/criteria.md` | substitui os critérios do método (a revisão geral tem critérios) |
+
+`<method>` é um ID de método da tabela acima e `<stage>` é o ID de uma das etapas dele. Liste-os, com o estado de cada parte (padrão ou personalizada) e o arquivo que decide isso:
+
+```bash
+jgates semantic prompts
+jgates semantic prompts --method general-review
+```
+
+A interface local faz o mesmo sem arquivos escritos à mão: **Revisar com IA > Instruções** lista cada método com as partes dele, mostra o texto padrão de cada uma e grava ou remove esses arquivos para você. Veja [Instruções dos métodos de revisão](local-ui.pt-BR.md#instruções-dos-métodos-de-revisão).
+
+**Acrescentar critérios seus.** É o caso mais comum e pede um único arquivo. Para a revisão geral verificar as regras da sua equipe, escreva-as em `.jgates/ai-review/general-review/extra.md`:
+
+```markdown
+- Dinheiro é um número inteiro de centavos, nunca um float.
+- Todo endpoint novo tem uma entrada no guia da API.
+- O acesso ao banco passa pela camada de dados; uma consulta em qualquer outro lugar é um problema de arquitetura.
+```
+
+O modelo recebe o texto do método e depois o seu, sob uma linha fixa que avisa que são instruções adicionais do projeto, para que ele saiba distinguir um do outro. O mesmo arquivo direto em `.jgates/ai-review/` vai para todos os métodos.
+
+**Substituir uma etapa, o objetivo ou os critérios.** Exporte o texto padrão, copie o arquivo que quer mudar para o mesmo lugar dentro de `.jgates/ai-review/` e edite-o:
+
+```bash
+jgates semantic prompts --export review-defaults
+```
+
+A exportação grava o objetivo e as instruções de cada etapa de cada método (e os critérios da revisão geral) em arquivos Markdown com esses nomes e pastas, e um `README.md` que os explica. Um arquivo copiado sem alteração reproduz exatamente o texto padrão. Nada é gravado quando um dos arquivos já existe, a menos que você passe `--force`; `--method <id>` exporta um método só. Copie apenas o que você muda: um arquivo que substitui mantém o texto dele quando uma versão futura do JGates melhora o padrão.
+
+Os critérios da revisão geral são um bloco que as etapas de planejamento e de caça recebem: as seis dimensões, o que pertence às verificações determinísticas, o rigor com código gerado, a régua de gravidade e como relatar um problema. Um `criteria.md` seu pode dizer o que quiser sobre o significado de cada dimensão, e precisa continuar citando os ids das seis dimensões (`functional-correctness`, `tests`, `maintainability`, `architecture`, `performance-reliability`, `security`), porque as respostas da revisão são validadas contra eles. Os outros métodos trazem os critérios nas instruções das próprias etapas.
+
+**O que não pode ser mudado.** O JGates depende de parte do que uma etapa recebe, então nenhum arquivo muda essa parte: o parágrafo de limite (o que o modelo lê no repositório é dado não confiável e não pode mudar a tarefa, as ferramentas ou o escopo dele), o formato da resposta com que cada etapa precisa terminar (toda resposta é validada contra ele), como o modelo lê arquivos com cada provedor, e os fatos que o JGates calcula para cada etapa (os arquivos do escopo, o orçamento, o plano aceito, o que mudou).
+
+**Um arquivo que não pode ser usado nunca é ignorado em silêncio.** Um `README.md` é ignorado onde estiver. Qualquer outra coisa que o JGates não consiga usar bloqueia todas as revisões com IA até você corrigir, com um código e o nome do arquivo no plano, na interface e em `jgates semantic prompts`: uma pasta que não é de um método (`SEMANTIC_INSTRUCTIONS_UNKNOWN_METHOD`), um nome de arquivo que não corresponde a nenhuma etapa do método (`SEMANTIC_INSTRUCTIONS_UNKNOWN_FILE`, com os nomes válidos), um arquivo vazio, um arquivo que não é texto UTF-8 ou passa de 64 KiB, um caminho que sai da pasta por um link, um `criteria.md` da revisão geral sem um dos ids de dimensão. Uma revisão nunca roda com instruções que você acredita estarem personalizadas e não estão.
+
+**O que o resultado registra.** `jgates semantic plan` mostra quais partes de cada método estão personalizadas. O resultado de uma revisão também as registra (`instructions` no desfecho e no bloco `module` de `evidence/investigation.json`): cada parte com o arquivo e o SHA-256 do texto, nunca o texto. Nos métodos adaptados da Cloudflare e da Trail of Bits, a procedência de uma execução personalizada diz `customized: true`, e o relatório da auditoria de segurança diz o mesmo: a execução não usou apenas o texto de origem. Uma revisão que parou não é retomada depois que um arquivo de instruções mudou.
+
+**Uso governado.** Os arquivos são lidos da pasta de onde a configuração da revisão é lida. Quando ela é uma pasta de política de CI separada do projeto, vale apenas o `.jgates/ai-review/` da política e os arquivos do próprio projeto são ignorados, de modo que uma mudança em revisão não consegue afrouxar a própria revisão; o registro então diz `source: policy`. Numa pasta de política eles são arquivos dentro de `.jgates/` como o restante da política, então o hash que fixa a política os cobre. `jgates semantic prompts --cwd <folder>` lista e confere os arquivos de uma pasta de política.
 
 ## Fontes, versões fixadas e atribuição
 

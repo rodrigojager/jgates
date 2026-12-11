@@ -201,6 +201,39 @@ async function workspaceIdOf(fixture: Fixture): Promise<string> {
   return mod.workspaceId(fixture.dir);
 }
 
+test("the header keeps a finished validation until its result has been viewed", async ({ page }) => {
+  await withServer(page, async ({ fixture, base }) => {
+    const workspace = await workspaceIdOf(fixture);
+    await page.goto(`${base}#/preferences`);
+    const results = page.locator(".top-actions").getByRole("link", { name: "Conferir resultados" });
+    await expect(results).toHaveCount(0);
+    writeStoredRun(fixture, workspace, storedResult({ partial: true }));
+    const heartbeat = path.join(fixture.home, "workspaces", workspace, "runs", RUN_ID, "heartbeat.json");
+    const now = new Date().toISOString();
+    fs.writeFileSync(heartbeat, JSON.stringify({ schemaVersion: 1, pid: process.pid, startedAt: now, updatedAt: now }));
+    await page.reload();
+    const follow = page.locator(".top-actions").getByRole("link", { name: "Acompanhar a execução" });
+    await expect(follow).toHaveAttribute("href", `#/runs/${RUN_ID}`);
+    await expect(results).toHaveCount(0);
+    await follow.click();
+    await expect(page.getByTestId("run-head")).toBeVisible();
+    await expect(follow).toHaveCount(0);
+    await page.goBack();
+    await expect(follow).toBeVisible();
+    writeStoredRun(fixture, workspace, storedResult({}));
+    await expect(results).toHaveAttribute("href", `#/validations/result/${RUN_ID}`);
+    await page.reload();
+    await results.click();
+    await expect(page.getByTestId("result-banner")).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(/#\/preferences$/);
+    await expect(results).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    await expect(results).toHaveCount(0);
+  });
+});
+
 test("a reduced approval has its own badge, the list of what was turned off, and an unmeasured metric is not 0%", async ({ page }) => {
   await withServer(page, async ({ fixture, base }) => {
     writeStoredRun(

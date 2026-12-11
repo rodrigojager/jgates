@@ -151,8 +151,7 @@ function catalogIdentity(entry: ProviderEntry): string {
   const names = new Set([entry.apiKeyEnv.value, known?.name, ...(known?.alternates ?? [])]);
   const keys = [...names].map((name) => name ? resolveSecret(name)?.value : undefined);
   return crypto.createHash("sha256").update(JSON.stringify([
-    entry.name, entry.baseUrl, entry.model.value, entry.apiKeyEnv, entry.headers, entry.allowInsecureHttp,
-    entry.name === "ollama" ? process.env.OLLAMA_HOST : undefined, keys,
+    entry.name, entry.baseUrl, entry.model.value, entry.apiKeyEnv, entry.headers, entry.allowInsecureHttp, keys,
   ])).digest("hex");
 }
 
@@ -364,7 +363,7 @@ export const routes: RouteDefinition[] = [
     },
   },
   {
-    // The agent CLIs (claude-code, codex-cli, opencode, gemini-cli): installed (path, version), logged in (the CLI's own
+    // The agent CLIs (claude-code, codex-cli, opencode, antigravity-cli): installed (path, version), logged in (the CLI's own
     // status command, bounded in time; no credential is read) and the models each offers. Reads only: every mode.
     // Answers from the in-memory detection cache (no process is started for a CLI with a fresh entry; each CLI carries
     // its `checkedAt`). ?models=0 leaves the model listings out; ?refresh=1 detects again and replaces the entries;
@@ -401,7 +400,7 @@ export const routes: RouteDefinition[] = [
   },
   {
     // Opens a new visible terminal running the CLI's own login command (claude auth login, codex login, opencode auth
-    // login, gemini). JGates never logs in nor reads a credential; the screen checks the status again afterwards.
+    // login, agy login). JGates never logs in nor reads a credential; the screen checks the status again afterwards.
     // Refused in the governed mode and while a CI policy is edited, like every change of the user's settings.
     method: "POST",
     path: "/api/providers/:name/login",

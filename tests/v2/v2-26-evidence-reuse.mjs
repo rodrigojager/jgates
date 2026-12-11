@@ -2,27 +2,20 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
-import { APPROVED, codes, ids, load, plan, setupRepo } from "./fixtures/semantic-scope/helpers.mjs";
+import { codes, ids, load, plan, setupRepo } from "./fixtures/semantic-scope/helpers.mjs";
 
-// V2-26: reuse of prior evidence only after current checks. A first Semantic run (full scope, fake provider) examines
-// the project; the provider leaves a finding that needs validation on src/routes/users.js. Planning again with that run
+// V2-26: reuse of prior evidence only after current checks. A first Semantic run (full scope, scripted provider) examines
+// the project; the reviewer leaves a finding that needs validation on src/routes/users.js. Planning again with that run
 // as baseline reuses the unchanged route that imports the guard while the guard is unchanged; after the guard changes,
 // the same route is invalidated (its protection changed) and examined again, while a route that does not import the
 // guard is still reused. The unresolved prior unit is never carried as covered, and a second run sends only what it
 // examines now (reused files do not reach the provider).
 
-const NEEDS_VALIDATION = {
-  status: "APPROVED",
-  score: 90,
-  hardBlockers: [],
-  findings: [{ severity: "suggestion", category: "security", message: "The user lookup may need a tenant check.", path: "src/routes/users.js", confirmation: "needs-validation" }],
-};
-
 test("V2-26: evidence is reused for an unchanged file only while its guard is unchanged, invalidated after the guard changes, and an unresolved prior unit is never carried", async () => {
   const p = setupRepo("v2-26", { provider: true });
   try {
     // Run 1: the whole project, with a finding that needs validation on users.js.
-    p.answer(NEEDS_VALIDATION);
+    p.reviewer(plan(p, "--scope", "full"), { needsValidation: "src/routes/users.js" });
     const first = p.cli("semantic", "run", "--scope", "full", "--json");
     assert.ok(first.doc, first.out + first.err);
     assert.equal(first.doc.gate, "semantic");
@@ -79,12 +72,11 @@ test("V2-26: evidence is reused for an unchanged file only while its guard is un
     assert.ok(changed.reuse.notCarried.some((u) => u.id === "src/routes/users.js"));
 
     // Run 2 with the baseline: only what is examined now reaches the provider; reused files do not.
-    p.answer(APPROVED);
-    p.clearPrompts();
+    p.reviewer(plan(p, "--scope", "full", "--baseline", run1));
     const second = p.cli("semantic", "run", "--scope", "full", "--baseline", run1, "--json");
     assert.ok(second.doc, second.out + second.err);
     assert.equal(second.doc.semanticRun.outcome.state, "completed", JSON.stringify(second.doc.semanticRun.outcome));
-    const sent = p.sentPrompts().join("\n");
+    const sent = p.sent(second.doc);
     assert.ok(sent.includes("src/routes/orders.js"), "the invalidated route is sent again");
     assert.ok(sent.includes("src/auth/guard.js"));
     assert.ok(sent.includes("src/routes/users.js"), "the unresolved unit is examined again");

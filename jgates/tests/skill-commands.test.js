@@ -40,10 +40,7 @@ const SKILL_FILES = [
   ["jgates", "skill", "SKILL.md"],
   ["use-jgates-quality", "SKILL.md"],
   ["use-jgates-quality", "agents", "openai.yaml"],
-  ["use-jgates-semantic", "SKILL.md"],
-  ["use-jgates-semantic", "agents", "openai.yaml"],
   ["quality-gate", "skill", "quality-gate.md"],
-  ["semantic-gate", "templates", "semantic-review-skill.md"],
 ];
 
 /** Every `jgates ...` command line of a skill: fenced code lines and inline code spans. */
@@ -99,24 +96,23 @@ test("the jgates skill states that reduced and incomplete are not approval", () 
   assert.match(text, /never ends the cycle as approved/);
 });
 
-test("the component skill folders are named use-jgates-quality and use-jgates-semantic, and each name matches its folder", () => {
-  for (const folder of ["use-jgates-quality", "use-jgates-semantic"]) {
+test("the component skill folder is named use-jgates-quality, and its name matches its folder", () => {
+  for (const folder of ["use-jgates-quality"]) {
     const text = read(folder, "SKILL.md");
     const name = /^---\r?\n[\s\S]*?^name:\s*(\S+)\s*$/m.exec(text)?.[1];
     assert.equal(name, folder, `${folder}/SKILL.md: the front matter name must match the folder`);
     assert.ok(fs.existsSync(path.join(root, folder, "agents", "openai.yaml")), `${folder} keeps agents/openai.yaml`);
   }
-  for (const old of ["use-quality-gate", "use-semantic-gate"]) {
-    assert.equal(fs.existsSync(path.join(root, old)), false, `${old} was renamed and must not come back`);
+  for (const old of ["use-quality-gate", "use-semantic-gate", "use-jgates-semantic"]) {
+    assert.equal(fs.existsSync(path.join(root, old)), false, `${old} was renamed or removed and must not come back`);
   }
   const pkg = JSON.parse(read("package.json"));
-  for (const folder of ["use-jgates-quality/", "use-jgates-semantic/"]) assert.ok(pkg.files.includes(folder), `package.json ships ${folder}`);
+  for (const folder of ["use-jgates-quality/"]) assert.ok(pkg.files.includes(folder), `package.json ships ${folder}`);
 });
 
-test("the three component skills mention jgates and the fix loop and keep the component commands", () => {
+test("the component skills mention jgates and the fix loop and keep the component commands", () => {
   const skills = [
     { file: ["use-jgates-quality", "SKILL.md"], current: ["quality-gate . --scope changed", "jgates doctor"] },
-    { file: ["use-jgates-semantic", "SKILL.md"], current: ["semantic-gate run --scope changed", "semantic-gate status"] },
     { file: ["quality-gate", "skill", "quality-gate.md"], current: ["quality-gate . --scope changed", "jgates doctor"] },
   ];
   for (const { file, current } of skills) {
@@ -131,7 +127,7 @@ test("the three component skills mention jgates and the fix loop and keep the co
 test("the jgates commands cited in the current skills exist in help --json", () => {
   const doc = helpJson();
   const byName = new Map(doc.commands.map((c) => [c.name, new Set(c.options.map((o) => o.name))]));
-  for (const file of [["use-jgates-quality", "SKILL.md"], ["use-jgates-semantic", "SKILL.md"], ["quality-gate", "skill", "quality-gate.md"]]) {
+  for (const file of [["use-jgates-quality", "SKILL.md"], ["quality-gate", "skill", "quality-gate.md"]]) {
     for (const line of jgatesLines(read(...file))) {
       const tokens = line.split(/\s+/);
       assert.ok(byName.has(tokens[1]), `unknown command in ${file.join("/")}: ${line}`);

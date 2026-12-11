@@ -1,6 +1,6 @@
 # quality-gate
 
-`quality-gate` is the quality gate of [JGates](../README.md): a deterministic check of a repository (budgets for file and change size, linters, security scanners, duplication, infrastructure files, test and coverage evidence) that ends in a score and a decision. It does not call any AI model; the optional AI review is the [semantic gate](../semantic-gate/README.md).
+`quality-gate` is the quality gate of [JGates](../README.md): a deterministic check of a repository (budgets for file and change size, linters, security scanners, duplication, infrastructure files, test and coverage evidence) that ends in a score and a decision. It does not call any AI model; the optional AI review is the [semantic gate](../docs/jgates/semantic-gate.en.md).
 
 ## How JGates uses it
 

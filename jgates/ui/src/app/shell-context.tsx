@@ -12,6 +12,8 @@ export interface ShellInfo {
   git: { branch: string | null; detached: boolean; commit: string | null; dirty: boolean | null } | null;
   runs: {
     count: number;
+    latestResultId?: string | null;
+    activeRunId?: string | null;
     /**
      * The validation this server runs. `id` is what `#/runs/<id>` follows: the job (`job_...`) of a validation started
      * alone, or the run (`run_...`) of the Quality gate of a sequence started by this server.

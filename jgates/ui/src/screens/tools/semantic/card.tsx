@@ -8,6 +8,7 @@ import { FormRenderer } from "../../../forms/FormRenderer";
 import { intentsOf, withPending, type FieldView, type FormView, type Pending } from "../../../forms/model";
 import { t } from "../../../i18n";
 import { PROVIDER_STEP_HREF } from "../../semantic-setup/provider-model";
+import { ProviderName } from "../../../components/brand-icons";
 
 type Origin = "project" | "user" | "default" | "unset";
 interface FieldValue {
@@ -19,7 +20,7 @@ interface SemanticField {
   id: string;
   path: string[];
   documentPath: string;
-  widget: "boolean" | "provider" | "text" | "select" | "number" | "string-list";
+  widget: "boolean" | "provider" | "text" | "select" | "number";
   schema: Record<string, any>;
   state: "set" | "inherited" | "unrecognized";
   value?: unknown;
@@ -45,14 +46,12 @@ interface SemanticInfo {
   state: "off" | "configured" | "invalid";
   provider: string | null;
   model: string | null;
-  scope: "changed" | "full" | "paths" | null;
   problems: string[];
   effective: { kind: string; baseUrl: FieldValue; model: FieldValue; apiKeyEnv: FieldValue } | null;
-  limits: { timeoutSeconds: number; maxContextChars: number; maxCalls: number } | null;
+  limits: { timeoutSeconds: number; maxCalls: number } | null;
   cost: { reported: boolean; perCall: number | null };
   configFile: string;
   configKey: string;
-  requestFlag: string;
   form: SemanticForm;
 }
 
@@ -63,16 +62,12 @@ const LAYOUT: Record<string, { group: "common" | "advanced"; section: string; or
   enabled: { group: "common", section: "provider", order: 1 },
   provider: { group: "common", section: "provider", order: 2 },
   model: { group: "common", section: "provider", order: 3 },
-  scope: { group: "common", section: "scope", order: 4 },
-  paths: { group: "common", section: "scope", order: 5 },
-  threshold: { group: "common", section: "approval", order: 6 },
-  timeoutSeconds: { group: "common", section: "limits", order: 7 },
-  maxCalls: { group: "common", section: "limits", order: 8 },
-  maxContextChars: { group: "advanced", section: "limits", order: 9 },
-  baseUrl: { group: "advanced", section: "gateway", order: 10 },
+  timeoutSeconds: { group: "common", section: "limits", order: 4 },
+  maxCalls: { group: "common", section: "limits", order: 5 },
+  baseUrl: { group: "advanced", section: "gateway", order: 6 },
 };
-const DEFAULTS: Record<string, unknown> = { enabled: true, scope: "changed", threshold: 90, timeoutSeconds: 120, maxCalls: 4, maxContextChars: 160_000 };
-const UNITS: Record<string, string> = { threshold: "semantic_unit_score", timeoutSeconds: "semantic_unit_seconds", maxContextChars: "semantic_unit_chars" };
+const DEFAULTS: Record<string, unknown> = { enabled: true, timeoutSeconds: 120, maxCalls: 4 };
+const UNITS: Record<string, string> = { timeoutSeconds: "semantic_unit_seconds" };
 
 /**
  * The fields of the card as the forms engine shows them (FormRenderer): the server sends the state of each field in the
@@ -98,7 +93,7 @@ function formViewOf(info: SemanticInfo): FormView {
       widget: f.widget === "provider" ? "select" : f.widget,
       order: layout.order,
       unit: UNITS[f.id] ? t(UNITS[f.id] as string) : null,
-      example: f.id === "paths" ? "src/" : null,
+      example: null,
       ordered: false,
       schema,
       state: f.state,
@@ -118,7 +113,7 @@ function formViewOf(info: SemanticInfo): FormView {
     available: form.available,
     unavailable: form.unavailable ? { ...form.unavailable, position: null } : null,
     editable: form.editable,
-    sections: ["provider", "scope", "approval", "limits", "gateway"].map((id) => ({ id, label: t(`semantic_s_${id}`) })),
+    sections: ["provider", "limits", "gateway"].map((id) => ({ id, label: t(`semantic_s_${id}`) })),
     fields,
     unsupported: [],
   };
@@ -225,7 +220,7 @@ export function SemanticCard() {
         </span>
       </div>
       <p className="small">{t("semantic_lead")}</p>
-      <p className="small">{d.state === "off" ? t("semantic_off_hint", { key: d.configKey, file: d.configFile }) : t("semantic_configured_hint", { flag: d.requestFlag })}</p>
+      <p className="small">{d.state === "off" ? t("semantic_off_hint", { key: d.configKey, file: d.configFile }) : t("semantic_configured_hint")}</p>
       {d.problems.length > 0 ? (
         <div className="notice warn" role="status">
           <Icon name="alert" />
@@ -241,19 +236,17 @@ export function SemanticCard() {
       ) : null}
       <dl className="kv">
         <dt>{t("semantic_provider")}</dt>
-        <dd data-testid="semantic-provider">{d.provider ?? t("semantic_not_set")}</dd>
+        <dd data-testid="semantic-provider">{d.provider ? <ProviderName provider={d.provider} /> : t("semantic_not_set")}</dd>
         <dt>{t("semantic_model")}</dt>
         <dd data-testid="semantic-model">
           {d.model ?? t("semantic_not_set")} {d.effective?.model.value ? <span className="muted">({t(`semantic_origin_${d.effective.model.origin}`)})</span> : null}
         </dd>
         <Effective label={t("semantic_base_url")} field={d.effective?.baseUrl} />
         <Effective label={t("semantic_key_name")} field={d.effective?.apiKeyEnv} />
-        <dt>{t("semantic_scope")}</dt>
-        <dd>{d.scope ? t(`semantic_scope_${d.scope}`) : t("semantic_not_set")}</dd>
         {d.limits ? (
           <>
             <dt>{t("semantic_limits")}</dt>
-            <dd>{t("semantic_limits_value", { seconds: d.limits.timeoutSeconds, calls: d.limits.maxCalls, chars: d.limits.maxContextChars })}</dd>
+            <dd>{t("semantic_limits_value", { seconds: d.limits.timeoutSeconds, calls: d.limits.maxCalls })}</dd>
           </>
         ) : null}
         <dt>{t("semantic_cost")}</dt>

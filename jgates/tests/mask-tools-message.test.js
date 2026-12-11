@@ -4,11 +4,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 // The message of a tool status can echo what the tool found. JGates masks it (built-in shapes and secrets) before it
-// shows it, in pii fix, pii check and the semantic gate result, in text and in JSON. Values are synthetic and assembled
-// from parts so the repository gates do not flag this source.
+// shows it, in pii fix and pii check, in text and in JSON. Values are synthetic and assembled from parts so the
+// repository gates do not flag this source.
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "..", "..");
@@ -16,7 +16,6 @@ const DIST = path.resolve(here, "..", "dist");
 const MAIN = path.join(DIST, "cli", "main.js");
 const VENV_BIN = path.join(repo, ".venv", process.platform === "win32" ? "Scripts" : "bin");
 const PYTHON = path.join(VENV_BIN, process.platform === "win32" ? "python.exe" : "python");
-const { runSemanticReview, loadGate } = await import(pathToFileURL(path.join(DIST, "adapters", "semantic-gate", "index.js")).href);
 
 const join = (...parts) => parts.join("");
 const CPF = join("529", ".982", ".247", "-25");
@@ -49,10 +48,7 @@ function project() {
     path.join(dir, ".jgates", "pii.yml"),
     ["schemaVersion: 1", "tools:", "  fake:", `    command: ${JSON.stringify(process.execPath)}`, `    args: ${JSON.stringify([script])}`, "    timeoutSeconds: 60", "fix:", "  tools: [fake]", '  excludes: [".jgates/**"]', ""].join("\n"),
   );
-  fs.writeFileSync(
-    path.join(dir, "jgates.yml"),
-    ["schemaVersion: 1", "extensions:", "  semantic-gate:", "    provider: command", "    model: fake-model", "    masking:", "      tools: [fake]", ""].join("\n"),
-  );
+  fs.writeFileSync(path.join(dir, "jgates.yml"), "schemaVersion: 1\n");
   git("add", "-A");
   git("commit", "-qm", "base");
   fs.writeFileSync(path.join(dir, "clients.txt"), `client: ${CPF}\n`);
@@ -83,20 +79,3 @@ for (const cmd of [["pii", "fix", "--yes"], ["pii", "check"]]) {
     });
   }
 }
-
-test("the semantic gate result shows the tool message masked", async () => {
-  const p = project();
-  const real = await loadGate();
-  const gate = {
-    ...real,
-    collectGitReviewContext: async () => ({
-      repoRoot: "/repo", scope: "changed", paths: [], excludes: [], includes: [], ignoreFiles: [], statusShort: " M a.js", diffStat: "", stagedDiffStat: "", commandsExecuted: [],
-      changedFiles: [{ changeKinds: ["unstaged"], path: "a.js", diff: "+x\n" }], warnings: [],
-    }),
-  };
-  const r = await runSemanticReview(p.dir, { env: process.env }, { loadGate: async () => gate, callProvider: async () => ({ text: "{}", raw: null }) });
-  assert.equal(r.state, "unavailable", JSON.stringify(r));
-  assert.match(r.reason, /reported an error/);
-  assert.match(r.reason, /\[MASKED:cpf\]/);
-  assertMasked(JSON.stringify(r), "the semantic result");
-});

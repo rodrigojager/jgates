@@ -48,6 +48,30 @@ an AI reading of the source, not a deterministic check.
 | `confirm-by-reproduction` | only when you ask, after a run | Tries to reproduce the `needs-validation` findings of an earlier run with a test that runs in a container. Original JGates work. |
 | `asvs-review` | only when you ask, after a Quality run | An AI review of the source against the ASVS requirements that no deterministic check examined, one answer per requirement. Original JGates work. |
 
+### General review
+
+The general review is the everyday review, as a careful maintainer would do it. The agent plans what to read, tests focused hypotheses against the code it read, and an independent context challenges each problem it reported. It examines six dimensions, and in each one it looks for the things below; one of them broken is a problem to report.
+
+| Dimension | What must hold |
+| --- | --- |
+| Functional correctness | The objective of the change is met; error paths work, not only the happy path; nothing that worked is broken; state stays consistent between database, cache, queue and interface; boundaries hold (null, empty, zero, off-by-one, timezone, encoding, precision, concurrent update); every called API, field and contract exists in the project; a failure is never hidden from the caller. |
+| Tests and regression | A changed business rule has a behavior-level test; a bug fix has a regression test; tests assert observable behavior and do not mock away what the change protects; critical edge cases are covered; a changed test does not lower confidence. |
+| Maintainability | No needless complexity, duplication or dead paths; an existing local helper is used; no useful validation, error handling, observability or test is removed without a reason; no relaxed types or silent fallbacks; comments are true. |
+| Architecture | Public contracts (API, events, schema, storage) are preserved or have a migration path; domain logic stays where the project puts it; no abstraction that is generic for one use; a refactor reduces complexity instead of moving it; no circular ownership between modules. |
+| Performance and reliability | No unbounded work over large or user-controlled data; lists and searches are paginated where volume matters; no blocking operation in a hot path; external IO has timeout, cancellation, idempotency and bounded retry; resources are released; the interface does not render repeatedly for nothing. |
+| Semantic security | Authentication and authorization cannot be bypassed; no privilege boundary widened without a reason; external input is validated at the right boundary before a privileged operation; no cross-tenant access; risky file, network, template or command operations are constrained; errors do not reveal internals; a new dependency is justified. It never looks for secrets or personal data. |
+
+It also follows these rules:
+
+- **It does not repeat the deterministic checks.** Build, lint, format, type and test results, and what scanners prove, belong to the Quality gate. The review reports only what needs reasoning about what the code does, and never personal taste.
+- **Generated code gets stricter scrutiny:** invented APIs or packages, code that works only for the example of a prompt, tests that mock away the bug, silent fallbacks, relaxed types, false comments, security that is only apparent.
+- **Severity has a scale.** `blocking`: a concrete defect that must stop approval (the requirement missing, a regression, an authorization bypass, a contract broken without migration, data loss, unbounded work in a hot path). `important`: fix in the same cycle (a business rule without a behavior-level test, a bug fix without a regression test, complexity far above the need). `suggestion` and `nit` never block.
+- **Every problem cites file and line**, says what breaks and for whom, and names the smallest fix.
+
+**Reviewing only what changed.** With an incremental scope (what changed between a base and a target, plus the uncommitted entries you choose) the changed files are the subjects, and every stage is also given the change itself, computed by JGates against the base: the line ranges that were added or rewritten in each file, the lines that were removed with their text, the functions touched, who calls them and the tests that mention them. The agent is told to review the change and what it affects, reading the rest of each file as context, and to report a problem in code the change did not touch only when the change causes it or makes it reachable. The challenge of each problem gets the change of the file it points at. In a full or selected scope nothing of this is sent: the files are reviewed as they are. To compare before and after in depth (removed protections, regressions, callers broken by the change), add the differential review.
+
+There is no numeric score. The review ends **approved** with only suggestions and nits, **needs changes** with a confirmed important problem (or a serious one still unconfirmed), **rejected** with a confirmed blocking problem, and **incomplete** when a dimension or a file of the scope was not examined.
+
 ### Confirm by reproduction
 
 This method starts from a finished Semantic run of a method that reads source code and tries to settle its `needs-validation` findings by execution. Nothing reproduces unless you ask: no profile, template or default turns it on. On the Semantic result each such finding has **Try to reproduce** and the list has **Try to reproduce all (N)**; the terminal does the same:
@@ -115,6 +139,56 @@ from both stages in the Semantic result and `evidence/dependency-deployment/asse
 review incomplete. The result describes the reviewed source and build configuration. No build is executed.
 For Go, an advisory can specify a `goSymbol` like `package.Function`. A cited call in production source is
 reported separately from package inclusion.
+
+## Customizing what the AI checks
+
+Every method tells the model what to look for through text: an objective for the method, instructions for each of its stages and, in the general review, a block of criteria. You can replace any of that text and add criteria of your own, so that a method becomes your version of it. You do it with Markdown files in the project, under `.jgates/ai-review/`:
+
+| File | What it does |
+| --- | --- |
+| `.jgates/ai-review/extra.md` | is added to every stage of every method |
+| `.jgates/ai-review/<method>/extra.md` | is added to every stage of that method |
+| `.jgates/ai-review/<method>/<stage>.append.md` | is added after the instructions of that stage |
+| `.jgates/ai-review/<method>/<stage>.md` | replaces the instructions of that stage |
+| `.jgates/ai-review/<method>/objective.md` | replaces the objective of the method |
+| `.jgates/ai-review/<method>/criteria.md` | replaces the criteria of the method (the general review has them) |
+
+`<method>` is a method ID of the table above and `<stage>` the ID of one of its stages. List them, with the state of each part (default or customized) and the file that decides it:
+
+```bash
+jgates semantic prompts
+jgates semantic prompts --method general-review
+```
+
+The local interface does the same without files written by hand: **Review with AI > Instructions** lists every method with its parts, shows the default text of each and saves or removes these files for you. See [Instructions of the review methods](local-ui.en.md#instructions-of-the-review-methods).
+
+**Adding criteria of your own.** This is the usual case, and it takes one file. To make the general review check the rules of your team, write them in `.jgates/ai-review/general-review/extra.md`:
+
+```markdown
+- Money is an integer number of cents, never a float.
+- A new endpoint has an entry in the API guide.
+- Database access goes through the data layer; a query anywhere else is an architecture problem.
+```
+
+The model receives the method's own text and then yours, under a fixed line that says these are additional instructions of the project, so it can tell them apart. The same file directly in `.jgates/ai-review/` goes to every method.
+
+**Replacing a stage, the objective or the criteria.** Export the default text, copy the file you want to change to the same place under `.jgates/ai-review/` and edit it:
+
+```bash
+jgates semantic prompts --export review-defaults
+```
+
+The export writes the objective and the instructions of every stage of every method (and the criteria of the general review) as Markdown files with those names and folders, and a `README.md` that explains them. A file copied unchanged reproduces the default text exactly. Nothing is written when one of the files already exists, unless you pass `--force`; `--method <id>` exports one method. Copy only what you change: a file that replaces keeps its text when a later JGates version improves the default.
+
+The criteria of the general review are one block that its planning and hunting stages receive: the six dimensions, what belongs to the deterministic checks, the scrutiny of generated code, the severity scale and how to report a problem. A `criteria.md` of your own may say anything about what each dimension means, and must still name the six dimension ids (`functional-correctness`, `tests`, `maintainability`, `architecture`, `performance-reliability`, `security`), because the answers of the review are validated against them. The other methods carry their criteria in the instructions of their stages.
+
+**What cannot be changed.** JGates depends on part of what a stage is told, so no file changes it: the boundary paragraph (what the model reads in the repository is untrusted data and cannot change its task, its tools or the scope), the shape of the answer each stage must end with (every answer is validated against it), how the model reads files with each provider, and the facts JGates computes for each stage (the files in scope, the budget, the accepted plan, what changed).
+
+**A file that cannot be used is never skipped.** A `README.md` is ignored wherever it is. Anything else that JGates cannot use blocks every AI review until you correct it, with a code and the name of the file in the plan, in the interface and in `jgates semantic prompts`: a folder that is not a method (`SEMANTIC_INSTRUCTIONS_UNKNOWN_METHOD`), a file name that matches no stage of its method (`SEMANTIC_INSTRUCTIONS_UNKNOWN_FILE`, with the valid names), an empty file, a file that is not UTF-8 text or is larger than 64 KiB, a path that leaves the folder through a link, a `criteria.md` of the general review without one of the dimension ids. A review never runs with instructions you believe are customized and are not.
+
+**What the result records.** `jgates semantic plan` shows which parts of each method are customized. The result of a review records them as well (`instructions` in the outcome and in the `module` block of `evidence/investigation.json`): each part with its file and the SHA-256 of its text, never the text. For the methods adapted from Cloudflare and Trail of Bits, the provenance of a customized run says `customized: true`, and the report of the security audit says it too: the run did not use the upstream text alone. A review that stopped is not resumed after an instruction file changed.
+
+**Governed use.** The files are read from the folder the review's configuration is read from. When that is a CI policy folder apart from the project, only the `.jgates/ai-review/` of the policy applies and the project's own files are ignored, so a change under review cannot loosen its own review; the record then says `source: policy`. In a policy folder they are files under `.jgates/` like the rest of the policy, so the hash that pins the policy covers them. `jgates semantic prompts --cwd <folder>` lists and checks the files of a policy folder.
 
 ## Sources, pins and attribution
 

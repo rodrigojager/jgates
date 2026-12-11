@@ -19,14 +19,11 @@ jgates run --gates semantic --dry-run
 Semantic after Quality, whether the Quality prerequisite would hold. The interface shows the same plan in a new validation (the gates
 are chosen in **What to validate**, and **Plan** shows the plan of both) and in the sequence overview.
 
-With `--semantic`, the Quality dry run also reports whether the advisory AI review is configured, off or invalid. Configuration problems appear in the preview.
-
 ## Run identity and sequences
 
 - Quality runs are `run_...`, Semantic runs are `sem_...`, a sequence is `seq_...`. A run ID never serves both gates.
 - A sequence is a small coordination record linking the ordered run references. It never rewrites either run's decision.
-- Semantic never overwrites a Quality result. The advisory `result.semantic` block that `jgates run --semantic` writes
-  keeps working as before.
+- Semantic never overwrites a Quality result, and a Quality run never calls a model.
 - Semantic-only works with no Quality history.
 
 ## When Semantic starts after Quality
@@ -78,6 +75,7 @@ jgates semantic status <run_id>
 jgates semantic history
 jgates semantic cancel <run_id>
 jgates semantic report <run_id>
+jgates semantic prompts
 ```
 
 - `plan` shows what would run (scope, method, budget, blockers) and spends nothing. `run` executes it.
@@ -88,6 +86,10 @@ jgates semantic report <run_id>
   method shown once, and the reviews that did not conclude with their reason. `--format markdown` or `--format json`
   gives it as a document, and `--agent-context` gives the safe text for a coding agent (fix the code, never the
   criteria; findings marked as data). It is what the queue screen shows when it ends, in the same words.
+- `prompts` lists what each method is told (its objective, its criteria and the instructions of each stage), which
+  parts the project customized under `.jgates/ai-review/` and the file that decides each one; `--method <id>` keeps it to
+  some methods and `--export <dir>` writes the default text of every part, to copy and edit. It calls no model. See
+  [customizing what the AI checks](semantic-methods.en.md#customizing-what-the-ai-checks).
 - Add `--events-jsonl <file>` to stream events as JSON lines, `--run-id` to pick a run and `--quality <run_id|latest>` to attach
   a Quality run as evidence.
 
@@ -103,6 +105,8 @@ silently widened.
 | `incremental` | `--scope incremental --base <ref> --target <ref> --dirty none` | What changed between two refs, with or without uncommitted changes. |
 
 For a whole-project preview, use `jgates semantic plan --scope full`. To preview an incremental review with all uncommitted changes and inherited coverage, use `jgates semantic plan --scope incremental --base <ref> --target <ref> --dirty all --baseline latest`.
+
+In an incremental scope the general review is also given the lines each file gained and lost against the base, and reviews the change and what it affects (see [General review](semantic-methods.en.md#general-review)). The differential review is the method that compares before and after in depth.
 
 Use `--dirty all` to include all uncommitted changes or repeat `--dirty <path>` for selected changes. `--dirty none` is the default. Add `--baseline latest` or `--baseline <sem_id>` to inherit coverage from an eligible earlier clean run. Without a baseline, inherited coverage is reported as `NO_BASELINE`. Scope completion is reported separately from
 repository coverage.

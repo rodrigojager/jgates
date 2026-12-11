@@ -66,10 +66,11 @@ const PATHS: Record<string, ReactNode> = {
       <path d="M7.5 10l3 2.5-3 2.5M13 15h4" />
     </>
   ),
+  // A gear: eight teeth on a 6.8 root circle reaching radius 9 (the reach of the round icons), and the centre hole.
   settings: (
     <>
-      <circle cx="12" cy="12" r="3" />
-      <path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M18.4 5.6l-1.8 1.8M7.4 16.6l-1.8 1.8" />
+      <circle cx="12" cy="12" r="2.8" />
+      <path d="M10.13 5.46l.11-2.49h3.52l.11 2.49a6.8 6.8 0 0 1 1.43.59l1.84-1.68 2.49 2.49-1.68 1.84a6.8 6.8 0 0 1 .59 1.43l2.49.11v3.52l-2.49.11a6.8 6.8 0 0 1-.59 1.43l1.68 1.84-2.49 2.49-1.84-1.68a6.8 6.8 0 0 1-1.43.59l-.11 2.49h-3.52l-.11-2.49a6.8 6.8 0 0 1-1.43-.59l-1.84 1.68-2.49-2.49 1.68-1.84a6.8 6.8 0 0 1-.59-1.43l-2.49-.11v-3.52l2.49-.11a6.8 6.8 0 0 1 .59-1.43L4.37 6.86l2.49-2.49 1.84 1.68a6.8 6.8 0 0 1 1.43-.59z" />
     </>
   ),
   menu: <path d="M4 7h16M4 12h16M4 17h16" />,
@@ -113,6 +114,8 @@ const PATHS: Record<string, ReactNode> = {
   ),
   trash: <path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13" />,
   download: <path d="M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 20h14" />,
+  json: <path d="M9 4H8a2 2 0 0 0-2 2v3a3 3 0 0 1-3 3 3 3 0 0 1 3 3v3a2 2 0 0 0 2 2h1M15 4h1a2 2 0 0 1 2 2v3a3 3 0 0 0 3 3 3 3 0 0 0-3 3v3a2 2 0 0 1-2 2h-1" />,
+  markdown: <path d="M3.5 16.5v-9l4 5 4-5v9M17.5 7.5v9M14 13l3.5 3.5L21 13" />,
   search: (
     <>
       <circle cx="11" cy="11" r="6.5" />
@@ -216,7 +219,7 @@ export type IconName = keyof typeof PATHS;
 
 export function Icon({ name, label }: { name: IconName; label?: string }) {
   return (
-    <svg className="icon" viewBox="0 0 24 24" role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true} focusable="false">
+    <svg className="icon" data-icon={name} viewBox="0 0 24 24" role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : true} focusable="false">
       {PATHS[name]}
     </svg>
   );

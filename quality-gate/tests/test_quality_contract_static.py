@@ -6,15 +6,10 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-REPO_ROOT = ROOT.parent
 
 
 def read(path: str) -> str:
     return (ROOT / path).read_text(encoding="utf-8")
-
-
-def read_repo(path: str) -> str:
-    return (REPO_ROOT / path).read_text(encoding="utf-8")
 
 
 class StaticQualityGateContractTests(unittest.TestCase):
@@ -206,24 +201,12 @@ class StaticQualityGateContractTests(unittest.TestCase):
 
     def test_complementary_skill_does_not_duplicate_deterministic_checks_or_privacy_scans(self) -> None:
         quality_skill = read("skill/quality-gate.md")
-        semantic_skill = read_repo("use-jgates-semantic/SKILL.md")
-        semantic_rubric = read_repo("semantic-gate/templates/semantic-review-skill.md")
 
-        self.assertIn("Complementary Semantic Quality Review", semantic_rubric)
-        self.assertIn("semantic-gate run --scope changed", semantic_skill)
-        self.assertIn("\"Review architecture, quality, and risks\" | semantic-gate run", semantic_skill)
-        self.assertIn("jgates run --cwd . --scope changed --semantic", semantic_skill)
-        self.assertIn("--json --no-interactive", semantic_skill)
-        self.assertIn("semantic-gate run --ci", semantic_skill)
-        self.assertIn("semantic-gate status", semantic_skill)
-        self.assertIn(".jgates.ignore", semantic_skill)
         self.assertIn(".quality-gate.ignore", quality_skill)
-        self.assertIn(".semantic-gate.ignore", semantic_skill)
         self.assertIn("The deterministic Quality Gate owns", quality_skill)
         self.assertIn("The Semantic Gate owns reasoning", quality_skill)
-        self.assertNotIn("semantic-gate run --scope changed", quality_skill)
-        self.assertNotIn("npm test", quality_skill + semantic_skill)
-        self.assertNotIn("sanitized quality gate summary", semantic_rubric)
+        self.assertNotIn("semantic-gate run", quality_skill)
+        self.assertNotIn("npm test", quality_skill)
 
 
 if __name__ == "__main__":

@@ -36,7 +36,7 @@ const CLAIM_ONLY_CLI = `
   const fs = require("node:fs");
   const [record, ...args] = process.argv.slice(1);
   if (args.includes("--version")) {
-    process.stdout.write("2.1.9 (Claude Code)\\n");
+    process.stdout.write("2.1.169 (Claude Code)\\n");
   } else {
     process.stdin.resume();
     process.stdin.on("end", () => {

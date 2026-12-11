@@ -17,19 +17,36 @@ function setup() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-19-ws-"));
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "v2-19-home-"));
   const aux = fs.mkdtempSync(path.join(os.tmpdir(), "v2-19-aux-"));
-  const script = path.join(aux, "fake-provider.mjs");
+  // The scripted mock of the semantic-gate package: a reviewer that reads the subjects, examines every dimension of the
+  // general review and confirms one blocking finding (no test spends model tokens).
+  const dimensions = ["functional-correctness", "tests", "maintainability", "architecture", "performance-reliability", "security"];
+  const subjects = ["app.js", "jgates.yml"];
+  const read = (paths) => ({ toolCalls: paths.map((p) => ({ name: "read_file", arguments: { path: p } })) });
+  const answer = (value) => ({ text: JSON.stringify(value), usage: { inputTokens: 100, outputTokens: 50 } });
+  const script = path.join(aux, "reviewer-script.json");
   fs.writeFileSync(
     script,
-    [`for await (const c of process.stdin) {}`, `process.stdout.write(JSON.stringify({ status: "NEEDS_CHANGES", score: 70, findings: [{ severity: "important", category: "tests", path: "app.js", message: "Add a test." }] }));`].join("\n"),
+    JSON.stringify({
+      contexts: {
+        "evidence-planning": [read(subjects), answer({ summary: "One module and its configuration.", dimensions: dimensions.map((id) => ({ id, files: subjects, hypotheses: [`${id}: nothing suspicious in the fixture`] })) })],
+        hunting: [
+          read(subjects),
+          answer({
+            summary: "One candidate.",
+            dimensions: dimensions.map((id) => ({ id, state: "examined", reviewed_paths: subjects, checks: [`checked ${id}`] })),
+            candidates: [{ title: "The answer has no test", path: "app.js", line: 1, severity: "blocking", category: "tests", rationale: "Nothing exercises the function.", hypothesis: "tests: nothing suspicious in the fixture" }],
+            gaps: [],
+          }),
+        ],
+        challenge: [read(["app.js"]), answer({ candidateId: "C1", confirmation: "confirmed", reason: "No test file exists.", evidence: [{ path: "app.js", line: 1, note: "the only function, untested" }] })],
+      },
+    }),
   );
   // A plain folder (the Quality run uses the option-driven bridge with nothing enabled: no tool is needed).
-  fs.writeFileSync(
-    path.join(dir, "jgates.yml"),
-    ["extensions:", "  semantic-gate:", "    provider: command", `    command: ${JSON.stringify(process.execPath)}`, `    commandArgs: [${JSON.stringify(script)}]`, ""].join("\n"),
-  );
+  fs.writeFileSync(path.join(dir, "jgates.yml"), ["extensions:", "  semantic-gate:", "    provider: mock", ""].join("\n"));
   fs.writeFileSync(path.join(dir, "app.js"), "exports.answer = () => 42;\n");
   assert.equal(spawnSync("git", ["init", "-q"], { cwd: dir }).status, 0);
-  const env = { ...process.env, JGATES_HOME: home, NO_COLOR: "1" };
+  const env = { ...process.env, JGATES_HOME: home, NO_COLOR: "1", SEMANTIC_GATE_MOCK_TOOL_SCRIPT: script };
   const cli = (...args) => {
     const r = spawnSync(process.execPath, [MAIN, ...args], { encoding: "utf8", env, input: "", timeout: 120_000 });
     let doc = null;
@@ -66,7 +83,7 @@ test("V2-19: Quality and Semantic histories are separate and a reopened finished
     const sem = p.cli("semantic", "run", "--cwd", p.dir, "--json");
     assert.ok(sem.doc, sem.out + sem.err);
     assert.match(sem.doc.runId, /^sem_/);
-    assert.equal(sem.doc.decision, "failed", "NEEDS_CHANGES never passes");
+    assert.equal(sem.doc.decision, "failed", "a confirmed blocking finding never passes");
     assert.equal(sem.code, 1);
 
     // Separate histories: each lists only its own gate's runs.

@@ -1,5 +1,5 @@
-// Masking and exclusions applied to the review context BEFORE the prompt is built. Matches become a placeholder
-// ([MASKED:<label>]) and files that usually hold secrets leave the context. Secrets (credential assignments, private
+// Masking and exclusions applied to what a review reads BEFORE it reaches the provider. Matches become a placeholder
+// ([MASKED:<label>]) and files that usually hold secrets are never read. Secrets (credential assignments, private
 // keys) are always masked; each PII entity turns on and off alone, and the project's own patterns only add.
 // The CPF, CNPJ, card and phone shapes are those of the PII sidecar (quality_sidecar/pii.py), which finds the shapes
 // without validating the digits. The e-mail and IP shapes exist only here (the detector does not recognize them yet).
@@ -133,16 +133,4 @@ export function maskText(text: string, counts: MaskCounts, rules: MaskRules = de
   if (on.cpf) out = replaceAll(out, CPF, "cpf", counts);
   if (on.phone) out = replaceAll(out, PHONE, "phone", counts);
   return out;
-}
-
-/** Masks every string of a structure (the review context) without changing its shape. */
-export function maskDeep<T>(value: T, counts: MaskCounts, rules: MaskRules = defaultMaskRules()): T {
-  if (typeof value === "string") return maskText(value, counts, rules) as T;
-  if (Array.isArray(value)) return value.map((v) => maskDeep(v, counts, rules)) as T;
-  if (value !== null && typeof value === "object") {
-    const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) out[k] = maskDeep(v, counts, rules);
-    return out as T;
-  }
-  return value;
 }

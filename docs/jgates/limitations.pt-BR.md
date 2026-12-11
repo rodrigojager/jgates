@@ -26,7 +26,7 @@ Esta página reúne o que o JGates ainda não faz, o que não foi testado e os c
 
 ## Instalação global pelo GitHub
 
-O `npm install --global git+https://github.com/rodrigojager/jgates` **não funciona**. O problema é do npm, não do JGates: numa instalação global de uma dependência git, o npm liga o pacote global a um clone temporário no cache dele e depois apaga esse clone, então os comandos `jgates`, `quality-gate` e `semantic-gate` apontam para o nada. Acontece também com `--allow-scripts`. O passo `prepare` do JGates termina sem erro nesse caso. Use uma destas formas:
+O `npm install --global git+https://github.com/rodrigojager/jgates` **não funciona**. O problema é do npm, não do JGates: numa instalação global de uma dependência git, o npm liga o pacote global a um clone temporário no cache dele e depois apaga esse clone, então os comandos `jgates` e `quality-gate` apontam para o nada. Acontece também com `--allow-scripts`. O passo `prepare` do JGates termina sem erro nesse caso. Use uma destas formas:
 
 - numa pasta própria: `npm install --prefix <pasta> git+https://github.com/rodrigojager/jgates`, com `<pasta>/node_modules/.bin` no `PATH`;
 - dentro de um projeto: `npm install git+https://github.com/rodrigojager/jgates`, e os comandos pelo `npx`;

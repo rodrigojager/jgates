@@ -51,7 +51,7 @@
     },
     "tools": {
       "type": "object",
-      "description": "External PII tools, defined once and used by name (extensions.semantic-gate.masking.tools). Each one runs without a shell on a temporary copy of the files and reports with the status line of jgates/schemas/pii/mask-tool-status.schema.json.",
+      "description": "External PII tools, defined once and used by name (fix.tools). Each one runs without a shell on a temporary copy of the files and reports with the status line of jgates/schemas/pii/mask-tool-status.schema.json.",
       "propertyNames": { "pattern": "^[a-z0-9][a-z0-9._-]{0,63}$" },
       "additionalProperties": { "$ref": "#/$defs/tool" }
     },

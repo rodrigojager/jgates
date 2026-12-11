@@ -90,8 +90,8 @@ function useHandOver(load: () => Promise<FinalReport>): { actions: ReactNode; de
           <Icon name="copy" />
           {t("semfin_copy")}
         </button>
-        <IconButton icon="download" label={t("semfin_export_markdown")} onClick={() => void run((report) => download(`${report.id}.md`, markdownText(report), "text/markdown"))} disabled={busy} testId="semfin-markdown" />
-        <IconButton icon="download" label={t("semfin_export_json")} onClick={() => void run((report) => download(`${report.id}.json`, `${JSON.stringify(report, null, 2)}\n`, "application/json"))} disabled={busy} testId="semfin-json" />
+        <IconButton icon="markdown" label={t("semfin_export_markdown")} onClick={() => void run((report) => download(`${report.id}.md`, markdownText(report), "text/markdown"))} disabled={busy} testId="semfin-markdown" />
+        <IconButton icon="json" label={t("semfin_export_json")} onClick={() => void run((report) => download(`${report.id}.json`, `${JSON.stringify(report, null, 2)}\n`, "application/json"))} disabled={busy} testId="semfin-json" />
       </div>
     ),
     details: (

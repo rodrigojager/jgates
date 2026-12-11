@@ -44,7 +44,7 @@ export function registerInvestigationModule(methodId: string, module: Investigat
   registry.set(methodId, module);
 }
 
-/** The investigation module of the first method that has one; null: the method runs as a context-only review. */
+/** The investigation module of the first method that has one; null: no module is registered for any of them. */
 export function investigationModuleFor(methodIds: readonly string[]): InvestigationModule | null {
   for (const id of methodIds) {
     const m = registry.get(id);

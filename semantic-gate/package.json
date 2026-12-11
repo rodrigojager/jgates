@@ -1,7 +1,7 @@
 {
   "name": "semantic-gate",
   "version": "0.1.0",
-  "description": "AI-powered semantic quality gate for reviewing recent code changes before deterministic quality-gate.",
+  "description": "Provider library of the JGates AI review: tool-enabled model turns, agent CLI invocations, model listings and key resolution.",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/rodrigojager/jgates.git",
@@ -13,16 +13,9 @@
   },
   "license": "MIT",
   "type": "module",
-  "bin": {
-    "semantic-gate": "dist/cli.js"
-  },
   "files": [
     "dist/",
-    "templates/",
-    "examples/",
-    "schemas/",
     "tests/",
-    "README.md",
     "LICENSE"
   ],
   "scripts": {

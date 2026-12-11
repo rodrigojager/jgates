@@ -294,7 +294,11 @@ export interface WorkspaceChangeEntry {
 }
 
 /** The result document (one per run): result.json and the --json stdout. */
-/** The semantic review of a run (schemas/result $.semantic). It never feeds the decision. */
+/**
+ * The outcome of an AI review: of an independent Semantic run ($.semanticRun.outcome) and, in results of earlier
+ * versions, of the review once attached to a Quality run ($.semantic, no longer produced). It never feeds the decision
+ * of a Quality run.
+ */
 export interface ResultSemantic {
   requested: true;
   /**
@@ -307,7 +311,8 @@ export interface ResultSemantic {
   provider: string | null;
   model: string | null;
   scope: string | null;
-  limits: { timeoutSeconds: number; maxContextChars: number; maxCalls: number } | null;
+  /** maxContextChars: only in results of earlier versions. */
+  limits: { timeoutSeconds: number; maxContextChars?: number; maxCalls: number } | null;
   cost: { reported: boolean; perCall: number | null; total: number | null };
   calls: number;
   durationMs?: number;
@@ -316,7 +321,7 @@ export interface ResultSemantic {
   code?: string;
   context?: Record<string, unknown> & { evidence?: Array<{ path: string; state: ExaminationEvidence }> };
   conclusion?: Record<string, unknown>;
-  /** The prompts in effect (sha256 of each and of both); copied by the run into $.provenance.semanticPrompts. */
+  /** Results of earlier versions only: the prompts of the review attached to a Quality run (sha256 of each and of both). */
   prompts?: SemanticPromptsProvenance;
   /**
    * The provider fields in effect, each with where it came from: the project (jgates.yml), the user's preferences
@@ -329,6 +334,20 @@ export interface ResultSemantic {
    * record is the run's evidence/investigation.json.
    */
   investigation?: Record<string, unknown>;
+  /**
+   * A tool-enabled investigation: whether the project changed what the method is told (.jgates/ai-review) and which
+   * parts, each with its file and the sha256 of its text (never the text). source policy: the files of a CI policy
+   * folder, in governed use.
+   */
+  instructions?: SemanticInstructionsRecord;
+}
+
+/** What a run records about the instructions of its method (also module.instructions of the investigation record). */
+export interface SemanticInstructionsRecord {
+  customized: boolean;
+  source: "project" | "policy";
+  /** part: objective, criteria, stage:<id>, stage-append:<id>, extra or global-extra. file: relative to the configuration folder. */
+  parts: Array<{ method: string; part: string; file: string; mode: "replace" | "append"; sha256: string }>;
 }
 
 export interface SemanticFieldValue {
@@ -358,7 +377,7 @@ export interface ResultSemanticRun {
   enforcement: "advisory";
   /** The methods the run executed, in order. */
   methods: string[];
-  /** The outcome of the review (the shape of the advisory block of a Quality run); null while nothing was reviewed. */
+  /** The outcome of the review (a ResultSemantic); null while nothing was reviewed. */
   outcome: ResultSemantic | null;
   /** The source identity the run judged (its full record is the run identity, run.json next to result.json). */
   source: { id: string; basis: string; traceable: boolean };
@@ -378,9 +397,6 @@ export interface ResultSemanticQualityEvidence {
   /** true only for a current, passed, complete and not reduced Quality run. */
   currentApproval: boolean;
 }
-
-/** Runs the review after the decision is computed; whatever it returns or throws, the decision stays. */
-export type SemanticHook = (context: { workspacePath: string; runDir: string; env: NodeJS.ProcessEnv; signal?: AbortSignal }) => Promise<ResultSemantic>;
 
 /** The CI policy a governed run (`jgates ci`) used ($.policy): the bundle hash, its files and where it came from. */
 export interface ResultPolicy {
@@ -453,7 +469,7 @@ export interface RunResult {
   servicesCleanup?: { project: string; files: string[]; error: string };
   /** What the waivers did in this run: applied, unmatched, stale, expired, refused, and a waiver file that could not be read. */
   waivers?: ResultWaivers;
-  /** Optional semantic review, apart from the decision; present only when the run asked for it. */
+  /** Results of earlier versions only: the AI review once attached to a Quality run, apart from its decision. No run writes it. */
   semantic?: ResultSemantic;
   /** Independent Semantic runs only (gate semantic): the review behind the decision, its source and attached evidence. */
   semanticRun?: ResultSemanticRun;

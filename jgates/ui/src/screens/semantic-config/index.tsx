@@ -10,8 +10,9 @@ import { DEFAULT_CHOICES, readChoices, writeChoices, type RunChoices } from "../
 import { providerChoice, useSemanticInfo } from "../semantic-setup/provider-model";
 import { ProviderPicker } from "../semantic-setup/provider-step";
 import { RunChoicesForm, methodLabel, type SemanticOptions } from "./RunChoicesForm";
+import { ProviderName } from "../../components/brand-icons";
 
-export const screen: ScreenMeta = { id: "semantic-config", path: "/semantic/config", area: "semantic", navLabel: "semcfg_nav", navPath: "/semantic/config", order: 51, icon: "sliders" };
+export const screen: ScreenMeta = { id: "semantic-config", path: "/semantic/config", area: "semantic", navLabel: "semcfg_nav", navPath: "/semantic/config", order: 51, icon: "settings" };
 
 /** Configuration of the Semantic gate: the saved settings (read here, edited in the gate card) and the run-only defaults. */
 export default function SemanticConfigScreen() {
@@ -34,7 +35,7 @@ export default function SemanticConfigScreen() {
   return (
     <div className="stack">
       <PageHeader
-        icon="sliders"
+        icon="settings"
         title={t("semcfg_title")}
         purpose={t("semcfg_lead")}
         actions={
@@ -64,7 +65,7 @@ export default function SemanticConfigScreen() {
               </dd>
               <dt id="semcfg-provider-label">{t("semcfg_backend")}</dt>
               <dd className="row wrap" data-testid="semcfg-provider">
-                <span>{sem ? (sem.provider ? providerChoice(sem) : t("semcfg_provider_none")) : (data.settings.provider ?? t("semcfg_provider_none"))}</span>
+                {sem?.provider ? <ProviderName provider={sem.provider}>{providerChoice(sem)}</ProviderName> : !sem && data.settings.provider ? <ProviderName provider={data.settings.provider} /> : <span>{t("semcfg_provider_none")}</span>}
                 {sem && !picking && sem.form.editable ? (
                   <button type="button" className={`btn${sem.provider ? "" : " primary"}`} aria-describedby="semcfg-provider-label" data-testid="semcfg-provider-change" onClick={() => setPicking(true)}>
                     <Icon name={sem.provider ? "settings" : "play"} />
@@ -73,7 +74,7 @@ export default function SemanticConfigScreen() {
                 ) : null}
               </dd>
               <dt>{t("semcfg_limits")}</dt>
-              <dd>{data.settings.limits ? t("semcfg_limits_value", { calls: data.settings.limits.maxCalls, seconds: data.settings.limits.timeoutSeconds, chars: data.settings.limits.maxContextChars }) : "-"}</dd>
+              <dd>{data.settings.limits ? t("semcfg_limits_value", { calls: data.settings.limits.maxCalls, seconds: data.settings.limits.timeoutSeconds }) : "-"}</dd>
               <dt>{t("semcfg_cost")}</dt>
               <dd>{data.settings.costPerCall !== null ? String(data.settings.costPerCall) : t("semres_usage_cost_unreported")}</dd>
             </dl>

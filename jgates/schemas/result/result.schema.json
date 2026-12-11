@@ -610,7 +610,7 @@
     },
     "semantic": {
       "type": "object",
-      "description": "Optional semantic review. Present only when the run asked for it. It is apart from the decision: unavailability, timeout or an exhausted budget never change decision, exitCode or complete.",
+      "description": "Results of earlier versions only: the AI review once attached to a Quality run, apart from its decision. No run writes it anymore; the shape is also the one of $.semanticRun.outcome.",
       "required": ["requested", "state", "separateFromDecision"],
       "properties": {
         "requested": { "const": true },
@@ -660,7 +660,7 @@
         "outcome": {
           "type": ["object", "null"],
           "description": "The outcome of the review, with the shape of $.semantic.",
-          "properties": { "context": { "$ref": "#/$defs/semanticContext" } }
+          "properties": { "context": { "$ref": "#/$defs/semanticContext" }, "instructions": { "$ref": "#/$defs/semanticInstructions" } }
         },
         "source": {
           "type": "object",
@@ -2061,13 +2061,38 @@
     },
     "semanticPrompts": {
       "type": "object",
-      "description": "The prompts the semantic review used: the sha256 of the effective prompts (system prompt and review rubric together) and, for each, where its text came from (the packaged default, a project file or a CI policy file) and the sha256 of its text. Not part of the identity: the semantic review never feeds the decision.",
+      "description": "Results of earlier versions only: the prompts of the review once attached to a Quality run (the sha256 of the system prompt and the review rubric together and, for each, where its text came from and the sha256 of its text). No run writes it anymore.",
       "additionalProperties": false,
       "required": ["sha256", "system", "review"],
       "properties": {
         "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
         "system": { "$ref": "#/$defs/semanticPromptPart" },
         "review": { "$ref": "#/$defs/semanticPromptPart" }
+      }
+    },
+    "semanticInstructions": {
+      "type": "object",
+      "description": "A tool-enabled review: whether the project changed what the method is told (the files of .jgates/ai-review) and which parts, each with its file and the sha256 of its text as used. The text itself is never recorded.",
+      "additionalProperties": false,
+      "required": ["customized", "source", "parts"],
+      "properties": {
+        "customized": { "type": "boolean" },
+        "source": { "enum": ["project", "policy"], "description": "project: the workspace's own files. policy: the files of a CI policy folder (governed use)." },
+        "parts": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["method", "part", "file", "mode", "sha256"],
+            "properties": {
+              "method": { "type": "string" },
+              "part": { "type": "string", "description": "objective, criteria, stage:<id>, stage-append:<id>, extra or global-extra." },
+              "file": { "type": "string", "description": "Relative to the configuration folder, with \"/\"." },
+              "mode": { "enum": ["replace", "append"] },
+              "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" }
+            }
+          }
+        }
       }
     },
     "semanticFieldValue": {

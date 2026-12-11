@@ -9,7 +9,6 @@ const { DIMENSIONS, generalReviewModule } = await load("core/semantic-modules/ge
 const { insecureDefaultsModule } = await load("core/semantic-modules/insecure-defaults/index.js");
 const { parseArtifactText, MAX_STRAY_TAIL, EXPLORATION_SHAPE } = await load("core/semantic-executor/artifacts.js");
 const { FINDING_SEVERITIES, SEVERITY_SHAPE } = await load("core/semantic-executor/types.js");
-const { runSemanticReview } = await load("adapters/semantic-gate/index.js");
 
 const selected = (paths) => ({ mode: "selected", subjects: paths.map((value) => ({ kind: "path", value })) });
 const raw = (text) => ({ ...answer(null), text });
@@ -341,61 +340,6 @@ test("124: every C3 provider shape with a severity lists exactly FINDING_SEVERIT
     }
   }
   assert.equal(SEVERITY_SHAPE, expected);
-});
-
-const advisoryApproved = { status: "APPROVED", score: 95, findings: [], hardBlockers: [], approvalNotes: "The review completed." };
-const validAdvisory = JSON.stringify(advisoryApproved);
-const advisoryFailures = [
-  [validAdvisory.slice(0, -1), "malformed-output", /not valid JSON/i],
-  [JSON.stringify({ ...advisoryApproved, score: 101 }), "invalid-field", /score must be a number between 0 and 100/i],
-];
-
-async function advisory(t, maxCalls, responses) {
-  const ws = setupWorkspace("jg-audit-c3-advisory", { "Stock.cs": "public record Stock(int Quantity);\n" }, {
-    provider: "command", extra: ["    command: node", "    scope: paths", "    paths: [Stock.cs]", `    maxCalls: ${maxCalls}`],
-  });
-  t.after(ws.cleanup);
-  const requests = [];
-  const outcome = await runSemanticReview(ws.dir, { env: ws.env }, {
-    callProvider: async (request) => {
-      requests.push(request);
-      return { text: responses[requests.length - 1] ?? "", raw: null };
-    },
-  });
-  return { outcome, requests };
-}
-
-test("QA-56: malformed JSON and an out-of-range score each recover with one advisory call left", async (t) => {
-  for (const [bad, code, problem] of advisoryFailures) {
-    await t.test(`QA-56: repair ${code} within two calls`, async (caseTest) => {
-      const { outcome, requests } = await advisory(caseTest, 2, [bad, validAdvisory]);
-      assert.equal(outcome.state, "completed", outcome.reason);
-      assert.equal(outcome.conclusion.status, "APPROVED");
-      assert.equal(outcome.conclusion.score, 95);
-      assert.equal(outcome.conclusion.summary, advisoryApproved.approvalNotes);
-      assert.deepEqual(outcome.conclusion.findings, []);
-      assert.equal(outcome.conclusion.reasonCode, undefined);
-      assert.equal(outcome.calls, 2);
-      assert.equal(requests.length, 2);
-      assert.match(requests[1].prompt, problem);
-    });
-  }
-});
-
-test("QA-56: with maxCalls 1 the original advisory error includes the repair budget diagnostic", async (t) => {
-  for (const [bad, code, problem] of advisoryFailures) {
-    await t.test(`QA-56: retain ${code} when no call is left`, async (caseTest) => {
-      const { outcome, requests } = await advisory(caseTest, 1, [bad, validAdvisory]);
-      assert.equal(outcome.state, "invalid");
-      assert.equal(outcome.conclusion.status, "INVALID");
-      assert.equal(outcome.conclusion.reasonCode, code);
-      assert.match(outcome.conclusion.reasons.join("; "), problem);
-      assert.ok(outcome.conclusion.reasons.includes("no call was left for a repair (limit 1)"));
-      assert.match(outcome.reason, /no call was left for a repair \(limit 1\)/);
-      assert.equal(outcome.calls, 1);
-      assert.equal(requests.length, 1);
-    });
-  }
 });
 
 test("B-28: both recorded stray tails parse and complete General review without a repair call", async (t) => {

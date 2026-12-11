@@ -1,6 +1,6 @@
 {
   "name": "jgates",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "private": true,
   "description": "JGates: governed quality gates for code approval, with a deterministic quality gate, an optional AI semantic gate, a local UI, and CI/headless workflows.",
   "repository": {
@@ -12,7 +12,6 @@
     "url": "https://github.com/rodrigojager/jgates/issues"
   },
   "bin": {
-    "semantic-gate": "semantic-gate/dist/cli.js",
     "quality-gate": "quality-gate/bin/quality-gate.js",
     "jgates": "jgates/dist/cli/main.js"
   },
@@ -22,18 +21,12 @@
     "docs/jgates/",
     ".jgates.ignore",
     ".quality-gate.ignore",
-    ".semantic-gate.ignore",
     "tests/",
     "examples/ci/",
     "scripts/",
-    "use-jgates-semantic/",
     "use-jgates-quality/",
     "semantic-gate/dist/",
-    "semantic-gate/templates/",
-    "semantic-gate/examples/",
-    "semantic-gate/schemas/",
     "semantic-gate/tests/",
-    "semantic-gate/README.md",
     "semantic-gate/LICENSE",
     "semantic-gate/package.json",
     "jgates/dist/",

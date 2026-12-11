@@ -32,7 +32,7 @@ export function verifySteps() {
     // Root end-to-end tests execute the bundled Python sidecar in quick mode; its sole runtime dependency must be
     // installed before them in a pristine environment (the quality workspace test repeats this idempotently).
     { cwd: ".", command: python, args: ["-m", "pip", "install", "--disable-pip-version-check", "--quiet", "defusedxml==0.7.1"] },
-    // Root tests run the compiled semantic-gate CLI: bootstrap that workspace first so a pristine checkout is tested in
+    // Root tests load the compiled semantic-gate package: bootstrap that workspace first so a pristine checkout is tested in
     // the same state as an installed one.
     { cwd: "semantic-gate", command: "npm", args: ["ci", "--workspaces=false"] },
     { cwd: "semantic-gate", command: "npm", args: ["run", "build", "--workspaces=false"] },

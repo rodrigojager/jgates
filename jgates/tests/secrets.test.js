@@ -9,14 +9,14 @@ import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 // The user key store and jgates secrets (D9). Every test points SEMANTIC_GATE_HOME (the store) and JGATES_HOME (the data
-// folder) at temporary folders: the real user's files are never read nor written. The providers are fakes (a script
-// for the command provider, a local HTTP server for the model listing), so no test spends model tokens.
+// folder) at temporary folders: the real user's files are never read nor written. The providers are fakes (a local HTTP
+// server as the gateway of a review and for the model listing), so no test spends model tokens.
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, "..", "..");
 const DIST = path.join(repo, "jgates", "dist");
 const MAIN = path.join(DIST, "cli", "main.js");
-const SG_CLI = path.join(repo, "semantic-gate", "dist", "cli.js");
+const SG_CREDENTIALS = path.join(repo, "semantic-gate", "dist", "credentials.js");
 const VENV_BIN = path.join(repo, ".venv", process.platform === "win32" ? "Scripts" : "bin");
 const PYTHON = path.join(VENV_BIN, process.platform === "win32" ? "python.exe" : "python");
 const POSIX = process.platform !== "win32";
@@ -173,7 +173,7 @@ test("the environment wins over the store and the listing and set say so", () =>
   for (const out of [text, set.out, set.err]) assert.ok(!/from-the-(store|env)/.test(out));
 });
 
-test("an entry of the first format (by provider) is read and rewritten in the new format on the next write; both packages share the file", () => {
+test("an entry of the first format (by provider) is read and rewritten in the new format on the next write; the semantic-gate package reads the same file", () => {
   const h = homes();
   fs.mkdirSync(h.store, { recursive: true });
   fs.writeFileSync(h.file, JSON.stringify({ openrouter: "legacy-openrouter-1", claude: "legacy-claude-1" }), { mode: 0o600 });
@@ -186,20 +186,16 @@ test("an entry of the first format (by provider) is read and rewritten in the ne
   assert.deepEqual(Object.keys(doc).sort(), ["schemaVersion", "secrets"]);
   assert.deepEqual(Object.keys(doc.secrets), ["ANTHROPIC_API_KEY", "MY_GATEWAY_KEY", "OPENROUTER_API_KEY"]);
   assert.equal(doc.secrets.OPENROUTER_API_KEY.value, "legacy-openrouter-1");
-  // The semantic-gate package reads what JGates wrote, and JGates lists what semantic-gate wrote.
-  const status = spawnSync(process.execPath, [SG_CLI, "status", "--provider", "openrouter", "--json"], { encoding: "utf8", env: h.env, cwd: h.data });
-  assert.equal(status.status, 0, status.stderr);
-  assert.equal(JSON.parse(status.stdout).credential.source, "stored");
-  const sgSet = spawnSync(process.execPath, [SG_CLI, "auth", "set", "OPENAI_API_KEY", "--key-stdin"], { encoding: "utf8", env: h.env, input: "from-semantic-gate-1\n" });
-  assert.equal(sgSet.status, 0, sgSet.stderr);
-  assert.equal(listed(jgates(h.env, ["secrets", "list", "--json"]).doc, "OPENAI_API_KEY").source, "vault");
+  // The semantic-gate package reads what JGates wrote (it says where a key comes from, never the value).
+  const probe = `const { resolveApiKeySource } = await import(${JSON.stringify(pathToFileURL(SG_CREDENTIALS).href)}); const found = (provider, envName) => { const key = resolveApiKeySource({ provider, ...(envName ? { envName } : {}) }); return key ? [key.source, key.name] : null; }; process.stdout.write(JSON.stringify([found("openrouter"), found("anthropic"), found("openai-compatible", "MY_GATEWAY_KEY"), found("openai")]));`;
+  const read = spawnSync(process.execPath, ["--input-type=module", "-e", probe], { encoding: "utf8", env: h.env, cwd: h.data });
+  assert.equal(read.status, 0, read.stderr);
+  assert.deepEqual(JSON.parse(read.stdout), [["stored", "OPENROUTER_API_KEY"], ["stored", "ANTHROPIC_API_KEY"], ["stored", "MY_GATEWAY_KEY"], null]);
 });
 
 // ---- a run with a key of the store ---------------------------------------------------------------------------------------
 
-const APPROVED = JSON.stringify({ status: "APPROVED", score: 100, findings: [], hardBlockers: [], requiredFixPlan: [], approvalNotes: "Fake provider approved." });
-
-test("a run gets the stored key only in the processes that declare it, and no value reaches result, logs or events", () => {
+test("a review and a PII tool get the stored key only when they declare its name, and no value reaches result, logs or events", async () => {
   const h = homes();
   const providerValue = "vault-provider-Q8x2Lm7Zp4";
   const toolValue = "vault-pii-tool-R3k9Vn6Yw1";
@@ -211,15 +207,17 @@ test("a run gets the stored key only in the processes that declare it, and no va
   const aux = tmp("jgates-secrets-aux-");
   const seen = path.join(aux, "seen.jsonl");
   // The fakes record only whether each name arrived with the right value: no value is ever written by them.
-  const provider = path.join(aux, "fake-provider.mjs");
-  fs.writeFileSync(
-    provider,
-    `import fs from "node:fs";
-for await (const _ of process.stdin) {}
-fs.appendFileSync(${JSON.stringify(seen)}, JSON.stringify({ who: "provider", declared: process.env.FAKE_PROVIDER_KEY === ${JSON.stringify(providerValue)}, other: process.env.PII_TOOL_KEY === undefined }) + "\\n");
-process.stdout.write(${JSON.stringify(APPROVED)});
-`,
-  );
+  // The provider is a gateway of this process (it is no reviewer: its answer is not an artifact of a stage).
+  const provider = [];
+  const server = http.createServer((request, response) => {
+    request.resume();
+    request.on("end", () => {
+      provider.push(request.headers.authorization === `Bearer ${providerValue}`);
+      response.setHeader("content-type", "application/json");
+      response.end(JSON.stringify({ choices: [{ message: { content: "{}" } }] }));
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const tool = path.join(aux, "fake-tool.mjs");
   fs.writeFileSync(
     tool,
@@ -228,50 +226,55 @@ fs.appendFileSync(${JSON.stringify(seen)}, JSON.stringify({ who: process.argv[2]
 process.stdout.write(JSON.stringify({ jgatesMask: 1, status: "ok", detected: false, changed: false }) + "\\n");
 `,
   );
-  const init = jgates(h.env, ["init", "--cwd", fixture.dir, "--profile", "minimal", "--no-interactive", "--json"]);
-  assert.equal(init.code, 0, init.out + init.err);
-  const configFile = path.join(fixture.dir, "jgates.yml");
-  const block = [
-    "extensions:",
-    "  semantic-gate:",
-    "    provider: command",
-    `    command: ${JSON.stringify(process.execPath)}`,
-    `    commandArgs: [${JSON.stringify(provider)}]`,
-    "    apiKeyEnv: FAKE_PROVIDER_KEY",
-    "    model: fake-model",
-    "    timeoutSeconds: 60",
-    "    masking:",
-    "      tools: [declares, undeclared]",
-    "",
-  ].join("\n");
-  fs.writeFileSync(configFile, `${fs.readFileSync(configFile, "utf8").replace(/\n*$/, "\n")}${block}`);
-  fs.mkdirSync(path.join(fixture.dir, ".jgates"), { recursive: true });
-  fs.writeFileSync(
-    path.join(fixture.dir, ".jgates", "pii.yml"),
-    [
-      "schemaVersion: 1",
-      "tools:",
-      `  declares: { command: ${JSON.stringify(process.execPath)}, args: ${JSON.stringify([tool, "declares"])}, passEnv: [PII_TOOL_KEY] }`,
-      `  undeclared: { command: ${JSON.stringify(process.execPath)}, args: ${JSON.stringify([tool, "undeclared"])} }`,
+  try {
+    const init = jgates(h.env, ["init", "--cwd", fixture.dir, "--profile", "minimal", "--no-interactive", "--json"]);
+    assert.equal(init.code, 0, init.out + init.err);
+    const configFile = path.join(fixture.dir, "jgates.yml");
+    const block = [
+      "extensions:",
+      "  semantic-gate:",
+      "    provider: openai-compatible",
+      `    baseUrl: http://127.0.0.1:${server.address().port}/v1`,
+      "    apiKeyEnv: FAKE_PROVIDER_KEY",
+      "    model: fake-model",
+      "    timeoutSeconds: 60",
       "",
-    ].join("\n"),
-  );
-  spawnSync("git", ["init", "-q"], { cwd: fixture.dir });
-  const events = path.join(aux, "events.jsonl");
-  const r = jgates(h.env, ["run", "--cwd", fixture.dir, "--no-interactive", "--json", "--only", "tool:builtin-pii", "--semantic", "--events-jsonl", events]);
-  assert.ok(r.doc, r.out + r.err);
-  assert.equal(r.doc.semantic.state, "completed", JSON.stringify(r.doc.semantic));
-  const records = fs.readFileSync(seen, "utf8").trim().split("\n").map((l) => JSON.parse(l));
-  assert.deepEqual(records.find((x) => x.who === "provider"), { who: "provider", declared: true, other: true });
-  assert.deepEqual(records.find((x) => x.who === "declares"), { who: "declares", declared: true, absent: false, other: true });
-  assert.deepEqual(records.find((x) => x.who === "undeclared"), { who: "undeclared", declared: false, absent: true, other: true });
+    ].join("\n");
+    fs.writeFileSync(configFile, `${fs.readFileSync(configFile, "utf8").replace(/\n*$/, "\n")}${block}`);
+    fs.mkdirSync(path.join(fixture.dir, ".jgates"), { recursive: true });
+    fs.writeFileSync(
+      path.join(fixture.dir, ".jgates", "pii.yml"),
+      [
+        "schemaVersion: 1",
+        "tools:",
+        `  declares: { command: ${JSON.stringify(process.execPath)}, args: ${JSON.stringify([tool, "declares"])}, passEnv: [PII_TOOL_KEY] }`,
+        `  undeclared: { command: ${JSON.stringify(process.execPath)}, args: ${JSON.stringify([tool, "undeclared"])} }`,
+        "fix:",
+        "  tools: [declares, undeclared]",
+        "",
+      ].join("\n"),
+    );
+    spawnSync("git", ["init", "-q"], { cwd: fixture.dir });
+    // The review: its provider declares FAKE_PROVIDER_KEY and gets it from the store.
+    const review = await jgatesAsync(h.env, ["semantic", "run", "--cwd", fixture.dir, "--json"]);
+    assert.ok(review.doc?.semanticRun, review.out + review.err);
+    assert.ok(provider.length >= 1, review.out + review.err);
+    assert.ok(provider.every(Boolean), "every call of the review carried the stored key of the name the provider declares");
+    // The PII tools: only the one that lists the name in passEnv gets it; none gets the provider's.
+    const check = jgates(h.env, ["pii", "check", "--all", "--cwd", fixture.dir, "--json"]);
+    assert.ok(check.doc, check.out + check.err);
+    const records = fs.readFileSync(seen, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    assert.deepEqual(records.find((x) => x.who === "declares"), { who: "declares", declared: true, absent: false, other: true });
+    assert.deepEqual(records.find((x) => x.who === "undeclared"), { who: "undeclared", declared: false, absent: true, other: true });
 
-  // No value anywhere: the answer, the events, the data folder (result.json, logs, caches) and the project.
-  assert.ok(fs.existsSync(events));
-  // (The fake scripts themselves hold the values to compare with; what the run wrote next to them is checked.)
-  const everything = [r.out, r.err, allText(h.data), allText(fixture.dir), fs.readFileSync(events, "utf8"), fs.readFileSync(seen, "utf8")].join("\n");
-  assert.ok(everything.includes("result.json"), "the run left its result in the data folder");
-  for (const value of [providerValue, toolValue]) assert.ok(!everything.includes(value), `${value} leaked`);
+    // No value anywhere: the answers, the data folder (results, logs, events, caches) and the project.
+    // (The fake tool itself holds the value to compare with; what the runs wrote next to it is checked.)
+    const everything = [review.out, review.err, check.out, check.err, allText(h.data), allText(fixture.dir), fs.readFileSync(seen, "utf8")].join("\n");
+    assert.ok(everything.includes("result.json") && everything.includes("events.jsonl"), "the review left its result and its events in the data folder");
+    for (const value of [providerValue, toolValue]) assert.ok(!everything.includes(value), `${value} leaked`);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });
 
 // ---- jgates ci ---------------------------------------------------------------------------------------------------------
@@ -279,6 +282,7 @@ process.stdout.write(JSON.stringify({ jgatesMask: 1, status: "ok", detected: fal
 test("jgates ci never uses the store: the process blocks it before anything runs", () => {
   const h = homes();
   const workspace = tmp("jgates-secrets-ci-");
+  spawnSync("git", ["init", "-q"], { cwd: workspace });
   const script = path.join(tmp("jgates-secrets-ci-script-"), "probe.mjs");
   const mod = (p) => JSON.stringify(pathToFileURL(path.join(DIST, p)).href);
   fs.writeFileSync(
@@ -288,7 +292,7 @@ import path from "node:path";
 const secrets = await import(${mod("core/secrets/index.js")});
 const tools = await import(${mod("core/mask-tools/index.js")});
 const { command } = await import(${mod("cli/commands/ci.js")});
-const { runSemanticReview, loadGate } = await import(${mod("adapters/semantic-gate/index.js")});
+const { buildSemanticPlan, executeSemanticRun } = await import(${mod("core/semantic/index.js")});
 secrets.setSecret("CI_PROBE_KEY", "ci-probe-value-1");
 const before = secrets.resolveSecret("CI_PROBE_KEY")?.source ?? null;
 const sink = { stdout: () => {}, stderr: () => {} };
@@ -300,14 +304,13 @@ const listed = secrets.listSecrets().find((s) => s.name === "CI_PROBE_KEY") ?? n
 const toolFile = path.join(${JSON.stringify(workspace)}, "tool.mjs");
 fs.writeFileSync(toolFile, "process.stdout.write(JSON.stringify({ jgatesMask: 1, status: 'ok', detected: false, changed: process.env.CI_PROBE_KEY !== undefined }) + '\\\\n');");
 const ws = tools.createMaskWorkspace([{ path: "a.txt", content: "x" }]);
-const outcome = await tools.runMaskTool({ id: "t", command: process.execPath, args: [toolFile], timeoutSeconds: 30, passEnv: ["CI_PROBE_KEY"] }, ws, { mode: "context" });
+const outcome = await tools.runMaskTool({ id: "t", command: process.execPath, args: [toolFile], timeoutSeconds: 30, passEnv: ["CI_PROBE_KEY"] }, ws, { mode: "fix" });
 ws.cleanup();
-// The provider is told to use only the environment.
-fs.writeFileSync(path.join(${JSON.stringify(workspace)}, "jgates.yml"), "schemaVersion: 1\\nextensions:\\n  semantic-gate:\\n    provider: command\\n    apiKeyEnv: CI_PROBE_KEY\\n");
+// The provider of a review is told to use only the environment.
+fs.writeFileSync(path.join(${JSON.stringify(workspace)}, "jgates.yml"), "schemaVersion: 1\\nextensions:\\n  semantic-gate:\\n    provider: mock\\n");
 let secretStore = "not-called";
-const real = await loadGate();
-const gate = { ...real, collectGitReviewContext: async () => ({ ...real.defaultConfig, changedFiles: [{ path: "a.js", diff: "+x\\n", changeKinds: ["unstaged"] }], warnings: [], commandsExecuted: [], statusShort: "", diffStat: "", stagedDiffStat: "" }) };
-await runSemanticReview(${JSON.stringify(workspace)}, { env: process.env }, { loadGate: async () => gate, callProvider: async (request) => { secretStore = request.config.secretStore ?? null; return { text: ${JSON.stringify(APPROVED)}, raw: null }; } });
+const plan = buildSemanticPlan({ workspacePath: ${JSON.stringify(workspace)} });
+await executeSemanticRun({ workspacePath: ${JSON.stringify(workspace)}, version: "0", plan, investigation: { deps: { callTurn: async (request) => { secretStore = request.config.secretStore ?? null; return { text: "", toolCalls: [], usage: null, raw: null }; } } } });
 process.stdout.write(JSON.stringify({ before, code, blocked: secrets.vaultBlocked(), after: secrets.resolveSecret("CI_PROBE_KEY") ?? null, setError, listedSource: listed?.source ?? null, toolOk: outcome.ok, toolGotValue: outcome.ok ? outcome.status.changed : null, secretStore }));
 `,
   );
@@ -351,7 +354,7 @@ test("secrets test lists the provider's models with the stored key and never sho
     for (const out of [ok.out, ok.err, bad.out, bad.err]) assert.ok(!out.includes(value));
     const unknown = await jgatesAsync(env, ["secrets", "test", "MY_OWN_KEY", "--json"]);
     assert.equal(unknown.doc.code, "NOT_TESTABLE");
-    const missing = await jgatesAsync(env, ["secrets", "test", "GEMINI_API_KEY", "--json"]);
+    const missing = await jgatesAsync(env, ["secrets", "test", "OPENROUTER_API_KEY", "--json"]);
     assert.equal(missing.doc.code, "SECRET_NOT_SET");
   } finally {
     await new Promise((resolve) => server.close(resolve));

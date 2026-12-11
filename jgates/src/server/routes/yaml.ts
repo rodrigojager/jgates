@@ -5,7 +5,6 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { promptFileProblems } from "../../adapters/semantic-gate/prompts.js";
 import { writeBytesAtomic } from "../../core/documents/atomic.js";
 import { unifiedDiff } from "../../core/documents/diff.js";
 import { hashBytes, readRevision } from "../../core/codecs/yaml/index.js";
@@ -133,23 +132,6 @@ function check(server: ServerContext, file: string, text: string): CheckResult {
       fs.writeFileSync(path.join(tmp, file), text);
       const config = loadProjectConfig(tmp);
       out.push(...config.diagnostics);
-      const root = config.byKind.root?.value as { extensions?: { "semantic-gate"?: { prompts?: unknown } } } | undefined;
-      // The staged root includes the draft. Its prompt paths resolve in the real configuration folder.
-      for (const problem of promptFileProblems(root?.extensions?.["semantic-gate"]?.prompts, server.projectDir)) {
-        const key = problem.segments.join(".");
-        const inThisFile = file === ROOT_FILE;
-        const location = inThisFile ? lineOfPath(text, file, key) : null;
-        warnings.push({
-          kind: "reference",
-          code: problem.code,
-          file: ROOT_FILE,
-          path: key,
-          pathSegments: problem.segments,
-          message: routeText(problem.code === "PROMPT_FILE_MISSING" ? "route_ref_prompt_missing" : "route_ref_prompt_outside", { file: problem.file }),
-          inThisFile,
-          ...(location?.resolved ? { line: location.line, column: location.column } : {}),
-        });
-      }
       if (kind === "other") {
         const parsed = parseYamlText(text, file);
         out.push(...parsed.diagnostics);

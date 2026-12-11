@@ -3,7 +3,7 @@ import path from "node:path";
 
 const [trace, ...args] = process.argv.slice(2);
 if (args.includes("--version")) {
-  process.stdout.write("2.1.9 (Claude Code)\n");
+  process.stdout.write("2.1.169 (Claude Code)\n");
   process.exit(0);
 }
 

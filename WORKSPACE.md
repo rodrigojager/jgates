@@ -5,14 +5,14 @@ One row per folder (and relevant subfolder) of this repository. Keep it portable
 | Path | What lives there |
 |---|---|
 | `jgates/` | TypeScript core, CLI, local server, adapters and React UI |
-| `semantic-gate/` | AI semantic gate: providers, context packing, result normalization |
+| `semantic-gate/` | provider library of the AI review: tool-enabled model turns, agent CLI invocations, model listings |
 | `quality-gate/` | legacy deterministic gate and its Docker sidecar |
 | `docs/jgates/` | user documentation (English and Portuguese) |
 | `tests/` | cross-package automated tests and fixtures |
 | `scripts/` | scripts the product needs (install, packaging) |
 | `CHANGELOG.md` | Delivery history and reasons for changes |
 | `examples/` | CI examples shipped with the package |
-| `use-jgates-quality/`, `use-jgates-semantic/` | agent skills shipped with the package |
+| `use-jgates-quality/` | agent skill shipped with the package |
 
 ## Allowed Markdown files
 - `README.md`
@@ -95,10 +95,7 @@ One row per folder (and relevant subfolder) of this repository. Keep it portable
 - `jgates/vendor/trailofbits-skills/variant-analysis/method.md`
 - `jgates/skill/SKILL.md`
 - `quality-gate/skill/quality-gate.md`
-- `semantic-gate/templates/semantic-review-skill.md`
-- `semantic-gate/templates/system-prompt.md`
 - `use-jgates-quality/SKILL.md`
-- `use-jgates-semantic/SKILL.md`
 - `docs/jgates/tools.en.md`
 - `docs/jgates/tools.pt-BR.md`
 - `jgates/tests/fixtures/linter-engine/fixtures/demo-files-lint/bad/notes.md`

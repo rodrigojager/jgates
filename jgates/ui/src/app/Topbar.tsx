@@ -9,9 +9,11 @@ import { t } from "../i18n";
 import { screens } from "../registry";
 import { THEME_CHOICES, useTheme, type ThemePreference } from "../theme/ThemeProvider";
 import { navItemOf } from "./areas";
-import { resolveScreen } from "./route";
+import { useResultViewed } from "./viewed-results";
+import { resolveScreen, routeOnly } from "./route";
 import { PolicyBand } from "../screens/policy/PolicyBand";
 import { useShell } from "./shell-context";
+import { usePagePrimaryHref } from "./page-primary";
 
 // The path: the workspace, the menu entry the screen belongs to, and the title of the page when it is not that entry
 // itself. Both names are read from where the person already sees them (the menu item and the page's own title), so the
@@ -45,6 +47,28 @@ function Breadcrumb({ path }: { path: string }) {
       </span>
     </nav>
   );
+}
+
+function RunShortcut({ path }: { path: string }) {
+  const { info, connection } = useShell();
+  const result = info?.runs.latestResultId;
+  const viewed = useResultViewed(info?.workspace.id, result);
+  // A screen whose own primary action already goes to the same place keeps it the one primary: the shortcut is then
+  // a secondary button. On every other screen the shortcut is the primary.
+  const pagePrimary = usePagePrimaryHref();
+  const kind = (href: string): string => (pagePrimary === href ? "btn" : "btn primary");
+  if (!info || connection !== "ok" || info.policyMode) return null;
+  const here = routeOnly(path);
+  const activeId = info.runs.active?.id ?? info.runs.activeRunId;
+  if (activeId) {
+    const target = `/runs/${encodeURIComponent(activeId)}`;
+    if (here === target || here === `/runs/${info.runs.activeRunId}`) return null;
+    return <a className={kind(`#${target}`)} href={`#${target}`}>{t("topbar_follow_run")}</a>;
+  }
+  if (!result || viewed) return null;
+  const target = `/validations/result/${encodeURIComponent(result)}`;
+  if (here === target) return null;
+  return <a className={kind(`#${target}`)} href={`#${target}`}>{t("topbar_view_result")}</a>;
 }
 
 function GitInfo() {
@@ -143,6 +167,7 @@ export function Topbar({ path, menuOpen, onMenu }: { path: string; menuOpen: boo
       </div>
       <div className="top-actions">
         <GovernedBadge />
+        <RunShortcut path={path} />
         <GitInfo />
         <ThemeSwitch />
         <IconButton icon="globe" label={t("topbar_language")} href="#/preferences" />

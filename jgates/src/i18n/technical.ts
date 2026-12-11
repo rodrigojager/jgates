@@ -1,7 +1,8 @@
-// The parse problems the adapters write in English when a tool's report cannot be read ("the report is not JSON"). They are
-// diagnostics of the adapters' own code, not sentences of a catalogue, and they travel as the {problem} or {detail} parameter
-// of a message. In Portuguese the translator replaces the known ones inside such a parameter, so a step error never mixes
-// languages. "{}" stands for a value (a number, a name) that is kept as it is.
+// The parse problems the adapters write in English when a tool's report cannot be read ("the report is not JSON"), and the
+// few sentences an AI review method writes in English about a file of the project (the criteria check of the general
+// review). They are diagnostics of the code's own, not sentences of a catalogue, and they travel as the {problem} or
+// {detail} parameter of a message. In Portuguese the translator replaces the known ones inside such a parameter, so an
+// error never mixes languages. "{}" stands for a value (a number, a name) that is kept as it is.
 
 const TABLE: ReadonlyArray<readonly [string, string]> = [
   ["exit {} without a located error in the output", "saída {} sem um erro localizado na saída"],
@@ -128,6 +129,12 @@ const TABLE: ReadonlyArray<readonly [string, string]> = [
   ["the {} volume is not prepared", "o volume {} não está preparado"],
   ["the output was truncated", "a saída foi truncada"],
   ["output truncated", "saída truncada"],
+  // The general review's own check of a project's criteria file (core/semantic-modules/general-review, checkCriteria) and
+  // the host's sentence when such a check fails to run. The ids that follow are identifiers and stay as they are.
+  ["it does not name the dimension ids ", "ele não cita os ids de dimensão "],
+  ["it does not name the dimension id ", "ele não cita o id de dimensão "],
+  ["; the six ids are fixed, because the answers of the review are checked against them (", "; os seis ids são fixos, porque as respostas da revisão são conferidas com eles ("],
+  ["the criteria could not be checked: ", "não foi possível verificar os critérios: "],
 ];
 
 const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

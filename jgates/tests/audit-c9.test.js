@@ -106,7 +106,7 @@ function cliCatalog(t, ws, catalog) {
     assert.equal(path.normalize(file), executable);
     switch (args.join(" ")) {
       case "--version": return result("v2.2.5\n");
-      case "auth list": return result("1 credential\n");
+      case "auth list --standalone": return result("1 credential\n");
       case "api model.list --standalone": {
         const [providerID, id] = (await catalog.list()).split("/");
         return result(JSON.stringify({ data: [{ providerID, id, enabled: true, variants: [] }] }));

@@ -185,7 +185,7 @@ export interface GateFixture {
   reviewerStarted(): boolean;
   /** The files the scripted reviewer reads and examines (default: every file). */
   setReviewSubjects(paths: string[]): void;
-  /** Replaces the scripted reviewer by a local command that starts and then never answers (for cancellation). */
+  /** Replaces the scripted reviewer by a local provider that takes the first call and then never answers (for cancellation). */
   useHangingReviewer(): void;
   /** Names of the run folders under <home>/workspaces/<id>/<kind>. */
   runFolders(kind: "runs" | "semantic-runs" | "sequences"): string[];
@@ -204,6 +204,8 @@ export function createGateFixture(): GateFixture {
   const script = path.join(aux, "reviewer-script.json");
   const hangFlag = path.join(aux, "reviewer-started.txt");
   const hangScript = path.join(aux, "hang-reviewer.mjs");
+  const hangPort = path.join(aux, "hang-reviewer.port");
+  let hangServer: ChildProcess | null = null;
   const write = (rel: string, text: string) => {
     fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
     fs.writeFileSync(path.join(dir, rel), text);
@@ -239,7 +241,17 @@ export function createGateFixture(): GateFixture {
   write("src/other/b.js", "exports.b = () => 2;\n");
   fs.writeFileSync(modeFile, "pass");
   fs.writeFileSync(script, JSON.stringify(reviewerScript(GATE_FILES)));
-  fs.writeFileSync(hangScript, `import fs from "node:fs";\nfs.writeFileSync(${JSON.stringify(hangFlag)}, String(process.pid));\nsetInterval(() => {}, 1000);\n`);
+  // An OpenAI-compatible address that never answers: it says where it listens, and flags the first request it gets.
+  fs.writeFileSync(
+    hangScript,
+    [
+      `import fs from "node:fs";`,
+      `import http from "node:http";`,
+      `const server = http.createServer((request) => { request.resume(); fs.writeFileSync(${JSON.stringify(hangFlag)}, String(process.pid)); });`,
+      `server.listen(0, "127.0.0.1", () => fs.writeFileSync(${JSON.stringify(hangPort)}, String(server.address().port)));`,
+      "",
+    ].join("\n"),
+  );
 
   const git = (...args: string[]): string => {
     const r = spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: dir, encoding: "utf8" });
@@ -253,6 +265,8 @@ export function createGateFixture(): GateFixture {
   // The real PATH stays (the Quality check and git need it); keys of the machine never reach the server.
   const env: NodeJS.ProcessEnv = { ...process.env, ...IN_IMAGE, JGATES_HOME: home, SEMANTIC_GATE_HOME: store, JGATES_NO_CACHE: "1", NO_COLOR: "1", SEMANTIC_GATE_MOCK_TOOL_SCRIPT: script };
   for (const name of Object.keys(env)) if (/_API_KEY$|^SEMANTIC_GATE_(?!HOME$|MOCK_TOOL_SCRIPT$)/.test(name)) delete env[name];
+  // The key name the hanging reviewer declares (never a real key).
+  env.JGATES_UI_HANG_KEY = "not-a-real-key";
 
   const workspaces = path.join(home, "workspaces");
   const folders = (kind: string): string[] => {
@@ -274,7 +288,15 @@ export function createGateFixture(): GateFixture {
     reviewerStarted: () => fs.existsSync(hangFlag),
     setReviewSubjects: (paths) => fs.writeFileSync(script, JSON.stringify(reviewerScript(paths))),
     useHangingReviewer() {
-      write("jgates.yml", rootConfig(["provider: command", `command: ${JSON.stringify(process.execPath)}`, `commandArgs: ${yamlList([hangScript])}`, "commandPromptMode: stdin"]));
+      hangServer = spawn(process.execPath, [hangScript], { stdio: "ignore" });
+      // The address is needed before the configuration is written: wait for the server to say where it listens.
+      const deadline = Date.now() + 15_000;
+      while (!fs.existsSync(hangPort)) {
+        if (Date.now() > deadline) throw new Error("the hanging reviewer did not start");
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+      }
+      const port = fs.readFileSync(hangPort, "utf8").trim();
+      write("jgates.yml", rootConfig(["provider: openai-compatible", `baseUrl: http://127.0.0.1:${port}/v1`, "apiKeyEnv: JGATES_UI_HANG_KEY", "model: hanging-model"]));
     },
     runFolders: folders,
     providerCalls() {
@@ -294,6 +316,7 @@ export function createGateFixture(): GateFixture {
       return total;
     },
     cleanup() {
+      hangServer?.kill();
       for (const d of [dir, home, aux, store]) removeDir(d);
     },
   };

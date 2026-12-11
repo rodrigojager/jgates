@@ -66,6 +66,9 @@ export const MUTATING_ROUTES: Readonly<Record<string, MutationKind>> = {
   "PUT /api/config/execution": "project-config",
   "PUT /api/config/semantic": "project-config",
   "PUT /api/config/semantic/provider": "project-config",
+  // The project's own instructions of the AI review methods (.jgates/ai-review).
+  "PUT /api/config/semantic/instructions": "project-config",
+  "DELETE /api/config/semantic/instructions": "project-config",
   "POST /api/config/templates": "project-config",
   "POST /api/config/template-preview": "preview",
   "PUT /api/config/templates/:id": "project-config",

@@ -74,6 +74,16 @@ test("after a run the Overview shows real counts, the profile and one segment pe
     await expect(page.locator(".btn.primary")).toHaveCount(1);
     await expect(page.getByTestId("next-step").locator(".btn.primary")).toHaveCount(1);
     await expect(page.getByTestId("new-run")).not.toHaveClass(/primary/);
+    // The top bar's shortcut to the same result is secondary here, where "Abrir o resultado" is the primary, and the
+    // primary on a screen without it.
+    const shortcut = page.locator(".top-actions").getByRole("link", { name: "Conferir resultados" });
+    await expect(shortcut).toHaveAttribute("href", `#/validations/result/${result.runId}`);
+    await expect(shortcut).not.toHaveClass(/primary/);
+    await page.getByRole("link", { name: "Idioma e preferências" }).click();
+    await expect(shortcut).toHaveClass(/primary/);
+    await page.getByRole("link", { name: "Início" }).first().click();
+    await expect(page.getByTestId("next-step-action")).toBeVisible();
+    await expect(shortcut).not.toHaveClass(/primary/);
     // Where the project is in its journey.
     await expect(page.getByRole("navigation", { name: "Onde o projeto está" }).locator('[aria-current="step"]')).toHaveCount(1);
 

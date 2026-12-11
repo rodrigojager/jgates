@@ -1,6 +1,4 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
-import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -8,88 +6,26 @@ import test from "node:test";
 
 import { defaultConfig } from "../dist/config.js";
 import {
+  AGENT_CLI_BACKENDS,
+  ANTIGRAVITY_DENIED_ACTIONS,
   CLI_REQUIREMENTS,
-  GEMINI_SYSTEM_SETTINGS_ENV,
-  OPENCODE_REVIEW_AGENT,
+  OPENCODE_INVESTIGATION_AGENT,
+  OPENCODE_INVESTIGATION_PERMISSIONS,
   agentCliInvocation,
-  callProvider,
+  agentCliStdin,
+  antigravityReviewSettings,
   callProviderTurn,
   compareVersions,
-  defaultCommandConfigForProvider,
-  geminiReviewSettingsFile,
+  isAgentCliBackend,
   listProviderModels,
-  openCodeReviewConfig,
+  openCodeInvestigationConfig,
+  parseAgentCliOutput,
   parseVersion,
 } from "../dist/providers.js";
 
-// Every CLI here is a fake on PATH and every API a local server: no test reaches a real CLI or spends tokens.
+// Every API here is a local server and no CLI is started: no test reaches a real provider or spends tokens.
 
-const CLI = path.resolve("dist/cli.js");
-
-const GATE_JSON = JSON.stringify({
-  gate: "semantic",
-  status: "APPROVED",
-  score: 100,
-  threshold: 90,
-  deterministicSummaryUsed: false,
-  objectiveSource: "fake",
-  changesReviewed: "fake review",
-  hardBlockers: [],
-  scoreBreakdown: [],
-  commandsExecuted: [],
-  findings: [],
-  requiredFixPlan: [],
-  rerunCommands: [],
-  approvalNotes: "ok",
-  residualRisks: [],
-  contextWarnings: [],
-});
-
-/**
- * Writes a fake CLI named `name` into `binDir`. It answers `--version` with `versionOutput` (exit `versionExit`)
- * and, for any other call, reads stdin and prints a gate result. Each call is appended to `<binDir>/<name>.log`.
- */
-function installFakeCli(binDir, name, { versionOutput, versionExit = 0 }) {
-  const log = path.join(binDir, `${name}.log`);
-  const script = path.join(binDir, `${name}-fake.js`);
-  fs.writeFileSync(
-    script,
-    [
-      "const fs = require('node:fs');",
-      `const log = ${JSON.stringify(log)};`,
-      "const args = process.argv.slice(2);",
-      "const record = (stdin) => fs.appendFileSync(log, JSON.stringify({ args, stdin, opencodeConfig: process.env.OPENCODE_CONFIG_CONTENT ?? null, geminiSystemSettings: process.env.GEMINI_CLI_SYSTEM_SETTINGS_PATH ?? null }) + '\\n');",
-      "if (args[0] === '--version') {",
-      "  record(null);",
-      `  process.stdout.write(${JSON.stringify(versionOutput)});`,
-      `  process.exit(${versionExit});`,
-      "}",
-      "let input = '';",
-      "process.stdin.setEncoding('utf8');",
-      "process.stdin.on('data', (chunk) => { input += chunk; });",
-      "process.stdin.on('end', () => {",
-      "  record(input);",
-      `  console.log(${JSON.stringify(GATE_JSON)});`,
-      "});",
-    ].join("\n"),
-    "utf8",
-  );
-  if (process.platform === "win32") {
-    fs.writeFileSync(path.join(binDir, `${name}.cmd`), `@echo off\r\n"%dp0%\\${name}-fake.js" %*\r\n`, "utf8");
-  } else {
-    const shim = path.join(binDir, name);
-    fs.writeFileSync(shim, `#!/usr/bin/env node\nrequire(${JSON.stringify(script)});\n`, "utf8");
-    fs.chmodSync(shim, 0o755);
-  }
-  return () =>
-    fs.existsSync(log)
-      ? fs
-          .readFileSync(log, "utf8")
-          .split("\n")
-          .filter(Boolean)
-          .map((line) => JSON.parse(line))
-      : [];
-}
+const ANSWER = JSON.stringify({ summary: "ok", candidates: [] });
 
 /** Runs `fn` with `binDir` (when given) first on PATH and the extra env set, restoring everything afterwards. */
 async function withPath(binDir, fn, extraEnv = {}) {
@@ -113,223 +49,210 @@ async function withPath(binDir, fn, extraEnv = {}) {
   }
 }
 
-function tempBin(prefix) {
-  const temp = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
-  const binDir = path.join(temp, "bin");
-  fs.mkdirSync(binDir, { recursive: true });
-  return { temp, binDir };
-}
-
-function request(provider, extra = {}) {
+/** One tool turn without tools (the model answers with its final text) for `provider`. */
+function turn(provider, extra = {}) {
   return {
     system: "SYSTEM PROMPT",
-    prompt: "REVIEW PROMPT: return the JSON object.",
-    cwd: process.cwd(),
+    messages: [{ role: "user", content: "Answer with the JSON object." }],
+    tools: [],
     config: { ...defaultConfig, provider, timeoutMs: 20_000, ...extra },
   };
 }
 
-test("opencode runs `opencode run` with the read-only review agent and the prompt on stdin", async () => {
-  const { temp, binDir } = tempBin("semantic-gate-opencode-run-");
-  const calls = installFakeCli(binDir, "opencode", { versionOutput: "1.19.4\n" });
-  try {
-    const response = await withPath(binDir, () => callProvider(request("opencode", { model: "opencode/kimi-k3" })), {
-      OPENCODE_CONFIG_CONTENT: JSON.stringify({ theme: "user-theme", agent: { mine: { mode: "primary" } } }),
-    });
-    assert.match(response.text, /"status":"APPROVED"/);
-    const [version, run] = calls();
-    assert.deepEqual(version.args, ["--version"]);
-    assert.deepEqual(run.args, ["run", "--agent", OPENCODE_REVIEW_AGENT, "--model", "opencode/kimi-k3", "--format", "default"]);
-    assert.equal(run.stdin, "REVIEW PROMPT: return the JSON object.");
-    const config = JSON.parse(run.opencodeConfig);
-    assert.equal(config.theme, "user-theme", "the user's inline config is kept");
-    assert.deepEqual(config.agent.mine, { mode: "primary" });
-    assert.equal(config.agent[OPENCODE_REVIEW_AGENT].permission, "deny");
-    assert.equal(config.agent[OPENCODE_REVIEW_AGENT].mode, "primary");
-  } finally {
-    fs.rmSync(temp, { recursive: true, force: true });
-  }
+test("antigravity-cli is an agent CLI: headless on the NDJSON stream, read-only by its own permission rules", () => {
+  assert.deepEqual([...AGENT_CLI_BACKENDS], ["claude-code", "codex-cli", "antigravity-cli", "opencode"]);
+  assert.deepEqual([isAgentCliBackend("antigravity-cli"), isAgentCliBackend("opencode"), isAgentCliBackend("openai"), isAgentCliBackend(undefined)], [true, true, false, false]);
+  const workdir = path.join(os.tmpdir(), "semantic-gate-agy-staged", "work", "scope");
+  const staged = path.resolve(workdir).replace(/\\/g, "/");
+  const inv = agentCliInvocation("antigravity-cli", { model: "gemini-4-carbon-low", workdir, reasoningEffort: "high" });
+  assert.equal(inv.command, "agy");
+  assert.equal(inv.output, "antigravity-stream-json");
+  // No read-only mode exists: the session's own settings allow reading the staged folder and deny everything else.
+  const settings = { agentMode: "", permissions: { allow: [`read_file(${staged})`], deny: ["write_file(*)", "command(*)", "read_url(*)", "execute_url(*)", "download_url(*)", "mcp(*)"] } };
+  assert.deepEqual(inv.args, ["--input-format", "stream-json", "--output-format", "stream-json", "--model", "gemini-4-carbon-low", "--disable-slash-commands", "--settings", JSON.stringify(settings)]);
+  assert.deepEqual(JSON.parse(antigravityReviewSettings(workdir)), settings);
+  assert.deepEqual([...ANTIGRAVITY_DENIED_ACTIONS], settings.permissions.deny);
+  // The effort is part of the model name: no effort argument. Nothing approves by itself, and no prompt argument.
+  for (const flag of ["--effort", "-p", "--print", "--prompt", "--dangerously-skip-permissions", "--mode"]) assert.ok(!inv.args.includes(flag), flag);
+  assert.deepEqual(agentCliInvocation("antigravity-cli", { workdir }).args.includes("--model"), false, "without a model the CLI uses its own default");
+
+  // The prompt is one NDJSON user message on stdin, whatever its size or content; the other CLIs get it as text.
+  const prompt = `line one\n"quoted" and a \\ backslash\n${"x".repeat(200_000)}`;
+  const line = agentCliStdin("antigravity-stream-json", prompt);
+  assert.equal(line.endsWith("\n") && !line.slice(0, -1).includes("\n"), true, "one line");
+  assert.deepEqual(JSON.parse(line), { event: "user", message: { content: prompt } });
+  assert.equal(agentCliStdin("claude-json", prompt), prompt);
+  assert.equal(agentCliStdin("text", prompt), prompt);
+
+  assert.deepEqual([CLI_REQUIREMENTS["antigravity-cli"].name, CLI_REQUIREMENTS["antigravity-cli"].minimum, CLI_REQUIREMENTS["antigravity-cli"].update], ["Antigravity CLI", "1.5.28", "agy update"]);
+  assert.match(CLI_REQUIREMENTS["antigravity-cli"].install, /^(irm|curl -fsSL) https:\/\/antigravity\.google\/cli\/install\.(ps1 \| iex|sh \| bash)$/);
+
 });
 
-test("opencode 2 runs the review on a private server (--standalone) so the review agent is loaded", async () => {
-  const { temp, binDir } = tempBin("semantic-gate-opencode2-run-");
-  const calls = installFakeCli(binDir, "opencode", { versionOutput: "opencode v2.1.4\n" });
-  try {
-    await withPath(binDir, () => callProvider(request("opencode", { model: "my-provider/my-model", variant: "custom-fast" })), { OPENCODE_CONFIG_CONTENT: undefined });
-    const run = calls()[1];
-    assert.deepEqual(run.args, ["run", "--standalone", "--agent", OPENCODE_REVIEW_AGENT, "--model", "my-provider/my-model#custom-fast", "--format", "default"]);
-    assert.equal(JSON.parse(run.opencodeConfig).agent[OPENCODE_REVIEW_AGENT].permission, "deny");
-  } finally {
-    fs.rmSync(temp, { recursive: true, force: true });
-  }
+test("antigravity-cli output: the result event of the stream, its usage, its turns, and the tool calls the session refused", () => {
+  const id = "c0ffee";
+  const event = (kind, body) => JSON.stringify({ event: kind, [kind]: body });
+  const step = (body) => event("step_update", { conversation_id: id, ...body });
+  const artifact = '{"summary":"ok","candidates":[]}';
+  const answered = [
+    event("init", { model: "gemini-4-carbon-low", cwd: "C:\\staged", tools: ["read_file"], permission_mode: "request-review" }),
+    step({ step_index: 0, state: "DONE", step_type: "user_input" }),
+    step({ step_index: 1, state: "DONE", step_type: "agent_response", usage: { input_tokens: 9320, output_tokens: 89, thinking_tokens: 0, cache_read_tokens: 0, total_tokens: 9409 } }),
+    step({ step_index: 2, state: "ACTIVE", step_type: "tool", tool_name: "read_file", tool_info: { name: "read_file", parameters: { Path: "C:\\staged\\a.txt" } } }),
+    step({ step_index: 2, state: "DONE", step_type: "tool", tool_name: "read_file", tool_info: { name: "read_file", parameters: { Path: "C:\\staged\\a.txt" }, output: "1 lines, 19 bytes" } }),
+    step({ step_index: 3, state: "ACTIVE", step_type: "agent_response", text_delta: '{"summary":' }),
+    step({ step_index: 3, state: "DONE", step_type: "agent_response", text_delta: "\n", usage: { input_tokens: 2213, output_tokens: 44, thinking_tokens: 30, cache_read_tokens: 7271, total_tokens: 2257 } }),
+    event("result", { conversation_id: id, status: "SUCCESS", response: artifact, duration_seconds: 8.1, num_turns: 1, usage: { input_tokens: 11533, output_tokens: 133, thinking_tokens: 30, cache_read_tokens: 7271, total_tokens: 11666 } }),
+  ].join("\n");
+  // Tokens read from the cache count as input. The thinking tokens are already inside the output tokens (the total is
+  // input plus output), so they are not added again. The turns are the model answers.
+  assert.deepEqual(parseAgentCliOutput("antigravity-stream-json", `${answered}\n`), { text: artifact, usage: { inputTokens: 11533 + 7271, outputTokens: 133 }, turns: 2, isError: false, costUsd: null });
+  // A streamed delta is never the answer: without the result event there is no text to judge.
+  const cut = parseAgentCliOutput("antigravity-stream-json", answered.split("\n").slice(0, -1).join("\n"));
+  assert.deepEqual([cut.text, cut.isError, cut.error, cut.usage], ["", true, "the session printed no result event", null]);
+  assert.deepEqual(parseAgentCliOutput("antigravity-stream-json", "").isError, true);
+
+  // A refused tool call ends the session: an empty answer, exit code 0, status SUCCESS. The refusal is reported with
+  // its action and, from the failed step, its target.
+  const target = "D:/elsewhere/secret (1).txt";
+  const refusedRun = [
+    event("init", { model: "m", cwd: "C:\\staged", tools: [], permission_mode: "request-review" }),
+    step({ step_index: 1, state: "DONE", step_type: "agent_response", usage: { input_tokens: 10, output_tokens: 5, thinking_tokens: 0, cache_read_tokens: 0, total_tokens: 15 } }),
+    step({ step_index: 2, state: "ERROR", step_type: "tool", tool_name: "read_file", tool_info: { name: "read_file", parameters: { Path: target }, error: { type: "TOOL_ERROR", message: `permission check failed for read_file "${target}": user denied permission for read_file(${target})\nDo not attempt to circumvent this denial by rephrasing the command.` } } }),
+    event("result", { conversation_id: id, status: "SUCCESS", response: "", duration_seconds: 5.5, num_turns: 1, usage: { input_tokens: 10, output_tokens: 5, thinking_tokens: 0, cache_read_tokens: 0, total_tokens: 15 }, denied_actions: [{ action: "read_file", display_name: "ReadFile" }, { action: "command", display_name: "RunCommand" }] }),
+  ].join("\n");
+  const refused = parseAgentCliOutput("antigravity-stream-json", refusedRun);
+  assert.deepEqual([refused.text, refused.isError, refused.turns], ["", false, 1]);
+  assert.deepEqual(refused.refused, [{ action: "read_file", target }, { action: "command", target: null }]);
+
+  // A failed session says so in its status, with the CLI's own error text.
+  const failed = parseAgentCliOutput("antigravity-stream-json", event("result", { conversation_id: id, status: "ERROR", response: "", error: "model not found: nope", num_turns: 0 }));
+  assert.deepEqual([failed.isError, failed.error, failed.turns, failed.usage, failed.refused], [true, "model not found: nope", 0, null, undefined]);
 });
 
-test("gemini-cli runs headless with the prompt on stdin, no --prompt flag and approvals denied", async () => {
-  const { temp, binDir } = tempBin("semantic-gate-gemini-run-");
-  const calls = installFakeCli(binDir, "gemini", { versionOutput: "0.65.0\n" });
-  try {
-    await withPath(binDir, () => callProvider(request("gemini-cli", { model: "gemini-3.8-flash" })));
-    const run = calls()[1];
-    assert.deepEqual(run.args, ["--model", "gemini-3.8-flash", "--approval-mode", "default", "--output-format", "text"]);
-    assert.ok(!run.args.includes("--prompt") && !run.args.includes("-p"));
-    assert.ok(!run.args.some((arg) => arg.includes("REVIEW PROMPT")), "the prompt is not an argument");
-    assert.equal(run.stdin, "REVIEW PROMPT: return the JSON object.");
-  } finally {
-    fs.rmSync(temp, { recursive: true, force: true });
+test("opencode is an agent CLI: a private server, a read-only agent defined for the session alone, the prompt on stdin", () => {
+  const workdir = path.join(os.tmpdir(), "semantic-gate-opencode-staged", "work", "scope");
+  const inv = agentCliInvocation("opencode", { model: "my-provider/my-model", workdir, variant: "high", reasoningEffort: "max" });
+  assert.equal(inv.command, "opencode");
+  assert.equal(inv.output, "opencode-json");
+  // `run` on a private server (the background service never sees this process's variables), as the agent the session
+  // configuration defines, in an archived session, with the events as JSON. The variant is part of the model.
+  assert.deepEqual(inv.args, ["run", "--standalone", "--archived", "--title", "Semantic gate review", "--agent", OPENCODE_INVESTIGATION_AGENT, "--model", "my-provider/my-model#high", "--format", "json"]);
+  // Nothing approves by itself, no session is continued, and no prompt or effort argument exists.
+  for (const flag of ["--auto", "--continue", "-c", "--session", "--fork", "--file", "--effort", "--variant"]) assert.ok(!inv.args.includes(flag), flag);
+  assert.deepEqual(agentCliInvocation("opencode", { workdir }).args.includes("--model"), false, "without a model the CLI uses its own default");
+  assert.equal(agentCliInvocation("opencode", { model: "p/m#old", workdir, variant: "low" }).args.includes("p/m#low"), true, "the chosen variant replaces one written in the model");
+  assert.equal(agentCliInvocation("opencode", { model: "p/m", workdir }).args.includes("p/m"), true);
+
+  // The agent travels in the process environment (OPENCODE_CONFIG_CONTENT), in OpenCode 2's form: the `agents` key
+  // and an ordered list of permission rules, where the last rule that matches a call decides.
+  assert.deepEqual(Object.keys(inv.env), ["OPENCODE_CONFIG_CONTENT"]);
+  assert.equal(inv.env.OPENCODE_CONFIG_CONTENT, openCodeInvestigationConfig());
+  const config = JSON.parse(inv.env.OPENCODE_CONFIG_CONTENT);
+  assert.deepEqual(Object.keys(config), ["agents"], "nothing but the agent: no instructions, plugins, MCP servers or providers");
+  assert.deepEqual(Object.keys(config.agents), [OPENCODE_INVESTIGATION_AGENT]);
+  const agent = config.agents[OPENCODE_INVESTIGATION_AGENT];
+  assert.equal(agent.mode, "primary");
+  assert.equal("permission" in agent || "tools" in agent || "prompt" in agent, false, "none of OpenCode 1's agent fields");
+  // An agent starts from a rule that allows everything: the first rule denies everything (editing, the shell, the
+  // web, subagents, skills, questions, MCP tools), the next ones give reading, listing and searching back, and the
+  // last ones keep them inside the folder (OpenCode reads outside it without asking). No rule asks.
+  assert.deepEqual(agent.permissions, [
+    { action: "*", resource: "*", effect: "deny" },
+    { action: "read", resource: "*", effect: "allow" },
+    { action: "glob", resource: "*", effect: "allow" },
+    { action: "grep", resource: "*", effect: "allow" },
+    { action: "external_directory", resource: "*", effect: "deny" },
+    { action: "read", resource: "..", effect: "deny" },
+    { action: "read", resource: "../*", effect: "deny" },
+  ]);
+  assert.deepEqual([...OPENCODE_INVESTIGATION_PERMISSIONS], agent.permissions);
+  /** The effect of the rules on one call, as OpenCode decides it: the last rule whose action and resource match. */
+  const decide = (action, resource) => {
+    const matches = (pattern, value) => new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".")}$`, "si").test(value);
+    return agent.permissions.findLast((rule) => matches(rule.action, action) && matches(rule.resource, resource))?.effect;
+  };
+  for (const [action, resource] of [["read", "src/app.js"], ["read", "."], ["read", ".env"], ["glob", "**/*.ts"], ["grep", "password"]]) assert.equal(decide(action, resource), "allow", `${action} ${resource}`);
+  for (const [action, resource] of [["edit", "src/app.js"], ["shell", "ls"], ["webfetch", "https://example.com"], ["websearch", "x"], ["subagent", "explore"], ["skill", "any"], ["question", "*"], ["execute", "*"], ["generate_image", "p/m"], ["some-server_tool", "*"], ["external_directory", "C:/elsewhere/*"], ["read", ".."], ["read", "../other/secret.txt"], ["read", "../../x"]]) {
+    assert.equal(decide(action, resource), "deny", `${action} ${resource}`);
   }
+
+  // The prompt is plain text on stdin, whatever its size.
+  const prompt = `line one\n"quoted"\n${"x".repeat(200_000)}`;
+  assert.equal(agentCliStdin("opencode-json", prompt), prompt);
+
+  assert.deepEqual([CLI_REQUIREMENTS.opencode.name, CLI_REQUIREMENTS.opencode.minimum, CLI_REQUIREMENTS.opencode.update, CLI_REQUIREMENTS.opencode.install], ["OpenCode", "2.3.0", "opencode upgrade", "npm install -g @opencode/cli"]);
 });
 
-test("claude-code runs --print with every built-in tool and MCP server off", async () => {
-  const { temp, binDir } = tempBin("semantic-gate-claude-run-");
-  const calls = installFakeCli(binDir, "claude", { versionOutput: "2.1.311 (Claude Code)\n" });
-  try {
-    await withPath(binDir, () => callProvider(request("claude-code", { model: "claude-sonnet-5-5" })));
-    const run = calls()[1];
-    assert.deepEqual(run.args, ["--print", "--model", "claude-sonnet-5-5", "--tools", "", "--strict-mcp-config", "--settings", '{"disableAllHooks":true}']);
-    assert.equal(run.stdin, "REVIEW PROMPT: return the JSON object.");
-  } finally {
-    fs.rmSync(temp, { recursive: true, force: true });
-  }
+test("opencode output: the text of the last model answer, the usage added over the answers, the refused tool calls, and no answer from a session that did not end with one", () => {
+  const event = (type, message, body) => JSON.stringify({ type, timestamp: 1, sessionID: "ses_x", part: { sessionID: "ses_x", messageID: message, ...body } });
+  const tool = (message, name, state) => event("tool_use", message, { type: "tool", id: "call_1", tool: name, state: { ...state, metadata: {}, time: { start: 1, end: 2 } } });
+  const finish = (message, reason, tokens, cost = 0) => event("step_finish", message, { type: "step-finish", reason, cost, tokens });
+  const artifact = '{"summary":"ok","candidates":[]}';
+  const answered = [
+    event("step_start", "msg_1", { type: "step-start" }),
+    event("text", "msg_1", { type: "text", text: "I'll start by reading the files." }),
+    tool("msg_1", "read", { status: "completed", input: { path: "C:\\staged\\a.txt" }, output: "Read file C:\\staged\\a.txt, lines 1-2\n1: a\n2: b" }),
+    tool("msg_1", "read", { status: "error", input: { path: "missing.txt" }, error: "File not found: missing.txt" }),
+    finish("msg_1", "tool-calls", { input: 1574, output: 172, reasoning: 0, cache: { read: 0, write: 0 } }, 0.5),
+    event("step_start", "msg_2", { type: "step-start" }),
+    event("text", "msg_2", { type: "text", text: artifact }),
+    finish("msg_2", "stop", { input: 421, output: 408, reasoning: 437, cache: { read: 1536, write: 64 } }, 0.25),
+  ].join("\n");
+  // There is no result event: the answer is the text of the last model answer, never the progress text of an earlier
+  // one. Tokens read from or written to the cache count as input and the reasoning as output (each is reported apart).
+  // A tool call that failed for another reason (a file that is not there) is not a refusal.
+  assert.deepEqual(parseAgentCliOutput("opencode-json", `${answered}\n`), { text: artifact, usage: { inputTokens: 1574 + 421 + 1536 + 64, outputTokens: 172 + 408 + 437 }, turns: 2, isError: false, costUsd: 0.75 });
+
+  // A session cut after a step of tool calls has no answer, although the model wrote text before it.
+  const cut = parseAgentCliOutput("opencode-json", answered.split("\n").slice(0, 5).join("\n"));
+  assert.deepEqual([cut.text, cut.isError, cut.error, cut.turns], ["", true, "the session ended without a final answer", 1]);
+  assert.deepEqual(cut.usage, { inputTokens: 1574, outputTokens: 172 });
+  const nothing = parseAgentCliOutput("opencode-json", "");
+  assert.deepEqual([nothing.text, nothing.isError, nothing.error, nothing.usage, nothing.turns, nothing.costUsd], ["", true, "the session ended without a final answer", null, null, null]);
+  // A last answer that says nothing is no answer either.
+  const empty = parseAgentCliOutput("opencode-json", [event("step_start", "msg_1", { type: "step-start" }), finish("msg_1", "stop", { input: 10, output: 0, reasoning: 5, cache: { read: 0, write: 0 } })].join("\n"));
+  assert.deepEqual([empty.text, empty.isError, empty.error], ["", true, "the session ended without a final answer"]);
+
+  // A refused tool call does not end the session: the model is told, goes on and answers, with exit code 0. The
+  // refusals are reported with the tool that was called and what it was aimed at; the host decides what the answer is
+  // worth.
+  const refusedRun = [
+    event("step_start", "msg_1", { type: "step-start" }),
+    tool("msg_1", "read", { status: "error", input: { path: "../outside/secret.txt" }, error: "Permission denied: external_directory" }),
+    tool("msg_1", "grep", { status: "error", input: { pattern: "KEY", path: "D:\\elsewhere" }, error: "Permission denied: external_directory" }),
+    tool("msg_1", "skill", { status: "error", input: { id: "release" }, error: "Permission denied: skill" }),
+    finish("msg_1", "tool-calls", { input: 100, output: 20, reasoning: 0, cache: { read: 0, write: 0 } }),
+    event("step_start", "msg_2", { type: "step-start" }),
+    event("text", "msg_2", { type: "text", text: artifact }),
+    finish("msg_2", "stop", { input: 50, output: 10, reasoning: 0, cache: { read: 100, write: 0 } }),
+  ].join("\n");
+  const refused = parseAgentCliOutput("opencode-json", refusedRun);
+  assert.deepEqual([refused.text, refused.isError, refused.turns], [artifact, false, 2]);
+  assert.deepEqual(refused.refused, [{ action: "read", target: "../outside/secret.txt" }, { action: "grep", target: "D:\\elsewhere" }, { action: "skill", target: "release" }]);
+
+  // A session the CLI could not run says so in an error event (with exit code 1): the CLI's own text, never an answer.
+  const failed = parseAgentCliOutput("opencode-json", JSON.stringify({ type: "error", timestamp: 1, sessionID: "ses_x", error: { type: "provider.no-route", message: "Model unavailable: p/nope" } }));
+  assert.deepEqual([failed.text, failed.isError, failed.error, failed.turns, failed.usage, failed.refused], ["", true, "provider.no-route: Model unavailable: p/nope", null, null, undefined]);
+  const noAgent = parseAgentCliOutput("opencode-json", JSON.stringify({ type: "error", timestamp: 1, sessionID: "ses_x", error: { type: "unknown", message: 'Agent not found: "semantic-gate-investigation"' } }));
+  assert.deepEqual([noAgent.isError, noAgent.error], [true, 'Agent not found: "semantic-gate-investigation"']);
+  // An error after an answer is still an error.
+  assert.equal(parseAgentCliOutput("opencode-json", `${answered}\n${JSON.stringify({ type: "error", error: { type: "provider.error", message: "rate limited" } })}`).isError, true);
 });
 
-test("a review never runs the person's own agent hooks: each CLI gets the switch it has", async () => {
-  // Codex and Claude Code have an option, in the prompt-only preset and in the investigation invocation alike.
-  for (const args of [defaultCommandConfigForProvider("codex-cli", "m", undefined, "read-only", false, true).args, agentCliInvocation("codex-cli", { workdir: "." }).args]) {
-    const at = args.indexOf("features.hooks=false");
-    assert.ok(at > 0 && args[at - 1] === "-c", args.join(" "));
-    assert.equal(args[args.length - 1], "-", "the prompt marker stays last");
-  }
-  for (const args of [defaultCommandConfigForProvider("claude-code", "m", undefined, undefined, false, false).args, agentCliInvocation("claude-code", { workdir: "." }).args]) {
-    assert.deepEqual(args.slice(args.indexOf("--settings"), args.indexOf("--settings") + 2), ["--settings", '{"disableAllHooks":true}']);
-  }
-
-  // Gemini CLI has none: its settings layer above the person's is read from a copy with hooks disabled.
-  const { temp, binDir } = tempBin("semantic-gate-gemini-hooks-");
-  const calls = installFakeCli(binDir, "gemini", { versionOutput: "0.65.0\n" });
-  try {
-    await withPath(binDir, () => callProvider(request("gemini-cli", { model: "gemini-3.8-flash" })));
-    const file = calls()[1].geminiSystemSettings;
-    assert.ok(file && fs.existsSync(file), String(file));
-    assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")), { hooksConfig: { enabled: false } });
-
-    // The machine's own system settings are kept, with only the hooks switched off.
-    const machine = path.join(temp, "machine.json");
-    fs.writeFileSync(machine, JSON.stringify({ security: { folderTrust: { enabled: true } }, hooksConfig: { enabled: true, notifications: false } }));
-    const copy = geminiReviewSettingsFile({ [GEMINI_SYSTEM_SETTINGS_ENV]: machine }, process.platform, temp);
-    assert.deepEqual(JSON.parse(fs.readFileSync(copy, "utf8")), { security: { folderTrust: { enabled: true } }, hooksConfig: { enabled: false, notifications: false } });
-    // Settings that cannot be read as JSON are an administrator's all the same: they are left in place.
-    fs.writeFileSync(machine, "{ // a comment\n }");
-    assert.equal(geminiReviewSettingsFile({ [GEMINI_SYSTEM_SETTINGS_ENV]: machine }, process.platform, temp), null);
-  } finally {
-    fs.rmSync(temp, { recursive: true, force: true });
-  }
+test("a review never follows the person's or the project's own agent instructions: Claude Code runs in safe mode", () => {
+  const args = agentCliInvocation("claude-code", { workdir: "." }).args;
+  assert.ok(args.includes("--safe-mode"), args.join(" "));
+  assert.equal(CLI_REQUIREMENTS["claude-code"].minimum, "2.1.169", "--safe-mode exists since 2.1.169");
 });
 
-test("a CLI older than the minimum fails with the version found, the minimum and the update command, before the model runs", async () => {
-  const { temp, binDir } = tempBin("semantic-gate-gemini-old-");
-  const calls = installFakeCli(binDir, "gemini", { versionOutput: "0.29.3\n" });
-  try {
-    await assert.rejects(
-      withPath(binDir, () => callProvider(request("gemini-cli"))),
-      (error) => {
-        assert.equal(error.kind, "provider");
-        assert.match(error.message, /Gemini CLI 0\.29\.3 is older than the minimum 0\.30\.0/);
-        assert.match(error.message, /Update with: npm install -g @google\/gemini-cli@latest/);
-        assert.match(error.message, /command: gemini/);
-        assert.equal(error.details.classification, "provider-cli-outdated");
-        assert.equal(error.details.found, "0.29.3");
-        assert.equal(error.details.minimum, CLI_REQUIREMENTS["gemini-cli"].minimum);
-        return true;
-      },
-    );
-    assert.deepEqual(
-      calls().map((call) => call.args),
-      [["--version"]],
-      "only the version was read; the model was not called",
-    );
-  } finally {
-    fs.rmSync(temp, { recursive: true, force: true });
-  }
-});
-
-test("an unreadable CLI version fails clearly without running the model", async () => {
-  const { temp, binDir } = tempBin("semantic-gate-opencode-unreadable-");
-  const calls = installFakeCli(binDir, "opencode", { versionOutput: "opencode dev build\n" });
-  try {
-    await assert.rejects(
-      withPath(binDir, () => callProvider(request("opencode"))),
-      (error) => {
-        assert.match(error.message, /Could not read the OpenCode version: `opencode --version` printed no version number/);
-        assert.match(error.message, /needs OpenCode 1\.2\.0 or newer; update with: opencode upgrade/);
-        assert.match(error.message, /The model was not called/);
-        assert.equal(error.details.classification, "provider-cli-version-unreadable");
-        return true;
-      },
-    );
-    assert.deepEqual(calls().map((call) => call.args), [["--version"]]);
-  } finally {
-    fs.rmSync(temp, { recursive: true, force: true });
-  }
-});
-
-test("a failing `--version` is an unreadable version too", async () => {
-  const { temp, binDir } = tempBin("semantic-gate-codex-version-fails-");
-  const calls = installFakeCli(binDir, "codex", { versionOutput: "error: unknown flag\n", versionExit: 2 });
-  try {
-    await assert.rejects(
-      withPath(binDir, () => callProvider(request("codex-cli", { model: "gpt-6-astra" }))),
-      (error) => {
-        assert.match(error.message, /Could not read the Codex CLI version: `codex --version` exited with 2/);
-        assert.match(error.message, /0\.122\.0/);
-        assert.match(error.message, /npm install -g @openai\/codex@latest/);
-        return true;
-      },
-    );
-    assert.deepEqual(calls().map((call) => call.args), [["--version"]]);
-  } finally {
-    fs.rmSync(temp, { recursive: true, force: true });
-  }
-});
-
-test("a CLI that is not installed fails with the install command", async () => {
-  const missing = path.join(os.tmpdir(), "semantic-gate-no-such-dir", "gemini-not-installed");
-  await assert.rejects(callProvider(request("gemini-cli", { command: missing })), (error) => {
-    assert.match(error.message, /Command not found: .*gemini-not-installed\. Install Gemini CLI with: npm install -g @google\/gemini-cli/);
-    assert.equal(error.details.classification, "provider-cli-missing");
-    return true;
-  });
-});
-
-test("semantic-gate run exits 2 and names the versions when the CLI is too old", () => {
-  const { temp, binDir } = tempBin("semantic-gate-claude-old-e2e-");
-  const calls = installFakeCli(binDir, "claude", { versionOutput: "2.0.76 (Claude Code)\n" });
-  const repo = path.join(temp, "repo");
-  fs.mkdirSync(path.join(repo, "src"), { recursive: true });
-  fs.writeFileSync(path.join(repo, "src", "app.js"), "export const value = 1\n", "utf8");
-  fs.writeFileSync(path.join(temp, "objective.md"), "Review the small app change.", "utf8");
-  assert.equal(spawnSync("git", ["init"], { cwd: repo, encoding: "utf8" }).status, 0);
-  try {
-    const result = spawnSync(
-      process.execPath,
-      [CLI, "run", "--cwd", repo, "--objective-file", path.join(temp, "objective.md"), "--provider", "claude-code", "--json"],
-      {
-        cwd: path.resolve("."),
-        encoding: "utf8",
-        env: {
-          ...process.env,
-          PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ""}`,
-          Path: `${binDir}${path.delimiter}${process.env.Path ?? process.env.PATH ?? ""}`,
-          SEMANTIC_GATE_HOME: path.join(temp, "home"),
-        },
-      },
-    );
-    assert.equal(result.status, 2, result.stderr);
-    assert.match(result.stderr, /Claude Code 2\.0\.76 is older than the minimum 2\.1\.0/);
-    assert.match(result.stderr, /Update with: claude update/);
-    assert.deepEqual(calls().map((call) => call.args), [["--version"]]);
-  } finally {
-    fs.rmSync(temp, { recursive: true, force: true });
-  }
+test("a review never runs the person's own agent hooks: each CLI gets the switch it has", () => {
+  const codex = agentCliInvocation("codex-cli", { workdir: "." }).args;
+  const at = codex.indexOf("features.hooks=false");
+  assert.ok(at > 0 && codex[at - 1] === "-c", codex.join(" "));
+  assert.equal(codex[codex.length - 1], "-", "the prompt marker stays last");
+  const claude = agentCliInvocation("claude-code", { workdir: "." }).args;
+  assert.deepEqual(claude.slice(claude.indexOf("--settings"), claude.indexOf("--settings") + 2), ["--settings", '{"disableAllHooks":true}']);
 });
 
 test("version parsing reads the first semver and ignores prefixes and prerelease tags", () => {
@@ -342,12 +265,6 @@ test("version parsing reads the first semver and ignores prefixes and prerelease
   assert.equal(compareVersions("0.122.0", "0.122.0"), 0);
   assert.equal(compareVersions("0.99.9", "0.122.0"), -1);
   assert.equal(compareVersions("2.0.0", "1.19.4"), 1);
-});
-
-test("the opencode inline config rejects a value that is not a JSON object", () => {
-  assert.throws(() => openCodeReviewConfig("{ not json"), /OPENCODE_CONFIG_CONTENT is set but is not valid JSON/);
-  assert.throws(() => openCodeReviewConfig("[1]"), /must be a JSON object/);
-  assert.equal(JSON.parse(openCodeReviewConfig("")).agent[OPENCODE_REVIEW_AGENT].permission, "deny");
 });
 
 // ---- HTTP providers -----------------------------------------------------------------------------------------------
@@ -382,17 +299,14 @@ test("anthropic uses API version 2026-10-21, sends no temperature and reads only
       json: {
         content: [
           { type: "thinking", thinking: "" },
-          { type: "text", text: GATE_JSON },
+          { type: "text", text: ANSWER },
         ],
         stop_reason: "end_turn",
       },
     }),
     async (baseUrl, seen) => {
-      const response = await withPath("", () =>
-        callProvider(request("anthropic", { baseUrl, model: "claude-opus-5-5", temperature: 0.2, reasoningEffort: "high" })),
-        { ANTHROPIC_API_KEY: "test-anthropic-key" },
-      );
-      assert.equal(response.text, GATE_JSON);
+      const response = await withPath("", () => callProviderTurn(turn("anthropic", { baseUrl, model: "claude-opus-5-5", reasoningEffort: "high" })), { ANTHROPIC_API_KEY: "test-anthropic-key" });
+      assert.equal(response.text, ANSWER);
       const [call] = seen;
       assert.equal(call.url, "/v1/messages");
       assert.equal(call.headers["anthropic-version"], "2026-10-21");
@@ -405,26 +319,20 @@ test("anthropic uses API version 2026-10-21, sends no temperature and reads only
   );
 });
 
-test("model options reach CLI presets and investigation invocations in the provider's syntax", () => {
-  const cli = (provider, model, effort, version, variant) =>
-    defaultCommandConfigForProvider(provider, model, effort, "read-only", false, true, version, variant).args;
-  assert.ok(cli("claude-code", "opus", "high").includes("--effort"));
+test("model options reach the agent CLI invocations in the provider's syntax", () => {
   assert.deepEqual(agentCliInvocation("claude-code", { workdir: ".", model: "opus", reasoningEffort: "max" }).args.slice(5, 7), ["--effort", "max"]);
   assert.ok(agentCliInvocation("codex-cli", { workdir: ".", reasoningEffort: "xhigh" }).args.includes('model_reasoning_effort="xhigh"'));
-  const v1 = cli("opencode", "my-provider/my-model", undefined, "1.2.0", "custom-fast");
-  assert.deepEqual(v1.slice(v1.indexOf("--model") + 1, v1.indexOf("--format")), ["my-provider/my-model", "--variant", "custom-fast"]);
-  const v2 = cli("opencode", "my-provider/my-model#old", undefined, "2.3.0", "custom-fast");
-  assert.deepEqual(v2.slice(v2.indexOf("--model") + 1, v2.indexOf("--format")), ["my-provider/my-model#custom-fast"]);
-  assert.ok(v2.includes("--standalone"));
+  const opencode = agentCliInvocation("opencode", { workdir: ".", model: "my-provider/my-model#old", variant: "custom-fast" }).args;
+  assert.equal(opencode[opencode.indexOf("--model") + 1], "my-provider/my-model#custom-fast");
 });
 
 test("Anthropic model listing exposes only supported effort levels and a tool turn sends the chosen effort", async () => {
   await withServer(
     ({ method }) => method === "GET"
       ? { json: { data: [{ id: "claude-one", capabilities: { effort: { low: { supported: true }, high: { supported: true }, max: { supported: false } } } }] } }
-      : { json: { content: [{ type: "text", text: GATE_JSON }], stop_reason: "end_turn" } },
+      : { json: { content: [{ type: "text", text: ANSWER }], stop_reason: "end_turn" } },
     async (baseUrl, seen) => {
-      const { config } = request("anthropic", { baseUrl, model: "claude-one", reasoningEffort: "high" });
+      const { config } = turn("anthropic", { baseUrl, model: "claude-one", reasoningEffort: "high" });
       await withPath("", async () => {
         const [model] = await listProviderModels(config);
         assert.deepEqual(model.reasoningEfforts, ["low", "high"]);
@@ -446,15 +354,15 @@ test("OpenRouter lists model-specific efforts and sends the selected level in th
         { id: "no-reasoning", supported_parameters: ["temperature"] },
         { id: "legacy", supported_parameters: ["reasoning"] },
       ] } }
-      : { json: { choices: [{ message: { content: GATE_JSON } }] } },
+      : { json: { choices: [{ message: { content: ANSWER } }] } },
     async (baseUrl, seen) => {
-      const review = request("openrouter", { baseUrl, model: "google/flash", reasoningEffort: "low" });
+      const review = turn("openrouter", { baseUrl, model: "google/flash", reasoningEffort: "low" });
       await withPath("", async () => {
         const models = await listProviderModels(review.config);
         assert.deepEqual(models.map((model) => model.reasoningEfforts), [
           ["high", "low"], ["max", "xhigh", "high", "medium", "low", "minimal"], [], [], undefined,
         ]);
-        await callProvider(review);
+        await callProviderTurn(review);
       }, { OPENROUTER_API_KEY: "test-openrouter-key" });
       assert.equal(seen[0].url, "/models");
       assert.deepEqual(seen[1].body.reasoning, { effort: "low" });
@@ -462,59 +370,3 @@ test("OpenRouter lists model-specific efforts and sends the selected level in th
   );
 });
 
-test("gemini sends the key in x-goog-api-key, never in the URL", async () => {
-  await withServer(
-    () => ({ json: { candidates: [{ content: { parts: [{ text: "thinking", thought: true }, { text: GATE_JSON }] } }] } }),
-    async (baseUrl, seen) => {
-      const response = await withPath("", () => callProvider(request("gemini", { baseUrl, model: "gemini-3.8-flash" })), {
-        GEMINI_API_KEY: "test-gemini-key",
-      });
-      assert.equal(response.text, GATE_JSON);
-      const [call] = seen;
-      assert.equal(call.url, "/models/gemini-3.8-flash:generateContent");
-      assert.equal(call.headers["x-goog-api-key"], "test-gemini-key");
-      assert.doesNotMatch(call.url, /key=/);
-      assert.equal(call.body.generationConfig.responseMimeType, "application/json");
-      assert.ok(!("temperature" in call.body.generationConfig));
-    },
-  );
-});
-
-test("openai-compatible sends temperature only when it is configured", async () => {
-  await withServer(
-    () => ({ json: { choices: [{ message: { content: GATE_JSON } }] } }),
-    async (baseUrl, seen) => {
-      await withPath("", () => callProvider(request("openai-compatible", { baseUrl, model: "gateway-model" })), {
-        SEMANTIC_GATE_API_KEY: "test-gateway-key",
-      });
-      await withPath("", () => callProvider(request("openai-compatible", { baseUrl, model: "gateway-model", temperature: 0.2, reasoningEffort: "medium" })), {
-        SEMANTIC_GATE_API_KEY: "test-gateway-key",
-      });
-      assert.equal(seen[0].url, "/chat/completions");
-      assert.equal(seen[0].headers.authorization, "Bearer test-gateway-key");
-      assert.ok(!("temperature" in seen[0].body));
-      assert.ok(!("reasoning_effort" in seen[0].body));
-      assert.equal(seen[1].body.temperature, 0.2);
-      assert.equal(seen[1].body.reasoning_effort, "medium");
-      assert.deepEqual(seen[1].body.response_format, { type: "json_object" });
-    },
-  );
-});
-
-test("ollama passes a configured temperature in options and none by default", async () => {
-  await withServer(
-    () => ({ json: { message: { content: GATE_JSON } } }),
-    async (baseUrl, seen) => {
-      await callProvider(request("ollama", { baseUrl, model: "qwen3.8:27b" }));
-      await callProvider(request("ollama", { baseUrl, model: "qwen3.8:27b", temperature: 0 }));
-      assert.equal(seen[0].url, "/api/chat");
-      assert.equal(seen[0].body.stream, false);
-      assert.ok(!("options" in seen[0].body));
-      assert.deepEqual(seen[1].body.options, { temperature: 0 });
-    },
-  );
-});
-
-test("the default config leaves temperature to the provider", () => {
-  assert.ok(!("temperature" in defaultConfig));
-});

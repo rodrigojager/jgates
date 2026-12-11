@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useState } from "react";
 import { api } from "../../api";
 import { ErrorNotice, Pill, Spinner } from "../../components/common";
+import { ProviderName } from "../../components/brand-icons";
 import { Icon } from "../../components/icons";
 import { useToast } from "../../components/Toast";
 import { t } from "../../i18n";
@@ -48,18 +49,31 @@ function CopyCommand({ text, testid }: { text: string; testid: string }) {
 export function cliDetail(cli: CliProvider | undefined, readiness: Readiness): string {
   if (!cli) return t("semprov_checking");
   const version = cli.version ? t("semprov_version", { version: cli.version }) : "";
+  // Codex logs in to the JGates Codex folder, not the person's own: the line says whose login it is.
+  const codex = cli.id === "codex-cli";
   switch (readiness) {
     case "ready":
-      return `${cli.login.method ? t("semprov_ready_method", { method: cli.login.method }) : t("semprov_ready")}${version}`;
+      return `${cli.login.method ? t(codex ? "semprov_ready_method_codex" : "semprov_ready_method", { method: cli.login.method }) : t(codex ? "semprov_ready_codex" : "semprov_ready")}${version}`;
     case "login":
-      return `${t("semprov_login_needed")}${version}`;
+      return `${t(codex ? "semprov_login_needed_codex" : "semprov_login_needed")}${version}`;
     case "unknown":
-      return `${t(cli.login.reason === "TIMEOUT" ? "semprov_unknown_timeout" : cli.id === "gemini-cli" ? "semprov_unknown_gemini" : "semprov_unknown")}${version}`;
+      return `${t(cli.login.reason === "TIMEOUT" ? "semprov_unknown_timeout" : "semprov_unknown")}${version}`;
     case "missing":
       return t("semprov_missing");
     default:
       return t("semprov_checking");
   }
+}
+
+/**
+ * What a person must know about this CLI before choosing it, or null: Codex has a login of its own for JGates,
+ * Antigravity runs as the official CLI with the person's own login, read-only, without the project's instruction
+ * files, and OpenCode runs with the person's own login, read-only, without their own OpenCode setup.
+ */
+export function cliNote(id: string): string | null {
+  if (id === "codex-cli") return t("semprov_codex_own_login");
+  if (id === "opencode") return t("semprov_opencode_note");
+  return id === "antigravity-cli" ? t("semprov_antigravity_note") : null;
 }
 
 /** The model a CLI uses when nothing else names one: its own default, with the one its configuration names. */
@@ -195,7 +209,9 @@ function CliCard({
   return (
     <article className="card flat stack pk-card pk-cli-card" aria-labelledby={titleId} data-testid={`provider-${id}`} data-state={readiness}>
       <div className="between wrap">
-        <h3 id={titleId}>{name}</h3>
+        <h3 id={titleId}>
+          <ProviderName provider={id}>{name}</ProviderName>
+        </h3>
         <div className="row wrap pk-pills">
           <Pill>{typeLabel(entry)}</Pill>
           <Pill {...(pill.tone ? { tone: pill.tone } : {})}>
@@ -208,6 +224,11 @@ function CliCard({
         <p className="small" data-testid={`pk-cli-detail-${id}`}>
           {cliDetail(cli, readiness)}
         </p>
+        {cliNote(id) ? (
+          <p className="small muted" data-testid={`pk-cli-note-${id}`}>
+            {cliNote(id)}
+          </p>
+        ) : null}
         {cli?.path ? (
           <p className="small muted pk-cli-path" data-testid={`pk-cli-path-${id}`}>
             {t("pk_cli_path")} <code>{cli.path}</code>

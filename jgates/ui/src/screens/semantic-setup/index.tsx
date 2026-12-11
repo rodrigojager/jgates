@@ -12,6 +12,7 @@ import { problemsOf, readChoices, readScope, requestBody, writeScope, type RunCh
 import { PROVIDER_BLOCKERS, providerSummary, useSemanticInfo, type SemanticInfo } from "./provider-model";
 import { ProviderPicker } from "./provider-step";
 import "./setup.css";
+import { ProviderName } from "../../components/brand-icons";
 
 export const screen: ScreenMeta = { id: "semantic-setup", path: "/semantic/setup", area: "semantic", navLabel: "semsetup_nav", navPath: "/semantic/setup", order: 52, icon: "spark" };
 
@@ -25,9 +26,22 @@ interface Reason {
   via?: string;
 }
 
+/** The screen that shows and edits the instructions of the review methods (screens/semantic-instructions). */
+const INSTRUCTIONS_HREF = "#/semantic/instructions";
+/** A blocker of the plan that comes from the project's instruction files (.jgates/ai-review): its code starts with this. */
+const INSTRUCTIONS_BLOCKER = "SEMANTIC_INSTRUCTIONS_";
+
 /** POST /api/semantic/scope/preview: the plan a run with these choices would get, nothing started. */
 interface Preview {
-  methods?: Array<{ id: string; title: string; available: boolean; selectedBy: "purpose" | "explicit"; applicability: MethodApplicability }>;
+  methods?: Array<{
+    id: string;
+    title: string;
+    available: boolean;
+    selectedBy: "purpose" | "explicit";
+    applicability: MethodApplicability;
+    /** What the project (or the CI policy) changed in the method's instructions; absent from an older server. */
+    instructions?: { customized: boolean; source: "project" | "policy"; parts: Array<{ part: string; file: string }> };
+  }>;
   methodSelection?: "purpose" | "explicit";
   rigor: string;
   budget: { maxCalls?: number | null; maxTokens?: number | null } | null;
@@ -159,7 +173,7 @@ function ProviderBar({ semantic, onChange }: { semantic: SemanticInfo; onChange:
     <div className="notice ok semprov-bar" data-testid="semprov-summary">
       <Icon name="check-circle" />
       <p className="grow">
-        <strong>{providerSummary(semantic)}</strong>
+        <strong>{semantic.provider ? <ProviderName provider={semantic.provider}>{providerSummary(semantic)}</ProviderName> : providerSummary(semantic)}</strong>
       </p>
       <button type="button" className="btn" data-testid="semprov-change" onClick={onChange}>
         <Icon name="edit" />
@@ -214,14 +228,22 @@ function PreviewStep({ preview, options, choices, attachedQuality, onProvider, a
         <div className="notice error" role="alert" data-testid="semsetup-blockers">
           <Icon name="alert" />
           <ul style={{ margin: 0, paddingLeft: 18 }}>
-            {preview.blockers.map((b) => (
-              <li key={b.code} data-blocker={b.code}>
+            {preview.blockers.map((b, index) => (
+              // Two instruction files may have the same kind of problem, so the code alone does not tell them apart.
+              <li key={`${b.code}:${index}`} data-blocker={b.code}>
                 {PROVIDER_BLOCKERS.has(b.code) ? (
                   <>
                     {t("semprov_blocker")}{" "}
                     <button type="button" className="semprov-linkbtn" data-testid="semsetup-blocker-provider" onClick={onProvider}>
                       {t("semprov_blocker_action")}
                     </button>
+                  </>
+                ) : b.code.startsWith(INSTRUCTIONS_BLOCKER) ? (
+                  <>
+                    {b.message}{" "}
+                    <a href={INSTRUCTIONS_HREF} data-testid="semsetup-blocker-instructions">
+                      {t("semins_blocker_link")}
+                    </a>
                   </>
                 ) : (
                   b.message
@@ -264,6 +286,12 @@ function PreviewStep({ preview, options, choices, attachedQuality, onProvider, a
               <li key={m.id} data-method={m.id} data-applicability={m.applicability.state}>
                 <strong>{methodLabel(m)}</strong> <code>{m.id}</code>{" "}
                 <MethodApplicabilityDetails applicability={m.applicability} />
+                {m.instructions?.customized ? (
+                  <div className="muted" data-testid="semsetup-method-instructions" data-source={m.instructions.source}>
+                    {t(m.instructions.source === "policy" ? "semins_plan_customized_policy" : "semins_plan_customized", { count: m.instructions.parts.length })}{" "}
+                    <a href={`${INSTRUCTIONS_HREF}?method=${encodeURIComponent(m.id)}`}>{t("semins_plan_link")}</a>
+                  </div>
+                ) : null}
               </li>
             ))}
           </ul>

@@ -1,3 +1,4 @@
+import { useMarkResultViewed } from "../../app/viewed-results";
 import { QualityMascotStrip } from "../../components/QualityMascotStrip";
 import { NewChecks } from "../../components/NewChecks";
 import { formatDateTime } from "../../components/format";
@@ -956,7 +957,7 @@ function useResultActions(result: any, primary: boolean): { buttons: ReactNode; 
           <Icon name="copy" />
           {t("vres_copy_agent")}
         </button>
-        <IconButton icon="download" label={t("vres_export_json")} onClick={() => void exportAs("json")} testId="export-json" />
+        <IconButton icon="json" label={t("vres_export_json")} onClick={() => void exportAs("json")} testId="export-json" />
         <IconButton icon="file" label={t("vres_export_sarif")} onClick={() => void exportAs("sarif")} testId="export-sarif" />
         <IconButton icon="folder" label={t("vres_open_folder")} onClick={() => void openFolder()} testId="open-folder" />
         {/* The same action as the one after a dismissal (waive.tsx): the plan of this validation, not the last form. */}
@@ -994,6 +995,7 @@ function Categories({ snapshot, counts, selected, onSelect }: { snapshot: Mascot
 /** The Resultado of a run: the decision, the steps, metrics, findings, what was turned off and what was left behind. */
 export type DomainFilter = { domain: string; ids: string[] };
 export function ResultView({ result, previous, crashed = false, compact = false, mascots, selectedDomain, onClearDomain }: { result: any; previous: any; crashed?: boolean; /** On the run page, whose own step table lists the checks, they are not listed twice. */ compact?: boolean; mascots?: MascotSnapshot; selectedDomain?: DomainFilter | null; onClearDomain?: () => void }) {
+  useMarkResultViewed(result.partial ? null : result.runId);
   const [localDomain, setDomainFilter] = useState<DomainFilter | null>(null);
   const [waivedOnly, setWaivedOnly] = useState(false);
   const showWaived = () => {

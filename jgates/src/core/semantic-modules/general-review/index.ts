@@ -1,6 +1,7 @@
-// The general review as an investigation module (method `general-review`). It keeps the six review dimensions of the
-// semantic-gate rubric (templates/semantic-review-skill.md: functional correctness, tests, maintainability,
-// architecture, performance/reliability, security) and adds the discipline of the executor around them:
+// The general review as an investigation module (method `general-review`). It holds the review's own criteria: six
+// dimensions (functional correctness, tests, maintainability, architecture, performance/reliability, security), what
+// belongs to the deterministic checks instead, what generated code needs, and the severity scale. The discipline of the
+// executor goes around them:
 //   evidence-planning  what to read per dimension and which focused hypotheses to test (explore, one context)
 //   hunting            test the hypotheses against the code that was read; report each dimension examined or pending
 //   challenge          an independent fresh context per candidate that is free to reject it
@@ -11,7 +12,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { normalizeScopePath } from "../../semantic-scope/index.js";
 import type { ArtifactCheck, ArtifactCheckContext, ArtifactCandidate, FindingSeverity, InvestigationModule, ModuleBriefInput, ModuleFinalizeInput, ModuleFinalizeOutput } from "../../semantic-executor/index.js";
+import type { ModuleApplicability, ModuleApplicabilityInput } from "../../semantic-executor/index.js";
 import { FINDING_SEVERITIES, SEVERITY_SHAPE } from "../../semantic-executor/index.js";
+import { candidateChangeBrief, changesBrief, changesOf, reviewChanges } from "./changes.js";
 
 export const GENERAL_REVIEW_METHOD = "general-review";
 export const GENERAL_REVIEW_MODULE_ID = "general-review";
@@ -21,25 +24,87 @@ export const STAGES = { plan: "evidence-planning", hunt: "hunting", challenge: "
 export interface Dimension {
   id: string;
   label: string;
-  /** What to examine (from the rubric's hard blockers of that dimension). */
+  /** What must hold in this dimension: each item, when broken, is a problem to report. */
   focus: string;
 }
 
 /** The six dimensions of the general review, in report order. */
 export const DIMENSIONS: readonly Dimension[] = [
-  { id: "functional-correctness", label: "Functional correctness", focus: "the requirement is implemented; common error paths work; boundaries (null, empty, zero, off-by-one, encoding, concurrency) hold; called APIs and contracts exist; failures are not hidden from the caller." },
-  { id: "tests", label: "Tests and regression", focus: "changed behavior has behavior-level tests; bug fixes have regression tests; tests assert observable behavior and do not mock away the integration point they protect." },
-  { id: "maintainability", label: "Maintainability", focus: "no needless complexity, duplication or dead paths; names and structure make the code changeable; no removal of useful validation, error handling or observability." },
-  { id: "architecture", label: "Architecture", focus: "module boundaries and public contracts are preserved or have a migration path; dependencies point the right way; a local helper is not bypassed." },
-  { id: "performance-reliability", label: "Performance and reliability", focus: "unbounded loops, queries or memory; missing timeouts, retries or cleanup; races and ordering; resource leaks; behavior under partial failure." },
-  { id: "security", label: "Semantic security", focus: "authentication and authorization on the changed flow; input reaching privileged operations without validation at the right boundary; cross-tenant access; risky file, network or command operations; information disclosure. Never look for secrets or personal data." },
+  {
+    id: "functional-correctness",
+    label: "Functional correctness",
+    focus:
+      "the declared or inferred objective of the change is met and the main requirement is implemented; common error paths work, not only the happy path; existing expected behavior is not regressed; state stays consistent between database, cache, queue, UI and local persistence; boundaries hold (null, empty, zero, off-by-one, timezone, encoding, locale, precision, concurrent update); no race or ordering bug; every called API, field, method, event and contract exists in this project; a failure is never hidden so that the caller believes the operation succeeded.",
+  },
+  {
+    id: "tests",
+    label: "Tests and regression",
+    focus:
+      "a changed business rule has behavior-level tests or a valid stated reason; a bug fix has a regression test when the bug is practical to reproduce; tests assert observable behavior, not implementation trivia; the setup does not mock away the integration point the change protects; critical edge cases are covered; a changed test reflects a legitimate behavior change instead of lowering confidence.",
+  },
+  {
+    id: "maintainability",
+    label: "Maintainability",
+    focus:
+      "no needless complexity, duplication or dead paths (a local helper that exists is used, not rewritten); names and structure make the code changeable; no removal of useful validation, error handling, observability or tests without a defensible reason; no relaxed types, broad casts or silent fallbacks; comments say what is true.",
+  },
+  {
+    id: "architecture",
+    label: "Architecture",
+    focus:
+      "public API, event, schema and storage contracts are preserved or have a compatibility or migration path; domain logic stays out of UI, transport, infrastructure and scripts where the local architecture puts it elsewhere; a shared module does not take on the rule of one product; no abstraction that is generic for a single use; a refactor reduces complexity instead of moving it; no new or worse circular ownership between modules; dependencies point the right way.",
+  },
+  {
+    id: "performance-reliability",
+    label: "Performance and reliability",
+    focus:
+      "no unbounded work, queries or memory over user-controlled or potentially large data; list and search paths have a limit, cursor or pagination where volume matters; no new synchronous or blocking operation in a hot path; external IO has a credible timeout, cancellation, idempotency and bounded retry; error handling around IO, parsing, storage, queue and network is present and not misleading; connections, streams, subscriptions, timers, handles, caches and listeners are released; behavior under partial failure is sound; a UI change does not trigger needless repeated rendering or work in a common path.",
+  },
+  {
+    id: "security",
+    label: "Semantic security",
+    focus:
+      "authentication and authorization cannot be bypassed on the changed flow; no privilege boundary is widened without an explicit product reason; external input reaches a privileged operation only after domain validation at the right boundary; no confused-deputy behavior, cross-tenant access or unintended data mutation; risky file, network, template or command operations have adequate constraints; error responses and UI states do not reveal operational internals that help abuse; a new dependency is justified and does not bring broad new capability where a local helper exists. Never look for secrets or personal data: when a privacy-sensitive behavior is visible in a code path, discuss only its logging, data-flow, authorization or retention risk.",
+  },
 ];
 const DIMENSION_IDS = new Set(DIMENSIONS.map((d) => d.id));
+
+// The review's own criteria (they were the rubric of the prompt-only review once), as one block that the planning and
+// the hunting stages are given after their own instructions: the dimensions, what belongs to the deterministic checks,
+// what generated code needs, how severe a problem is, and how to report it. A project may replace the block
+// (.jgates/ai-review/general-review/criteria.md) and so make the review its own.
+const REVIEW_BOUNDARY =
+  "Not yours to report: facts a deterministic tool proves mechanically (build, lint, format, type-check and test results, dependency and vulnerability scanners, static rule scanners, duplication detection). The Quality gate owns them; report only a risk that needs reasoning about what the code does. Never report personal taste or style a formatter owns.";
+const GENERATED_CODE =
+  "Code that looks generated gets stricter scrutiny, not lighter. Check for invented APIs, imports, methods, fields, events or package names; code that works only for the example of a prompt and not in this project; tests that mock away the bug or the integration risk; superficial error handling and silent fallbacks; relaxed types, broad casts and unexplained any or unknown; duplication where a local helper exists; confident but false comments; security that is only apparent.";
+const SEVERITY_SCALE =
+  "Severity of a candidate: blocking is a concrete defect, grounded in code you read, of the kinds the dimensions list as broken and that must stop approval (the main requirement missing, a regression, an authentication or authorization bypass, a public contract broken without a migration path, an operation that can lose or corrupt data, unbounded work on a hot path); important should be fixed in the same cycle (a business rule changed without a behavior-level test, a practical bug fix without a regression test, complexity far above what the change needs); suggestion is useful and never blocks; nit is cosmetic and never blocks. A change that deserves only suggestions and nits ends approved.";
+const REPORTING = "Cite the file and the line of every candidate. In the rationale say what breaks and for whom, and name the smallest fix that resolves it.";
 
 const OBJECTIVE =
   "Review the subjects of the resolved scope as a careful maintainer would, across six dimensions: functional correctness, tests and regression, maintainability, architecture, performance and reliability, and semantic security. Establish every claim with code you read; say plainly which dimensions you examined and which stay pending.";
 
 const dimensionList = DIMENSIONS.map((d) => `- ${d.id} (${d.label}): ${d.focus}`).join("\n");
+
+export const CRITERIA = [
+  `Review dimensions. Each one says what must hold; one of those things broken is a problem to report. The id that opens each line is the one the artifacts use.\n${dimensionList}`,
+  REVIEW_BOUNDARY,
+  GENERATED_CODE,
+  SEVERITY_SCALE,
+  REPORTING,
+].join("\n\n");
+
+/**
+ * The six dimension ids are structure, not text: the plan and the hunting artifacts are validated against them and the
+ * coverage is reported by them. A project's own criteria may say anything about what each one means, and must still
+ * name every id.
+ */
+export function checkCriteria(text: string): string[] {
+  const named = (id: string): boolean => new RegExp(`(^|[^a-z0-9-])${id}($|[^a-z0-9-])`).test(text);
+  const missing = DIMENSIONS.filter((d) => !named(d.id)).map((d) => d.id);
+  if (missing.length === 0) return [];
+  return [`it does not name the dimension id${missing.length > 1 ? "s" : ""} ${missing.join(", ")}; the six ids are fixed, because the answers of the review are checked against them (${DIMENSIONS.map((d) => d.id).join(", ")})`];
+}
 
 const PLAN_SHAPE = `{"summary": "what the subjects are and how you will review them", "dimensions": [{"id": "${DIMENSIONS.map((d) => d.id).join("|")}", "files": ["workspace-relative paths to read for this dimension"], "hypotheses": ["a focused, falsifiable suspicion to test in this dimension"], "not_applicable": "optional: why the dimension needs no examination here"}]}`;
 const HUNT_SHAPE = `{"summary": "...", "dimensions": [{"id": "<dimension id>", "state": "examined|pending", "reviewed_paths": ["files you actually read for it"], "checks": ["what you verified and what you found"], "reason": "required when pending: what stopped you"}], "candidates": [{"title": "...", "path": "...", "line": 12, "severity": "${SEVERITY_SHAPE}", "category": "<dimension id>", "rationale": "...", "hypothesis": "the planned hypothesis it tests"}], "gaps": [{"path": "optional", "reason": "..."}]}`;
@@ -171,19 +236,38 @@ function checkHunt(value: Record<string, unknown>, ctx: ArtifactCheckContext): A
   return { ok: true, problems, value: accepted as unknown as Record<string, unknown>, candidates, examined, gaps };
 }
 
+/**
+ * Always applicable. In an incremental scope with a resolved baseline the host also establishes what changed (lines
+ * added and removed per subject, the functions touched and their callers), so the stages review the change and what it
+ * affects, not every line of the changed files.
+ */
+function applicability(input: ModuleApplicabilityInput): ModuleApplicability {
+  const changes = reviewChanges(input);
+  if (!changes) return { applicable: true };
+  return {
+    applicable: true,
+    inputs: { reviewChanges: changes },
+    record: { reviewChanges: { baseline: changes.baseline, changed: changes.changes.map((c) => c.path), removedFiles: changes.removedFiles, skipped: changes.skipped } },
+  };
+}
+
+/** Host facts only: the scope mode, the accepted plan and what changed. The criteria are the module's, not the brief's. */
 function brief(input: ModuleBriefInput): string | null {
+  const changes = changesOf(input.inputs);
   if (input.stage.id === STAGES.plan) {
-    return ["Review dimensions (plan every one; mark a dimension not_applicable only with a reason):", dimensionList, `Scope mode: ${input.scope.resolution.mode}. The dimensions are the same in every scope mode; the scope only decides which files are subjects.`].join("\n");
+    return [
+      `Scope mode: ${input.scope.resolution.mode}. The dimensions are the same in every scope mode; the scope only decides which files are subjects.`,
+      ...(changes ? ["", changesBrief(changes)] : []),
+    ].join("\n");
   }
   if (input.stage.id === STAGES.hunt) {
     const plan = input.accepted[STAGES.plan] as unknown as PlanValue | undefined;
     return [
-      "Review dimensions (report every one as examined or pending; examined needs files you read and a check you made):",
-      dimensionList,
-      "",
       plan ? `Evidence plan from the planning stage (host-validated):\n${JSON.stringify(plan.dimensions, null, 1)}` : "There is no accepted evidence plan; decide the hypotheses yourself and say so in the summary.",
+      ...(changes ? ["", changesBrief(changes)] : []),
     ].join("\n");
   }
+  if (input.stage.id === STAGES.challenge && input.candidate && changes) return candidateChangeBrief(changes, input.candidate.path);
   return null;
 }
 
@@ -242,12 +326,15 @@ function finalize(input: ModuleFinalizeInput): ModuleFinalizeOutput {
 export function generalReviewModule(): InvestigationModule {
   return {
     id: GENERAL_REVIEW_MODULE_ID,
-    version: "1",
+    version: "2",
     title: "General review with evidence discipline",
     objective: OBJECTIVE,
-    contextReviewFallback: true,
-    provenance: { rubric: "semantic-gate/templates/semantic-review-skill.md", dimensions: DIMENSIONS.map((d) => d.id) },
+    criteria: CRITERIA,
+    checkCriteria,
+    provenance: { origin: "original JGates method", dimensions: DIMENSIONS.map((d) => d.id) },
     minimum: { exploreCalls: 2, reserveCalls: 1 },
+    applicability,
+    // The planning and the hunting stages are given the criteria; their instructions say only what the stage does.
     stages: [
       {
         id: STAGES.plan,
@@ -255,8 +342,9 @@ export function generalReviewModule(): InvestigationModule {
         role: "explore",
         required: true,
         contexts: "once",
+        receivesCriteria: true,
         instructions:
-          "Plan the review before judging anything. Read the subjects (read_file, search_files, list_files) enough to know what they do. For each of the six dimensions list the files that must be read to examine it and one to four focused, falsifiable hypotheses (a suspicion that the code can confirm or refute). Do not report findings in this stage. Answer with the plan artifact.",
+          "Plan the review before judging anything. Read the subjects enough to know what they do. State in the summary what the subjects are meant to do: the declared objective when there is one, otherwise the one you infer from the code and its tests; functional correctness is judged against it. Plan every dimension of the criteria below: list the files that must be read to examine it and one to four focused, falsifiable hypotheses (a suspicion that the code can confirm or refute), and mark a dimension not_applicable only with a reason. Do not report findings in this stage. Answer with the plan artifact.",
         artifact: { kind: "custom", shape: PLAN_SHAPE, validate: checkPlan },
       },
       {
@@ -266,8 +354,9 @@ export function generalReviewModule(): InvestigationModule {
         required: true,
         contexts: "once",
         reportsCandidates: true,
+        receivesCriteria: true,
         instructions:
-          "Test the planned hypotheses against the code: read the files each dimension needs, and report a candidate (report_candidate or in the artifact) only where the code you read shows a problem, with the dimension as its category. Candidates are hypotheses that an independent challenge judges later; do not confirm them yourself. Then report every one of the six dimensions: examined (with the files you read and what you checked) or pending (with the reason). Never mark a dimension examined for files you did not read.",
+          "Test the planned hypotheses against the code: read the files each dimension needs, and report a candidate (report_candidate or in the artifact) only where the code you read shows a problem, with the dimension as its category. Candidates are hypotheses that an independent challenge judges later; do not confirm them yourself. Then report every dimension of the criteria below: examined (with the files you read and what you checked) or pending (with the reason). Never mark a dimension examined for files you did not read.",
         artifact: { kind: "custom", shape: HUNT_SHAPE, validate: checkHunt },
       },
       {

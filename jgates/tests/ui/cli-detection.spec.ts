@@ -50,7 +50,7 @@ async function stubCli(page: Page): Promise<Stub> {
       entry("claude-code", "Claude Code", "claude", true, "logged-in", at),
       entry("codex-cli", "Codex CLI", "codex", true, "logged-in", at),
       entry("opencode", "OpenCode", "opencode", true, "not-logged-in", at),
-      entry("gemini-cli", "Gemini CLI", "gemini", false, "unknown", at),
+      entry("antigravity-cli", "Antigravity CLI", "agy", false, "unknown", at),
     ];
     const providers = only ? all.filter((p) => p.id === only) : all;
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ schemaVersion: 1, status: "OK", checkedAt: at, timeoutMs: 8000, providers }) });
@@ -93,6 +93,37 @@ test.describe("the detection cache on both screens", () => {
     return base;
   }
 
+  // The mark beside each service's name: the vendor's own mark, a neutral line icon only for a connection that names no
+  // known service (components/brand-icons.tsx). Decorative: the name stays the accessible text.
+  const MARKS: Array<[string, string]> = [
+    ["claude-code", "claude"],
+    ["codex-cli", "openai"],
+    ["opencode", "opencode"],
+    ["antigravity-cli", "antigravity"],
+    ["anthropic", "claude"],
+    ["openai", "openai"],
+    ["openrouter", "openrouter"],
+    ["opencode-api", "opencode"],
+    ["openai-compatible", "connection"],
+  ];
+  for (const screen of SCREENS) {
+    test(`${screen.name}: every agent CLI card and every API provider card shows its service's mark`, async ({ page }) => {
+      await stubCli(page);
+      await open(page, screen.route);
+      await expect(page.getByRole("heading", { name: screen.ready.pt })).toBeVisible();
+      if (screen.bar === "semprov-detect") {
+        const api = page.getByTestId("semprov-api-section");
+        if (!(await api.evaluate((d) => (d as HTMLDetailsElement).open))) await api.locator("summary").click();
+      }
+      for (const [id, brand] of MARKS) {
+        const mark = screen.card(page, id).locator(".brand-mark").first();
+        await expect(mark, id).toHaveAttribute("data-brand", brand);
+        await expect(mark, id).toHaveAttribute("aria-hidden", "true");
+        await expect(mark.locator("svg"), id).toBeVisible();
+      }
+    });
+  }
+
   for (const screen of SCREENS) {
     test(`${screen.name} (pt-BR): Detectar de novo at the top, Detectado às, the checking state, the keyboard and Verificar de novo`, async ({ page }) => {
       const stub = await stubCli(page);
@@ -116,7 +147,7 @@ test.describe("the detection cache on both screens", () => {
       stub.hold = new Promise<void>((resolve) => (release = resolve));
       await button.focus();
       await page.keyboard.press("Enter");
-      for (const id of ["claude-code", "codex-cli", "opencode", "gemini-cli"]) await expect(screen.card(page, id)).toHaveAttribute("data-state", "checking");
+      for (const id of ["claude-code", "codex-cli", "opencode", "antigravity-cli"]) await expect(screen.card(page, id)).toHaveAttribute("data-state", "checking");
       await expect(button).toBeDisabled();
       release();
       stub.hold = null;
@@ -126,10 +157,10 @@ test.describe("the detection cache on both screens", () => {
       await expect(page.getByTestId(`${screen.bar}-at`)).toHaveText(`Detectado às ${await shown(page, "pt-BR", AFTER)}`);
 
       // "Verificar de novo" on one card still exists and asks for that CLI alone.
-      const recheck = page.getByRole("button", { name: screen.recheck("Gemini CLI", "pt") });
+      const recheck = page.getByRole("button", { name: screen.recheck("Antigravity CLI", "pt") });
       await expect(recheck).toBeVisible();
       await recheck.click();
-      await expect.poll(() => stub.calls.some((q) => q.includes("only=gemini-cli") && q.includes("refresh=1"))).toBe(true);
+      await expect.poll(() => stub.calls.some((q) => q.includes("only=antigravity-cli") && q.includes("refresh=1"))).toBe(true);
     });
 
     test(`${screen.name} (English): Detect again, Detected at and Check again`, async ({ page }) => {
@@ -147,7 +178,7 @@ test.describe("the detection cache on both screens", () => {
       await page.keyboard.press("Space");
       await expect(page.getByTestId(`${screen.bar}-at`)).toHaveText(`Detected at ${await shown(page, "en", AFTER)}`);
       expect(stub.detections).toBe(1);
-      await expect(page.getByRole("button", { name: screen.recheck("Gemini CLI", "en") })).toBeVisible();
+      await expect(page.getByRole("button", { name: screen.recheck("Antigravity CLI", "en") })).toBeVisible();
       // No catalog key shows up raw.
       expect(await page.locator("main").innerText()).not.toMatch(/\bsemprov_[a-z_]+\b/);
     });

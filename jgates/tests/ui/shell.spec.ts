@@ -104,6 +104,27 @@ test("navigation reaches every area by keyboard and the skip link moves focus to
   });
 });
 
+test("Regras e configuração and its guided form show the gear and Preferências the sliders, in the menu, the index card and the page headers", async ({ page }) => {
+  await withServer(committedFixture(), async (server) => {
+    await page.goto(server.bootstrapUrl);
+    await page.waitForURL((u) => !u.pathname.startsWith("/session"));
+    const base = page.url().split("#")[0] as string;
+    const sidebar = page.locator("#sidebar");
+    await expect(sidebar.locator('a[data-nav="rules"] svg.icon')).toHaveAttribute("data-icon", "settings");
+    await expect(sidebar.locator('a[data-nav="preferences"] svg.icon')).toHaveAttribute("data-icon", "sliders");
+    // The tools and the help keep theirs.
+    await expect(sidebar.locator('a[data-nav="tools"] svg.icon')).toHaveAttribute("data-icon", "tools");
+    await expect(sidebar.locator('a[data-nav="help"] svg.icon')).toHaveAttribute("data-icon", "help");
+    for (const [route, icon] of [["#/config", "settings"], ["#/semantic/config", "settings"], ["#/config/form", "settings"], ["#/preferences", "sliders"]] as const) {
+      await page.goto(`${base}${route}`);
+      await expect(page.locator(".page-head-icon svg.icon").first()).toHaveAttribute("data-icon", icon);
+    }
+    // The guided form's card on the configuration index carries the same gear as its screen.
+    await page.goto(`${base}#/config`);
+    await expect(page.getByTestId("config-hub-form").locator("svg.icon").first()).toHaveAttribute("data-icon", "settings");
+  });
+});
+
 test("a screen chosen while the shell is still loading gets the focus once it loads; the automatic start screen does not", async ({ page }) => {
   await withServer(committedFixture(), async (server) => {
     let release: () => void = () => {};
@@ -128,6 +149,36 @@ test("a screen chosen while the shell is still loading gets the focus once it lo
     await expect(nav).toBeVisible();
     await expect(page.locator("main h1")).toBeVisible();
     await expect(page.locator("main#content")).not.toBeFocused();
+  });
+});
+
+test("the desktop sidebar scrolls with the document on short and long pages", async ({ page }) => {
+  await withServer(committedFixture(), async (server) => {
+    await page.setViewportSize({ width: 1440, height: 620 });
+    await page.goto(server.bootstrapUrl);
+    const sidebar = page.locator("#sidebar");
+    const card = sidebar.getByTestId("local-card");
+    await sidebar.locator('[data-nav="validation-history"]').click();
+    await expect(page.getByText(/Este workspace ainda não tem validações/)).toBeInViewport();
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await expect(card).not.toBeInViewport();
+
+    // The wheel over the menu must scroll the document even when the content fits.
+    await page.mouse.move(100, 350);
+    await page.mouse.wheel(0, 1000);
+    await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 3000 }).toBeGreaterThan(0);
+    await expect(card).toBeInViewport({ ratio: 1 });
+    expect(await sidebar.evaluate((element) => element.scrollTop)).toBe(0);
+
+    // The last menu items stay near the navigation even when the new page is long.
+    const menuEnd = () => card.evaluate((element) => element.getBoundingClientRect().bottom + window.scrollY);
+    const historyMenuEnd = await menuEnd();
+    await sidebar.getByRole("link", { name: "Ajuda e CLI" }).click();
+    await expect(page.getByRole("heading", { name: "Ajuda e CLI", level: 1 })).toBeInViewport({ timeout: 3000 });
+    expect(await menuEnd()).toBeCloseTo(historyMenuEnd);
+    await page.mouse.move(100, 350);
+    await page.mouse.wheel(0, 1000);
+    await expect(sidebar.getByRole("link", { name: "Início", exact: true })).not.toBeInViewport();
   });
 });
 
@@ -183,8 +234,13 @@ test("below 700 px the menu is a drawer that traps focus", async ({ page }) => {
       }
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(1);
+    await page.setViewportSize({ width: 375, height: 480 });
     await toggle.click();
-    await expect(page.locator("#sidebar")).toBeVisible();
+    const card = drawer.getByTestId("local-card");
+    await expect(drawer).toBeVisible();
+    await expect(card).not.toBeInViewport();
+    await card.focus();
+    await expect(card).toBeInViewport({ ratio: 1 });
     await page.keyboard.press("Escape");
     await expect(page.locator("#sidebar")).toBeHidden();
 
@@ -403,10 +459,41 @@ test("a run in progress is announced after a reload and links back to it", async
       await route.fulfill({ response, json });
     });
     await page.goto(server.bootstrapUrl);
-    const banner = page.locator('[data-state="run-in-progress"]');
-    await expect(banner).toContainText("Há uma execução em andamento");
-    await expect(banner.getByRole("link", { name: "Acompanhar execução" })).toHaveAttribute("href", "#/runs/job_0123456789abcdef");
+    const follow = page.locator(".top-actions").getByRole("link", { name: "Acompanhar a execução" });
+    await expect(follow).toHaveAttribute("href", "#/runs/job_0123456789abcdef");
+    await expect(page.locator(".top-actions .btn.primary + .branch")).toBeVisible();
+    await follow.click();
+    await expect(follow).toHaveCount(0);
+    await page.getByRole("link", { name: "Idioma e preferências" }).click();
+    await expect(follow).toBeVisible();
     await expect(page.getByTestId("local-card")).toContainText("Execução em andamento");
+  });
+});
+
+test("header tooltips open inside the viewport on hover and keyboard focus", async ({ page }) => {
+  await withServer(committedFixture(), async (server) => {
+    await page.goto(server.bootstrapUrl);
+    const tips = page.locator(".top-actions [data-tip]");
+    await expect(tips).toHaveCount(3);
+    for (const width of [1280, 375]) {
+      await page.setViewportSize({ width, height: 800 });
+      for (const tip of await tips.all()) {
+        await tip.hover();
+        const placement = () => tip.evaluate((el) => {
+          const style = getComputedStyle(el, "::after");
+          const rect = el.getBoundingClientRect();
+          return style.content === JSON.stringify(el.getAttribute("data-tip"))
+            && parseFloat(style.top) >= rect.height
+            && rect.top + parseFloat(style.top) + parseFloat(style.height) <= innerHeight
+            && rect.right >= parseFloat(style.width);
+        });
+        expect(await placement()).toBe(true);
+        await page.mouse.move(0, 0);
+        await page.keyboard.press("Tab");
+        await (await tip.locator("select").count() ? tip.locator("select") : tip).focus();
+        expect(await placement()).toBe(true);
+      }
+    }
   });
 });
 

@@ -7,7 +7,7 @@
 // is absent) or unrecognized (a value the form does not accept: shown read-only, never removed nor replaced), and a
 // save sends field intents (set or inherit) with the revision the form was read from. The intents become a minimal
 // patch of jgates.yml (comments and the other keys stay byte for byte); a revision that moved is REVISION_CONFLICT,
-// as in the other screens. The advanced fields (masking, prompts, include, excludes, command...) stay in the file.
+// as in the other screens. The advanced fields (masking, include, excludes, command...) stay in the file.
 import path from "node:path";
 import Ajv2020Module from "ajv/dist/2020.js";
 import { parseDocument } from "yaml";
@@ -35,7 +35,7 @@ const NO_CONTROL = "^[^\\u0000-\\u001f\\u007f]+$";
 /** The fields of the card: the data schema (what the semantic gate accepts) and the widget the card uses. */
 interface FieldSpec {
   id: string;
-  widget: "boolean" | "provider" | "text" | "select" | "number" | "string-list";
+  widget: "boolean" | "provider" | "text" | "select" | "number";
   schema: Rec;
 }
 
@@ -43,12 +43,8 @@ export const FIELDS: FieldSpec[] = [
   { id: "enabled", widget: "boolean", schema: { type: "boolean" } },
   { id: "provider", widget: "provider", schema: { type: "string", pattern: "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$" } },
   { id: "model", widget: "text", schema: { type: "string", minLength: 1, maxLength: 200, pattern: NO_CONTROL } },
-  { id: "scope", widget: "select", schema: { enum: ["changed", "full", "paths"] } },
-  { id: "paths", widget: "string-list", schema: { type: "array", maxItems: 200, items: { type: "string", minLength: 1, maxLength: 500, pattern: NO_CONTROL } } },
-  { id: "threshold", widget: "number", schema: { type: "integer", minimum: 0, maximum: 100 } },
   { id: "timeoutSeconds", widget: "number", schema: { type: "integer", minimum: 1, maximum: 86_400 } },
   { id: "maxCalls", widget: "number", schema: { type: "integer", minimum: 1, maximum: 10_000 } },
-  { id: "maxContextChars", widget: "number", schema: { type: "integer", minimum: 1000, maximum: 100_000_000 } },
   { id: "baseUrl", widget: "text", schema: { type: "string", minLength: 1, maxLength: 2048 } },
 ];
 
@@ -155,15 +151,13 @@ function semanticView(server: ServerContext): Rec {
     model: state.disabled ? saved("model") : state.model,
     reasoningEffort: state.disabled ? saved("reasoningEffort") : s?.reasoningEffort ?? null,
     variant: state.disabled ? saved("variant") : s?.variant ?? null,
-    scope: state.scope,
     problems: state.problems,
     effective: state.effective ? publicResolution(state.effective) : null,
-    limits: s ? { timeoutSeconds: s.timeoutSeconds, maxContextChars: s.maxContextChars, maxCalls: s.maxCalls } : null,
+    limits: s ? { timeoutSeconds: s.timeoutSeconds, maxCalls: s.maxCalls } : null,
     cost: { reported: s?.costPerCall != null, perCall: s?.costPerCall ?? null },
     excludes: s?.excludes ?? [],
     configFile: ROOT_FILE,
     configKey: SECTION.join("."),
-    requestFlag: "--semantic",
     form: formView(loaded),
   };
 }

@@ -162,6 +162,14 @@ export interface InvestigationStageSpec {
   contexts: "once" | "per-candidate" | "per-unit" | "coverage";
   /** What this responsibility does (the stage part of the system prompt). */
   instructions: string;
+  /** The stage is given the module's `criteria`: the system prompt puts them after the stage's instructions. */
+  receivesCriteria?: true;
+  /**
+   * The project's own additional instructions for this stage (the extra and append files of .jgates/ai-review), set by
+   * core/semantic-instructions and never by a module. The system prompt puts them after the method's own text, under a
+   * fixed line that says whose they are.
+   */
+  additions?: string;
   /** Offers the report_candidate tool (candidates may also be listed in an exploration artifact). */
   reportsCandidates?: boolean;
   artifact: ArtifactContract;
@@ -224,6 +232,11 @@ export interface ModuleFinalizeInput {
   now: Date;
   /** The inputs the module's applicability check established for this run. */
   inputs?: Readonly<Record<string, unknown>>;
+  /**
+   * The parts of the method's instructions the project replaced or added to (absent or empty: the method ran with its
+   * own text). A module whose report names the source of its method says so there.
+   */
+  customized?: ReadonlyArray<{ part: string; file: string; mode: "replace" | "append" }>;
 }
 
 export interface ModuleFinalizeOutput {
@@ -243,6 +256,18 @@ export interface InvestigationModule {
   title: string;
   /** What the investigation looks for (the module part of the system prompt). */
   objective: string;
+  /**
+   * What the method checks and how it judges and reports a problem, as one block shared by the stages that set
+   * `receivesCriteria` (the general review: its dimensions, what belongs to the deterministic checks, the severity
+   * scale). A project may replace it as a whole (.jgates/ai-review/<method>/criteria.md). Absent: the stages carry
+   * their own criteria in their instructions.
+   */
+  criteria?: string;
+  /**
+   * What makes a project's own criteria text unusable for the module's host code (the general review validates its
+   * artifacts against the six dimension ids, so a custom text must still name each one). Empty: the text is usable.
+   */
+  checkCriteria?(text: string): string[];
   /** Whether removed subjects must be examined from base-revision evidence. */
   examinesRemoved?: true;
   /**
@@ -262,11 +287,6 @@ export interface InvestigationModule {
    */
   inFocus?(subject: { path: string; readFile(): string | null }): boolean;
   stages: InvestigationStageSpec[];
-  /**
-   * The method also exists as a context-only review: a provider without a tool-enabled backend (a command provider)
-   * keeps running that review, with its advisory behavior, instead of ending unavailable.
-   */
-  contextReviewFallback?: boolean;
   /** Pinned upstream material the module adapts (kept in the investigation record). */
   provenance?: Record<string, unknown>;
   /** The least the budget must fund before any context starts: exploration calls and reserved validation calls. */

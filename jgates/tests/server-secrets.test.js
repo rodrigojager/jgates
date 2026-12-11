@@ -222,7 +222,7 @@ test("no answer of the key routes carries the value written, the log never has i
       assert.equal((await call("PUT", "/api/secrets/OPENAI_API_KEY", { value: VALUE, extra: VALUE })).status, 400);
       assert.equal((await call("PUT", "/api/secrets/OPENAI_API_KEY", undefined, { raw: `{"value": "${VALUE}"` })).status, 400);
       assert.equal((await call("POST", "/api/secrets/MY_TEAM_TOKEN/test")).json.code, "NOT_TESTABLE");
-      assert.equal((await call("POST", "/api/secrets/GEMINI_API_KEY/test")).json.code, "SECRET_NOT_SET");
+      assert.equal((await call("POST", "/api/secrets/OPENCODE_API_KEY/test")).json.code, "SECRET_NOT_SET");
 
       // Testar: the provider points at the fake server through the preferences; the key goes only to it.
       const prefs = await call("GET", "/api/providers");
@@ -390,12 +390,12 @@ test("connections and preferences carry a revision; the card writes provider: <c
       expectedRevision: card.json.form.revision,
       intents: [
         { field: "provider", op: "set", value: "litellm-local" },
-        { field: "scope", op: "set", value: "full" },
+        { field: "timeoutSeconds", op: "set", value: 90 },
         { field: "maxCalls", op: "set", value: 2 },
       ],
     });
     assert.equal(saved.status, 200, saved.text);
-    assert.deepEqual(saved.json.save.changes.sort(), ["maxCalls", "provider", "scope"]);
+    assert.deepEqual(saved.json.save.changes.sort(), ["maxCalls", "provider", "timeoutSeconds"]);
     const text = fs.readFileSync(rootFile, "utf8");
     assert.ok(text.startsWith("# team settings: keep this comment\n"), "the comment stays");
     assert.match(text, /semantic-gate:\n\s+provider: litellm-local\n/);
@@ -417,13 +417,15 @@ test("connections and preferences carry a revision; the card writes provider: <c
     assert.equal((await call("PUT", "/api/config/semantic", { expectedRevision: rev, intents: [{ field: "maxCalls", op: "set", value: 0 }] })).json.code, "FORM_VALUE_INVALID");
     assert.equal((await call("PUT", "/api/config/semantic", { expectedRevision: rev, intents: [{ field: "baseUrl", op: "set", value: "http://gateway.example/v1" }] })).json.code, "FORM_VALUE_INVALID");
     assert.equal((await call("PUT", "/api/config/semantic", { expectedRevision: rev, intents: [{ field: "masking", op: "set", value: {} }] })).json.code, "FORM_FIELD_UNKNOWN");
-    fs.writeFileSync(rootFile, fs.readFileSync(rootFile, "utf8").replace("scope: full", "scope: everything"));
+    fs.writeFileSync(rootFile, fs.readFileSync(rootFile, "utf8").replace("timeoutSeconds: 90", "timeoutSeconds: soon"));
     const odd = await call("GET", "/api/semantic");
-    assert.equal(odd.json.form.fields.find((f) => f.id === "scope").state, "unrecognized");
-    const keep = await call("PUT", "/api/config/semantic", { expectedRevision: odd.json.form.revision, intents: [{ field: "scope", op: "inherit" }] });
+    assert.equal(odd.json.form.fields.find((f) => f.id === "timeoutSeconds").state, "unrecognized");
+    const keep = await call("PUT", "/api/config/semantic", { expectedRevision: odd.json.form.revision, intents: [{ field: "timeoutSeconds", op: "inherit" }] });
     assert.equal(keep.status, 409);
     assert.equal(keep.json.code, "FORM_FIELD_UNRECOGNIZED");
-    assert.ok(fs.readFileSync(rootFile, "utf8").includes("scope: everything"), "an unrecognized value is never removed by the form");
+    assert.ok(fs.readFileSync(rootFile, "utf8").includes("timeoutSeconds: soon"), "an unrecognized value is never removed by the form");
+    // A key the review no longer knows is not a field of the form: it is refused like any unknown one.
+    assert.equal((await call("PUT", "/api/config/semantic", { expectedRevision: odd.json.form.revision, intents: [{ field: "threshold", op: "set", value: 80 }] })).json.code, "FORM_FIELD_UNKNOWN");
 
     // Removing the connection: by revision, and the listing no longer has it.
     const current = (await call("GET", "/api/providers")).json.revision;

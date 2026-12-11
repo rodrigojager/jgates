@@ -509,11 +509,10 @@ for (const width of [1280, 375]) {
 
       await noSidewaysScroll(page, "run page");
       const height = await page.evaluate(() => document.documentElement.scrollHeight);
+      const newChecks = page.getByTestId("new-checks");
+      await expect(newChecks).toBeVisible();
+      await expect(newChecks).not.toHaveAttribute("open", "");
       if (width === 1280) {
-        // Allow one collapsed disclosure for checks added since the previous validation.
-        const newChecks = page.locator('[data-testid="new-checks"][data-where="result"]');
-        await expect(newChecks).toBeVisible();
-        await expect(newChecks).not.toHaveAttribute("open", "");
         const warnings = page.getByRole("region", { name: "Avisos (1)" });
         await expect(warnings.getByRole("heading", { name: "Avisos (1)" })).toBeVisible();
         await expect(warnings.getByRole("listitem")).toHaveCount(1);
@@ -525,6 +524,18 @@ for (const width of [1280, 375]) {
       const card = await page.locator(".vrun-steps-card").evaluate((e) => e.getBoundingClientRect().right);
       const cells = await page.locator(".vrun-steps-card td, .vrun-steps-card th").evaluateAll((els) => els.map((e) => e.getBoundingClientRect().right));
       for (const right of cells) expect(right).toBeLessThanOrEqual(card + 0.5);
+
+      const summary = newChecks.locator("summary");
+      const explanation = newChecks.locator("p");
+      const checks = newChecks.getByRole("list");
+      await summary.press("Enter");
+      await expect(checks).toBeVisible();
+      const [title, lead, list] = await Promise.all([summary.boundingBox(), explanation.boundingBox(), checks.boundingBox()]);
+      expect(lead!.y).toBeGreaterThanOrEqual(title!.y + title!.height);
+      expect(list!.y).toBeGreaterThanOrEqual(lead!.y + lead!.height);
+      await noSidewaysScroll(page, "expanded new checks");
+      await summary.press("Enter");
+      await expect(explanation).toBeHidden();
 
       if (width === 375) {
         // The table becomes stacked cards: each row a block, each value under its label.

@@ -8,38 +8,36 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 // V2-02: a Semantic-only run with an empty history. `jgates semantic run --json` creates a Semantic run with its own
 // sem_ ID and folder (apart from the Quality runs), its run identity and ordered events; no Quality run is created or
-// needed. The provider is a fake command that records each call, so no test spends model tokens.
+// needed. The provider is the scripted mock of the semantic-gate package (a reviewer that reads the subjects, examines
+// every dimension of the general review and approves), so no test spends model tokens.
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const MAIN = path.join(root, "jgates", "dist", "cli", "main.js");
 const gates = () => import(pathToFileURL(path.join(root, "jgates", "dist", "core", "gates", "index.js")).href);
 
-const APPROVED = JSON.stringify({ status: "APPROVED", score: 96, findings: [], hardBlockers: [], approvalNotes: "Fake provider approved." });
+const DIMENSIONS = ["functional-correctness", "tests", "maintainability", "architecture", "performance-reliability", "security"];
+const SUBJECTS = ["app.js", "jgates.yml"];
+
+/** The scripted reviewer (contexts by stage): reads the subjects, plans and examines every dimension, reports no candidate. */
+function reviewerScript() {
+  const read = { toolCalls: SUBJECTS.map((p) => ({ name: "read_file", arguments: { path: p } })) };
+  const answer = (value) => ({ text: JSON.stringify(value), usage: { inputTokens: 100, outputTokens: 50 } });
+  const plan = { summary: "One module and its configuration.", dimensions: DIMENSIONS.map((id) => ({ id, files: SUBJECTS, hypotheses: [`${id}: nothing suspicious in the fixture`] })) };
+  const hunt = { summary: "Every dimension examined; nothing to report.", dimensions: DIMENSIONS.map((id) => ({ id, state: "examined", reviewed_paths: SUBJECTS, checks: [`checked ${id}`] })), candidates: [], gaps: [] };
+  return { contexts: { "evidence-planning": [read, answer(plan)], hunting: [read, answer(hunt)] } };
+}
 
 function setup() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-02-ws-"));
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "v2-02-home-"));
   const aux = fs.mkdtempSync(path.join(os.tmpdir(), "v2-02-aux-"));
-  const calls = path.join(aux, "calls.log");
-  const script = path.join(aux, "fake-provider.mjs");
-  fs.writeFileSync(
-    script,
-    [
-      `import fs from "node:fs";`,
-      `const chunks = [];`,
-      `for await (const c of process.stdin) chunks.push(c);`,
-      `fs.appendFileSync(${JSON.stringify(calls)}, "CALL\\n");`,
-      `process.stdout.write(${JSON.stringify(APPROVED)});`,
-    ].join("\n"),
-  );
-  fs.writeFileSync(
-    path.join(dir, "jgates.yml"),
-    ["extensions:", "  semantic-gate:", "    provider: command", `    command: ${JSON.stringify(process.execPath)}`, `    commandArgs: [${JSON.stringify(script)}]`, "    model: fake-model", ""].join("\n"),
-  );
+  const script = path.join(aux, "reviewer-script.json");
+  fs.writeFileSync(script, JSON.stringify(reviewerScript()));
+  fs.writeFileSync(path.join(dir, "jgates.yml"), ["extensions:", "  semantic-gate:", "    provider: mock", "    model: fake-model", ""].join("\n"));
   fs.writeFileSync(path.join(dir, "app.js"), "exports.answer = () => 42;\n");
   const git = spawnSync("git", ["init", "-q"], { cwd: dir, encoding: "utf8" });
   assert.equal(git.status, 0, git.stderr);
-  const env = { ...process.env, JGATES_HOME: home, NO_COLOR: "1" };
+  const env = { ...process.env, JGATES_HOME: home, NO_COLOR: "1", SEMANTIC_GATE_MOCK_TOOL_SCRIPT: script };
   const cli = (...args) => {
     const r = spawnSync(process.execPath, [MAIN, ...args], { encoding: "utf8", env, input: "", timeout: 120_000 });
     let doc = null;
@@ -50,8 +48,7 @@ function setup() {
     }
     return { code: r.status, out: r.stdout, err: r.stderr, doc };
   };
-  const providerCalls = () => (fs.existsSync(calls) ? fs.readFileSync(calls, "utf8").split("\n").filter(Boolean).length : 0);
-  return { dir, home, cli, providerCalls, cleanup: () => [dir, home, aux].forEach((d) => fs.rmSync(d, { recursive: true, force: true })) };
+  return { dir, home, cli, cleanup: () => [dir, home, aux].forEach((d) => fs.rmSync(d, { recursive: true, force: true })) };
 }
 
 test("V2-02: Semantic-only run with empty history gets its own sem_ ID and folder and creates no Quality run", async () => {
@@ -69,7 +66,7 @@ test("V2-02: Semantic-only run with empty history gets its own sem_ ID and folde
     assert.equal(r.doc.decision, "passed");
     assert.equal(r.doc.semanticRun.outcome.state, "completed");
     assert.equal(r.doc.semanticRun.quality, null, "no Quality report is needed nor attached");
-    assert.equal(p.providerCalls(), 1);
+    assert.ok(r.doc.semanticRun.outcome.calls > 0, "this run called the provider");
 
     // Its own folder, under semantic-runs, with result, run identity, plan and events.
     const wsId = r.doc.workspace.id;

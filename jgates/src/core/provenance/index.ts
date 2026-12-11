@@ -110,9 +110,8 @@ export interface SemanticPromptPart {
 }
 
 /**
- * The prompts the semantic review of the run used (only when the run asked for it and the prompts could be read).
- * Recorded so a result tells with which prompt it was made; it is not part of the identity, since the semantic
- * review never feeds the decision.
+ * Results of earlier versions only: the prompts of the review once attached to a Quality run. It was never part of the
+ * identity, since that review never fed the decision. No run records it anymore.
  */
 export interface SemanticPromptsProvenance {
   /** sha256 of the effective prompts: the system prompt and the review rubric together. */
@@ -140,7 +139,7 @@ export interface Provenance {
    * keys, advisory data timestamps and the services selection. Absent when the run did not use containers.
    */
   container?: ContainerInputs;
-  /** The prompts of the semantic review, when the run had one ($.semantic.prompts). */
+  /** Results of earlier versions only: the prompts of the review attached to the run ($.semantic.prompts). */
   semanticPrompts?: SemanticPromptsProvenance;
   /**
    * The waivers in force for the run (the project's file and --waiver, or the policy's): the sha256 of the entries and

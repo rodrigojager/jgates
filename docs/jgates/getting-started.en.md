@@ -1,6 +1,6 @@
 # JGates: getting started
 
-JGates validates a repository before an approval: it discovers the components, builds a plan you can review, runs the checks and writes a result with the decision and the evidence. JGates brings together the quality gate (`quality-gate`) and the semantic gate (`semantic-gate`); the main command is `jgates`.
+JGates validates a repository before an approval: it discovers the components, builds a plan you can review, runs the checks and writes a result with the decision and the evidence. JGates brings together the quality gate (`quality-gate`) and the semantic gate (the AI review); the main command is `jgates`.
 
 Every check runs inside a container of one complete JGates tools image. Your project is copied into a Docker volume and is never modified; its dependencies are installed into volumes of their own. So the only thing you install on your machine is JGates and a container engine.
 
@@ -24,7 +24,7 @@ npm install git+https://github.com/rodrigojager/jgates
 npx jgates --version
 ```
 
-npm downloads the repository and runs the `prepare` script, which compiles JGates and the interface; this takes a few minutes. From there the commands are `npx jgates`, `npx quality-gate` and `npx semantic-gate` (or `node_modules/.bin/...`). The examples below write `jgates` directly, as if it were on the `PATH`.
+npm downloads the repository and runs the `prepare` script, which compiles JGates and the interface; this takes a few minutes. From there the commands are `npx jgates` and `npx quality-gate` (or `node_modules/.bin/...`). The examples below write `jgates` directly, as if it were on the `PATH`.
 
 To have `jgates` on the `PATH` without depending on a project, install it into a folder of its own and put that folder's executables on the `PATH` (on Windows, add that folder's `node_modules\.bin` to `Path`):
 
@@ -41,11 +41,11 @@ git clone https://github.com/rodrigojager/jgates.git
 cd jgates
 npm install
 npm pack
-npm install --global ./jgates-0.4.2.tgz
+npm install --global ./jgates-0.5.0.tgz
 jgates help
 ```
 
-On Windows, `npm install --global` puts `jgates`, `quality-gate` and `semantic-gate` in `%APPDATA%\npm`, a folder the Node.js installer already adds to `Path`: open a new terminal and `jgates --version` answers from any folder. To update, run `jgates update`; in a clone, run `npm pack` again and repeat the `npm install --global` with the new file. After updating, run `jgates setup` to prepare the matching image.
+On Windows, `npm install --global` puts `jgates` and `quality-gate` in `%APPDATA%\npm`, a folder the Node.js installer already adds to `Path`: open a new terminal and `jgates --version` answers from any folder. To update, run `jgates update`; in a clone, run `npm pack` again and repeat the `npm install --global` with the new file. After updating, run `jgates setup` to prepare the matching image.
 
 `npm install --global git+https://github.com/rodrigojager/jgates` **does not work**: for a global install of a git dependency, npm links the commands to a temporary clone that it then deletes. Use the folder with `--prefix`, the installation inside the project or the tarball (see [limitations](limitations.en.md)).
 

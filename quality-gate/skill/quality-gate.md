@@ -109,7 +109,7 @@ The Semantic Gate owns reasoning about:
 - contextual security risk;
 - maintainability, performance, and reliability concerns.
 
-Do not ask the quality gate to judge objective satisfaction. Use `semantic-gate run` or `jgates run --semantic` when semantic reasoning is required.
+Do not ask the quality gate to judge objective satisfaction. Use `jgates semantic run` when semantic reasoning is required.
 
 ## Reports
 

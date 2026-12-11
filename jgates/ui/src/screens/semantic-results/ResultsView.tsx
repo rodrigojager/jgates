@@ -12,6 +12,7 @@ import { HandOver, loadFinalReport } from "./FinalReport";
 import { severityName } from "./handover";
 import { methodName } from "./method-name";
 import { explain, type Explanation } from "./reasons";
+import { ProviderName } from "../../components/brand-icons";
 
 /** The report of GET /api/semantic/runs/:id/report (server/routes/semantic-views.ts). */
 export interface SemanticReport {
@@ -181,7 +182,7 @@ export function SemanticResultsView({ report }: { report: SemanticReport }) {
           <dt>{t("semres_methods")}</dt>
           <dd data-testid="semres-methods">{report.methods.length > 0 ? report.methods.map(methodName).join(", ") : "-"}</dd>
           <dt>{t("semres_backend")}</dt>
-          <dd>{[report.provider, report.model].filter(Boolean).join(" · ") || "-"}</dd>
+          <dd>{report.provider ? <ProviderName provider={report.provider}>{[report.provider, report.model].filter(Boolean).join(" · ")}</ProviderName> : report.model || "-"}</dd>
           <dt>{t("semres_mode")}</dt>
           <dd>{report.mode ? tOr(`semres_mode_${report.mode}`, report.mode) : "-"}</dd>
         </dl>

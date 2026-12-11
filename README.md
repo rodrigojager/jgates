@@ -70,7 +70,6 @@ Some questions have answers a tool can check directly. Did a test fail? Did a se
 | --- | --- | --- |
 | `jgates` | Discovers the project, builds the plan, runs it, keeps the history, opens the interface and runs the governed CI. | [docs/jgates/](docs/jgates/getting-started.en.md) |
 | `quality-gate` | The quality gate, used by `jgates` or directly. | [quality-gate/README.md](quality-gate/README.md) |
-| `semantic-gate` | The semantic gate, used by `jgates` or directly. | [semantic-gate/README.md](semantic-gate/README.md) |
 
 ### Requirements
 
@@ -90,7 +89,7 @@ npm install git+https://github.com/rodrigojager/jgates
 npx jgates setup
 ```
 
-npm downloads the repository and runs the `prepare` script, which compiles JGates and the interface; this takes a few minutes. The commands are then available as `npx jgates`, `npx quality-gate` and `npx semantic-gate`.
+npm downloads the repository and runs the `prepare` script, which compiles JGates and the interface; this takes a few minutes. The commands are then available as `npx jgates` and `npx quality-gate`.
 
 To have `jgates` on the `PATH` without depending on a project, install it into a folder of its own and put that folder's executables on the `PATH`:
 
@@ -107,7 +106,7 @@ git clone https://github.com/rodrigojager/jgates.git
 cd jgates
 npm install
 npm pack
-npm install --global ./jgates-0.4.2.tgz
+npm install --global ./jgates-0.5.0.tgz
 jgates setup
 ```
 
@@ -181,7 +180,7 @@ jgates semantic plan --method general-review
 jgates semantic run --method general-review
 ~~~
 
-The [method documentation](docs/jgates/semantic-methods.en.md) explains the stages of each review. For the advisory review attached with `jgates run --semantic`, JGates also ships an editable [system prompt](semantic-gate/templates/system-prompt.md) and [review rubric](semantic-gate/templates/semantic-review-skill.md). Use `semantic-gate prompts` to inspect them or `semantic-gate prompts --export <folder>` to export them. The project can extend or replace those files. See [provider setup and prompt configuration](docs/jgates/semantic-gate.en.md#the-prompts) and [how the two gates work together](docs/jgates/gates.en.md).
+The [method documentation](docs/jgates/semantic-methods.en.md) explains the stages of each review. A project can replace or extend what each method tells the model with files under `.jgates/ai-review/`; `jgates semantic prompts` lists every part and says which ones the project changed. See [customizing what the AI checks](docs/jgates/semantic-methods.en.md#customizing-what-the-ai-checks), [provider setup](docs/jgates/semantic-gate.en.md) and [how the two gates work together](docs/jgates/gates.en.md).
 
 ### Personal data in the project files
 
@@ -206,7 +205,7 @@ jgates skill
 jgates skill --install <skills-folder>/jgates
 ```
 
-The first prints it (an agent can read it straight from the terminal); the second copies it as `SKILL.md` into your agent's skills folder (for Claude Code, `~/.claude/skills/jgates`). The shortest instruction for an agent is: *run `jgates skill` and follow it*. In short, the agent runs `jgates run --plain` (or `--json`), reads the `agent-context.md` whose path the run prints at the end, fixes the code and runs again. For the gates used directly, the repository also ships `use-jgates-quality/` (`quality-gate` headless) and `use-jgates-semantic/` (`semantic-gate` headless).
+The first prints it (an agent can read it straight from the terminal); the second copies it as `SKILL.md` into your agent's skills folder (for Claude Code, `~/.claude/skills/jgates`). The shortest instruction for an agent is: *run `jgates skill` and follow it*. In short, the agent runs `jgates run --plain` (or `--json`), reads the `agent-context.md` whose path the run prints at the end, fixes the code and runs again. For the quality gate used directly, the repository also ships `use-jgates-quality/` (`quality-gate` headless).
 
 A reduced run (`reduced: true`) or an incomplete one never closes the cycle as approved. See [agents](docs/jgates/agents.en.md).
 
@@ -307,7 +306,6 @@ Algumas perguntas têm respostas que uma ferramenta consegue verificar diretamen
 | --- | --- | --- |
 | `jgates` | Descobre o projeto, monta o plano, executa, guarda o histórico, abre a interface e roda o CI governado. | [docs/jgates/](docs/jgates/getting-started.pt-BR.md) |
 | `quality-gate` | O quality gate, usado pelo `jgates` ou diretamente. | [quality-gate/README.md](quality-gate/README.md) |
-| `semantic-gate` | O semantic gate, usado pelo `jgates` ou diretamente. | [semantic-gate/README.md](semantic-gate/README.md) |
 
 ### Requisitos
 
@@ -327,7 +325,7 @@ npm install git+https://github.com/rodrigojager/jgates
 npx jgates setup
 ```
 
-O npm baixa o repositório e roda o script `prepare`, que compila o JGates e a interface; isso leva alguns minutos. Os comandos ficam disponíveis com `npx jgates`, `npx quality-gate` e `npx semantic-gate`.
+O npm baixa o repositório e roda o script `prepare`, que compila o JGates e a interface; isso leva alguns minutos. Os comandos ficam disponíveis com `npx jgates` e `npx quality-gate`.
 
 Para ter o `jgates` no `PATH` sem depender de um projeto, instale numa pasta própria e coloque a pasta de executáveis dela no `PATH`:
 
@@ -344,7 +342,7 @@ git clone https://github.com/rodrigojager/jgates.git
 cd jgates
 npm install
 npm pack
-npm install --global ./jgates-0.4.2.tgz
+npm install --global ./jgates-0.5.0.tgz
 jgates setup
 ```
 
@@ -419,7 +417,7 @@ jgates semantic plan --method general-review
 jgates semantic run --method general-review
 ~~~
 
-A [documentação dos métodos](docs/jgates/semantic-methods.pt-BR.md) explica as etapas de cada revisão. Para a revisão consultiva anexada com `jgates run --semantic`, o JGates também traz um [prompt de sistema](semantic-gate/templates/system-prompt.md) e uma [rubrica de revisão](semantic-gate/templates/semantic-review-skill.md) editáveis. Use `semantic-gate prompts` para vê-los ou `semantic-gate prompts --export <pasta>` para exportá-los. O projeto pode estender ou substituir esses arquivos. Veja [a configuração do provedor e dos prompts](docs/jgates/semantic-gate.pt-BR.md#os-prompts) e [como os dois gates trabalham juntos](docs/jgates/gates.pt-BR.md).
+A [documentação dos métodos](docs/jgates/semantic-methods.pt-BR.md) explica as etapas de cada revisão. Um projeto pode substituir ou estender o que cada método diz ao modelo com arquivos em `.jgates/ai-review/`; o `jgates semantic prompts` lista cada parte e diz quais o projeto mudou. Veja [personalizar o que a IA verifica](docs/jgates/semantic-methods.pt-BR.md#personalizar-o-que-a-ia-verifica), [a configuração do provedor](docs/jgates/semantic-gate.pt-BR.md) e [como os dois gates trabalham juntos](docs/jgates/gates.pt-BR.md).
 
 ### Dados pessoais nos arquivos do projeto
 
@@ -444,7 +442,7 @@ jgates skill
 jgates skill --install <skills-folder>/jgates
 ```
 
-O primeiro imprime o skill (um agente lê direto pelo terminal); o segundo o copia como `SKILL.md` para a pasta de skills do seu agente (no Claude Code, `~/.claude/skills/jgates`). A instrução mais curta para um agente é: *rode `jgates skill` e siga*. Em resumo, o agente roda `jgates run --plain` (ou `--json`), lê o `agent-context.md` cujo caminho o run imprime no fim, corrige o código e roda de novo. Para os gates usados diretamente, o repositório também traz `use-jgates-quality/` (`quality-gate` headless) e `use-jgates-semantic/` (`semantic-gate` headless).
+O primeiro imprime o skill (um agente lê direto pelo terminal); o segundo o copia como `SKILL.md` para a pasta de skills do seu agente (no Claude Code, `~/.claude/skills/jgates`). A instrução mais curta para um agente é: *rode `jgates skill` e siga*. Em resumo, o agente roda `jgates run --plain` (ou `--json`), lê o `agent-context.md` cujo caminho o run imprime no fim, corrige o código e roda de novo. Para o quality gate usado diretamente, o repositório também traz `use-jgates-quality/` (`quality-gate` headless).
 
 Um run reduzido (`reduced: true`) ou incompleto nunca encerra o ciclo como aprovado. Veja [agentes](docs/jgates/agents.pt-BR.md).
 

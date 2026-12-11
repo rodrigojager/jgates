@@ -107,9 +107,6 @@
   "providers_cli_unknown_timeout": "login state unknown: the status command did not answer in time (run {command} if needed)",
   "providers_cli_unknown_command_failed": "login state unknown: the status command failed (run {command} if needed)",
   "providers_cli_unknown_unrecognized_output": "login state unknown: the status output was not recognized (run {command} if needed)",
-  "providers_cli_unknown_no_credential_found": "login state unknown: no status command and no credential file found (run {command} to log in)",
   "providers_cli_unknown_not_installed": "not installed",
-  "providers_cli_unknown_status_command": "login state unknown",
-  "providers_cli_unknown_credential_file": "login state unknown",
-  "providers_cli_unknown_key_variable": "login state unknown"
+  "providers_cli_unknown_status_command": "login state unknown"
 }

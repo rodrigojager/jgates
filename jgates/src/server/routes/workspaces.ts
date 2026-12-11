@@ -4,9 +4,11 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { listRunHeads } from "../../core/artifacts/index.js";
+import { runIdOfJob } from "../runs.js";
 import { ROOT_FILE } from "../../core/config/load/index.js";
 import { gitDirty, warmEngineFacts } from "../../core/engine/facts.js";
-import { readRegistry, workspaceDir, workspaceLineage, type WorkspaceEntry } from "../../core/home/index.js";
+import { readRegistry, type WorkspaceEntry } from "../../core/home/index.js";
 import { translator } from "../../i18n/index.js";
 import { HttpError } from "../http.js";
 import { modeOf, policyEditingDir } from "../policy-mode.js";
@@ -19,18 +21,6 @@ import { activeSequenceWork } from "./sequence.js";
 const t = translator("shell");
 
 export { modeOf };
-
-function countRuns(server: ServerContext): number {
-  let count = 0;
-  for (const id of workspaceLineage(server.home, server.workspace.id)) {
-    try {
-      for (const entry of fs.readdirSync(path.join(workspaceDir(server.home, id), "runs"), { withFileTypes: true })) if (entry.isDirectory()) count++;
-    } catch {
-      // No runs folder yet.
-    }
-  }
-  return count;
-}
 
 function knownWorkspaces(server: ServerContext): Array<Record<string, unknown>> {
   return readRegistry(server.home)
@@ -161,6 +151,9 @@ export const routes: RouteDefinition[] = [
         : sequence?.semantic
           ? { runId: sequence.semantic.runId, method: sequence.semantic.method, position: 1, total: 1 }
           : null;
+      const history = listRunHeads(server.home, server.workspace.id);
+      // A validation started by the CLI (or before this server restarted) can be followed by its stored run ID.
+      const liveRun = history.find((run) => run.alive && run.workspaceId === server.workspace.id);
       const { mode, governed } = modeOf();
       return {
         status: 200,
@@ -174,7 +167,9 @@ export const routes: RouteDefinition[] = [
           workspace: { ...server.workspace, configured: fs.existsSync(path.join(server.projectDir, ROOT_FILE)) },
           git: git ? { branch: git.branch, detached: git.detached, commit: git.commit, dirty } : null,
           runs: {
-            count: countRuns(server),
+            count: history.length,
+            latestResultId: history.find((run) => !run.partial && run.decision !== null)?.runId ?? null,
+            activeRunId: job ? runIdOfJob(job) : active?.id ?? liveRun?.runId ?? null,
             active,
             semantic,
           },

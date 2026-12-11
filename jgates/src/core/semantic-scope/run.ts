@@ -8,7 +8,7 @@ import type { ScopeSpec } from "../gates/types.js";
 import type { ResultSemantic } from "../run/types.js";
 import { gitContext } from "../snapshot/index.js";
 import { translator } from "../../i18n/index.js";
-import { createScopeGuard, fromRepositoryPath, toRepositoryPath, type ScopeAccessGuard } from "./access.js";
+import { createScopeGuard, fromRepositoryPath, type ScopeAccessGuard } from "./access.js";
 import { buildImportGraph } from "./imports.js";
 import {
   SCOPE_RECORD_FILE,
@@ -28,18 +28,11 @@ import type { SemanticScopeResolution } from "./types.js";
 
 const t = translator("semantic-scope");
 
-/** Above this many paths, the review collects the whole project and the guard filters it (a command line stays short). */
-const MAX_SEND_PATHS = 400;
-
 export interface ScopeRunPreparation {
   resolution: SemanticScopeResolution;
   guard: ScopeAccessGuard;
   /** The workspace inside the repository ("" at the root, otherwise "sub/dir/"). */
   prefix: string;
-  /** Repository-relative paths the review collects; null: it collects the project and `allow` filters. */
-  sendPaths: string[] | null;
-  /** Whether a repository-relative path may go to a context-only review (subjects to examine and allowed context). */
-  allow(repositoryPath: string): boolean;
   /** Workspace-relative subjects examined now. */
   toExamine: string[];
   /** Workspace-relative subjects that can only be examined at the base revision. */
@@ -62,20 +55,10 @@ export function prepareScopeRun(options: { workspacePath: string; resolution: Se
   const fingerprints = new Map<string, UnitFingerprint>();
   const carried = new Set([...resolution.reuse.reused.map((r) => r.id), ...resolution.reuse.notCarried.map((r) => r.id)]);
   for (const id of [...toExamine, ...carried]) if (view.has(id)) fingerprints.set(id, unitFingerprint(id, view, graph));
-  const send = [...toExamine, ...resolution.context.map((c) => c.path)];
-  const fullCollection = resolution.mode === "full" && resolution.context.length === 0 && toExamine.length === resolution.subjects.length;
-  const sendPaths = fullCollection || send.length > MAX_SEND_PATHS ? null : [...new Set(send)].sort().map((p) => toRepositoryPath(p, prefix));
   return {
     resolution,
     guard,
     prefix,
-    sendPaths,
-    allow(repositoryPath) {
-      const p = fromRepositoryPath(repositoryPath, prefix);
-      if (p === null) return false;
-      const d = guard.check(p);
-      return d.allowed && (d.role === "subject" || d.role === "context");
-    },
     toExamine,
     removed,
     fingerprints,

@@ -139,19 +139,3 @@ export function AreaUnavailable({ area }: { area: Area | undefined }) {
     </section>
   );
 }
-
-/** A run is going on in this workspace: a reload of the page lands here and finds the way back to it. */
-export function ActiveRunBanner({ runId }: { runId: string }) {
-  return (
-    <div className="notice warn" role="status" data-state="run-in-progress">
-      <Icon name="play" />
-      <div className="grow">
-        <strong>{t("banner_run")}</strong>
-        <p className="small">{t("banner_run_hint")}</p>
-      </div>
-      <a className="btn" href={`#/runs/${encodeURIComponent(runId)}`}>
-        {t("banner_run_follow")}
-      </a>
-    </div>
-  );
-}

@@ -36,7 +36,7 @@ async function fakeProvider(key: string): Promise<{ url: string; seen: string[];
 
 // GET /api/providers/cli-status and POST /api/providers/:name/login are stubbed in the browser: no real CLI runs and no
 // terminal opens. Claude Code needs a login (until the stub says it is done), Codex CLI is ready, OpenCode cannot confirm
-// its login and lists many models, Gemini CLI is not installed.
+// its login and lists many models, Antigravity CLI is not installed.
 const OPENCODE_MODELS = Array.from({ length: 60 }, (_, i) => `provider-${i % 3}/model-${String(i).padStart(2, "0")}`);
 
 interface CliStub {
@@ -71,7 +71,7 @@ async function stubCli(page: Page): Promise<CliStub> {
       cliEntry("claude-code", "Claude Code", "claude", true, stub.claudeLoggedIn ? "logged-in" : "not-logged-in", { source: "suggested", list: ["sonnet", "opus", "haiku"], configured: null, suggestedDefault: "sonnet" }, withModels),
       cliEntry("codex-cli", "Codex CLI", "codex", true, "logged-in", { source: "cli", list: ["gpt-5.5", "gpt-5.5-mini", "gpt-5.4"], configured: "gpt-5.5-mini", suggestedDefault: "gpt-5.5-mini" }, withModels),
       cliEntry("opencode", "OpenCode", "opencode", true, "unknown", { source: "cli", list: OPENCODE_MODELS, configured: null, suggestedDefault: null }, withModels),
-      cliEntry("gemini-cli", "Gemini CLI", "gemini", false, "unknown", null, withModels),
+      cliEntry("antigravity-cli", "Antigravity CLI", "agy", false, "unknown", null, withModels),
     ];
     const providers = only ? all.filter((p) => p.id === only) : all;
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ schemaVersion: 1, status: "OK", checkedAt: new Date().toISOString(), timeoutMs: 8000, providers }) });
@@ -230,14 +230,14 @@ test.describe("Providers e chaves", () => {
     await expect(page.getByTestId("other-key-MY_PII_TOOL_KEY")).toHaveCount(0);
 
     // A provider with a preference can go back to its defaults (with a confirmation).
-    const gemini = page.getByTestId("provider-gemini");
-    await gemini.getByRole("button", { name: "Configurar gemini" }).click();
-    await gemini.getByLabel("Modelo padrão").fill("fake-gemini");
-    await gemini.getByRole("button", { name: "Salvar as preferências de gemini" }).click();
-    await expect(page.getByTestId("model-gemini")).toContainText("fake-gemini");
-    await gemini.getByRole("button", { name: "Restaurar padrões de gemini" }).click();
+    const anthropic = page.getByTestId("provider-anthropic");
+    await anthropic.getByRole("button", { name: "Configurar anthropic" }).click();
+    await anthropic.getByLabel("Modelo padrão").fill("fake-claude");
+    await anthropic.getByRole("button", { name: "Salvar as preferências de anthropic" }).click();
+    await expect(page.getByTestId("model-anthropic")).toContainText("fake-claude");
+    await anthropic.getByRole("button", { name: "Restaurar padrões de anthropic" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Restaurar os padrões" }).click();
-    await expect(page.getByTestId("model-gemini")).toContainText("Não definido");
+    await expect(page.getByTestId("model-anthropic")).toContainText("Não definido");
     // A CLI provider has no key and no Testar: its state comes from the CLI itself.
     const cli = page.getByTestId("provider-codex-cli");
     await expect(cli).toContainText("Pronto");
@@ -251,12 +251,13 @@ test.describe("Providers e chaves", () => {
     await expect(section).toBeVisible();
     await expect(page.getByText("Login do próprio CLI")).toHaveCount(0);
 
-    // Pronto: the login method, the version and the executable's path.
+    // Pronto: the login method, the version and the executable's path. Codex says whose login it is: the one of JGates.
     const codex = page.getByTestId("provider-codex-cli");
     await expect(codex).toHaveAttribute("data-state", "ready");
     await expect(codex.getByRole("heading", { name: "Codex CLI" })).toBeVisible();
     await expect(codex).toContainText("Pronto");
-    await expect(page.getByTestId("pk-cli-detail-codex-cli")).toHaveText("Instalado e com login feito (ChatGPT). · versão 1.2.3");
+    await expect(page.getByTestId("pk-cli-detail-codex-cli")).toHaveText("Instalado e com o login do JGates feito (ChatGPT). · versão 1.2.3");
+    await expect(page.getByTestId("pk-cli-note-codex-cli")).toContainText("Por isso ele tem um login separado, feito uma vez.");
     await expect(page.getByTestId("pk-cli-path-codex-cli")).toContainText("C:/stub/bin/codex.cmd");
     await expect(page.getByTestId("model-codex-cli")).toHaveText("Padrão do próprio Codex CLI (hoje: gpt-5.5-mini)");
     await expect(page.getByTestId("pk-cli-recheck-codex-cli")).toHaveCount(0);
@@ -269,16 +270,16 @@ test.describe("Providers e chaves", () => {
     await expect(page.getByTestId("pk-cli-recheck-opencode")).toBeVisible();
 
     // Não instalado: how to install, a copy button and Verificar de novo; no path.
-    const gemini = page.getByTestId("provider-gemini-cli");
-    await expect(gemini).toHaveAttribute("data-state", "missing");
-    await expect(gemini).toContainText("Não instalado");
-    await expect(gemini.getByText("npm install -g gemini-stub")).toBeVisible();
-    await expect(page.getByTestId("pk-cli-install-copy-gemini-cli")).toBeVisible();
-    await expect(page.getByTestId("pk-cli-path-gemini-cli")).toHaveCount(0);
-    await expect(page.getByTestId("pk-cli-login-gemini-cli")).toHaveCount(0);
+    const agy = page.getByTestId("provider-antigravity-cli");
+    await expect(agy).toHaveAttribute("data-state", "missing");
+    await expect(agy).toContainText("Não instalado");
+    await expect(agy.getByText("npm install -g agy-stub")).toBeVisible();
+    await expect(page.getByTestId("pk-cli-install-copy-antigravity-cli")).toBeVisible();
+    await expect(page.getByTestId("pk-cli-path-antigravity-cli")).toHaveCount(0);
+    await expect(page.getByTestId("pk-cli-login-antigravity-cli")).toHaveCount(0);
     const before = stub.statusCalls.length;
-    await page.getByRole("button", { name: "Verificar de novo o Gemini CLI" }).click();
-    await expect.poll(() => stub.statusCalls.slice(before).some((q) => q.includes("only=gemini-cli") && q.includes("refresh=1"))).toBe(true);
+    await page.getByRole("button", { name: "Verificar de novo o Antigravity CLI" }).click();
+    await expect.poll(() => stub.statusCalls.slice(before).some((q) => q.includes("only=antigravity-cli") && q.includes("refresh=1"))).toBe(true);
 
     // Falta entrar: Entrar opens the CLI's own login (stubbed); the card is checked again when the window gets the
     // focus back.
@@ -425,7 +426,7 @@ test("Preferências links to Provedores e chaves, now under Semântica (IA); the
     await expect(page.getByTestId("key-state-OPENAI_API_KEY")).toHaveText("Not set");
     await expect(page.getByRole("button", { name: "Save key OPENAI_API_KEY" })).toBeVisible();
     await expect(page.getByTestId("provider-codex-cli")).toContainText("Ready");
-    await expect(page.getByTestId("provider-gemini-cli")).toContainText("Not installed");
+    await expect(page.getByTestId("provider-antigravity-cli")).toContainText("Not installed");
     await expect(page.getByTestId("model-codex-cli")).toHaveText("Codex CLI's own default (now: gpt-5.5-mini)");
     // No catalog key shows up raw.
     expect(await page.locator("main").innerText()).not.toMatch(/\bpk_[a-z_]+\b/);

@@ -20,16 +20,13 @@ jgates run --gates semantic --dry-run
 Semantic depois do Quality, se o pré-requisito do Quality seria atendido. A interface mostra o mesmo plano em uma nova
 validação (os gates são escolhidos em **O que validar**, e **Plano** mostra o plano dos dois) e na visão geral da sequência.
 
-Com `--semantic`, a prévia do Quality também informa se a revisão consultiva por IA está configurada, desligada ou inválida. Os problemas de configuração aparecem na prévia.
-
 ## Identidade das execuções e sequências
 
 - Execuções Quality são `run_...`, execuções Semantic são `sem_...` e uma sequência é `seq_...`. Um ID de execução nunca
   serve aos dois gates.
 - Uma sequência é um pequeno registro de coordenação que liga as referências das execuções em ordem. Ela nunca reescreve
   a decisão de nenhuma das execuções.
-- O Semantic nunca sobrescreve um resultado do Quality. O bloco consultivo `result.semantic` que `jgates run --semantic`
-  grava continua funcionando como antes.
+- O Semantic nunca sobrescreve um resultado do Quality, e uma execução Quality nunca chama um modelo.
 - Semantic sozinho funciona sem nenhum histórico do Quality.
 
 ## Quando o Semantic começa depois do Quality
@@ -81,6 +78,7 @@ jgates semantic status <run_id>
 jgates semantic history
 jgates semantic cancel <run_id>
 jgates semantic report <run_id>
+jgates semantic prompts
 ```
 
 - `plan` mostra o que rodaria (escopo, método, orçamento, bloqueios) e não gasta nada. `run` executa.
@@ -92,6 +90,10 @@ jgates semantic report <run_id>
   `--format json` entrega como documento, e `--agent-context` entrega o texto seguro para um agente de código
   (corrigir o código, nunca os critérios; achados marcados como dado). É o que a tela da fila mostra quando termina,
   com as mesmas palavras.
+- `prompts` lista o que cada método diz ao modelo (o objetivo, os critérios e as instruções de cada etapa), quais
+  partes o projeto personalizou em `.jgates/ai-review/` e o arquivo que decide cada uma; `--method <id>` limita a
+  alguns métodos e `--export <dir>` grava o texto padrão de cada parte, para copiar e editar. Não chama nenhum modelo.
+  Veja [personalizar o que a IA verifica](semantic-methods.pt-BR.md#personalizar-o-que-a-ia-verifica).
 - Use `--events-jsonl <file>` para receber eventos em linhas JSON, `--run-id` para escolher uma execução e
   `--quality <run_id|latest>` para anexar uma execução Quality como evidência.
 
@@ -107,6 +109,8 @@ silêncio.
 | `incremental` | `--scope incremental --base <ref> --target <ref> --dirty none` | O que mudou entre duas referências, com ou sem alterações não commitadas. |
 
 Para pré-visualizar a revisão do projeto inteiro, use `jgates semantic plan --scope full`. Para pré-visualizar uma revisão incremental com todas as mudanças sem commit e cobertura herdada, use `jgates semantic plan --scope incremental --base <ref> --target <ref> --dirty all --baseline latest`.
+
+No escopo incremental a revisão geral recebe também as linhas que cada arquivo ganhou e perdeu em relação à base, e revisa a mudança e o que ela afeta (veja [Revisão geral](semantic-methods.pt-BR.md#revisão-geral)). A revisão diferencial é o método que compara o antes e o depois a fundo.
 
 Use `--dirty all` para incluir todas as alterações não commitadas ou repita `--dirty <path>` para selecionar alterações. `--dirty none` é o padrão. Use `--baseline latest` ou `--baseline <sem_id>` para herdar a cobertura de uma execução limpa anterior elegível. Sem uma linha de base, a cobertura herdada aparece como `NO_BASELINE`. A conclusão do escopo é informada separadamente da
 cobertura do repositório.

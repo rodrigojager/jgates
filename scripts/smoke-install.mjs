@@ -2,7 +2,7 @@
 // Install smoke: packs the checkout (npm pack, never npm publish), installs the tarball in a temporary folder whose path
 // has a space and Unicode characters, and runs the installed commands from there:
 //
-//   jgates --version, jgates doctor --json, quality-gate --help, semantic-gate --version
+//   jgates --version, jgates doctor --json, quality-gate --help
 //   jgates ui --no-open --json: serves the UI, and the HTML and the assets reference no external domain
 //
 // It is the same routine tests/install.test.js runs on Linux. On Windows, run it in the user's local session:
@@ -151,9 +151,6 @@ export async function smokeInstall({ tarball, base, online = false, log = () => 
 
   const quality = run(bin("quality-gate"), ["--help"], { cwd: dir });
   check("quality-gate --help", quality.status === 0 && quality.stdout.includes("quality-gate"), `${quality.stdout}${quality.stderr}`);
-
-  const semantic = run(bin("semantic-gate"), ["--version"], { cwd: dir });
-  check("semantic-gate --version", semantic.status === 0 && /^\d+\.\d+\.\d+/.test(semantic.stdout.trim()), `${semantic.stdout}${semantic.stderr}`);
 
   // doctor may report missing tools (exit 1 is a finding, not a crash): the JSON document must still be valid.
   const project = path.join(dir, "projeto com espaço");

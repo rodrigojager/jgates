@@ -19,6 +19,9 @@ jgates/
   workspaces.json            registro dos workspaces conhecidos
   preferences.json           tema e idioma (preferências pessoais)
   codeql-terms.json          a data em que você aceitou os termos do CodeQL (se aceitou)
+  agent-cli/codex/           a pasta do Codex das revisões do JGates (CODEX_HOME): o config.toml dela e o seu login do Codex para o JGates
+  agent-cli/antigravity-home/  a pasta pessoal do Antigravity CLI nas revisões do JGates: o estado, os logs e as conversas de revisão dele (sem login)
+  agent-cli/opencode-config/  a pasta de configuração do OpenCode nas revisões do JGates (OPENCODE_CONFIG_DIR): mantida vazia (sem login, sem sessões)
   workspaces/<id>/
     runs/<runId>/            result.json, plan.json, logs, events.jsonl, outputs/
     plans/                   o último plano

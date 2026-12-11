@@ -16,6 +16,7 @@
   "semres_repro_nothing_to_try": "Não há achado que esta tentativa possa tentar, então ela não pode começar.",
   "semres_advisory": "Consultiva",
   "semres_unit_reason_WITHHELD": "arquivo sensível ou excluído: o JGates nunca o envia a um modelo",
+  "semres_unit_reason_WITHHELD_FROM_AGENT": "arquivo de instruções que este agente seguiria em vez de revisar: o JGates não o entregou ao agente; outro agente pode revisá-lo",
   "semres_unit_reason_OUT_OF_METHOD_FOCUS": "fora do que este método examina",
   "semres_not_applicable": "Não se aplica",
   "semres_active_running": "Outra revisão está rodando agora: {method} ({position} de {total} da seleção dela). Este resultado não muda enquanto ela roda.",

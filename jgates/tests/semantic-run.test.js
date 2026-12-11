@@ -4,14 +4,15 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
+import http from "node:http";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import Ajv2020 from "ajv/dist/2020.js";
 
 // Independent Semantic runs (core/semantic, `jgates semantic ...`, /api/semantic/runs): plan and prerequisites, the
 // result and events against their schemas, invalid model output, cancellation of owned processes with partial
 // evidence, a run whose process died, an attached Quality report with its freshness and the API driving the same
-// service. Every provider is a fake (a command that records its calls, or an in-process review), so no test spends
-// model tokens.
+// service. Every provider is a fake (the scripted mock of the semantic-gate package, a local server that never
+// answers, or an in-process review), so no test spends model tokens.
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const DIST = path.resolve(here, "..", "dist");
@@ -56,40 +57,59 @@ async function until(check, ms, what) {
   }
 }
 
-const ANSWERS = {
-  approved: JSON.stringify({ status: "APPROVED", score: 95, findings: [], hardBlockers: [] }),
-  rejected: JSON.stringify({ status: "REJECTED", score: 40, findings: [{ severity: "blocking", category: "security", path: "app.js", message: "Injection." }] }),
-  malformed: "Looks great, ship it!",
-};
+// A provider that takes every request and never answers (the "hang" mode): an OpenAI-compatible address of this
+// process. It counts the requests it got and the ones whose connection the caller closed.
+const hanging = { requests: 0, closed: 0, sockets: new Set() };
+const hangServer = http.createServer((request) => {
+  hanging.requests++;
+  request.resume();
+  request.socket.once("close", () => hanging.closed++);
+});
+hangServer.on("connection", (socket) => {
+  hanging.sockets.add(socket);
+  socket.once("close", () => hanging.sockets.delete(socket));
+});
+await new Promise((resolve) => hangServer.listen(0, "127.0.0.1", resolve));
+const HANG_URL = `http://127.0.0.1:${hangServer.address().port}/v1`;
+// The name of the key the hanging provider declares; the CLI children and the server routes inherit it.
+process.env.JG_SEMRUN_FAKE_KEY = "not-a-real-key";
+test.after(() => {
+  for (const socket of hanging.sockets) socket.destroy();
+  hangServer.close();
+});
 
-/** A workspace (Git, one untracked file) with a fake command provider: approved, rejected, malformed or hang. */
+const DIMENSIONS = ["functional-correctness", "tests", "maintainability", "architecture", "performance-reliability", "security"];
+const SUBJECTS = ["app.js", "jgates.yml"];
+
+/** The scripted model of the general review (contexts by stage): it approves, confirms one blocking finding, or answers with no artifact. */
+function reviewerScript(mode) {
+  const answer = (value) => ({ text: JSON.stringify(value), usage: { inputTokens: 100, outputTokens: 50 } });
+  const read = (paths) => ({ toolCalls: paths.map((p) => ({ name: "read_file", arguments: { path: p } })) });
+  if (mode === "malformed") return { contexts: { "*": [{ text: "Looks great, ship it!" }] } };
+  const plan = { summary: "One module and its configuration.", dimensions: DIMENSIONS.map((id) => ({ id, files: SUBJECTS, hypotheses: [`${id}: nothing suspicious in the fixture`] })) };
+  const candidates = mode === "rejected" ? [{ title: "Injection", path: "app.js", line: 1, severity: "blocking", category: "security", rationale: "The value reaches the query unescaped.", hypothesis: "security: nothing suspicious in the fixture" }] : [];
+  const hunt = { summary: "Every dimension examined.", dimensions: DIMENSIONS.map((id) => ({ id, state: "examined", reviewed_paths: SUBJECTS, checks: [`checked ${id}`] })), candidates, gaps: [] };
+  const challenge = { candidateId: "C1", confirmation: "confirmed", reason: "Nothing escapes the value.", evidence: [{ path: "app.js", line: 1, note: "the value is used as it comes" }] };
+  return { contexts: { "evidence-planning": [read(SUBJECTS), answer(plan)], hunting: [read(SUBJECTS), answer(hunt)], challenge: [read(["app.js"]), answer(challenge)] } };
+}
+
+/**
+ * A workspace (Git, one untracked file) with a fake provider. approved, rejected and malformed use the scripted mock;
+ * hang uses the provider that never answers.
+ */
 function workspace(mode = "approved", { configure = true } = {}) {
   const dir = tmp("jg-semrun-ws-");
   const home = tmp("jg-semrun-home-");
   const aux = tmp("jg-semrun-aux-");
-  const calls = path.join(aux, "calls.log");
-  const pidFile = path.join(aux, "provider.pid");
-  const script = path.join(aux, "provider.mjs");
-  fs.writeFileSync(
-    script,
-    [
-      `import fs from "node:fs";`,
-      `fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));`,
-      `for await (const c of process.stdin) {}`,
-      `fs.appendFileSync(${JSON.stringify(calls)}, "CALL\\n");`,
-      mode === "hang" ? `await new Promise((r) => setTimeout(r, 60000));` : "",
-      `process.stdout.write(${JSON.stringify(ANSWERS[mode] ?? ANSWERS.approved)});`,
-    ].join("\n"),
-  );
+  const script = path.join(aux, "reviewer-script.json");
+  fs.writeFileSync(script, JSON.stringify(reviewerScript(mode)));
   if (configure) {
-    fs.writeFileSync(
-      path.join(dir, "jgates.yml"),
-      ["extensions:", "  semantic-gate:", "    provider: command", `    command: ${JSON.stringify(process.execPath)}`, `    commandArgs: [${JSON.stringify(script)}]`, "    model: fake-model", "    timeoutSeconds: 90", ""].join("\n"),
-    );
+    const provider = mode === "hang" ? ["    provider: openai-compatible", `    baseUrl: ${HANG_URL}`, "    apiKeyEnv: JG_SEMRUN_FAKE_KEY"] : ["    provider: mock"];
+    fs.writeFileSync(path.join(dir, "jgates.yml"), ["extensions:", "  semantic-gate:", ...provider, "    model: fake-model", "    timeoutSeconds: 90", ""].join("\n"));
   }
   fs.writeFileSync(path.join(dir, "app.js"), "exports.answer = () => 42;\n");
   assert.equal(spawnSync("git", ["init", "-q"], { cwd: dir }).status, 0);
-  const env = { ...process.env, JGATES_HOME: home, NO_COLOR: "1" };
+  const env = { ...process.env, JGATES_HOME: home, NO_COLOR: "1", SEMANTIC_GATE_MOCK_TOOL_SCRIPT: script };
   const cli = (...args) => {
     const r = spawnSync(process.execPath, [MAIN, ...args], { encoding: "utf8", env, input: "", timeout: 120_000 });
     let doc = null;
@@ -100,9 +120,11 @@ function workspace(mode = "approved", { configure = true } = {}) {
     }
     return { code: r.status, out: r.stdout, err: r.stderr, doc };
   };
-  const providerCalls = () => (fs.existsSync(calls) ? fs.readFileSync(calls, "utf8").split("\n").filter(Boolean).length : 0);
-  const providerPid = () => (fs.existsSync(pidFile) ? Number(fs.readFileSync(pidFile, "utf8")) : null);
-  return { dir, home, env, cli, providerCalls, providerPid };
+  // What the hanging provider saw since this workspace was made (one workspace of that mode at a time).
+  const before = { requests: hanging.requests, closed: hanging.closed };
+  const providerRequests = () => hanging.requests - before.requests;
+  const providerClosed = () => hanging.closed - before.closed;
+  return { dir, home, env, cli, providerRequests, providerClosed };
 }
 
 function validator(file) {
@@ -122,7 +144,6 @@ test("plan: Semantic-only needs a provider and the package, never a Quality run;
   assert.equal(run.code, 3);
   assert.equal(run.doc.code, "SEMANTIC_NOT_CONFIGURED");
   assert.equal(fs.existsSync(path.join(p.home, "workspaces", plan.doc.workspace.id, "semantic-runs")), false);
-  assert.equal(p.providerCalls(), 0);
   const missing = p.cli("semantic", "run", "--cwd", p.dir, "--quality", "latest", "--json");
   assert.equal(missing.code, 3);
 });
@@ -146,20 +167,8 @@ test("result and events of a Semantic run follow their schemas; a rejected verdi
   assert.deepEqual(lines.filter((e) => e.type === "step-started").map((e) => e.data.step), ["semantic-context", "semantic-review"]);
 });
 
-test("invalid model output is an explicit invalid state: in the advisory review and in a Semantic run (never favorable)", async () => {
-  const { runSemanticReview } = await load("adapters/semantic-gate/index.js");
+test("invalid model output is an explicit invalid state of a Semantic run (never favorable)", () => {
   const p = workspace("malformed");
-  for (const [text, code, calls] of [
-    ["Looks great, ship it!", "malformed-output", 2],
-    ["", "empty-output", 1],
-    ["{}", "empty-output", 1],
-  ]) {
-    const outcome = await runSemanticReview(p.dir, { env: p.env }, { callProvider: async () => ({ text, raw: null }) });
-    assert.equal(outcome.state, "invalid", `${JSON.stringify(text)}: ${JSON.stringify(outcome)}`);
-    assert.equal(outcome.conclusion.status, "INVALID");
-    assert.equal(outcome.conclusion.reasonCode, code);
-    assert.equal(outcome.calls, calls);
-  }
   const r = p.cli("semantic", "run", "--cwd", p.dir, "--json");
   assert.equal(r.code, 3, r.out + r.err);
   assert.equal(r.doc.decision, "invalid");
@@ -182,8 +191,7 @@ test("cancel stops only the run's own processes, keeps the partial evidence and 
   let out = "";
   child.stdout.on("data", (c) => (out += c));
   const exited = new Promise((resolve) => child.on("exit", (code) => resolve(code)));
-  const providerPid = await until(() => p.providerPid(), 60_000, "the provider to start");
-  pids.push(providerPid);
+  await until(() => p.providerRequests() > 0, 60_000, "the provider to be called");
   const status = p.cli("semantic", "status", runId, "--cwd", p.dir, "--json");
   assert.equal(status.doc.run.lifecycle, "running");
   assert.equal(status.doc.run.live, true);
@@ -202,7 +210,7 @@ test("cancel stops only the run's own processes, keeps the partial evidence and 
   const events = fs.readFileSync(path.join(doc.runDir, "events.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
   assert.ok(events.some((e) => e.type === "cancel-requested"));
   assert.equal(events.at(-1).type, "run-finished");
-  await until(() => !alive(providerPid), 15_000, "the owned provider process to stop");
+  await until(() => p.providerClosed() >= p.providerRequests(), 15_000, "the pending provider request to be closed");
   assert.equal(alive(unrelated.pid), true, "an unrelated process is never stopped");
   const history = p.cli("semantic", "history", "--cwd", p.dir, "--json");
   assert.equal(history.doc.runs[0].runId, runId);
@@ -219,7 +227,7 @@ test("a run whose process died is interrupted, and a cancel settles it as cancel
   const child = spawn(process.execPath, [MAIN, "semantic", "run", "--cwd", p.dir, "--run-id", runId, "--json"], { env: p.env, stdio: "ignore" });
   pids.push(child.pid);
   const exited = new Promise((resolve) => child.on("exit", resolve));
-  pids.push(await until(() => p.providerPid(), 60_000, "the provider to start"));
+  await until(() => p.providerRequests() > 0, 60_000, "the provider to be called");
   child.kill("SIGKILL");
   await exited;
   // The heartbeat file stays behind with a dead pid: the run is not running any more.
@@ -310,7 +318,7 @@ test("the API settles a cancelled Semantic run when its own stop is delayed past
     const started = await route("POST", "/api/semantic/runs").handler({ body: {}, server });
     assert.equal(started.status, 202);
     const runId = started.json.run.runId;
-    pids.push(await until(() => p.providerPid(), 60_000, "the delayed provider to start"));
+    await until(() => p.providerRequests() > 0, 60_000, "the delayed provider to be called");
     const cancel = await route("POST", "/api/semantic/runs/:id/cancel").handler({ params: { id: runId }, server });
     assert.equal(cancel.status, 202);
     const one = await until(() => {
@@ -466,7 +474,7 @@ test("the API starts, follows and cancels a Semantic run through the same servic
       assert.match(e.message, /1 (of|de) 1/);
       return true;
     });
-    pids.push(await until(() => p.providerPid(), 60_000, "the provider to start"));
+    await until(() => p.providerRequests() > 0, 60_000, "the provider to be called");
     // Once the run has started, it is the run that is going, with its method.
     const active = (await route("GET", "/api/semantic/active").handler({ server })).json.active;
     assert.deepEqual([active.runId, active.position, active.total], [runId, 1, 1]);

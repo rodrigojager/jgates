@@ -7,6 +7,7 @@ import { t, tOr } from "../../i18n";
 import type { ScreenMeta } from "../../registry";
 import { DECISION_TONE, formatWhen } from "../semantic-results/ResultsView";
 import { methodName } from "../semantic-results/method-name";
+import { ProviderName } from "../../components/brand-icons";
 
 export const screen: ScreenMeta = { id: "semantic-history", path: "/semantic", area: "semantic", navLabel: "semhist_nav", navPath: "/semantic", order: 50, icon: "plan" };
 
@@ -77,7 +78,7 @@ export default function SemanticHistoryScreen() {
         actions={
           <>
             <a className="btn" href="#/semantic/config" data-testid="semhist-config">
-              <Icon name="sliders" />
+              <Icon name="settings" />
               {t("semhist_config")}
             </a>
             <a className="btn primary" href="#/semantic/setup" data-testid="semhist-new-run">
@@ -141,7 +142,7 @@ export default function SemanticHistoryScreen() {
                         </div>
                       ) : null}
                     </td>
-                    <td className="small">{[r.provider, r.model].filter(Boolean).join(" · ") || "-"}</td>
+                    <td className="small">{r.provider ? <ProviderName provider={r.provider}>{[r.provider, r.model].filter(Boolean).join(" · ")}</ProviderName> : r.model || "-"}</td>
                     <td>
                       <div className="row wrap" style={{ gap: 6 }}>
                         {running ? (

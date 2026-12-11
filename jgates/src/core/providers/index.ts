@@ -3,14 +3,14 @@
 // vLLM, a team proxy, Ollama under /v1) with a base URL, a key name, a default model and extra headers that carry no
 // secret. A project uses a connection with `provider: <name>` in jgates.yml > extensions.semantic-gate.
 //
-// They live in the global config.json of the semantic-gate package, next to the key store (core/secrets), outside every
-// project and outside the JGates data folder. The semantic-gate package reads the same keys (semantic-gate/src/config.ts,
-// readUserPreferences); a cross-read test keeps the two implementations in step:
+// They live in the global config.json of the semantic-gate configuration folder, next to the key store (core/secrets),
+// outside every project and outside the JGates data folder. The semantic-gate package has the same table of providers
+// and the same rules for a base URL and a header (semantic-gate/src/config.ts); a test keeps the two in step:
 //
 //   "providers":   { "<provider id>": { "baseUrl"?, "model"?, "apiKeyEnv"?, "allowInsecureHttp"? } }
 //   "connections": { "<name>": { "type": "openai-compatible", "baseUrl", "apiKeyEnv"?, "model"?, "headers"?, "allowInsecureHttp"? } }
 //
-// The other keys of config.json (the flat settings of the semantic-gate CLI) are kept as they are on every write.
+// The other keys of config.json (an earlier version kept settings there) are kept as they are on every write.
 // Precedence, field by field: the project, then the user's preference, then the provider's default; the resolution says
 // where each value came from. A process that called blockUserPreferences() (jgates ci) never reads nor writes them.
 // No credential is ever kept here: a header with a credential name is refused, the key goes in the key store.
@@ -34,7 +34,8 @@ export type Origin = "project" | "user" | "default" | "unset";
 export type InvestigationBackendKind = "provider-tools" | "agent-cli";
 
 export interface ProviderInfo {
-  investigation: InvestigationBackendKind | null;
+  /** How a tool-enabled review reaches the provider: every provider has a backend. */
+  investigation: InvestigationBackendKind;
   id: string;
   aliases: readonly string[];
   kind: "http" | "cli";
@@ -46,16 +47,14 @@ export interface ProviderInfo {
 /** Same table as PROVIDER_DEFAULTS of semantic-gate/src/config.ts (the cross-read test compares them). */
 export const PROVIDERS: readonly ProviderInfo[] = [
   { id: "anthropic", investigation: "provider-tools", aliases: ["claude", "claude-api"], kind: "http", baseUrl: "https://api.anthropic.com", apiKeyEnv: "ANTHROPIC_API_KEY", fields: ["baseUrl", "model", "apiKeyEnv"] },
-  { id: "gemini", investigation: null, aliases: ["gemini-api"], kind: "http", baseUrl: "https://generativelanguage.googleapis.com/v1beta", apiKeyEnv: "GEMINI_API_KEY", fields: ["baseUrl", "model", "apiKeyEnv"] },
-  { id: "ollama", investigation: null, aliases: [], kind: "http", baseUrl: "http://127.0.0.1:11434", apiKeyEnv: null, fields: ["baseUrl", "model"] },
   { id: "openai", investigation: "provider-tools", aliases: [], kind: "http", baseUrl: "https://api.openai.com/v1", apiKeyEnv: "OPENAI_API_KEY", fields: ["baseUrl", "model", "apiKeyEnv"] },
   { id: "openai-compatible", investigation: "provider-tools", aliases: [], kind: "http", baseUrl: null, apiKeyEnv: "SEMANTIC_GATE_API_KEY", fields: ["baseUrl", "model", "apiKeyEnv"] },
   { id: "opencode-api", investigation: "provider-tools", aliases: [], kind: "http", baseUrl: "https://opencode.ai/inference/openai/v1", apiKeyEnv: "OPENCODE_API_KEY", fields: ["baseUrl", "model", "apiKeyEnv"] },
   { id: "openrouter", investigation: "provider-tools", aliases: [], kind: "http", baseUrl: "https://openrouter.ai/api/v1", apiKeyEnv: "OPENROUTER_API_KEY", fields: ["baseUrl", "model", "apiKeyEnv"] },
+  { id: "antigravity-cli", investigation: "agent-cli", aliases: [], kind: "cli", baseUrl: null, apiKeyEnv: null, fields: ["model"] },
   { id: "claude-code", investigation: "agent-cli", aliases: [], kind: "cli", baseUrl: null, apiKeyEnv: null, fields: ["model"] },
   { id: "codex-cli", investigation: "agent-cli", aliases: [], kind: "cli", baseUrl: null, apiKeyEnv: null, fields: ["model"] },
-  { id: "gemini-cli", investigation: null, aliases: [], kind: "cli", baseUrl: null, apiKeyEnv: null, fields: ["model"] },
-  { id: "opencode", investigation: null, aliases: [], kind: "cli", baseUrl: null, apiKeyEnv: null, fields: ["model"] },
+  { id: "opencode", investigation: "agent-cli", aliases: [], kind: "cli", baseUrl: null, apiKeyEnv: null, fields: ["model"] },
 ];
 
 export function investigationBackendOf(provider: string | null, connection: boolean): InvestigationBackendKind | null {
@@ -63,8 +62,8 @@ export function investigationBackendOf(provider: string | null, connection: bool
   return provider ? knownProvider(provider)?.investigation ?? null : null;
 }
 
-/** Names that are not configurable but taken: the generic command provider and the mock. */
-const OTHER_PROVIDERS = ["command", "mock"] as const;
+/** Names that are not configurable but taken: the mock (tests). */
+const OTHER_PROVIDERS = ["mock"] as const;
 
 /** Every name the semantic-gate package gives a meaning to: a connection never takes one. */
 export const RESERVED_NAMES: readonly string[] = [...PROVIDERS.flatMap((p) => [p.id, ...p.aliases]), ...OTHER_PROVIDERS].sort();
@@ -402,7 +401,7 @@ export interface ProviderEntry {
   apiKeyEnv: FieldValue;
   headers: Record<string, string>;
   allowInsecureHttp: boolean;
-  /** null when it uses no key (a CLI provider, ollama). */
+  /** null when it uses no key (a CLI provider). */
   key: KeyState | null;
 }
 
@@ -604,7 +603,7 @@ export interface ProjectProviderFields {
 /** The provider settings in effect, field by field, with where each value came from. */
 export interface ProviderResolution {
   provider: string;
-  /** provider: a known provider; connection: a connection of the preferences; other: command or mock; unknown: neither. */
+  /** provider: a known provider; connection: a connection of the preferences; other: the mock; unknown: neither. */
   kind: "provider" | "connection" | "other" | "unknown";
   /** used: the user's preferences were read; ignored: they were not (jgates ci, or the caller asked so). */
   preferences: "used" | "ignored";

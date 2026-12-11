@@ -8,4 +8,5 @@ export * from "./recovery.js";
 export * from "./host-tools.js";
 export * from "./backends.js";
 export * from "./module.js";
+export * from "./system-prompt.js";
 export * from "./executor.js";

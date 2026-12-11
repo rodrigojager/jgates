@@ -12,7 +12,7 @@ import type { ScreenMeta } from "../../registry";
 // Configuração > Formulário guiado: the derived form (forms/derived) of any configuration file or tool instance of the
 // project, at #/config/form?file=<file> or #/config/form?instance=<id>. It is the general entry of the guided forms
 // (ADR-0009) until each screen embeds the form of its own file.
-export const screen: ScreenMeta = { id: "config-form", path: "/config/form", area: "config", order: 47, icon: "sliders" };
+export const screen: ScreenMeta = { id: "config-form", path: "/config/form", area: "config", order: 47, icon: "settings" };
 
 interface FormsIndex {
   files: Array<{ file: string; kind: string; exists: boolean; editable: boolean }>;
@@ -36,7 +36,7 @@ export default function ConfigForm() {
   const known = data ? [...data.files.map((f) => `file:${f.file}`), ...data.instances.map((i) => `instance:${i.id}`)] : [];
   return (
     <div className="stack" data-testid="config-form">
-      <PageHeader icon="sliders" title={t("cff_title")} purpose={t("cff_lead")} actions={<IconButton icon="back" label={t("nav_rules")} href="#/config" />} />
+      <PageHeader icon="settings" title={t("cff_title")} purpose={t("cff_lead")} actions={<IconButton icon="back" label={t("nav_rules")} href="#/config" />} />
       <GovernedNotice reason={governed.reason} />
       {index.loading && !data ? <Loading /> : null}
       {index.error ? <ErrorNotice error={index.error} onRetry={index.reload} /> : null}

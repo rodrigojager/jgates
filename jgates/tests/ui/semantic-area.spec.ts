@@ -373,7 +373,7 @@ async function stubCli(page: Page): Promise<CliStub> {
       cliEntry("claude-code", "Claude Code", "claude", true, stub.claudeLoggedIn ? "logged-in" : "not-logged-in", { source: "suggested", list: ["sonnet", "opus", "haiku"], configured: null, suggestedDefault: "sonnet" }, withModels),
       cliEntry("codex-cli", "Codex CLI", "codex", true, "logged-in", { source: "cli", list: ["gpt-5.5", "gpt-5.5-mini", "gpt-5.4"], configured: "gpt-5.5-mini", suggestedDefault: "gpt-5.5-mini", reasoningEfforts: { "gpt-5.5": ["medium", "high", "xhigh"], "gpt-5.5-mini": ["low", "medium"] } }, withModels),
       cliEntry("opencode", "OpenCode", "opencode", true, "logged-in", { source: "cli", list: OPENCODE_MODELS, configured: null, suggestedDefault: null, variants: { "provider-3/model-111": ["custom-fast", "high"] } }, withModels),
-      cliEntry("gemini-cli", "Gemini CLI", "gemini", false, "unknown", null, withModels),
+      cliEntry("antigravity-cli", "Antigravity CLI", "agy", false, "unknown", null, withModels),
     ];
     const providers = only ? all.filter((p) => p.id === only) : all;
     await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ schemaVersion: 1, status: "OK", checkedAt: new Date().toISOString(), timeoutMs: 8000, providers }) });
@@ -409,12 +409,12 @@ test("without a provider the setup opens on 'Quem vai fazer a revisão por IA?':
       await expect(card(page, "codex-cli")).toHaveAttribute("data-state", "ready");
       await expect(card(page, "codex-cli")).toContainText("Pronto");
       await expect(card(page, "opencode")).toHaveAttribute("data-state", "ready");
-      await expect(card(page, "gemini-cli")).toHaveAttribute("data-state", "missing");
-      await expect(card(page, "gemini-cli")).toContainText("Não instalado");
+      await expect(card(page, "antigravity-cli")).toHaveAttribute("data-state", "missing");
+      await expect(card(page, "antigravity-cli")).toContainText("Não instalado");
       // Not installed: how to install, with a copy button and Verificar de novo.
-      await expect(card(page, "gemini-cli").getByText("npm install -g gemini-stub")).toBeVisible();
-      await expect(page.getByTestId("semprov-install-copy-gemini-cli")).toBeVisible();
-      await expect(page.getByRole("button", { name: "Verificar de novo o Gemini CLI" })).toBeVisible();
+      await expect(card(page, "antigravity-cli").getByText("npm install -g agy-stub")).toBeVisible();
+      await expect(page.getByTestId("semprov-install-copy-antigravity-cli")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Verificar de novo o Antigravity CLI" })).toBeVisible();
       // The first ready CLI is preselected, with the model its own configuration names.
       await expect(step.getByRole("radio", { name: /Codex CLI/ })).toBeChecked();
       const model = page.getByTestId("semprov-model");
@@ -424,8 +424,8 @@ test("without a provider the setup opens on 'Quem vai fazer a revisão por IA?':
       await expect(effort.getByRole("option")).toHaveCount(3);
 
       // Choosing a CLI that is not installed says why it cannot be saved yet.
-      await step.getByRole("radio", { name: /Gemini CLI/ }).check();
-      await expect(page.getByTestId("semprov-why")).toHaveText("Instale o Gemini CLI primeiro (veja como no cartão).");
+      await step.getByRole("radio", { name: /Antigravity CLI/ }).check();
+      await expect(page.getByTestId("semprov-why")).toHaveText("Instale o Antigravity CLI primeiro (veja como no cartão).");
       await expect(page.getByTestId("semprov-save")).toBeDisabled();
 
       // Entrar opens the CLI's own login (stubbed) and the card is checked again when the window gets the focus back.

@@ -419,7 +419,7 @@ test("README.md: CLI examples parse and links and cited files exist", () => {
 });
 
 test("the skills, CI examples and both Help catalogs use supported CLI commands", () => {
-  for (const file of ["jgates/skill/SKILL.md", "use-jgates-quality/SKILL.md", "use-jgates-semantic/SKILL.md"]) {
+  for (const file of ["jgates/skill/SKILL.md", "use-jgates-quality/SKILL.md"]) {
     checkMarkdownCommands(file, fs.readFileSync(path.join(ROOT, file), "utf8"));
   }
   const ci = path.join(ROOT, "examples", "ci");
@@ -450,10 +450,8 @@ test("the documentation carries no company, pilot, hosting or old-name material"
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",
     "quality-gate/README.md",
-    "semantic-gate/README.md",
     "jgates/skill/SKILL.md",
     "use-jgates-quality/SKILL.md",
-    "use-jgates-semantic/SKILL.md",
     "quality-gate/skill/quality-gate.md",
     ...fs.readdirSync(DOCS).map((f) => `docs/jgates/${f}`),
   ];

@@ -196,8 +196,8 @@ test("provider tool turns: Anthropic Messages and OpenAI-compatible formats carr
   const { defaultConfig } = await loadGate("config.js");
   assert.equal(supportsToolCalling("anthropic"), true);
   assert.equal(supportsToolCalling("openrouter"), true);
-  assert.equal(supportsToolCalling("ollama"), false);
-  assert.equal(supportsToolCalling("ollama", "my-gateway"), true);
+  assert.equal(supportsToolCalling("no-such-provider"), false);
+  assert.equal(supportsToolCalling("no-such-provider", "my-gateway"), true);
   process.env.JG_EXEC_FAKE_KEY = "test-key-not-real";
   const tools = [{ name: "read_file", description: "d", parameters: { type: "object", properties: { path: { type: "string" } } } }];
   const messages = [
@@ -236,7 +236,7 @@ test("provider tool turns: Anthropic Messages and OpenAI-compatible formats carr
     } finally {
       await openai.close();
     }
-    await assert.rejects(() => callProviderTurn({ system: "s", messages, tools, config: { ...defaultConfig, provider: "ollama", model: "m" } }), /does not support tool calling/);
+    await assert.rejects(() => callProviderTurn({ system: "s", messages, tools, config: { ...defaultConfig, provider: "no-such-provider", model: "m" } }), /does not support tool calling/);
   } finally {
     delete process.env.JG_EXEC_FAKE_KEY;
   }
@@ -673,7 +673,7 @@ test("invalid artifacts leave the work invalid and incomplete; providers without
     assert.equal(fromFile.outcome.state, "completed", JSON.stringify(fromFile.outcome.reason));
     assert.equal(fromFile.investigation.usage.tokens.total, 60);
 
-    // The mock provider without a script, and a provider without tool calling, send nothing and are never favorable.
+    // The mock provider without a script sends nothing and is never favorable.
     const noScript = await runInvestigation(ws, {});
     assert.equal(noScript.outcome.state, "unavailable");
     assert.match(noScript.outcome.reason, /tool script/);
@@ -681,21 +681,27 @@ test("invalid artifacts leave the work invalid and incomplete; providers without
   } finally {
     ws.cleanup();
   }
-  const ollama = setupWorkspace("jg-exec-ollama", { "src/app.js": "exports.answer = () => 42;\n" }, { provider: "ollama" });
-  try {
-    const r = await runInvestigation(ollama, {});
-    assert.equal(r.outcome.state, "unavailable");
-    assert.equal(r.outcome.code, "NO_TOOL_BACKEND");
-    assert.notEqual(r.result.decision, "passed");
-  } finally {
-    ollama.cleanup();
-  }
+});
+
+test("applicability: a provider without a tool-enabled backend makes every method unavailable, after the method's own missing input", () => {
+  const input = { scope: { toExamine: [] }, readFile: () => null };
+  const backendAlone = exec.decideApplicability(exec.INVESTIGATION_MODULE, input, null);
+  assert.equal(backendAlone.applicable, false);
+  assert.deepEqual(backendAlone.unmet.map((item) => [item.kind, item.code]), [["backend", "NO_TOOL_BACKEND"]]);
+  assert.equal(backendAlone.unmet[0].missing, "tool-enabled backend");
+  // The general review gets no other treatment: no method runs without tools.
+  const general = exec.decideApplicability({ ...exec.investigationModuleFor(["general-review"]), applicability: undefined }, input, null);
+  assert.deepEqual(general.unmet.map((item) => item.code), ["NO_TOOL_BACKEND"]);
+  // A method that also misses its own input says that first.
+  const needsInput = { ...exec.INVESTIGATION_MODULE, applicability: () => ({ applicable: false, code: "METHOD_INPUT_MISSING", missing: "an input", reason: "The method needs an input." }) };
+  const both = exec.decideApplicability(needsInput, input, null);
+  assert.deepEqual(both.unmet.map((item) => [item.kind, item.code]), [["method-input", "METHOD_INPUT_MISSING"], ["backend", "NO_TOOL_BACKEND"]]);
+  assert.equal(exec.decideApplicability(exec.INVESTIGATION_MODULE, input, "provider-tools").applicable, true);
 });
 
 test("modules: the run service picks the module registered for the plan's method", () => {
   const review = exec.investigationModuleFor(["general-review"]);
-  assert.equal(review.id, "general-review", "the general review runs as a module, with a context-only fallback for providers without tools");
-  assert.equal(review.contextReviewFallback, true);
+  assert.equal(review.id, "general-review", "the general review runs as a module, like every other method");
   assert.equal(exec.investigationModuleFor(["investigation"]).id, "investigation");
   const custom = { ...exec.INVESTIGATION_MODULE, id: "custom-test", stages: exec.INVESTIGATION_MODULE.stages.slice(0, 1) };
   exec.registerInvestigationModule("custom-method-test", custom);

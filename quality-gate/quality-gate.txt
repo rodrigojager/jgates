@@ -8,7 +8,7 @@ The current product contract is defined by the root README:
 - `quality-gate . --scope changed|full|paths` remains available as the low-level deterministic gate; `changed` is its default scope.
 - `quality-gate . --scope full` performs a full project scan.
 - `quality-gate . --scope paths --path <dir>` scans selected paths.
-- `.jgates.ignore`, `.quality-gate.ignore`, and `.semantic-gate.ignore` control ignored files.
+- `.jgates.ignore` and `.quality-gate.ignore` control ignored files.
 - `--json --no-interactive` is the recommended mode for AI agents and scripts.
 - `--ci` is the recommended mode for GitLab/GitHub pipelines.
 

@@ -322,46 +322,6 @@ test("QA-55: replay still refuses a hand-edited plan with a mismatched digest", 
   assert.deepEqual(result.problems, ["planHash does not match the content"]);
 });
 
-test("QA-48: Quality dry-run previews the configured advisory in JSON and text", (t) => {
-  const project = fixture(t);
-  const args = ["run", "--gates", "quality", "--dry-run"];
-  const control = project.cli(args);
-  assert.equal(control.code, 0, control.stdout + control.stderr);
-  const reply = project.cli([...args, "--semantic"]);
-  assert.equal(reply.code, 0, reply.stdout + reply.stderr);
-  const result = reply.document();
-  assert.equal(result.status, "OK");
-  assert.deepEqual(result.plan.selection.gates, ["quality"]);
-  assert.match(result.plan.quality.planHash, DIGEST);
-  assert.equal(result.plan.quality.planHash, control.document().plan.quality.planHash);
-  assert.equal(result.plan.semantic, null);
-  assert.deepEqual(result.advisoryReview, { requested: true, state: "configured", problems: [] });
-
-  const text = project.cli([...args, "--semantic"], { json: false });
-  assert.equal(text.code, 0, text.stdout + text.stderr);
-  assert.match(text.stdout, /quality: sha256:/i);
-  assert.match(text.stdout, /advisory review[^\r\n]*configured/i);
-});
-
-test("QA-48: an independent Semantic selection still refuses the advisory flag", (t) => {
-  const project = fixture(t);
-  const reply = project.cli(["run", "--gates", "quality,semantic", "--semantic", "--no-interactive"]);
-  assert.equal(reply.code, 3, reply.stdout + reply.stderr);
-  const result = reply.document();
-  assert.equal(result.code, "OPTION_NOT_SUPPORTED");
-  assert.match(result.message, /--semantic.*includes the Semantic gate/);
-});
-
-test("QA-48: Quality with the advisory flag still reaches preflight outside dry-run", (t) => {
-  const project = fixture(t, { engineStopped: true });
-  const reply = project.cli(["run", "--gates", "quality", "--semantic", "--only", "tool:file-size", "--no-interactive"]);
-  assert.equal(reply.code, 3, reply.stdout + reply.stderr);
-  const result = reply.document();
-  assert.equal(result.code, "PLAN_NOT_APPROVABLE");
-  assert.equal(result.executed, false);
-  assert.ok(result.blockers.some((entry) => entry.code === "ENGINE_STOPPED"));
-});
-
 function archive(project) {
   const runId = "run_20261127T100000Z_a1b2c3d4";
   const id = workspaceId(project.dir);

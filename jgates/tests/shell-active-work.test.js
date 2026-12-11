@@ -85,7 +85,7 @@ test("the gates of a sequence this server drives are reported as active work: it
 
     // A validation job of this server keeps its field; the sequence still fills the other one.
     const job = { id: "job_0123456789abcdef", startedAt: "2026-11-26T10:06:00.000Z" };
-    server.runs = { active: job };
+    server.runs = { active: { ...job, eventsFile: path.join(dir, "job.events.jsonl") } };
     runs = await runsOf(server);
     assert.deepEqual(runs.active, job);
     assert.equal(runs.semantic.runId, semanticRunId);

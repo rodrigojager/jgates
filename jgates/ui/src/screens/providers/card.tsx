@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import { api, ApiError } from "../../api";
 import { Dialog, ErrorNotice, Pill, Spinner } from "../../components/common";
+import { ProviderName } from "../../components/brand-icons";
 import { Icon } from "../../components/icons";
 import { useToast } from "../../components/Toast";
 import { t } from "../../i18n";
@@ -278,7 +279,9 @@ export function ProviderCard({ entry, secret, writable, revision, onChanged }: {
   return (
     <article className="card flat stack pk-card" aria-labelledby={titleId} data-testid={`provider-${entry.name}`}>
       <div className="between wrap">
-        <h3 id={titleId}>{entry.name}</h3>
+        <h3 id={titleId}>
+          <ProviderName provider={connection ? "openai-compatible" : entry.name}>{entry.name}</ProviderName>
+        </h3>
         <Pill {...(connection ? { tone: "blue" as const } : {})}>{typeLabel(entry)}</Pill>
       </div>
       <dl className="kv">

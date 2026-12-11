@@ -7,7 +7,7 @@
 // changes or cancels a run (that is semantic-runs.ts), and every file is found by run ID, never by a path from the request.
 import fs from "node:fs";
 import path from "node:path";
-import { INVESTIGATION_RECORD, RESERVE_FRACTION, DEFAULT_CALLS } from "../../core/semantic-executor/index.js";
+import { AGENT_WOULD_FOLLOW, INVESTIGATION_RECORD, RESERVE_FRACTION, DEFAULT_CALLS } from "../../core/semantic-executor/index.js";
 import { projectSemanticMascots, type SemanticMascotSnapshot, type SemanticStageInput } from "../../core/semantic-mascots/index.js";
 import { EXECUTION_FILE, INELIGIBLE_SEED_METHODS, REPRODUCTION_METHOD, runnerForSource } from "../../core/semantic-modules/reproduction/index.js";
 import { DEPENDENCY_DEPLOYMENT_METHOD, DEPENDENCY_DEPLOYMENT_REPORT } from "../../core/semantic-modules/dependency-deployment/index.js";
@@ -197,12 +197,14 @@ export function semanticReportOf(view: SemanticRunView, reproduction: RunReprodu
   for (const row of excluded) addScopeReason(row.id, row.reason, row.code);
   for (const row of omitted) addScopeReason(row.id, row.reason);
   // Files no method could examine (the host never sends them) and files outside what a targeted method examines are
-  // not work left undone: the result shows them apart, with that reason, instead of among the unresolved ones.
+  // not work left undone: the result shows them apart, with that reason, instead of among the unresolved ones. A file
+  // the backend kept from its agent (the agent CLI would follow it as instructions) is said as such, not as a
+  // sensitive file: another provider can review it.
   const apart = new Set<string>();
   for (const g of list(coverage?.gaps).filter(isRec)) {
     if ((g.code === "WITHHELD" || g.code === "OUT_OF_METHOD_FOCUS") && typeof g.path === "string") {
       apart.add(g.path);
-      addScopeReason(g.path, typeof g.reason === "string" ? g.reason : "", g.code);
+      addScopeReason(g.path, typeof g.reason === "string" ? g.reason : "", g.code === "WITHHELD" && g.refusal === AGENT_WOULD_FOLLOW ? "WITHHELD_FROM_AGENT" : g.code);
     }
   }
   // Each finding with its candidate ID and its confirmation resolved against the reproduction runs: the same

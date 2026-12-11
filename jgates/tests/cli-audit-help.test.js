@@ -112,7 +112,7 @@ test("CLI help advertises the implemented subcommands, flags and native provider
   for (const flag of ["database", "entry", "packs"]) assert.ok(toolsHelp.stdout.includes(`--${flag}`), flag);
   const providers = cli(["providers", "--help"]);
   assert.equal(providers.status, 0, providers.stderr);
-  for (const login of ["claude auth login", "codex login", "opencode auth login", "gemini"]) {
+  for (const login of ["claude auth login", "codex login", "opencode auth login", "agy login"]) {
     assert.ok(providers.stdout.includes(login), login);
   }
 });

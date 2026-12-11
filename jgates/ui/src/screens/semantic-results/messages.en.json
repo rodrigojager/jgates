@@ -16,6 +16,7 @@
   "semres_repro_nothing_to_try": "There is no finding this attempt can try, so it cannot start.",
   "semres_advisory": "Advisory",
   "semres_unit_reason_WITHHELD": "a sensitive or excluded file: JGates never sends it to a model",
+  "semres_unit_reason_WITHHELD_FROM_AGENT": "an instruction file this agent would follow instead of reviewing: JGates did not give it to the agent; another agent can review it",
   "semres_unit_reason_OUT_OF_METHOD_FOCUS": "outside what this method examines",
   "semres_not_applicable": "Does not apply",
   "semres_active_running": "Another review is running now: {method} ({position} of {total} in its selection). This result does not change while it runs.",

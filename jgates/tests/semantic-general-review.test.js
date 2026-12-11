@@ -154,3 +154,43 @@ test("the same module runs in selected and incremental scope and retains all six
     ws.cleanup();
   }
 });
+
+test("incremental scope: every stage is given what changed (added and removed lines) and told to review the change; a full scope gets none of it", async () => {
+  const ws = setupWorkspace("gr-changes", FILES);
+  try {
+    const whole = [];
+    await run(ws, { script: fakeReviewer({ requests: whole }) });
+    assert.ok(whole.length >= 3);
+    for (const r of whole) assert.ok(!r.brief.includes("Changes under review") && !r.brief.includes("against the baseline"), r.label);
+
+    const base = ws.git("rev-parse", "HEAD");
+    // The change rewrites one line: the old one exists only at the baseline.
+    fs.writeFileSync(path.join(ws.dir, "src", "app.js"), FILES["src/app.js"].replace("sum += i.price;", "sum += i.price * i.quantity;"));
+    ws.git("add", "-A");
+    ws.git("commit", "-q", "-m", "quantity");
+    const requests = [];
+    const incremental = await run(ws, { scope: { mode: "incremental", base }, script: fakeReviewer({ requests }) });
+    const briefOf = (stage) => requests.find((r) => r.label.split(":")[0] === stage)?.brief ?? "";
+    for (const stage of ["evidence-planning", "hunting"]) {
+      const brief = briefOf(stage);
+      assert.match(brief, /Changes under review \(incremental scope against /, stage);
+      assert.match(brief, /Review the change and what it affects/, stage);
+      assert.match(brief, /report a problem in code the change did not touch only when the change causes it or makes it reachable/, stage);
+      assert.match(brief, /"path": "src\/app\.js"/, stage);
+      assert.match(brief, /"added_lines": "3"/, stage);
+      assert.ok(brief.includes("sum += i.price;"), `${stage}: the removed line is quoted`);
+      assert.match(brief, /"changed_functions": \[\s*"total"/, stage);
+      // The file the change did not touch is not listed as changed.
+      assert.doesNotMatch(brief, /"path": "src\/app\.test\.js",\s*"change"/, stage);
+    }
+    // The challenge of a candidate is given the change of the file it points at.
+    assert.match(briefOf("challenge"), /The change in src\/app\.js against the baseline/);
+    assert.match(briefOf("challenge"), /"added_lines": "3"/);
+    // The record of the run says which changes the review was given.
+    assert.deepEqual(incremental.investigation.applicability.reviewChanges.changed, ["src/app.js"]);
+    assert.equal(incremental.investigation.applicability.reviewChanges.baseline.commit, base);
+    assert.equal(incremental.coverage.scopeMode, "incremental");
+  } finally {
+    ws.cleanup();
+  }
+});

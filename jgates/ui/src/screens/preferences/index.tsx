@@ -9,7 +9,7 @@ import type { ScreenMeta } from "../../registry";
 import { THEME_CHOICES, useTheme, type ThemePreference } from "../../theme/ThemeProvider";
 import "./preferences.css";
 
-export const screen: ScreenMeta = { id: "preferences", path: "/preferences", area: "preferences", order: 90, icon: "settings" };
+export const screen: ScreenMeta = { id: "preferences", path: "/preferences", area: "preferences", order: 90, icon: "sliders" };
 
 /** Personal preferences only (theme and language): they live in the user's data folder, never in the project. */
 export default function PreferencesScreen() {
@@ -40,7 +40,7 @@ export default function PreferencesScreen() {
 
   return (
     <div className="stack">
-      <PageHeader icon="settings" title={t("prefs_title")} purpose={t("prefs_lead")} />
+      <PageHeader icon="sliders" title={t("prefs_title")} purpose={t("prefs_lead")} />
 
       <section className="card flat stack" aria-labelledby="prefs-theme">
         <h2 id="prefs-theme">{t("theme_label")}</h2>

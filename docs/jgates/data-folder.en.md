@@ -19,6 +19,9 @@ jgates/
   workspaces.json            registry of the known workspaces
   preferences.json           theme and language (personal preferences)
   codeql-terms.json          the date you accepted the CodeQL terms (if you did)
+  agent-cli/codex/           the Codex folder of JGates reviews (CODEX_HOME): its config.toml and your Codex login for JGates
+  agent-cli/antigravity-home/  the home folder of the Antigravity CLI in JGates reviews: its own state, logs and review conversations (no login)
+  agent-cli/opencode-config/  the OpenCode configuration folder of JGates reviews (OPENCODE_CONFIG_DIR): kept empty (no login, no sessions)
   workspaces/<id>/
     runs/<runId>/            result.json, plan.json, logs, events.jsonl, outputs/
     plans/                   the last plan

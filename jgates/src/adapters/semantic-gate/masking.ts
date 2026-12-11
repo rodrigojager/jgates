@@ -1,16 +1,6 @@
 // The configurable part of the masking: extensions.semantic-gate.masking (entities, patterns, tools, onMatch) and
-// include, validated with the path of each field, and the step that hands the masked file texts to the external
-// tools of .jgates/pii.yml (mode `context`) and reads them back.
-import {
-  COUNT_LABEL,
-  createMaskWorkspace,
-  readMaskTools,
-  runMaskTools,
-  sumToolCounts,
-  type MaskFailureCode,
-  type MaskToolDefinition,
-  type MaskToolOutcome,
-} from "../../core/mask-tools/index.js";
+// include, validated with the path of each field.
+import { COUNT_LABEL, readMaskTools, type MaskToolDefinition, type MaskToolOutcome } from "../../core/mask-tools/index.js";
 import { DEFAULT_MASK_ENTITIES, MASK_ENTITIES, type MaskEntity, type MaskPattern, type MaskRules } from "./mask.js";
 
 export type OnMatch = "mask" | "block";
@@ -113,52 +103,7 @@ export function parseInclude(raw: unknown, prefix: string, problems: string[]): 
   return raw as string[];
 }
 
-// ---- the external tools on the context ----------------------------------------------------------------------------------
-
-/** The text fields of a file of the review context, in this order. */
-const TEXT_FIELDS = ["content", "diff", "stagedDiff"] as const;
-type TextField = (typeof TEXT_FIELDS)[number];
-const separator = (field: TextField): string => `\n@@jgates-mask-part ${field}@@\n`;
-
-/** One file of the copy holds what the provider would see of that file; several parts are joined by a marker line. */
-export function serializeFile(file: Record<string, unknown>): { text: string; fields: TextField[] } | null {
-  const fields = TEXT_FIELDS.filter((f) => typeof file[f] === "string" && file[f] !== "");
-  if (fields.length === 0) return null;
-  let text = "";
-  fields.forEach((f, i) => {
-    text += (i === 0 ? "" : separator(f)) + (file[f] as string);
-  });
-  return { text, fields };
-}
-
-/** The parts back, or null when the markers did not survive the tool as they were written. */
-export function deserializeFile(text: string, fields: readonly TextField[]): Partial<Record<TextField, string>> | null {
-  const out: Partial<Record<TextField, string>> = {};
-  let rest = text;
-  for (let i = 0; i < fields.length; i++) {
-    const field = fields[i] as TextField;
-    const next = fields[i + 1];
-    if (next === undefined) {
-      if (TEXT_FIELDS.some((f) => rest.includes(separator(f)))) return null;
-      out[field] = rest;
-      break;
-    }
-    const sep = separator(next);
-    const at = rest.indexOf(sep);
-    if (at < 0) return null;
-    const part = rest.slice(0, at);
-    if (TEXT_FIELDS.some((f) => part.includes(separator(f)))) return null;
-    out[field] = part;
-    rest = rest.slice(at + sep.length);
-  }
-  return out;
-}
-
-export type ContextToolsResult =
-  | { ok: true; files: Array<Record<string, unknown>>; counts: Record<string, number>; detected: boolean; outcomes: MaskToolOutcome[] }
-  | { ok: false; code: MaskFailureCode; reason: string; counts: Record<string, number>; outcomes: MaskToolOutcome[] };
-
-/** What the result shows of each tool run: never the text, only the flags, the counts per label and the code. */
+/** What a result shows of each external tool run: never the text, only the flags, the counts per label and the code. */
 export const toolSummary = (outcomes: readonly MaskToolOutcome[]): Array<Record<string, unknown>> =>
   outcomes.map((o) => ({
     id: o.tool,
@@ -169,42 +114,3 @@ export const toolSummary = (outcomes: readonly MaskToolOutcome[]): Array<Record<
     durationMs: o.durationMs,
     ...(o.ok ? {} : { code: o.code }),
   }));
-
-/** Runs the tools (in order) on a copy of the masked file texts and returns the files with the tools' edits. */
-export async function maskWithTools(
-  files: ReadonlyArray<Record<string, unknown>>,
-  tools: readonly MaskToolDefinition[],
-  options: { env: NodeJS.ProcessEnv; signal?: AbortSignal; vault?: boolean },
-): Promise<ContextToolsResult> {
-  const parts: Array<{ index: number; path: string; text: string; fields: TextField[] }> = [];
-  files.forEach((file, index) => {
-    const serialized = serializeFile(file);
-    if (serialized && typeof file.path === "string") parts.push({ index, path: file.path, ...serialized });
-  });
-  if (tools.length === 0 || parts.length === 0) return { ok: true, files: files.map((f) => ({ ...f })), counts: {}, detected: false, outcomes: [] };
-  let workspace;
-  try {
-    workspace = createMaskWorkspace(parts.map((p) => ({ path: p.path, content: p.text })));
-  } catch (error) {
-    return { ok: false, code: "MASKING_COMMAND_FAILED", reason: `the copy for the tools could not be written (${error instanceof Error ? error.message : String(error)})`, counts: {}, outcomes: [] };
-  }
-  try {
-    const run = await runMaskTools(tools, workspace, { mode: "context", parentEnv: options.env, ...(options.vault === false ? { vault: false } : {}), ...(options.signal ? { signal: options.signal } : {}) });
-    const counts = sumToolCounts(run.outcomes);
-    if (!run.ok) {
-      const failed = run.outcomes[run.outcomes.length - 1];
-      const code = failed && !failed.ok ? failed.code : "MASKING_COMMAND_FAILED";
-      const reason = failed && !failed.ok ? failed.reason : "a masking tool failed";
-      return { ok: false, code, reason, counts, outcomes: run.outcomes };
-    }
-    const out = files.map((f) => ({ ...f }));
-    for (const part of parts) {
-      const back = deserializeFile(workspace.readText(part.path.replaceAll("\\", "/")), part.fields);
-      if (!back) return { ok: false, code: "MASKING_COMMAND_FAILED", reason: `the part markers of ${part.path} were changed by a tool`, counts, outcomes: run.outcomes };
-      Object.assign(out[part.index] as Record<string, unknown>, back);
-    }
-    return { ok: true, files: out, counts, detected: run.outcomes.some((o) => o.status?.detected === true), outcomes: run.outcomes };
-  } finally {
-    workspace.cleanup();
-  }
-}

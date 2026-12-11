@@ -1,0 +1,36 @@
+/* Service marks (brand-icons.tsx): the size of the line icons, in the colours each vendor ships, never recoloured. Light
+   backgrounds use the dark file of each mark, dark backgrounds its light file (OpenAI Blossom black / white, OpenRouter
+   glyph ink / cloud, OpenCode logo transparent-light / transparent-dark with its inner square at the file's opacity).
+   The Claude spark keeps its one brand colour and the Antigravity arch its own colours in both themes. The dark theme
+   follows the same two selectors as theme.css. */
+:root {
+  --brand-openai: #000000;
+  --brand-openrouter: #03080a;
+  --brand-claude: #d97757;
+  --brand-opencode: #1f1f1f;
+  --brand-opencode-soft: 0.2;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --brand-openai: #ffffff;
+    --brand-openrouter: #fcfcfe;
+    --brand-opencode: #eeeeee;
+    --brand-opencode-soft: 0.28;
+  }
+}
+:root[data-theme="dark"] {
+  --brand-openai: #ffffff;
+  --brand-openrouter: #fcfcfe;
+  --brand-opencode: #eeeeee;
+  --brand-opencode-soft: 0.28;
+}
+
+.brand-mark { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 18px; height: 18px; vertical-align: -4px; }
+.brand-mark svg.icon { width: 18px; height: 18px; }
+.brand-icon { width: 18px; height: 18px; stroke: none; }
+.brand-mark[data-brand="openai"] .brand-icon { fill: var(--brand-openai); }
+.brand-mark[data-brand="openrouter"] .brand-icon { fill: var(--brand-openrouter); }
+.brand-mark[data-brand="claude"] .brand-icon { fill: var(--brand-claude); }
+.brand-mark[data-brand="opencode"] .brand-icon { fill: var(--brand-opencode); }
+.brand-mark[data-brand="opencode"] .brand-soft { fill-opacity: var(--brand-opencode-soft); }
+.provider-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }

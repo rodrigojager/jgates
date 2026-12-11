@@ -1,4 +1,4 @@
-export type ErrorKind = "usage" | "context" | "provider" | "parse";
+export type ErrorKind = "usage" | "provider";
 
 export class SemanticGateError extends Error {
   constructor(
@@ -10,14 +10,3 @@ export class SemanticGateError extends Error {
     this.name = "SemanticGateError";
   }
 }
-
-export function exitCodeForError(error: unknown): number {
-  if (error instanceof SemanticGateError) {
-    if (error.kind === "context" || error.kind === "usage") {
-      return 3;
-    }
-    return 2;
-  }
-  return 2;
-}
-

@@ -65,4 +65,4 @@ In local mode the user can change their own policy. Protection against the code 
 
 ## The skills
 
-The repository ships three skills: `jgates/skill/SKILL.md` (the `jgates` cycle, including `jgates ci`), `use-jgates-quality` and `use-jgates-semantic` (the commands of each component). An agent never edits the CI policy or its hash to make a job pass. The JGates commands follow the contract above; the semantic gate enters only when requested (see [semantic gate](semantic-gate.en.md)).
+The repository ships two skills: `jgates/skill/SKILL.md` (the `jgates` cycle, including `jgates ci` and the AI review) and `use-jgates-quality` (the commands of the `quality-gate` component). An agent never edits the CI policy or its hash to make a job pass. The JGates commands follow the contract above; the semantic gate enters only when requested (see [semantic gate](semantic-gate.en.md)).

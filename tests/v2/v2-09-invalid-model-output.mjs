@@ -1,63 +1,56 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
 import test from "node:test";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { recordingScript, runInvestigation, setupWorkspace, usage } from "./fixtures/semantic-executor/helpers.mjs";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
-const dist = (name) => import(pathToFileURL(path.join(root, "semantic-gate", "dist", name)).href);
+// V2-09: model output that is empty or malformed is never favorable, and a claim about a file nobody read never
+// becomes a finding. Each case is one Semantic run whose scripted model reads the subject and then answers its only
+// stage with that output. No test spends model tokens.
 
-function workspace() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "v2-09-"));
-  const git = (...args) => execFileSync("git", args, { cwd: dir, stdio: "pipe" });
-  git("init", "-q", "-b", "main");
-  git("config", "user.email", "v2@example.invalid");
-  git("config", "user.name", "V2 Tests");
-  fs.writeFileSync(path.join(dir, "app.js"), "exports.answer = () => 42;\n", "utf8");
-  return dir;
-}
+const SUBJECT = "src/app.js";
 
-async function review(dir, mockResponse) {
-  const { runSemanticGate } = await dist("run.js");
-  const { defaultConfig } = await dist("config.js");
-  const previous = process.env.SEMANTIC_GATE_MOCK_RESPONSE;
-  process.env.SEMANTIC_GATE_MOCK_RESPONSE = mockResponse;
+async function review(answer) {
+  const ws = setupWorkspace("v2-09", { [SUBJECT]: "exports.answer = () => 42;\n" });
   try {
-    const config = { ...defaultConfig, provider: "mock", scope: "full", writeReports: false };
-    const { result } = await runSemanticGate({ cwd: dir, config, objective: { text: "Add the answer helper.", source: "v2-09" } });
-    return result;
-  } finally {
-    if (previous === undefined) delete process.env.SEMANTIC_GATE_MOCK_RESPONSE;
-    else process.env.SEMANTIC_GATE_MOCK_RESPONSE = previous;
-  }
-}
-
-test("V2-09: empty, malformed and unknown-evidence model output is never favorable", async () => {
-  const dir = workspace();
-  try {
-    const unknownFile = JSON.stringify({
-      status: "APPROVED",
-      score: 100,
-      scoreBreakdown: [{ category: "functional", weight: 25, score: 25, observations: "ok" }],
-      findings: [{ severity: "nit", category: "maintainability", path: "src/does-not-exist.ts", message: "Rename this." }],
+    const { script } = recordingScript({
+      hunt: [
+        { toolCalls: [{ name: "read_file", arguments: { path: SUBJECT } }], usage: usage(10, 5) },
+        { text: answer, usage: usage(10, 5) },
+        // The one repair the host asks for gets the same answer.
+        { text: answer, usage: usage(10, 5) },
+      ],
     });
-    const cases = [
-      ["empty object", "{}", "empty-output"],
-      ["malformed text", "Looks great, ship it!", "malformed-output"],
-      ["unknown file", unknownFile, "unknown-evidence"],
-    ];
-    for (const [label, response, reasonCode] of cases) {
-      const result = await review(dir, response);
-      assert.equal(result.gate, "semantic", label);
-      assert.equal(result.status, "INVALID", label);
-      assert.equal(result.reasonCode, reasonCode, label);
-      assert.notEqual(result.status, "APPROVED", label);
-      assert.ok(result.score < result.threshold, `${label}: score ${result.score} must stay below the threshold`);
-      assert.ok(result.reasons.length > 0, label);
-    }
+    return await runInvestigation(ws, { scope: { mode: "selected", subjects: [{ kind: "path", value: "src" }] }, script });
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    ws.cleanup();
   }
+}
+
+test("V2-09: empty and malformed model output is never favorable", async () => {
+  const cases = [
+    ["empty text", "", "empty-output"],
+    ["malformed text", "Looks great, ship it!", "malformed-output"],
+  ];
+  for (const [label, answer, code] of cases) {
+    const { result, outcome, investigation } = await review(answer);
+    const context = investigation.stages[0].contexts[0];
+    assert.equal(context.artifact.code, code, `${label}: ${JSON.stringify(context.artifact)}`);
+    assert.equal(outcome.state, "invalid", label);
+    assert.equal(outcome.conclusion.status, "INVALID", label);
+    assert.equal(result.decision, "invalid", label);
+    assert.equal(result.complete, false, label);
+    assert.notEqual(result.exitCode, 0, label);
+  }
+});
+
+test("V2-09: a candidate at a file the context never read is dropped and never becomes a finding", async () => {
+  const unknownFile = JSON.stringify({
+    summary: "One nit.",
+    examined: [SUBJECT],
+    candidates: [{ title: "Rename this", path: "src/does-not-exist.ts", line: 1, severity: "nit", category: "maintainability", rationale: "The name is unclear." }],
+  });
+  const { result, investigation } = await review(unknownFile);
+  const context = investigation.stages[0].contexts[0];
+  assert.match(context.artifact.problems.join("\n"), /src\/does-not-exist\.ts is dropped: this context never read it/);
+  assert.deepEqual(investigation.candidates, []);
+  assert.deepEqual(result.findings, []);
 });

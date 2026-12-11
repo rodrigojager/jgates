@@ -1,46 +1,86 @@
 # JGates: o semantic gate
 
-O semantic gate pede a um modelo de IA uma revisão do código (correção, testes, segurança, manutenção, arquitetura, desempenho). O JGates o executa sob demanda. A revisão independente tem seus próprios achados e sua conclusão. Uma revisão consultiva anexada à validação mantém a decisão determinística. O comando `semantic-gate` também pode ser usado diretamente.
+O semantic gate é a revisão por IA do JGates: um modelo de IA examina o código (correção, testes, segurança, manutenção, arquitetura, desempenho), lendo ele mesmo os arquivos com ferramentas só de leitura, em etapas que o JGates controla. Cada revisão é uma execução própria, com seus achados e sua conclusão, e nunca muda a decisão de uma validação.
 
 ## Quando ele roda
 
-Inicie uma revisão por IA independente em **Revisar com IA > Nova revisão** ou com `jgates semantic run`. Veja [os dois gates](gates.pt-BR.md) e [os métodos de revisão por IA](semantic-methods.pt-BR.md) para consultar escopos, filas e relatórios.
+Uma revisão só roda quando você a inicia: em **Revisar com IA > Nova revisão** ou com `jgates semantic run`. Veja [os dois gates](gates.pt-BR.md) e [os métodos de revisão por IA](semantic-methods.pt-BR.md) para consultar escopos, filas e relatórios. Uma validação (`jgates run`) nunca chama um modelo.
 
-Para anexar uma revisão consultiva à validação, escolha um provedor em `extensions.semantic-gate` no `jgates.yml` e peça a revisão com `--semantic`. O `jgates init` não configura provedor. O exemplo abaixo mostra a revisão consultiva.
+Uma revisão também precisa de um provedor: escolha um pela interface (abaixo) ou em `extensions.semantic-gate` no `jgates.yml`. O `jgates init` não configura provedor.
 
 ```yaml
 extensions:
   semantic-gate:
     provider: openai
     model: um-modelo
-    scope: changed
     apiKeyEnv: MINHA_CHAVE_DE_API
-    maxCalls: 4
     timeoutSeconds: 120
 ```
 
 ```bash
-jgates run --semantic
+jgates semantic run
 ```
 
-O bloco aceita `provider`, `model`, `scope` (`changed`, `full` ou `paths`), `paths`, `excludes`, `include`, `masking` (veja abaixo), `prompts` (veja [os prompts](#os-prompts)), `objective`, `timeoutSeconds`, `maxContextChars`, `maxCalls`, `threshold`, `baseUrl`, `allowInsecureHttp`, `apiKeyEnv`, `command`, `commandArgs`, `commandPromptMode`, `commandOutput`, `costPerCall` e `enabled: false` para desligar. Uma chave desconhecida é um problema do bloco (estado `invalid`). O `provider` é um provider da tabela abaixo ou o nome de uma [conexão](#preferências-e-conexões) das suas preferências. A `baseUrl` do projeto segue a mesma regra das preferências (`http` só para loopback; `allowInsecureHttp: true` confirma outro host).
+O bloco aceita estas chaves:
 
-Em **Projeto > Ferramentas**, edite os ajustes da revisão por IA e, em **Aprovação da revisão por IA**, escolha a nota mínima de 0 a 100 ou mantenha o valor herdado de 90. Essa configuração vale para a revisão geral que usa apenas prompts. Investigações com ferramentas usam achados e cobertura.
+| Chave | O que define |
+| --- | --- |
+| `provider` | Um provider da tabela abaixo, ou o nome de uma [conexão](#preferências-e-conexões) das suas preferências. |
+| `model`, `reasoningEffort`, `variant` | O modelo e, onde o provider aceita, o esforço de raciocínio ou (OpenCode) a variante dele. |
+| `baseUrl`, `allowInsecureHttp`, `apiKeyEnv` | O endereço e o nome da variável da chave, quando não são os do próprio provider. A `baseUrl` do projeto segue a mesma regra das preferências (`http` só para loopback; `allowInsecureHttp: true` confirma outro host). |
+| `excludes`, `include`, `masking` | O que uma revisão pode ler e o que é mascarado antes de chegar ao provider (veja [o que o provider recebe](#o-que-o-provider-recebe)). |
+| `timeoutSeconds` | O limite de cada chamada ao provider (120 por padrão). |
+| `maxCalls` | O limite de chamadas registrado para uma revisão que não define orçamento próprio (4 por padrão). O que uma revisão pode gastar vem do rigor, ou do orçamento escolhido ao iniciá-la (`--budget-calls`, `--budget-tokens`). |
+| `command` | O executável de um agente de linha de comando, quando não é o nome do comando do próprio agente no `PATH`. |
+| `costPerCall` | Quanto uma chamada custa para você; com ele, o resultado traz o custo total (chamadas vezes o valor). |
+| `enabled` | `false` desliga a revisão por IA sem apagar o resto. |
+
+Uma chave desconhecida é um problema do bloco (estado `invalid`), e nenhuma revisão começa enquanto ele não for corrigido.
 
 ## Escolher o provedor pela interface
 
 No `jgates ui`, a área **Revisar com IA** guia a escolha. Em **Nova revisão**, a primeira etapa, **Quem revisa**, pergunta "Quem vai fazer a revisão por IA?": escolha um agente que já está no seu computador ou uma API com chave. A escolha vale para este projeto e fica no `jgates.yml` dele (`extensions.semantic-gate.provider`); ela vale mais que os seus padrões de usuário (abaixo). No modo governado, em que uma política fixa a configuração, a etapa só mostra.
 
-- **Agentes de linha de comando.** A tela lista os CLIs de agente que ela suporta (`claude-code`, `codex-cli`, `gemini-cli` e `opencode`) e confere cada um neste computador: se está instalado (e a versão), se tem login e quais modelos oferece. O estado aparece como **Pronto**, **Falta entrar**, **Login não confirmado** (alguns CLIs não sabem informar o próprio estado; se você já entrou, pode usar), **Não instalado** (com o comando de instalação, para rodar num terminal e depois **Verificar de novo**) ou **Verificando…**. Nenhum precisa de chave: usam o login que você já fez no próprio CLI.
-- **Entrar.** O botão **Entrar** abre um terminal com o comando de login do próprio CLI e espera; quando você termina lá e volta para a janela, o JGates confere de novo sozinho. No seu terminal, rode o comando do provedor: `claude auth login`, `codex login`, `opencode auth login` ou `gemini` e siga as instruções para entrar. O JGates não tem OAuth próprio: nunca lê, copia nem guarda os tokens do CLI, só pergunta ao CLI se há login.
+- **Agentes de linha de comando.** A tela lista os CLIs de agente que ela suporta (`claude-code`, `codex-cli`, `opencode` e `antigravity-cli`) e confere cada um neste computador: se está instalado (e a versão), se tem login e quais modelos oferece. O estado aparece como **Pronto**, **Falta entrar**, **Login não confirmado** (o comando de status do CLI não deu uma resposta clara; se você já entrou, pode usar), **Não instalado** (com o comando de instalação, para rodar num terminal e depois **Verificar de novo**) ou **Verificando…**. Nenhum precisa de chave: usam o login que você já fez no próprio CLI.
+- **Entrar.** O botão **Entrar** abre um terminal com o comando de login do próprio CLI e espera; quando você termina lá e volta para a janela, o JGates confere de novo sozinho. No seu terminal, rode o comando do provedor: `claude auth login`, `codex login`, `opencode auth login` ou `agy login` e siga as instruções para entrar. O JGates não tem OAuth próprio: nunca lê, copia nem guarda os tokens do CLI, só pergunta ao CLI se há login.
+- **O Codex tem um login próprio para o JGates.** O JGates inicia o Codex com uma pasta do Codex só dele (`CODEX_HOME` apontando para `agent-cli/codex` na [pasta de dados](data-folder.pt-BR.md) do JGates), e não com o seu `~/.codex`: o Codex não tem opção para ignorar as instruções da pasta dele (`AGENTS.md`), e uma revisão não pode seguir as suas regras pessoais de agente. O JGates cria a pasta e o `config.toml` dela (que também deixa de fora o `AGENTS.md` do projeto revisado); você faz login nela uma vez, com **Entrar** ou no seu terminal com `$env:CODEX_HOME = '<pasta de dados>\agent-cli\codex'; codex login` (PowerShell) ou `CODEX_HOME='<pasta de dados>/agent-cli/codex' codex login`. A interface mostra o comando exato. O seu Codex e o login dele continuam como estão; o modelo que você definiu no seu `~/.codex/config.toml` continua sendo oferecido primeiro. O `jgates uninstall` remove essa pasta junto com o resto da pasta de dados.
+- **O Antigravity roda como o CLI do próprio Google, com o seu login.** O JGates inicia o `agy` oficial, somente leitura, com uma pasta pessoal só dele, e deixa o `AGENTS.md`, o `GEMINI.md` e a pasta `.agents/` da raiz do projeto fora do que ele lê. Veja [Antigravity CLI](#antigravity-cli) abaixo.
+- **O OpenCode roda com o seu login, sem a sua configuração.** O JGates inicia o OpenCode somente leitura, com uma pasta de configuração só dele e sem a configuração do projeto, então uma revisão segue apenas o que o JGates entrega a ela. Veja [OpenCode](#opencode) abaixo.
 - **APIs com chave.** Provedores que cobram por uso na sua conta. O estado diz **Falta a chave** ou **Falta configurar** (por exemplo, uma URL base) e leva a **Provedores e chaves**, onde a chave é guardada.
 - **Modelo.** O seletor de modelo é alimentado pelos modelos que o próprio CLI informa (ou pela lista do provedor, no caso de uma API); também dá para digitar um.
-- **Esforço de raciocínio.** O Codex CLI, a API da Anthropic e o OpenRouter informam os níveis aceitos por modelo. O Claude Code informa os níveis que o CLI instalado aceita, com disponibilidade conforme o modelo e a conta. OpenAI e gateways compatíveis com a OpenAI também aceitam um esforço explícito nos modelos que oferecem esse recurso. Se a API não listar os níveis exatos, informe um valor aceito pelo modelo ou mantenha o padrão do provedor.
+- **Esforço de raciocínio.** O Codex CLI, a API da Anthropic e o OpenRouter informam os níveis aceitos por modelo. O Claude Code informa os níveis que o CLI instalado aceita, com disponibilidade conforme o modelo e a conta. OpenAI e gateways compatíveis com a OpenAI também aceitam um esforço explícito nos modelos que oferecem esse recurso. Se a API não listar os níveis exatos, informe um valor aceito pelo modelo ou mantenha o padrão do provedor. O Antigravity CLI traz o esforço no próprio nome do modelo, então não tem ajuste de esforço.
 - **Variação do modelo.** No OpenCode, escolha entre as variações que o catálogo informa para o modelo selecionado, inclusive as de provedores configurados. Uma variação pode combinar esforço de raciocínio e outras opções. Mantenha o padrão do provedor para deixar a escolha com o OpenCode.
 
 As escolhas explícitas ficam em `extensions.semantic-gate`, como `reasoningEffort` ou `variant`, e se aplicam à revisão por IA do projeto. Ao trocar de provedor ou de modelo, os dois campos voltam ao padrão. A consulta usa catálogos e a ajuda dos CLIs, sem enviar um prompt de revisão.
 
 A mesma lista existe no terminal: o `jgates providers list` mostra os providers de CLI com o estado de instalação e de login ao lado dos providers de API e das conexões. Uma ferramenta ou um CLI que você instala com a interface aberta é encontrado quando você confere de novo (o servidor relê o `PATH` antes).
+
+### Antigravity CLI
+
+O `antigravity-cli` é o Antigravity CLI do Google (`agy`). Cada etapa de uma revisão inicia o `agy` sem modificação, como um processo separado e sem a interface dele, e o próprio agente faz a revisão, lendo os arquivos com a ferramenta dele.
+
+- **Por que esse uso é permitido.** Os [termos do Antigravity](https://antigravity.google/terms) (seção 6) e o [FAQ do Antigravity](https://antigravity.google/docs/faq), do Google, permitem rodar o CLI sem modificação pelas interfaces que ele oferece, inclusive "calling it as a tool or subagent from another harness" (chamá-lo como ferramenta ou subagente de outro programa) e "using the Antigravity CLI in headless mode" (usar o Antigravity CLI sem interface). Eles proíbem usar as credenciais dele (como tokens OAuth) fora do programa oficial, modificar ou contornar esse programa, usá-lo como um simples repassador de modelo para o laço de outro agente e dividir o plano de uma pessoa entre várias. O JGates fica dentro disso: roda o `agy` oficial com o login que você fez no próprio `agy`, nunca lê nem copia um token, e deixa o `agy` fazer a revisão com as ferramentas dele, em vez de tirar dele as respostas do modelo. Use com a sua própria conta, no seu próprio computador.
+- **Login.** Rode `agy login` num terminal, ou use **Entrar**, que abre esse terminal. O `agy` guarda o login no cofre de credenciais do sistema operacional. O JGates pergunta com `agy login --status` e guarda só o estado e a forma de login, nunca a conta.
+- **Somente leitura, pelas permissões do próprio CLI.** O `agy` não tem modo somente leitura, e no Windows 10 não tem sandbox. Cada sessão de revisão recebe regras de permissão que valem só para ela (`--settings`, nunca salvas): ler é permitido dentro da pasta da revisão; gravar arquivos, rodar comandos de shell, acessar URLs e usar ferramentas MCP é negado; e o modo padrão fica fixado, então nada é aprovado automaticamente. Sem ninguém para aprovar, todo o resto é recusado. O `agy` encerra a sessão numa chamada de ferramenta recusada, então a revisão para com um erro que diz qual foi a chamada e onde está o log daquela sessão; o que o agente já tinha escrito nunca é lido como resposta.
+- **A sua configuração de agente não é carregada.** O `agy` não tem opção para ignorar as regras, skills, hooks, plugins e servidores MCP que ele carrega da pasta pessoal (`~/.gemini`, `~/.agents`). Por isso o JGates inicia todo processo do `agy` (uma revisão, o estado do login, a lista de modelos) com uma pasta pessoal só dele: `USERPROFILE` e `HOME` apontam para `agent-cli/antigravity-home` na [pasta de dados](data-folder.pt-BR.md) do JGates. O seu login continua valendo, porque fica no cofre de credenciais e não nessa pasta. Isso foi verificado no Windows. No macOS e no Linux o JGates faz o mesmo, mas não foi testado lá: se o `agy` não encontrar o seu login a partir dessa pasta, o cartão mostra **Falta entrar**.
+- **Os arquivos de instruções do projeto ficam de fora.** O `agy` sempre segue o `AGENTS.md` e o `GEMINI.md` da pasta em que começa e tudo o que está na pasta `.agents/` dela (regras, skills, hooks, plugins e servidores MCP; também a antiga `.agent/`), e nenhuma opção desliga isso. Um projeto revisado não pode dar ordens a quem o revisa, então esses arquivos da raiz do projeto não entram na cópia que o agente lê. Eles ficam retidos para este agente, como um arquivo sensível fica retido para qualquer modelo: o resultado lista cada um com o motivo, e a revisão ainda pode terminar completa. Para que eles sejam revisados, escolha outro provedor. Arquivos com esses nomes em subpastas são arquivos comuns para o `agy` e são revisados normalmente.
+- **As pastas acima da revisão.** O `agy` também segue esses arquivos nas pastas acima daquela em que começa, até a raiz de um repositório Git. A pasta de dados normalmente fica fora de qualquer repositório. Quando a sua fica dentro de um que tem esses arquivos, a revisão não começa e diz quais são: coloque a pasta de dados em outro lugar com `JGATES_HOME`.
+- **Modelos.** A lista mostra exatamente o que o `agy models` informa para a sua conta. O esforço de raciocínio faz parte do nome de cada modelo (por exemplo `gemini-4-neon-high`), então não há um ajuste de esforço separado.
+- **Versão e instalação.** Antigravity CLI 1.5.28 ou mais novo, o primeiro com `agy login` e `agy login --status`; atualize com `agy update`. Instale com o script do Google, da [página de instalação](https://antigravity.google/docs/install/): `irm https://antigravity.google/cli/install.ps1 | iex` no PowerShell, ou `curl -fsSL https://antigravity.google/cli/install.sh | bash` no macOS e no Linux.
+
+### OpenCode
+
+O `opencode` é o CLI do OpenCode. Cada etapa de uma revisão inicia o `opencode run` como um processo separado, num servidor só dele (`--standalone`), e o próprio agente faz a revisão, lendo os arquivos com as ferramentas do OpenCode.
+
+- **Login.** Rode `opencode auth login` num terminal, ou use **Entrar**, que abre esse terminal. O OpenCode guarda os logins na pasta de dados dele (`~/.local/share/opencode`, ou a que `XDG_DATA_HOME` indicar), que uma revisão compartilha com você. O JGates pergunta com `opencode auth list --standalone` e guarda só se existe um login. Todo comando do OpenCode que o JGates roda usa um servidor só dele (`--standalone`): ele nunca inicia nem usa o serviço em segundo plano do seu OpenCode.
+- **Somente leitura, pelas permissões do próprio CLI.** Cada sessão de revisão roda como um agente definido só para ela (na variável `OPENCODE_CONFIG_CONTENT` do processo, nunca salva). Um agente do OpenCode começa podendo tudo, então as regras deste primeiro negam tudo (editar, o shell, a web, subagentes, skills, perguntas, ferramentas MCP) e depois permitem três coisas dentro da pasta da revisão: ler um arquivo ou uma pasta, encontrar caminhos e buscar texto. O OpenCode lê fora da pasta em que começa sem perguntar, então isso também é negado. Nada é aprovado automaticamente e nenhuma regra pergunta, porque ninguém poderia responder. Uma ferramenta negada nem é oferecida ao modelo. Quando o modelo pede um caminho fora da pasta, o OpenCode recusa a chamada e a sessão continua; o JGates não aproveita a resposta de uma sessão assim: a revisão para com um erro que diz qual foi a chamada e onde está o log daquela sessão.
+- **A sua configuração do OpenCode não é carregada.** O OpenCode não tem opção para ignorar a pasta de configuração global dele (`~/.config/opencode`: o `AGENTS.md`, o `opencode.json` com instruções, plugins e servidores MCP, e os agentes, comandos e skills). Por isso o JGates inicia todo processo do OpenCode (uma revisão, o estado do login, a lista de modelos) com uma pasta de configuração só dele, que ele mantém vazia: `OPENCODE_CONFIG_DIR` aponta para `agent-cli/opencode-config` na [pasta de dados](data-folder.pt-BR.md) do JGates. Ele também define `OPENCODE_DISABLE_CLAUDE_CODE=1` (sem `CLAUDE.md` e sem nada de `~/.claude`), e repassa só as variáveis de ambiente que todo processo do JGates recebe e as que dizem onde o OpenCode guarda os dados dele: as suas variáveis `OPENCODE_*` não chegam a ele. O OpenCode ainda encontra as skills de `~/.agents/skills`; o agente de revisão nega toda skill, o que as esconde do modelo. Por isso dois tipos de provedor não ficam disponíveis numa revisão: um que você definiu só no seu próprio `opencode.json`, e um que o OpenCode alcança só por uma variável de ambiente (uma chave de API, credenciais da AWS). Entre no provedor com `opencode auth login`.
+- **Os arquivos de instruções do projeto.** O JGates define `OPENCODE_DISABLE_PROJECT_CONFIG=1`, então o OpenCode não carrega nada da pasta em que começa nem das pastas acima dela (`AGENTS.md`, `opencode.json`, `.opencode/`, `.agents/`, `.claude/`). Esses arquivos do projeto ficam na cópia que o agente lê, como arquivos comuns a revisar. Um caso não tem opção: quando o OpenCode lê um arquivo ou lista uma pasta, ele anexa à resposta, como instruções, todo `AGENTS.md` que existe entre aquele lugar e a pasta em que começou. Então um `AGENTS.md` dentro de uma subpasta não entra na cópia. Ele fica retido para este agente: o resultado o lista com o motivo, e a revisão ainda pode terminar completa. Para que ele seja revisado, escolha outro provedor.
+- **Uma configuração para o computador inteiro.** O OpenCode também carrega a pasta de configuração que um administrador mantém para todos os usuários (`%ProgramData%\opencode`, `/Library/Application Support/opencode` ou `/etc/opencode`), e nenhuma variável desliga isso. Quando essa pasta tem uma configuração, a revisão não começa e diz qual é o arquivo: escolha outro provedor.
+- **As pastas acima da revisão.** O OpenCode trata o repositório Git em volta da pasta em que começa como o projeto dele, e as ferramentas de busca dele leem esse repositório inteiro. A pasta de dados normalmente fica fora de qualquer repositório. Quando a sua fica dentro de um, a revisão não começa e diz qual é: coloque a pasta de dados em outro lugar com `JGATES_HOME`.
+- **Modelos.** A lista mostra exatamente o que o OpenCode informa nesse mesmo ambiente, então todo modelo mostrado é um que a revisão consegue usar. Escolha uma variante do modelo para definir o esforço de raciocínio.
+- **Sessões.** Cada etapa é uma sessão do OpenCode. O OpenCode a guarda na pasta de dados dele como uma sessão arquivada chamada "Semantic gate review", então ela não aparece nas suas listas de sessões.
+- **Versão e instalação.** OpenCode 2.3.0 ou mais novo (o OpenCode 1 não é aceito); atualize com `opencode upgrade`. Instale com `npm install -g @opencode/cli` (o pacote `opencode-ai` é o OpenCode 1). Isso foi verificado com o OpenCode 2.3.0 no Windows. No macOS e no Linux o JGates faz o mesmo, mas não foi testado lá.
 
 ### Seus padrões e a escolha do projeto
 
@@ -56,13 +96,13 @@ jgates api PUT /api/config/semantic/provider --cwd . --body-file semantic-provid
 
 No corpo, use em `expectedRevision` o valor de `form.revision` retornado por `GET /api/semantic` e envie `provider`, `model` e o `reasoningEffort` ou `variant` que o provedor suporta. Salvar um provedor não liga um projeto desativado: envie também `"enable": true` para ligar a revisão por IA. Consulte os esquemas de gravação com `jgates api routes /api/config/semantic --json`. Para versionar a configuração, escreva os mesmos campos em `extensions.semantic-gate` no `jgates.yml`. Omita os campos que devem herdar o padrão. No OpenCode, use em `variant` o nome exato que o catálogo informa para o modelo.
 
-O catálogo vem da CLI instalada ou da API do provedor. Codex e OpenCode informam opções específicas por modelo. A ajuda do Claude Code lista os esforços aceitos pela CLI como um todo. Os provedores via API informam opções por modelo quando o catálogo inclui esse dado. Um servidor local em execução mantém as consultas bem-sucedidas em cache por até 30 minutos. Use `--server` para compartilhar esse cache pela CLI e `?refresh=1` para consultar novamente. O comando independente `semantic-gate` também aceita `--variant` ou `SEMANTIC_GATE_VARIANT`.
+O catálogo vem da CLI instalada ou da API do provedor. Codex e OpenCode informam opções específicas por modelo. A ajuda do Claude Code lista os esforços aceitos pela CLI como um todo. Os provedores via API informam opções por modelo quando o catálogo inclui esse dado. Um servidor local em execução mantém as consultas bem-sucedidas em cache por até 30 minutos. Use `--server` para compartilhar esse cache pela CLI e `?refresh=1` para consultar novamente.
 
 ## A chave de API
 
 A configuração guarda **só o nome** da variável (`apiKeyEnv`, ou o nome padrão do provider da tabela abaixo), nunca o valor. Há três formas de dar a chave:
 
-1. **Login do CLI.** Os providers de CLI (`codex-cli`, `claude-code`, `gemini-cli`, `opencode`) usam o login do próprio CLI e não precisam de chave; a etapa **Quem revisa** mostra se cada um está instalado e com login, e **Entrar** roda o comando de login do próprio CLI.
+1. **Login do CLI.** Os providers de CLI (`codex-cli`, `claude-code`, `opencode`, `antigravity-cli`) usam o login do próprio CLI e não precisam de chave; a etapa **Quem revisa** mostra se cada um está instalado e com login, e **Entrar** roda o comando de login do próprio CLI.
 2. **Variável de ambiente.** Defina a variável no ambiente que inicia a revisão por IA. No pipeline, injete-a como segredo na etapa que executa `jgates semantic run`.
 3. **Cofre do usuário.** Grave a chave uma vez pela tela **Revisar com IA > Provedores e chaves** do `jgates ui` ou com o `jgates secrets`, e ela vale para todos os projetos da sua máquina. O cofre fica fora de qualquer projeto (veja [a segurança](security.pt-BR.md#o-cofre-de-chaves-do-usuário)), e a variável de ambiente, quando existe, vence o cofre.
 
@@ -72,36 +112,34 @@ jgates secrets test <NAME>
 jgates secrets unset <NAME>
 ```
 
-O `set` lê o valor do terminal sem mostrá-lo, ou do stdin quando não é um terminal (`printf %s "$CHAVE" | jgates secrets set <NAME>`); o valor nunca é aceito como argumento. O `jgates secrets list` mostra cada nome com o estado (definida ou ausente), a origem (ambiente, cofre ou nenhuma) e a data da última gravação, nunca o valor: o texto mostra `********`, e o JSON nem isso. O `test` lista os modelos do provider com a chave, sem mandar prompt nem gastar token (para o `openai-compatible`, com o endereço em `SEMANTIC_GATE_BASE_URL`). O `semantic-gate auth set|list|unset` opera sobre o mesmo cofre.
+O `set` lê o valor do terminal sem mostrá-lo, ou do stdin quando não é um terminal (`printf %s "$CHAVE" | jgates secrets set <NAME>`); o valor nunca é aceito como argumento. O `jgates secrets list` mostra cada nome com o estado (definida ou ausente), a origem (ambiente, cofre ou nenhuma) e a data da última gravação, nunca o valor: o texto mostra `********`, e o JSON nem isso. O `test` lista os modelos do provider com a chave, sem mandar prompt nem gastar token (para o `openai-compatible`, com o endereço em `SEMANTIC_GATE_BASE_URL`).
 
 Pela tela, cada provider e cada conexão mostra a chave dele com o estado: `********` e a data da gravação, a variável de ambiente que vale, ou ausente. **Gravar chave** e **Trocar chave** abrem um campo de senha sem autocompletar, que volta vazio depois de salvar; **Remover chave** pede confirmação; **Testar** lista os modelos do provider com a chave, sem gastar token. Quando a variável de ambiente está definida, a tela avisa que ela tem precedência. A tela nunca mostra o valor guardado, e no modo governado ou editando a política de CI ela só lê.
 
-O valor do cofre só entra no ambiente de quem declara o nome: o provider do semantic gate (`apiKeyEnv` ou o nome padrão do provider) e as ferramentas externas de PII que listam o nome em `passEnv`. Nenhum outro processo do run recebe o valor, e ele não aparece no `result.json`, nos logs nem nos eventos.
+O valor do cofre só entra no ambiente de quem declara o nome: o provider de uma revisão (`apiKeyEnv` ou o nome padrão do provider) e as ferramentas externas de PII que listam o nome em `passEnv`. Nenhum outro processo recebe o valor, e ele não aparece no `result.json`, nos logs nem nos eventos.
 
 ## Os providers
 
-A tabela foi conferida contra a documentação oficial de cada provider em 27/10/2026. Os modelos de exemplo eram ids atuais nessa data; use o que você tem.
+A tabela foi conferida contra a documentação oficial de cada provider em 27/10/2026. Os modelos de exemplo eram ids atuais nessa data; use o que você tem. Todo provider roda o mesmo tipo de revisão: o modelo lê o código com ferramentas só de leitura.
 
 | Provider | O que o semantic gate chama | O que precisa | Modelo de exemplo |
 | --- | --- | --- | --- |
-| `openrouter` | `https://openrouter.ai/api/v1/chat/completions` | `OPENROUTER_API_KEY` | `anthropic/claude-sonnet-5.5` |
-| `openai` | `https://api.openai.com/v1/chat/completions` | `OPENAI_API_KEY` | `gpt-6-astra` |
-| `anthropic` | `https://api.anthropic.com/v1/messages`, versão da API `2026-10-21` | `ANTHROPIC_API_KEY` (ou `CLAUDE_API_KEY`) | `claude-opus-5-5`, `claude-sonnet-5-5` |
-| `gemini` | `https://generativelanguage.googleapis.com/v1beta/models/<modelo>:generateContent`, com a chave no cabeçalho `x-goog-api-key` | `GEMINI_API_KEY` (ou `GOOGLE_API_KEY`) | `gemini-3.8-flash`, `gemini-4-argon` |
-| `ollama` | `http://127.0.0.1:11434/api/chat` (ou `OLLAMA_HOST`, ou `baseUrl`) | um servidor Ollama com o modelo baixado | um nome de `ollama list` |
-| `openai-compatible` | `<baseUrl>/chat/completions` | `baseUrl` e `SEMANTIC_GATE_API_KEY` (ou a variável de `apiKeyEnv`) | o nome que o servidor expõe |
-| `opencode-api` | `https://opencode.ai/inference/openai/v1/chat/completions` (OpenCode Zen) | `OPENCODE_API_KEY` | `kimi-k3` |
-| `codex-cli` | `codex exec [-m <modelo>] --sandbox <modo> --skip-git-repo-check -` | Codex CLI 0.122.0 ou mais novo, com login feito | `gpt-6-astra` |
-| `claude-code` | `claude --print [--model <modelo>] --tools "" --strict-mcp-config` | Claude Code 2.1.0 ou mais novo, com login feito | `sonnet`, `claude-sonnet-5-5` |
-| `gemini-cli` | `gemini [--model <modelo>] --approval-mode default --output-format text` | Gemini CLI 0.30.0 ou mais novo, com login feito | `gemini-3.8-flash` |
-| `opencode` | `opencode run --agent semantic-gate-review [--model <modelo>] --format default` (com `--standalone` no OpenCode 2) | OpenCode 1.2.0 ou mais novo, com o provider do modelo configurado | `opencode/kimi-k3` |
-| `command` | o comando e os argumentos que você configurar | `command`, e `commandArgs` e `commandPromptMode` se precisar | — |
+| `openrouter` | `https://openrouter.ai/api/v1/chat/completions`, com ferramentas | `OPENROUTER_API_KEY` | `anthropic/claude-sonnet-5.5` |
+| `openai` | `https://api.openai.com/v1/chat/completions`, com ferramentas | `OPENAI_API_KEY` | `gpt-6-astra` |
+| `anthropic` | `https://api.anthropic.com/v1/messages`, versão da API `2026-10-21`, com ferramentas | `ANTHROPIC_API_KEY` (ou `CLAUDE_API_KEY`) | `claude-opus-5-5`, `claude-sonnet-5-5` |
+| `openai-compatible` | `<baseUrl>/chat/completions`, com ferramentas | `baseUrl` e `SEMANTIC_GATE_API_KEY` (ou a variável de `apiKeyEnv`) | o nome que o servidor expõe |
+| `opencode-api` | `https://opencode.ai/inference/openai/v1/chat/completions` (OpenCode Zen), com ferramentas | `OPENCODE_API_KEY` | `kimi-k3` |
+| `codex-cli` | `codex exec --sandbox read-only --skip-git-repo-check --cd <pasta> [-m <modelo>] -` | Codex CLI 0.122.0 ou mais novo, com login feito | `gpt-6-astra` |
+| `claude-code` | `claude --print --output-format json [--model <modelo>] --tools Read,Grep,Glob --strict-mcp-config --safe-mode` | Claude Code 2.1.169 ou mais novo, com login feito | `sonnet`, `claude-sonnet-5-5` |
+| `opencode` | `opencode run --standalone --archived --agent semantic-gate-investigation [--model <modelo>[#<variante>]] --format json` | OpenCode 2.3.0 ou mais novo, com login no provedor do modelo (`opencode auth login`) | `opencode/kimi-k3` |
+| `antigravity-cli` | `agy --input-format stream-json --output-format stream-json [--model <modelo>] --disable-slash-commands --settings <permissões da sessão>` | Antigravity CLI 1.5.28 ou mais novo, com login feito | um nome do `agy models`, como `gemini-4-neon-high` |
 
-- **Temperatura.** Só vai na chamada quando você a configura (`temperature` no `.semantic-gate.json` ou `SEMANTIC_GATE_TEMPERATURE`); sem ela, vale o padrão do modelo. Os modelos de raciocínio atuais (OpenAI a partir do GPT-5, Claude a partir do 4.7) recusam um valor fora do padrão, e a versão `2026-10-21` da API da Anthropic removeu o parâmetro: o provider `anthropic` nunca o envia.
-- **OpenCode Zen.** O `opencode-api` fala com os modelos que o Zen serve por chat completions (Kimi, GLM, DeepSeek, Qwen Max e os gratuitos). Os modelos Claude, GPT e Gemini do Zen usam outros formatos de API; para eles, use o CLI `opencode` ou o provider do fabricante.
-- **O prompt dos CLIs vai pela entrada padrão.** Um prompt de revisão passa com folga do limite de um argumento (128 KiB no Linux; 32 KiB para a linha de comando inteira no Windows). O `gemini-cli` roda sem interface porque a entrada vem de um pipe, e lê até 8 MB dela; o `--prompt` não é usado. O `opencode` sem subcomando abre a interface; o modo sem interface é o `opencode run`.
-- **Versão dos CLIs.** Antes da revisão, o semantic gate roda `<cli> --version`. Se o CLI não está instalado, se a versão não pode ser lida ou se ela é mais velha que a mínima da tabela, ele para sem chamar o modelo (o `semantic-gate` sai com código 2; no `jgates run`, o estado é `unavailable`) e a mensagem traz a versão encontrada, a mínima e o comando para atualizar: `npm install -g @openai/codex@latest`, `claude update`, `npm install -g @google/gemini-cli@latest` ou `opencode upgrade`. Um script seu que não responde a `--version` usa o provider `command`.
-- **Os CLIs não editam o projeto.** O `claude-code` roda sem nenhuma ferramenta (`--tools ""`) e sem servidores MCP. O `gemini-cli` roda com `--approval-mode default`: sem ninguém para aprovar, o que pede aprovação (editar arquivo, rodar shell) é negado, mesmo que a sua configuração tenha outro modo padrão. O `opencode` roda com o agente `semantic-gate-review`, que o semantic gate define em `OPENCODE_CONFIG_CONTENT` com todas as permissões negadas (uma configuração que você já passa nessa variável é mantida e só ganha o agente). O `codex-cli` roda por padrão com `--sandbox read-only`; ele só escreve se você pedir com `--codex-sandbox workspace-write` ou `--codex-sandbox danger-full-access` (`--codex-bypass-sandbox` remove o sandbox).
+- **Outro servidor.** Um servidor que fala o formato de chat completions da OpenAI com chamada de ferramentas (um gateway como o LiteLLM ou o vLLM, ou o Ollama em `/v1`) é usado com o `openai-compatible` ou com uma [conexão](#preferências-e-conexões).
+- **Temperatura.** Nunca é enviada: vale o padrão do modelo. Os modelos de raciocínio atuais (OpenAI a partir do GPT-5, Claude a partir do 4.7) recusam um valor fora do padrão, e a versão `2026-10-21` da API da Anthropic removeu o parâmetro.
+- **OpenCode Zen.** O `opencode-api` fala com os modelos que o Zen serve por chat completions (Kimi, GLM, DeepSeek, Qwen Max e os gratuitos). Os modelos Claude, GPT e Gemini do Zen usam outros formatos de API; para eles, use o CLI `opencode`.
+- **O prompt dos CLIs vai pela entrada padrão.** Um prompt de revisão passa com folga do limite de um argumento (128 KiB no Linux; 32 KiB para a linha de comando inteira no Windows). O `opencode` sem subcomando abre a interface; o modo sem interface é o `opencode run`. O `antigravity-cli` lê o prompt da entrada padrão como uma única mensagem NDJSON (`--input-format stream-json`); o prompt nunca é um argumento.
+- **Versão dos CLIs.** Antes da revisão, o JGates roda `<cli> --version`. Se o CLI não está instalado, se a versão não pode ser lida ou se ela é mais velha que a mínima da tabela, a revisão para sem chamar o modelo (estado `unavailable`) e a mensagem traz a versão encontrada, a mínima e o comando para atualizar: `npm install -g @openai/codex@latest`, `claude update`, `opencode upgrade` ou `agy update`.
+- **Os CLIs não editam o projeto.** O `claude-code` roda só com as ferramentas embutidas de leitura (`Read`, `Grep` e `Glob`; as de edição, de shell e de rede são negadas) e sem servidores MCP. O `opencode` roda com o agente `semantic-gate-investigation`, cujas regras só permitem ler dentro da pasta da revisão (veja [OpenCode](#opencode)). O `codex-cli` roda com `--sandbox read-only`. O `antigravity-cli` roda com regras de permissão próprias em cada sessão: ler é permitido dentro da pasta da revisão, e gravar, rodar comandos de shell, acessar URLs e usar ferramentas MCP é negado (veja [Antigravity CLI](#antigravity-cli)).
 
 ## Preferências e conexões
 
@@ -117,12 +155,11 @@ jgates providers remove <name>
 - O `jgates providers list` mostra cada provider e cada conexão com o valor de cada campo e de onde ele vem (sua preferência ou o padrão do provider), e o estado da chave (definida no ambiente ou no cofre, ou ausente), nunca o valor. Com `--json`, cada campo é `{ "value", "origin" }`.
 - O `set` muda um provider conhecido ou uma conexão; um valor vazio (`--model ""`) remove o campo e volta ao padrão. O `remove` apaga uma conexão, ou as preferências de um provider conhecido.
 - O `test` lista os modelos do provider ou da conexão com a base URL, os cabeçalhos e a chave das preferências, sem mandar prompt nem gastar token.
-- **Precedência, campo a campo:** o valor do projeto (`jgates.yml`), depois a sua preferência, depois o padrão do provider. Um projeto pode fixar só o modelo e herdar a base URL e a chave das suas preferências. O estado da revisão por IA (o cartão dela em **Projeto > Ferramentas** e `result.semantic.effective`) mostra de onde veio cada valor: `project`, `user`, `default` ou `unset`.
+- **Precedência, campo a campo:** o valor do projeto (`jgates.yml`), depois a sua preferência, depois o padrão do provider. Um projeto pode fixar só o modelo e herdar a base URL e a chave das suas preferências. O estado da revisão por IA (o cartão dela em **Projeto > Ferramentas** e `semanticRun.outcome.effective` no resultado de uma revisão) mostra de onde veio cada valor: `project`, `user`, `default` ou `unset`.
 - **Configuração no pipeline.** Execute `jgates semantic run` em uma etapa própria. Em um pipeline sem conexões pessoais, configure um gateway compatível com OpenAI usando `provider: openai-compatible` e `baseUrl` no projeto.
-- **O nome de uma conexão** tem letras minúsculas, dígitos e `-` (`^[a-z0-9][a-z0-9-]{0,62}$`) e não pode ser o de um provider conhecido (`openai`, `claude`, `ollama`, `command`...). A chave dela é a variável de `--key-env`; sem ela, `<NOME>_API_KEY` (para `litellm-local`, `LITELLM_LOCAL_API_KEY`), e uma conexão sem chave definida chama o gateway sem `Authorization`.
+- **O nome de uma conexão** tem letras minúsculas, dígitos e `-` (`^[a-z0-9][a-z0-9-]{0,62}$`) e não pode ser o de um provider conhecido (`openai`, `claude`, `codex-cli`...). A chave dela é a variável de `--key-env`; sem ela, `<NOME>_API_KEY` (para `litellm-local`, `LITELLM_LOCAL_API_KEY`), e uma conexão sem chave definida chama o gateway sem `Authorization`.
 - **Segurança.** A base URL é `http` ou `https`, sem usuário, senha, query nem fragmento; `http` só vale para loopback (`localhost`, `127.0.0.0/8`, `::1`) ou com a confirmação explícita `--allow-http`, porque a chave iria em texto claro. Mudar a base URL apaga a confirmação dada para a anterior. Um cabeçalho extra com nome de credencial (`Authorization`, `Cookie`, `*-key`, `*-token`, `*-secret`) ou com valor `Bearer ...` é recusado: a credencial vai no cofre. Cada campo recusado vem na mensagem com o nome dele (`baseUrl`, `headers.X-Api-Key`, `name`), e nada é gravado.
-- **Pela interface.** A tela **Revisar com IA > Provedores e chaves** (padrões para todos os projetos) faz o mesmo que o `jgates providers`, mostra também se cada CLI está instalado e com login e deixa escolher o modelo padrão dele: Configurar (base URL, modelo padrão, com a lista de modelos do provider quando a chave está definida, nome da chave e cabeçalhos), Testar, Acrescentar conexão e Remover conexão. No projeto, o cartão do semantic gate em **Ferramentas** edita os campos essenciais do `extensions.semantic-gate` (ligado, provider ou conexão, modelo, escopo, limites e a base URL opcional) com o motor de formulários: o arquivo é a fonte, cada mudança é um patch mínimo do `jgates.yml` e um arquivo que mudou no meio é um conflito de revisão. O mascaramento e os prompts continuam no arquivo.
-- O `semantic-gate` lê as mesmas preferências: `semantic-gate models list <name>` lista os modelos de uma conexão, e `--provider <name>` a usa. No `.semantic-gate.json`, no ambiente e nas flags, os valores vencem as preferências do mesmo jeito.
+- **Pela interface.** A tela **Revisar com IA > Provedores e chaves** (padrões para todos os projetos) faz o mesmo que o `jgates providers`, mostra também se cada CLI está instalado e com login e deixa escolher o modelo padrão dele: Configurar (base URL, modelo padrão, com a lista de modelos do provider quando a chave está definida, nome da chave e cabeçalhos), Testar, Acrescentar conexão e Remover conexão. No projeto, o cartão do semantic gate em **Ferramentas** edita os campos essenciais do `extensions.semantic-gate` (ligado, provider ou conexão, modelo, limites e a base URL opcional) com o motor de formulários: o arquivo é a fonte, cada mudança é um patch mínimo do `jgates.yml` e um arquivo que mudou no meio é um conflito de revisão. O mascaramento continua no arquivo.
 
 ## Um gateway (LiteLLM ou outro)
 
@@ -158,21 +195,21 @@ extensions:
     provider: litellm-local
 ```
 
-O projeto pode fixar um `model` diferente do padrão da conexão. Sem conexão, o mesmo fica no projeto: `provider: openai-compatible`, `baseUrl: http://localhost:4000/v1`, `model: revisao` e `apiKeyEnv: LITELLM_API_KEY` (a forma do CI, que não lê as preferências). Direto pelo `semantic-gate`, `--provider litellm-local` usa a conexão, e `--provider openai-compatible --base-url http://localhost:4000/v1 --model revisao --api-key-env LITELLM_API_KEY` faz o mesmo sem ela. Qualquer outro gateway com `/chat/completions` e `/models` no formato da OpenAI funciona do mesmo jeito.
+O projeto pode fixar um `model` diferente do padrão da conexão. Sem conexão, o mesmo fica no projeto: `provider: openai-compatible`, `baseUrl: http://localhost:4000/v1`, `model: revisao` e `apiKeyEnv: LITELLM_API_KEY` (a forma do CI, que não lê as preferências). Qualquer outro gateway com `/chat/completions` e `/models` no formato da OpenAI funciona do mesmo jeito.
 
 Fixe a versão do gateway e confira de onde vêm o pacote ou a imagem. O gateway recebe o mesmo contexto que o provider, já mascarado: confie nele como confiaria no provider.
 
 ## O que o provider recebe
 
-Antes de montar o prompt, o JGates filtra e mascara o contexto, nesta ordem:
+O modelo nunca recebe o projeto inteiro de uma vez. Em cada etapa ele pede para listar, buscar ou ler arquivos, e o JGates decide cada pedido antes que algo saia (um agente de linha de comando lê uma cópia que o JGates prepara com as mesmas regras). Nesta ordem:
 
-1. arquivos que costumam guardar segredos (`.env`, `.npmrc`, chaves e certificados, `~/.aws/credentials`) saem do contexto, qualquer que seja a configuração;
-2. a lista `excludes` tira o que você quiser, e a lista `include`, quando existe, deixa entrar só os caminhos dela;
-3. segredos reconhecidos (valores de atribuições como `api_key`, `token` ou `password`, e chaves privadas) viram um marcador, sempre;
-4. as entidades de PII ligadas e os seus padrões viram `[MASKED:<rótulo>]`;
-5. as ferramentas externas de PII, se houver, recebem uma cópia dos arquivos já mascarados e podem mascarar mais.
+1. um arquivo fora do escopo da revisão é recusado;
+2. arquivos que costumam guardar segredos (`.env`, `.npmrc`, chaves e certificados, `~/.aws/credentials`) nunca são lidos, qualquer que seja a configuração;
+3. a lista `excludes` tira o que você quiser, e a lista `include`, quando existe, deixa entrar só os caminhos dela;
+4. segredos reconhecidos (valores de atribuições como `api_key`, `token` ou `password`, e chaves privadas) viram um marcador, sempre;
+5. as entidades de PII ligadas e os seus padrões viram `[MASKED:<rótulo>]`.
 
-O provider não vê um segredo reconhecido nem um valor das entidades ligadas.
+O provider não vê um segredo reconhecido nem um valor das entidades ligadas. O resultado lista cada leitura recusada com o motivo.
 
 ### Por que não existe "mascarar tudo"
 
@@ -196,21 +233,21 @@ extensions:
           regex: "EMP-\\d{6}"
           label: employee-id     # opcional: o padrão é o id
           flags: "i"             # opcional: i, m, s e u
-      tools: [corp-dlp]          # ferramentas de .jgates/pii.yml, em ordem
       onMatch: mask              # mask (padrão) ou block
 ```
 
 - `masking.pii`: `cpf`, `cnpj`, `credit-card`, `phone` e `email` vêm ligadas; `ip-address` vem desligada, porque o código tem muitos IPs que não são dado pessoal. Qualquer uma pode ser desligada. O e-mail e o IP são reconhecidos só aqui: o detector de PII do gate ainda não os conhece. Casos de fronteira: `@scope/pacote`, `pacote@1.2.3`, `usuario@localhost` e `icone@2x.png` não são e-mail; um remoto SSH como `git@host.com:org/repo.git` é mascarado, e uma versão com quatro partes (`1.2.3.4`) também, quando `ip-address` está ligada.
 - `masking.patterns`: o `id` é único; a regex não pode casar com um texto vazio.
-- Segredos e a exclusão dos arquivos de segredo não se desligam: padrões e ferramentas só acrescentam.
-- `masking.onMatch: block`: com qualquer achado (das entidades, dos padrões ou de uma ferramenta), nada é enviado, e o resultado diz o motivo (estado `blocked`).
+- Segredos e a exclusão dos arquivos de segredo não se desligam: os padrões só acrescentam.
+- `masking.onMatch: block`: um arquivo em que o mascaramento acha algo não é enviado de forma alguma, nem mascarado. A leitura é recusada com `MASKING_BLOCKED`, o resultado lista o arquivo, e a revisão segue com o que ela pode ler.
+- `masking.tools` nomeia [ferramentas externas de PII](#ferramentas-externas-de-pii). Elas trabalham sobre uma cópia de arquivos inteiros e não podem ser aplicadas a cada leitura de uma revisão: com uma ferramenta listada ali, nenhuma revisão começa (`MASKING_TOOLS_UNSUPPORTED`) e nada é enviado.
 - Uma regex inválida, um id repetido ou uma ferramenta que não existe em `.jgates/pii.yml` deixam o bloco inválido, com o caminho do campo (por exemplo `extensions.semantic-gate.masking.patterns[0].regex`), e nada é enviado.
-- `result.semantic.context.masked` traz a contagem por rótulo (entidades, `secret`, padrões e ferramentas), nunca os valores; `result.semantic.context.tools` traz o que cada ferramenta disse (detectou, mudou, contagem).
-- O `jgates ci` não roda o semantic gate. O adaptador aceita a pasta da configuração separada do projeto (`configDir`), para que, num uso governado, o `jgates.yml` e o `.jgates/pii.yml` venham só da política.
+- O desfecho de uma revisão (`semanticRun.outcome.context.masked` no `result.json` dela) traz a contagem por rótulo (entidades, `secret` e padrões), nunca os valores.
+- O `jgates ci` não roda o semantic gate. Uma revisão aceita a pasta da configuração separada do projeto, para que, num uso governado, o `jgates.yml`, o `.jgates/pii.yml` e as [instruções](#as-instruções-de-uma-revisão) venham só da política.
 
 ### Ferramentas externas de PII
 
-Uma ferramenta é definida uma vez, em `.jgates/pii.yml`, e usada por nome:
+Uma ferramenta externa de PII serve ao `jgates pii check` e ao `jgates pii fix` (veja [segurança](security.pt-BR.md)); uma revisão por IA não pode usar uma. Uma ferramenta é definida uma vez, em `.jgates/pii.yml`, e usada por nome:
 
 ```yaml
 # .jgates/pii.yml
@@ -227,8 +264,7 @@ A ferramenta roda sem shell, com um ambiente mínimo (`PATH`, `HOME`, idioma, pa
 
 O contrato:
 
-- O JGates escreve uma cópia dos arquivos numa pasta temporária, com a mesma árvore de caminhos relativos, e roda a ferramenta com essa pasta como diretório de trabalho e em `JGATES_MASK_DIR`. `JGATES_MASK_FILES` aponta para um arquivo, fora da pasta, com um caminho relativo por linha. `JGATES_MASK_MODE` diz o uso: `context` (contexto do semantic gate; a cópia já vem com as máscaras internas), `check` (só detectar: nada pode mudar) ou `fix` (corrigir a cópia de arquivos do projeto).
-- No contexto do semantic gate, cada arquivo da cópia traz o que o provider veria dele (o diff, ou o conteúdo). Quando há mais de uma parte, elas vêm separadas por uma linha `@@jgates-mask-part <parte>@@`, que a ferramenta não pode mudar.
+- O JGates escreve uma cópia dos arquivos numa pasta temporária, com a mesma árvore de caminhos relativos, e roda a ferramenta com essa pasta como diretório de trabalho e em `JGATES_MASK_DIR`. `JGATES_MASK_FILES` aponta para um arquivo, fora da pasta, com um caminho relativo por linha. `JGATES_MASK_MODE` diz o uso: `check` (só detectar: nada pode mudar) ou `fix` (corrigir a cópia de arquivos do projeto).
 - A ferramenta edita os arquivos no lugar e, no fim, escreve no stdout uma linha JSON, o status (schema em `jgates/schemas/pii/mask-tool-status.schema.json`):
 
   ```json
@@ -238,7 +274,7 @@ O contrato:
   `counts`, `files` (os arquivos em que achou algo) e `message` são opcionais. Sucesso é saída 0 com `status: "ok"`; outra saída ou `status: "error"` é erro. A mensagem não pode trazer um valor sensível: o JGates mascara nela os formatos embutidos (CPF, CNPJ, cartão, telefone, e-mail) e os segredos antes de mostrá-la, mas um valor de formato próprio não é reconhecido, e a mensagem é cortada em 300 caracteres.
 - O JGates confere o que a ferramenta fez: só os arquivos listados podem mudar, nenhum arquivo é criado ou apagado, nenhum link; `changed` precisa bater com o que mudou, e `changed: true` exige `detected: true`. No modo `check`, qualquer mudança é inconsistente.
 - Várias ferramentas rodam em ordem, cada uma sobre o resultado da anterior.
-- Sem garantia, nada é enviado: erro, tempo esgotado, saída sem o status, status inválido ou inconsistente, ou arquivo fora da lista mexido dão o código `MASKING_COMMAND_FAILED`; `detected: true` com `changed: false` dá `MASKING_UNRESOLVED` (a ferramenta achou algo que não tratou). Nos dois casos o estado é `unavailable`, e o resto do run segue como para qualquer semantic que falhou.
+- Sem garantia, nada do que a ferramenta fez é usado: erro, tempo esgotado, saída sem o status, status inválido ou inconsistente, ou arquivo fora da lista mexido dão o código `MASKING_COMMAND_FAILED`; no modo `fix`, `detected: true` com `changed: false` dá `MASKING_UNRESOLVED` (a ferramenta achou algo que não tratou).
 
 Uma CLI que já existe e não fala esse status entra por um adaptador: um script curto que chama a CLI e traduz o resultado. Um exemplo em Node, sem dependências, para uma CLI hipotética `corp-dlp scan --json <arquivo>` que responde `{"findings":[{"start":10,"end":21,"type":"employee-id"}]}`:
 
@@ -249,7 +285,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 
 const dir = process.env.JGATES_MASK_DIR;
-const mode = process.env.JGATES_MASK_MODE; // context | check | fix
+const mode = process.env.JGATES_MASK_MODE; // check | fix
 const files = fs.readFileSync(process.env.JGATES_MASK_FILES, "utf8").split(/\r?\n/).filter(Boolean);
 const counts = {};
 const found = [];
@@ -278,62 +314,31 @@ try {
 }
 ```
 
-## Os prompts
+## As instruções de uma revisão
 
-Os textos do prompt são arquivos do pacote `semantic-gate`; o código só os monta:
-
-| Arquivo | O que é |
-| --- | --- |
-| `semantic-gate/templates/system-prompt.md` | O prompt de sistema (o papel do revisor e os limites dele). |
-| `semantic-gate/templates/semantic-review-skill.md` | Os critérios da revisão: bloqueios, eixos, tetos de nota e severidades. |
-
-No pacote instalado, a pasta é `templates/` dentro do pacote. `semantic-gate prompts` mostra os caminhos absolutos em uso, e `semantic-gate prompts --export <pasta>` copia os dois arquivos para você editar (não sobrescreve um arquivo que já existe sem `--force`).
-
-O projeto troca ou estende cada um em `prompts`, com `mode: replace` (o arquivo do projeto toma o lugar do texto do pacote) ou `mode: append` (o arquivo do projeto vem depois dele):
-
-```yaml
-extensions:
-  semantic-gate:
-    provider: openai
-    apiKeyEnv: MY_API_KEY
-    prompts:
-      review: { mode: append, file: .jgates/semantic-review.md }
-      system: { mode: replace, file: .jgates/semantic-system.md }
-```
-
-```markdown
-<!-- .jgates/semantic-review.md -->
-A prévia avisa quando não consegue ler um arquivo de prompt configurado. Confira o caminho se pretendia usar um prompt personalizado. O aviso sozinho não bloqueia a revisão.
-
-## Project Criteria
-
-- Money values are never floats: block a change that adds one.
-- Every public endpoint checks the tenant of the caller.
-```
-
-- `file` é relativo à pasta da configuração (o projeto ou, num uso governado, a política de CI, o mesmo `configDir` do mascaramento) e precisa ficar dentro dela. Arquivo que não existe, caminho fora da pasta, modo diferente de `replace` ou `append`, ou chave diferente de `system` e `review` deixam o bloco inválido, e nada é enviado.
-- O contrato da saída (o JSON que o resultado lê) não é personalizável: fecha sempre o prompt, e um prompt de sistema personalizado termina sempre com `Return valid JSON only. Do not include Markdown fences.`, para a resposta seguir legível pelo parser.
-- Os arquivos de prompt vão como foram escritos: o mascaramento vale para o contexto da revisão, não para eles. Escreva os prompts em inglês, como os do pacote, ou na língua que o modelo escolhido entende melhor.
-- `result.semantic.prompts` e `result.provenance.semanticPrompts` trazem o `sha256` dos prompts em vigor (prompt de sistema e critérios juntos) e, para cada um, de onde veio (`default`, `project` ou `policy`), o modo, o arquivo e o `sha256` do texto. Outro arquivo de prompt dá outro hash, então um resultado diz com que prompt foi feito.
+O que cada método diz ao modelo (o objetivo, os critérios e as instruções de cada etapa) faz parte do JGates, e um projeto pode substituir ou estender esse texto com arquivos em `.jgates/ai-review/`. O `jgates semantic prompts` lista cada parte e diz quais o projeto mudou. Veja [personalizar o que a IA verifica](semantic-methods.pt-BR.md#personalizar-o-que-a-ia-verifica).
 
 ## O resultado
 
-A conclusão fica em `result.semantic`, ao lado da decisão e sem alterá-la. O estado é um destes:
+Uma revisão grava o seu próprio `result.json` (gate `semantic`), com a decisão, os achados e, em `semanticRun.outcome`, como a revisão correu. O estado do desfecho é um destes:
 
 | Estado | Significa |
 | --- | --- |
-| `completed` | A revisão rodou e traz nota e observações. |
-| `not-configured` | Foi pedida com `--semantic`, mas não há provider configurado. |
-| `unavailable` | O provider não respondeu ou recusou. |
-| `timeout` | Passou do `timeoutSeconds`. |
-| `budget-exhausted` | A revisão usou o orçamento de `maxCalls` antes de concluir o trabalho obrigatório, incluindo eventuais reparos da resposta. |
-| `blocked` | `masking.onMatch: block` e o mascaramento achou algo; nada foi enviado (`code: MASKING_BLOCKED`). |
+| `completed` | A revisão rodou: a conclusão traz o veredito e os achados, cada um com a sua confirmação. |
+| `not-configured` | Não há provider configurado, ou a configuração é inválida. |
+| `unavailable` | O provider não respondeu ou recusou, ou a revisão não pode rodar como está; o `code` diz por quê quando a causa tem um. |
+| `timeout` | Uma chamada passou do `timeoutSeconds`. |
+| `budget-exhausted` | A revisão parou antes de concluir o trabalho obrigatório: o orçamento acabou, ou uma etapa ou um achado ficou sem resolver. |
+| `blocked` | A revisão foi recusada antes de começar: um arquivo das instruções do projeto não pode ser usado (`code: SEMANTIC_INSTRUCTIONS_INVALID`), ou a execução a retomar não corresponde mais (`code: RESUME_NOT_APPLICABLE`). |
+| `invalid` | O modelo respondeu, mas a saída veio vazia, malformada ou não passou na validação. |
 
-Quando o mascaramento impede o envio, `result.semantic.code` diz por quê: `MASKING_COMMAND_FAILED` ou `MASKING_UNRESOLVED` (estado `unavailable`) e `MASKING_BLOCKED` (estado `blocked`).
+Os códigos de uma revisão `unavailable` incluem `MASKING_TOOLS_UNSUPPORTED` (o projeto lista ferramentas externas de PII em `masking.tools`) e `METHOD_NOT_APPLICABLE` (o método não se aplica a este escopo).
 
-`result.semantic.effective` traz o provider em vigor (`kind`: `provider`, `connection`, `other` ou `unknown`), se as preferências foram lidas (`preferences`: `used` ou `ignored`) e, para `baseUrl`, `model` e `apiKeyEnv`, o valor e a origem (`project`, `user`, `default` ou `unset`), além dos nomes dos cabeçalhos extras de uma conexão.
+`semanticRun.outcome.effective` traz o provider em vigor (`kind`: `provider`, `connection`, `other` ou `unknown`), se as preferências foram lidas (`preferences`: `used` ou `ignored`) e, para `baseUrl`, `model` e `apiKeyEnv`, o valor e a origem (`project`, `user`, `default` ou `unset`), além dos nomes dos cabeçalhos extras de uma conexão.
 
-Um provider indisponível, um timeout, um orçamento esgotado ou um bloqueio do mascaramento nunca aprovam nem reprovam o gate. A interface mostra o estado da revisão por IA num cartão em **Projeto > Ferramentas**, que edita os campos essenciais como descrito em [preferências e conexões](#preferências-e-conexões).
+Só é favorável uma revisão concluída que examinou tudo o que devia e não achou nada que bloqueie; qualquer outro estado nunca é. Uma revisão nunca aprova nem reprova uma validação: a decisão dela não vale fora da própria execução. A interface mostra o estado da revisão por IA num cartão em **Projeto > Ferramentas**, que edita os campos essenciais como descrito em [preferências e conexões](#preferências-e-conexões).
+
+Um resultado do Quality gravado por uma versão anterior pode trazer um bloco `semantic` (a revisão que o `jgates run` podia anexar naquela época). O JGates continua abrindo esses resultados; nenhuma execução grava mais esse bloco.
 
 ## Tentar reproduzir um achado
 
@@ -343,7 +348,7 @@ Quando termina, o resultado anterior mostra cada achado tentado: **confirmado po
 
 ## Retomar uma revisão que parou
 
-Uma revisão com ferramentas roda em etapas. Quando ela para antes da última (um limite de tempo, um erro do provedor, um cancelamento, uma queda da máquina), as etapas concluídas não se perdem: o resultado oferece **Retomar de onde parou**, e o terminal tem a mesma ação.
+Uma revisão roda em etapas. Quando ela para antes da última (um limite de tempo, um erro do provedor, um cancelamento, uma queda da máquina), as etapas concluídas não se perdem: o resultado oferece **Retomar de onde parou**, e o terminal tem a mesma ação.
 
 ```bash
 jgates semantic run --resume <run-id>
@@ -353,15 +358,16 @@ Uma revisão retomada é uma execução nova, ligada à que ela continua. A exec
 
 O JGates se recusa a retomar, e não envia nada, quando o método, o provedor, o modelo, o esforço de raciocínio, o rigor ou os arquivos do escopo mudaram desde a execução anterior: as etapas dela tratavam de outra coisa. O resultado então diz o que mudou, e o caminho é uma nova revisão. Uma execução gravada antes deste recurso, ou que parou antes de concluir alguma etapa, não tem de onde retomar.
 
-Uma etapa feita por um comando de agente (Codex ou Claude Code) é uma sessão em que o agente dá vários passos, então o limite de tempo dela é o `timeoutSeconds` para cada passo que a etapa pode dar, dentro do tempo que resta no orçamento. Quando uma etapa é interrompida nesse limite, o resultado diz o agente, a etapa, o tempo que ela rodou, o limite e onde está o log do agente.
+Uma etapa feita por um comando de agente (Codex, Claude Code, Antigravity CLI ou OpenCode) é uma sessão em que o agente dá vários passos, então o limite de tempo dela é o `timeoutSeconds` para cada passo que a etapa pode dar, dentro do tempo que resta no orçamento. Quando uma etapa é interrompida nesse limite, o resultado diz o agente, a etapa, o tempo que ela rodou, o limite e onde está o log do agente.
 
-Durante uma revisão o agente roda sem os seus hooks: o Codex com o recurso de hooks desligado, o Claude Code com todos os hooks desativados e o Gemini CLI com os hooks desativados pelas configurações de sistema dele. Uma revisão é uma sessão restrita, somente leitura, e os hooks rodariam fora dela. O OpenCode não tem opção para desligar os plugins locais, então eles continuam rodando.
+Durante uma revisão o agente roda sem os seus hooks: o Codex com o recurso de hooks desligado, o Claude Code com todos os hooks desativados, o Antigravity CLI com uma pasta pessoal só dele, onde ele não encontra nenhum dos seus, e o OpenCode com uma pasta de configuração só dele, onde ele não encontra nenhum dos seus plugins. Uma revisão é uma sessão restrita, somente leitura, e os hooks rodariam fora dela.
+
+Ele também roda sem as suas instruções e sem as do projeto revisado: o Claude Code começa no modo seguro (`--safe-mode`: sem `CLAUDE.md`, skills, plugins e servidores MCP, seus ou do projeto; login, modelo, as ferramentas que o JGates libera e as permissões funcionam como sempre), e o Codex com a pasta do Codex do JGates (sem o seu `AGENTS.md`, e com `project_doc_max_bytes = 0` para o do projeto). Sem isso, um agente seguia as suas regras pessoais numa revisão, por exemplo lendo arquivos fora da pasta da revisão. O Antigravity CLI não tem opção para nenhuma das duas coisas, então ele recebe uma pasta pessoal só dele (sem as suas regras, skills, hooks, plugins e servidores MCP) e o `AGENTS.md`, o `GEMINI.md` e a pasta `.agents/` da raiz do projeto ficam fora da cópia que ele lê: eles ficam retidos para este agente, e o resultado lista cada um com o motivo (veja [Antigravity CLI](#antigravity-cli)). O OpenCode também não tem opção para nenhuma das duas coisas: ele recebe uma pasta de configuração só dele (sem as suas instruções, agentes, comandos, skills, plugins e servidores MCP) e as opções que o impedem de carregar o `AGENTS.md`, o `opencode.json` e a pasta `.opencode/` do projeto e qualquer `CLAUDE.md`, então esses arquivos ficam na cópia como arquivos a revisar; só um `AGENTS.md` dentro de uma subpasta fica de fora: ele fica retido para este agente, e o resultado o lista com o motivo (veja [OpenCode](#opencode)).
 
 ## Limites
 
 - O smoke com um provider real ainda não foi feito; os testes usam um provider falso e não gastam tokens. Veja [limitações](limitations.pt-BR.md).
-- O pedido é a flag `--semantic`, não um campo do `plan.json`: um `jgates run --plan ./plan.json` não carrega o pedido, e o hash do plano não muda por causa da revisão.
-- O custo é seu: `maxCalls` limita as chamadas e `costPerCall`, quando informado, faz o resultado trazer o custo total (chamadas vezes o valor).
+- O custo é seu: o orçamento de uma revisão limita as chamadas e os tokens dela, e `costPerCall`, quando informado, faz o resultado trazer o custo total (chamadas vezes o valor).
 - `SEMANTIC_DISABLED`: a revisão por IA está desligada no `jgates.yml`; ligue-a em Ferramentas (ou envie `"enable": true` ao salvar o provedor).
 - `SEMANTIC_CREDENTIAL_MISSING`: o provedor precisa da sua chave de API; defina-a em Provedores e chaves ou no ambiente.
 - `METHOD_NO_SUBJECT_IN_FOCUS`: nenhum dos assuntos selecionados está no foco do método, então o método não se aplica a este escopo.
@@ -371,14 +377,8 @@ Durante uma revisão o agente roda sem os seus hooks: o Codex com o recurso de h
 
 O contexto para agente e o ciclo de correção estão em [agentes](agents.pt-BR.md). A revisão por IA é complementar a eles, não substitui o gate determinístico.
 
-## Escopo e limites de prompt do comando independente
-
-No comando independente `semantic-gate`, use `--scope changed`, `--scope full` ou `--scope paths`. Uma comparação de mudanças com `--base` e `--head` resolve as referências antes da revisão e lê o código e os arquivos de exclusão do repositório a partir da revisão final fixada. Referências inválidas e caminhos solicitados ausentes causam erros de escopo. Seleções completas ou por caminho que terminam vazias são recusadas. Um escopo de mudanças válido sem arquivos restantes indica se não houve mudanças ou se tudo foi excluído. Caminhos omitidos identificam a regra correspondente. Os padrões respeitam a raiz e as correspondências recursivas, e a inclusão explícita tem precedência. A opção de arquivos não rastreados vale nos três modos ao usar a árvore de trabalho.
-
-`--max-file-chars` limita o texto decodificado e `--max-file-bytes` limita os bytes separadamente (as configurações são `maxFileChars` e `maxFileBytes`, ou as variáveis de ambiente `SEMANTIC_GATE_MAX_FILE_CHARS` e `SEMANTIC_GATE_MAX_FILE_BYTES`). Revisões grandes dividem as solicitações e a síntese em prompts com tamanho limitado. Um bloqueio encontrado em um trecho é preservado quando omitido na síntese, salvo quando a síntese justifica a decisão sobre aquela ocorrência. Opções desconhecidas, fora do comando certo ou sem valor geram diagnósticos. `--no-verify` em `models set-default` pula a verificação do provedor.
-
 ## Executar e compartilhar a revisão
 
 A prévia usa as escolhas atuais sem gravá-las como padrões. Informe um modelo não vazio ou restaure os padrões. Uma nova consulta ao catálogo prevalece sobre respostas antigas. Um gateway nomeado precisa da credencial configurada. Se as revisões estiverem desligadas, a etapa do provedor pede ativação explícita. Um plano desatualizado pode recusar o início e mostrar o bloqueio na prévia atualizada.
 
-As solicitações ao provedor recebem o tempo restante e o sinal de cancelamento. O orçamento confere os tokens restantes antes da chamada. Um excesso informado pela CLI do agente deixa a revisão incompleta. A telemetria separa os turnos do provedor e as chamadas de processo do agente e indica quando a CLI desconhece a contagem de turnos. Uma revisão consultiva anexada com resposta inválida pode receber um reparo se houver orçamento para mais uma chamada. O Quality exibe a revisão consultiva em um cartão próprio com o diagnóstico, o modelo exato e as chamadas. Uma revisão incompleta já encerrada pode ser copiada ou baixada como Markdown ou JSON, mesmo com zero achados.
+As solicitações ao provedor recebem o tempo restante e o sinal de cancelamento. O orçamento confere os tokens restantes antes da chamada. Um excesso informado pela CLI do agente deixa a revisão incompleta. A telemetria separa os turnos do provedor e as chamadas de processo do agente e indica quando a CLI desconhece a contagem de turnos. Uma revisão incompleta já encerrada pode ser copiada ou baixada como Markdown ou JSON, mesmo com zero achados.

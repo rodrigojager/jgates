@@ -22,6 +22,7 @@ import { CapabilityStates, capabilityStates } from "./capability-states";
 import { networkLine } from "./network";
 import { RIGOR_DEFAULT_CALLS, SEMANTIC_PURPOSES, SEMANTIC_RIGORS, commandBody, equivalentCommand, planBody, readRequest, sequenceBody, sequenceStartBody, writeRequest, type ValidationRequest } from "./request";
 import { WaiversSection, applyingWaivers, hasWaiversToShow, type WaiverListing } from "./waivers";
+import { ProviderName } from "../../components/brand-icons";
 
 export const screen: ScreenMeta = { id: "validations-review", path: "/validations/review", area: "validations", navLabel: "vrev_nav", navPath: "/validations/review", order: 32, icon: "plan" };
 
@@ -632,7 +633,7 @@ function SemanticHalf({ plan, request, choose, reload, loading }: { plan: any | 
       {plan ? (
         <dl className="kv" data-testid="sequence-semantic-plan">
           <dt>{t("vrev_seq_provider")}</dt>
-          <dd className="mono">{plan.settings?.provider ?? t("vrev_seq_provider_unset")}</dd>
+          <dd className="mono">{plan.settings?.provider ? <ProviderName provider={plan.settings.provider} /> : t("vrev_seq_provider_unset")}</dd>
           <dt>{t("vrev_seq_model")}</dt>
           <dd className="mono">{plan.settings?.model ?? t(plan.settings?.provider ? "vrev_seq_model_default" : "vrev_seq_provider_unset")}</dd>
           <dt>{t("vrev_seq_scope")}</dt>

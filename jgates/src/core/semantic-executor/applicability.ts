@@ -44,7 +44,7 @@ export function decideApplicability(module: InvestigationModule, input: ModuleAp
   if (inFocus && input.scope.toExamine.length > 0 && subjectsInFocus?.length === 0) {
     unmet.push({ kind: "focus", code: "METHOD_NO_SUBJECT_IN_FOCUS", missing: "subject in method focus", reason: t("semantic_applicability_no_subject") });
   }
-  if (!backend && !module.contextReviewFallback) {
+  if (!backend) {
     unmet.push({ kind: "backend", code: "NO_TOOL_BACKEND", missing: "tool-enabled backend", reason: t("semantic_applicability_no_backend") });
   }
   unmet.sort((a, b) => UNMET_PRECEDENCE.indexOf(a.kind) - UNMET_PRECEDENCE.indexOf(b.kind));

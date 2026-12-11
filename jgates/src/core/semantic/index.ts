@@ -9,3 +9,5 @@ export * from "./reproduction.js";
 export * from "./resume.js";
 export * from "./selection.js";
 export * from "./final-report.js";
+// The instructions of the methods as a project may change them (.jgates/ai-review), bound to the registry.
+export * from "./instructions.js";

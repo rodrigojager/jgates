@@ -289,7 +289,7 @@ function Services({ s }: { s: Sections["services"] }) {
       summary={s.configured ? t("env_services_configured", { count: compose.length }) : t("env_services_none")}
       action={
         <a className="btn" href="#/config/services" data-testid="env-services-configure">
-          <Icon name="sliders" />
+          <Icon name="settings" />
           {t("env_services_configure")}
         </a>
       }

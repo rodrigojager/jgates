@@ -22,7 +22,6 @@ import type { RunResult } from "../run/types.js";
 import type { Plan } from "../plan/types.js";
 import { buildSemanticPlan, type SemanticPlan } from "../semantic/plan.js";
 import { executeSemanticRun, SemanticRunError, type SemanticReviewer, type SemanticInvestigationOptions } from "../semantic/service.js";
-import type { SemanticDeps } from "../../adapters/semantic-gate/index.js";
 import type { RunEvent } from "../events/index.js";
 import { translator } from "../../i18n/index.js";
 import { assessQualityPrerequisite, sequenceCoverage, type QualityAssessment, type QualityEvidence } from "./approval.js";
@@ -67,7 +66,6 @@ export type QualityExecutor = (input: { plan: Plan; signal: AbortSignal; onRunSt
 
 /** Seams and controls of the Semantic run inside a sequence. */
 export interface SequenceSemanticOptions {
-  deps?: SemanticDeps;
   review?: SemanticReviewer;
   investigation?: SemanticInvestigationOptions;
   onEvent?: (event: RunEvent) => void;
@@ -466,7 +464,6 @@ async function runSemantic(state: SequenceState, ctx: TransitionContext, semanti
       runId: semanticRunId,
       signal: ctx.cancel.signal,
       ...(ctx.ownsProcess ? { ownsProcess: true } : {}),
-      ...(ctx.semantic?.deps ? { deps: ctx.semantic.deps } : {}),
       ...(ctx.semantic?.review ? { review: ctx.semantic.review } : {}),
       ...(ctx.semantic?.investigation ? { investigation: ctx.semantic.investigation } : {}),
       ...(ctx.semantic?.onEvent ? { onEvent: ctx.semantic.onEvent } : {}),

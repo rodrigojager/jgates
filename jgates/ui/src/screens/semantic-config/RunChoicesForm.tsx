@@ -107,8 +107,7 @@ export interface SemanticOptions {
     state: "off" | "configured" | "invalid";
     provider: string | null;
     model: string | null;
-    scope: string | null;
-    limits: { timeoutSeconds: number; maxContextChars: number; maxCalls: number } | null;
+    limits: { timeoutSeconds: number; maxCalls: number } | null;
     costPerCall: number | null;
     problems: string[];
   };

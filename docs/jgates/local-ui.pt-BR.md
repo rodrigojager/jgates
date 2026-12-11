@@ -4,6 +4,8 @@
 
 A interface segue o idioma escolhido em Preferências (Português do Brasil ou English). Telas longas vêm agrupadas e recolhidas com contagens, todo controle desativado diz por que está desativado, todo diálogo começa no primeiro campo, e toda tela também funciona com 375 px de largura e só com o teclado.
 
+Durante uma validação, **Acompanhar a execução** aparece à esquerda da branch na barra superior quando você sai da tela de acompanhamento. Quando o resultado fica pronto, **Conferir resultados** abre o relatório da última validação. O atalho some depois que você vê o resultado, inclusive se estiver acompanhando a execução ao vivo.
+
 ## Início, Workspace e Ambiente
 
 **Início** mostra o workspace ativo e sugere o próximo passo. O cartão do médico mostra os pré-requisitos que precisam de atenção, e os resultados recentes levam aos relatórios. O seletor permite abrir ou trocar o workspace.
@@ -163,6 +165,16 @@ Os logs abrem em páginas UTF-8 com valores sensíveis mascarados. O Resultado e
 ## Revisões por IA e ASVS
 
 Use **Revisar com IA > Nova revisão** para escolher o provedor, o escopo e os métodos e ver a prévia. **Revisar com IA > Histórico** abre revisões e relatórios anteriores. **Revisar com IA > Provedores e chaves** gerencia padrões e conexões do usuário. Veja [como configurar a revisão por IA](semantic-gate.pt-BR.md). **Validar > Cobertura ASVS** mostra as evidências coletadas para cada requisito. Veja [o guia de cobertura ASVS](asvs-coverage.pt-BR.md).
+
+### Instruções dos métodos de revisão
+
+**Revisar com IA > Instruções** mostra o que cada método de revisão recebe como instrução e deixa você mudar isso para o projeto sem editar arquivos à mão. Escolha um método à esquerda; as partes dele aparecem na ordem em que a revisão as usa: o objetivo, os critérios (a revisão geral tem), cada etapa e as instruções extras do método. **Todos os métodos** guarda um texto só, que todas as etapas de todos os métodos recebem. Cada parte diz se usa o texto padrão ou se está personalizada.
+
+Abra uma parte para ler o texto padrão e escrever o seu. Numa etapa, escolha entre **Acrescentar depois do padrão** e **Substituir o padrão**; os dois podem existir ao mesmo tempo. Instruções extras são sempre acrescentadas. **Salvar** grava o arquivo, **Descartar alterações** joga fora o que você digitou e **Restaurar o padrão** apaga o arquivo depois de uma confirmação. O que você digitou e não salvou continua lá enquanto você troca de parte e de método, e se perde quando você sai da tela.
+
+O formato da resposta de cada etapa e os limites de segurança não podem ser mudados, porque o JGates confere cada resposta contra esse formato e depende desses limites para manter a revisão segura. Um texto que o servidor recusa não é salvo, e o motivo aparece ao lado da parte. Um arquivo com problema aparece no topo da tela e bloqueia todas as revisões por IA até você corrigir o texto, restaurar o padrão ou apagar o arquivo. Um arquivo que mudou no disco depois que a tela o leu nunca é sobrescrito. Cada resultado registra quais partes foram personalizadas.
+
+Os arquivos ficam em `.jgates/ai-review/` e foram feitos para ser versionados junto com o projeto. No modo governado a tela é somente leitura. A prévia de uma nova revisão diz quais métodos têm instruções personalizadas e leva a esta tela. Veja [Personalizar o que a IA verifica](semantic-methods.pt-BR.md#personalizar-o-que-a-ia-verifica) para os arquivos e as regras deles.
 
 ## Preferências, Armazenamento e Sobre
 

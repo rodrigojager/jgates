@@ -122,6 +122,7 @@ export function finalizeAudit(input: ModuleFinalizeInput): ModuleFinalizeOutput 
     state: p.stages.length === 0 ? "completed" : p.stages.every((id) => stageState(id) === "completed") ? "completed" : (p.stages.map((id) => stageState(id)).find((s) => s !== "completed") ?? "not-run"),
   }));
   const res = input.scope.resolution;
+  const customized = input.customized ?? [];
   const metadata = {
     schemaVersion: 1,
     run_id: input.runDir.split(/[\\/]/).pop(),
@@ -133,6 +134,8 @@ export function finalizeAudit(input: ModuleFinalizeInput): ModuleFinalizeOutput 
     budget: { maxCalls: input.budget.limits.maxCalls, maxTokens: input.budget.limits.maxTokens, reserve: input.budget.reserve, spent: input.usage.calls },
     execution_policy: "source-only-host-tools",
     upstream: { url: UPSTREAM.url, revision: UPSTREAM.revision, path: UPSTREAM.path, spdx: UPSTREAM.spdx },
+    // The project replaced or added to the method's instructions: the run did not use the upstream text alone.
+    ...(customized.length > 0 ? { instructions_customized: customized } : {}),
     selected_companions: plan?.companion_selection.filter((c) => c.selected).map((c) => c.file) ?? [],
     prior_run: plan?.prior ?? null,
     shared_file_owner: "host",
@@ -159,6 +162,7 @@ export function finalizeAudit(input: ModuleFinalizeInput): ModuleFinalizeOutput 
     "# Security audit report",
     "",
     `Method: Cloudflare security-audit (${UPSTREAM.url} at ${UPSTREAM.revision}), adapted by JGates; source review through host tools only, no target code executed, no deployed system probed.`,
+    ...(customized.length > 0 ? ["", `Instructions customized by this project: ${customized.map((c) => `${c.part} (${c.file}, ${c.mode})`).join("; ")}. The run did not use the method's text unchanged.`] : []),
     "",
     "## 1. Run",
     "",

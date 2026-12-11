@@ -1,5 +1,5 @@
-// External PII tools: defined once in .jgates/pii.yml (`tools`) and used by name by the masking of the semantic-gate
-// context (mode `context`) and by the check and the correction of project files (modes `check` and `fix`).
+// External PII tools: defined once in .jgates/pii.yml (`tools`) and used by name by the check and the correction of
+// project files (modes `check` and `fix`).
 // The protocol is the same in every use: JGates writes a copy of the files in a temporary folder (never the project),
 // with the same tree of relative paths, runs the tool without a shell with that folder as working directory and in
 // JGATES_MASK_DIR, lists the files in JGATES_MASK_FILES (one relative path per line, outside the folder) and says the use
@@ -19,8 +19,8 @@ import { emptyCounts, maskText, strictMaskRules } from "../../adapters/semantic-
 import { DEFAULT_ENV_ALLOWLIST, runSpec } from "../runner/process.js";
 import { resolveSecret, SecretsError } from "../secrets/index.js";
 
-export type MaskMode = "context" | "check" | "fix";
-export const MASK_MODES: readonly MaskMode[] = ["context", "check", "fix"];
+export type MaskMode = "check" | "fix";
+export const MASK_MODES: readonly MaskMode[] = ["check", "fix"];
 
 /** Where the tools are defined, relative to the configuration folder (the project, or the policy in governed mode). */
 export const PII_CONFIG_FILE = ".jgates/pii.yml";

@@ -1,11 +1,9 @@
 "use strict";
 
-// Compatibility suite for the component commands (quality-gate, semantic-gate). It pins the contract they had before JGates: exit codes, JSON
+// Compatibility suite for the component command (quality-gate). It pins the contract it had before JGates: exit codes, JSON
 // fields and files written in the target. The governed CI path is jgates ci (jgates/tests/ci-governed.test.js).
 // Rows that need Docker are not covered here (Docker is outside the default suite). Every contract change made by the
 // JGates work is listed in MIGRATED below, with the test that proves the new behavior.
-//
-// The semantic gate uses the mock provider: no test spends model tokens.
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -16,7 +14,6 @@ const { spawnSync } = require("node:child_process");
 
 const ROOT = path.resolve(__dirname, "..");
 const QUALITY_GATE = path.join(ROOT, "quality-gate", "bin", "quality-gate.js");
-const SEMANTIC_GATE = path.join(ROOT, "semantic-gate", "dist", "cli.js");
 
 // Changes of semantics made after that contract was recorded, migrated explicitly (never silently).
 const MIGRATED = [];
@@ -113,56 +110,6 @@ test("quality-gate: exit 3 for an operational error (missing target)", () => {
   const result = exec(process.execPath, [QUALITY_GATE, path.join(dir, "does-not-exist"), "--mode", "quick", "--no-start-docker"], { cwd: dir });
   assert.equal(result.status, 3);
   assert.match(result.stderr, /Target path does not exist/);
-});
-
-// --- semantic-gate (mock provider) -----------------------------------------------------------------------------
-
-function semanticGate(dir, args, env = {}) {
-  const home = temp("compat-sg-home-");
-  return exec(process.execPath, [SEMANTIC_GATE, ...args], { cwd: dir, env: { SEMANTIC_GATE_HOME: home, ...env } });
-}
-
-function semanticProject() {
-  const dir = repository("compat-sg-", { "app.js": "exports.answer = () => 42;\n" });
-  fs.writeFileSync(path.join(dir, "objective.md"), "Add the answer helper.\n", "utf8");
-  return dir;
-}
-
-test("semantic-gate: exit 0 APPROVED writes semantic-result.json, .md and the raw responses", () => {
-  const dir = semanticProject();
-  const result = semanticGate(dir, ["run", "--objective-file", "objective.md", "--provider", "mock", "--scope", "full", "--json"]);
-  assert.equal(result.status, 0, result.stderr);
-  const parsed = JSON.parse(result.stdout);
-  assert.equal(parsed.gate, "semantic");
-  assert.equal(parsed.status, "APPROVED");
-  const out = path.join(dir, ".quality", "semantic-gate");
-  assert.ok(exists(out, "semantic-result.json"));
-  assert.ok(exists(out, "semantic-result.md"));
-  assert.ok(fs.readdirSync(out).length >= 3, "a file with the raw provider responses");
-  assert.equal(readJson(out, "semantic-result.json").gate, "semantic");
-});
-
-test("semantic-gate: exit 1 for any status other than APPROVED", () => {
-  const dir = semanticProject();
-  const response = JSON.stringify({ gate: "semantic", status: "NEEDS_CHANGES", score: 10, threshold: 90 });
-  const result = semanticGate(dir, ["run", "--objective-file", "objective.md", "--provider", "mock", "--scope", "full", "--json"], { SEMANTIC_GATE_MOCK_RESPONSE: response });
-  assert.equal(result.status, 1, result.stdout + result.stderr);
-});
-
-test("semantic-gate: exit 2 for a provider error", () => {
-  const dir = semanticProject();
-  const result = semanticGate(dir, ["run", "--objective-file", "objective.md", "--scope", "full", "--json"]);
-  assert.equal(result.status, 2, result.stdout + result.stderr);
-});
-
-test("semantic-gate: exit 3 for a usage error and for a missing objective", () => {
-  const dir = semanticProject();
-  const scope = semanticGate(dir, ["run", "--objective-file", "objective.md", "--provider", "mock", "--scope", "nope"]);
-  assert.equal(scope.status, 3);
-  assert.match(scope.stderr, /scope must be changed, full, or paths/);
-  const objective = semanticGate(dir, ["run", "--provider", "mock"]);
-  assert.equal(objective.status, 3);
-  assert.match(objective.stderr, /Missing objective input/);
 });
 
 // --- the migrated changes are all accounted for ----------------------------------------------------------------

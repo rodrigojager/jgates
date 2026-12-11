@@ -47,7 +47,6 @@ export interface KnownSecret {
 /** The key names of the semantic-gate providers that use an API key (the CLI providers use their own login). */
 export const KNOWN_SECRETS: readonly KnownSecret[] = [
   { name: "ANTHROPIC_API_KEY", provider: "anthropic", alternates: ["CLAUDE_API_KEY"] },
-  { name: "GEMINI_API_KEY", provider: "gemini", alternates: ["GOOGLE_API_KEY"] },
   { name: "OPENAI_API_KEY", provider: "openai", alternates: [] },
   { name: "OPENCODE_API_KEY", provider: "opencode-api", alternates: [] },
   { name: "OPENROUTER_API_KEY", provider: "openrouter", alternates: [] },
@@ -112,7 +111,7 @@ export function knownSecret(name: string): KnownSecret | undefined {
 /** The name a provider's key has in the store (the provider of the first format, by its id). */
 function nameForLegacyProvider(provider: string): string {
   const normalized = provider.trim().toLowerCase();
-  const alias = normalized === "claude" || normalized === "claude-api" ? "anthropic" : normalized === "gemini-api" ? "gemini" : normalized;
+  const alias = normalized === "claude" || normalized === "claude-api" ? "anthropic" : normalized;
   const known = KNOWN_SECRETS.find((k) => k.provider === alias);
   if (known) return known.name;
   const derived = `${alias.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}_API_KEY`;

@@ -8,17 +8,6 @@ export interface RunCommandResult {
   stderr: string;
 }
 
-export function commandLine(command: string, args: string[]): string {
-  return [command, ...args].map(quoteArg).join(" ");
-}
-
-function quoteArg(arg: string): string {
-  if (/^[A-Za-z0-9_./:=@%+-]+$/.test(arg)) {
-    return arg;
-  }
-  return JSON.stringify(arg);
-}
-
 export function runCommand(
   command: string,
   args: string[],

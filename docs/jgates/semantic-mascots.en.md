@@ -9,9 +9,9 @@ each mascot is titled with what it does (its phase), with its status under it.
 
 | Mascot | Phase | Stages it shows |
 |---|---|---|
-| Atlas (compass) | Reconnaissance: map the code, its surfaces and trust boundaries, and plan the coverage | `reconnaissance`, `coverage-planning`, `semantic-context` |
+| Atlas (compass) | Reconnaissance: map the code, its surfaces and trust boundaries, and plan the coverage | `reconnaissance`, `coverage-planning`, `evidence-planning`, `semantic-context` |
 | Trace (serpent magnifier) | Coverage-led hunting: hunt for candidates and find the coverage gaps | `hunting`, `coverage-critic`, `coverage-pass`, `hunt`, `semantic-review` |
-| Verdict (gavel) | Candidate validation: try to refute each candidate against the source | `refutation`, `validate` |
+| Verdict (gavel) | Candidate validation: try to refute each candidate against the source | `refutation`, `challenge`, `validate` |
 | Fit (shape sorter) | Structured output: schema-shaped records and the ledger check | `structured-output`, or none (done by JGates) |
 | Seal (rubber stamp) | Independent verification: re-check the final records in a fresh context | `verification` |
 | Folio (report clipboard) | Target-neutral reporting: the readable report from the verified records | `reporting`, `report`, or none (done by JGates) |
@@ -27,9 +27,14 @@ Each stage belongs to exactly one mascot. A stage id is read without its module 
   re-checks every retained record in a fresh context, phase 5, Seal. Phases 4 (structured output) and 6 (reporting) are
   host code in JGates (it validates and writes the records, then derives the reports), so Fit and Folio usually own no
   model stage.
-- **General review** (the Semantic prompts in `semantic-gate/templates`, run by the `hunt` / `validate` stages of the
-  built-in investigation module): `hunt` examines and reports candidates (Trace), `validate` judges each candidate in a
-  fresh context (Verdict). The context-gathering step maps to Atlas. It has no independent verification.
+- **General review** (the three stages of its module, `jgates/src/core/semantic-modules/general-review`):
+  `evidence-planning` reads the subjects and plans what each dimension has to examine (Atlas), `hunting` tests the
+  planned hypotheses against the code and reports candidates (Trace), and `challenge` judges each candidate in a fresh
+  context (Verdict). It has no independent verification.
+- **Every run** starts with the step that prepares its scope, `semantic-context` (Atlas). The stages of the method take
+  the place of the review step, `semantic-review`, which goes to Trace when a run recorded no stage of its own. `hunt`
+  (Trace) and `validate` (Verdict) are the two stages of the generic investigation module of the executor, which none of
+  the listed methods uses.
 - A stage id that is not listed still gets one mascot, the closest phase: a verify-mode stage or a verification id goes to
   Seal, a report/summary id to Folio, an output/format/schema/record id to Fit, a `validate` stage or a
   refutation/critic id to Verdict, an id about recon/plan/context/scope to Atlas, anything else to Trace. A new module

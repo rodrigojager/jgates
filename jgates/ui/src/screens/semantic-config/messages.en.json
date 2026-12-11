@@ -13,7 +13,7 @@
   "semcfg_backend": "Provider and model",
   "semcfg_model": "Model",
   "semcfg_limits": "Saved limits",
-  "semcfg_limits_value": "{calls} calls, {seconds} s per call, {chars} context characters",
+  "semcfg_limits_value": "{calls} calls, {seconds} s per call",
   "semcfg_cost": "Cost per call",
   "semcfg_methods": "Methods",
   "semcfg_methods_none": "Select at least one method.",

@@ -11,7 +11,7 @@ import path from "node:path";
 const args = process.argv.slice(2);
 const option = (name) => args.find((a) => a.startsWith(`--fake-${name}=`))?.slice(`--fake-${name}=`.length) ?? null;
 if (args.includes("--version")) {
-  process.stdout.write("2.1.9 (Claude Code)\n");
+  process.stdout.write("2.1.169 (Claude Code)\n");
   process.exit(0);
 }
 const mode = option("mode") ?? "answer";

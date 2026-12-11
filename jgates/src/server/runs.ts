@@ -41,6 +41,18 @@ export interface RunJob {
   waiters: Set<() => void>;
 }
 
+/** The run ID of a job, read once from the first event its runner wrote (job.runId is only set when it ends). */
+const jobRunIds = new WeakMap<RunJob, string>();
+
+export function runIdOfJob(job: RunJob): string | null {
+  let known = job.runId ?? jobRunIds.get(job) ?? null;
+  if (!known) {
+    known = readEvents(job.eventsFile, { after: 0 }).events[0]?.runId ?? null;
+    if (known) jobRunIds.set(job, known);
+  }
+  return known;
+}
+
 const MAX_EVENTS = 5000;
 const MAX_LINE = 2000;
 const MAX_STDOUT = 32 * 1024 * 1024;

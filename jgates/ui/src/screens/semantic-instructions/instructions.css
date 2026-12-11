@@ -1,0 +1,60 @@
+/* AI review > Instructions. Tokens from theme/theme.css; the methods list is the file list of the other editors
+   (.file-item), the texts use the log block (.log) and the fields the form classes (forms/forms.css). */
+.semins-about-card { display: flex; flex-direction: column; gap: 10px; }
+.semins-about { gap: 6px 16px; }
+.semins-about dt { font-weight: 620; }
+.semins-problem-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; overflow-wrap: anywhere; }
+
+.semins-layout { display: grid; grid-template-columns: minmax(220px, 280px) minmax(0, 1fr); gap: 18px; align-items: start; }
+.semins-methods { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.semins-methods .file-item { align-items: center; flex-wrap: wrap; color: var(--ink); }
+.semins-methods .file-item[aria-current="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.semins-methods .file-item .grow { flex: 1 1 120px; overflow-wrap: anywhere; }
+/* The text every method gets is not a method: a line sets it apart from them. */
+.semins-all { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 8px; }
+
+.semins-detail { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.semins-detail-head { display: flex; flex-direction: column; gap: 4px; }
+/* The title takes the focus when a method is chosen, so the reading goes on there: a heading, not a control. */
+.semins-detail h2[tabindex]:focus, .semins-detail h2[tabindex]:focus-visible { outline: none; }
+.semins-entries { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.semins-entry { border: 1px solid var(--line); border-radius: 12px; background: var(--surface); min-width: 0; }
+.semins-entry[data-open="true"] { border-color: var(--focus); }
+.semins-entry-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; width: 100%; padding: 11px 14px; border-radius: 12px; text-align: left; color: var(--ink); }
+.semins-entry-head:hover { background: var(--mint); }
+.semins-entry[data-open="true"] > .semins-entry-head { border-radius: 12px 12px 0 0; }
+.semins-chevron { display: inline-flex; color: var(--muted); }
+.semins-chevron svg.icon { transition: transform .2s ease; }
+.semins-chevron.open svg.icon { transform: rotate(90deg); }
+.semins-entry-title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; flex: 1 1 220px; min-width: 0; }
+.semins-pills { gap: 6px; justify-content: flex-end; }
+.semins-entry-body { display: flex; flex-direction: column; gap: 14px; padding: 14px; border-top: 1px dashed var(--line); min-width: 0; }
+/* The actions close the entry, which already is a box: the bar keeps its places (secondary left, save right) without a second frame. */
+.semins-entry-body .action-bar { border: 0; border-radius: 0; padding: 0; background: transparent; }
+
+/* The method's own text: whole when short; a long one shows its first lines until it is unfolded. */
+.semins-default { max-height: none; overflow-wrap: anywhere; }
+.semins-default[data-collapsed="true"] { max-height: 132px; overflow: hidden; }
+.semins-modes { display: flex; flex-direction: column; gap: 8px; }
+.semins-mode-name { gap: 6px; }
+.semins-mode-hint { margin-left: 30px; }
+.semins-editor { width: 100%; min-height: 160px; padding: 10px; font: 12px/1.5 var(--mono); resize: vertical; }
+.semins-editor[readonly] { background-color: var(--bg); }
+.semins-editor:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+
+@media (max-width: 900px) {
+  .semins-layout { grid-template-columns: minmax(0, 1fr); }
+  /* On a narrow page the methods flow as chips above the parts instead of a tall column before them. */
+  .semins-methods { flex-direction: row; flex-wrap: wrap; gap: 6px; }
+  .semins-methods .file-item { width: auto; border-color: var(--line); }
+  .semins-methods .file-item .grow { flex: 0 1 auto; }
+  .semins-all { border-top: 0; margin-top: 0; padding-top: 0; }
+}
+@media (max-width: 700px) {
+  .semins-about { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  .semins-about dd + dt { margin-top: 8px; }
+  .semins-mode-hint { margin-left: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .semins-chevron svg.icon { transition: none; }
+}

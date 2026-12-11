@@ -17,7 +17,6 @@ const repo = path.resolve(here, "..", "..");
 const DIST = path.join(repo, "jgates", "dist");
 const MAIN = path.join(DIST, "cli", "main.js");
 const SG_DIST = path.join(repo, "semantic-gate", "dist");
-const SG_CLI = path.join(SG_DIST, "cli.js");
 const VENV_BIN = path.join(repo, ".venv", process.platform === "win32" ? "Scripts" : "bin");
 const PYTHON = path.join(VENV_BIN, process.platform === "win32" ? "python.exe" : "python");
 const require = createRequire(import.meta.url);
@@ -39,7 +38,7 @@ function homes() {
   const store = path.join(tmp("jgates-providers-store-"), "semantic-gate");
   const data = tmp("jgates-providers-data-");
   const env = { ...process.env, SEMANTIC_GATE_HOME: store, JGATES_HOME: data, JGATES_PYTHON: PYTHON, NO_COLOR: "1" };
-  for (const name of Object.keys(env)) if (/_API_KEY$|^SEMANTIC_GATE_(?!HOME$)|^LITELLM_|^OLLAMA_HOST$/.test(name)) delete env[name];
+  for (const name of Object.keys(env)) if (/_API_KEY$|^SEMANTIC_GATE_(?!HOME$)|^LITELLM_/.test(name)) delete env[name];
   return { store, data, env, config: path.join(store, "config.json") };
 }
 
@@ -181,15 +180,18 @@ test("a connection litellm-local with a base URL and a key of the store sends th
     assert.deepEqual(JSON.parse(saved).connections["litellm-local"], { type: "openai-compatible", baseUrl: gateway.url, model: "gateway-model-a", apiKeyEnv: "LITELLM_API_KEY", headers: { "X-Team": "core" } });
 
     const dir = project(h.env, ["provider: litellm-local", "timeoutSeconds: 60"]);
-    const r = await runAsync(MAIN, h.env, ["run", "--cwd", dir, "--no-interactive", "--json", "--only", "tool:builtin-pii", "--semantic"]);
-    assert.ok(r.doc, r.out + r.err);
-    assert.equal(r.doc.semantic.state, "completed", JSON.stringify(r.doc.semantic));
+    // The fake gateway is no reviewer (its answer is not an artifact of a stage), so the run does not complete: what
+    // this proves is where every call of the review went, with which key, header and model.
+    const r = await runAsync(MAIN, h.env, ["semantic", "run", "--cwd", dir, "--json"]);
+    assert.ok(r.doc?.semanticRun, r.out + r.err);
+    const review = r.doc.semanticRun.outcome;
     const calls = gateway.seen.filter((s) => s.method === "POST");
     assert.ok(calls.length >= 1, JSON.stringify(gateway.seen));
+    assert.equal(review.calls, calls.length);
     for (const call of calls) assert.deepEqual(call, { method: "POST", url: "/v1/chat/completions", auth: `Bearer ${value}`, team: "core", model: "gateway-model-a" });
-    assert.equal(r.doc.semantic.provider, "litellm-local");
-    assert.equal(r.doc.semantic.model, "gateway-model-a");
-    assert.deepEqual(r.doc.semantic.effective, {
+    assert.equal(review.provider, "litellm-local");
+    assert.equal(review.model, "gateway-model-a");
+    assert.deepEqual(review.effective, {
       provider: "litellm-local",
       kind: "connection",
       preferences: "used",
@@ -215,7 +217,7 @@ test("project > user > default holds field by field, and the state (GET /api/sem
   const dir = project(h.env, ["provider: openrouter", "model: project-model"]);
 
   process.env.SEMANTIC_GATE_HOME = h.store;
-  const { readSemanticState, runSemanticReview, loadGate } = await mod("adapters/semantic-gate/index.js");
+  const { readSemanticState } = await mod("adapters/semantic-gate/index.js");
   const { routes } = await mod("server/routes/semantic.js");
   const route = routes.find((r) => r.path === "/api/semantic");
   const answer = await route.handler({ server: { projectDir: dir } });
@@ -239,17 +241,21 @@ test("project > user > default holds field by field, and the state (GET /api/sem
 
   // The run hands the package the values of the project and of the user (the defaults stay with the package), and the
   // result carries the origins.
-  const real = await loadGate();
-  const gate = { ...real, collectGitReviewContext: async () => ({ ...real.defaultConfig, repoRoot: dir, changedFiles: [{ path: "a.js", diff: "+x\n", changeKinds: ["unstaged"] }], warnings: [], commandsExecuted: [], statusShort: "", diffStat: "", stagedDiffStat: "" }) };
+  const { buildSemanticPlan, executeSemanticRun } = await mod("core/semantic/index.js");
+  const runEnv = { ...h.env, TEAM_OPENROUTER_KEY: "not-a-real-key" };
+  const plan = buildSemanticPlan({ workspacePath: dir, home: h.data, env: runEnv });
+  assert.equal(plan.ready, true, JSON.stringify(plan.blockers));
   let seenConfig = null;
-  const outcome = await runSemanticReview(dir, { env: h.env }, { loadGate: async () => gate, callProvider: async (request) => ((seenConfig = request.config), { text: APPROVED, raw: null }) });
-  assert.equal(outcome.state, "completed", JSON.stringify(outcome));
+  const callTurn = async (request) => ((seenConfig = request.config), { text: "", toolCalls: [], usage: null, raw: null });
+  const result = await executeSemanticRun({ workspacePath: dir, home: h.data, env: runEnv, version: "0.0.0-test", plan, investigation: { deps: { callTurn } } });
+  const outcome = result.semanticRun.outcome;
+  assert.ok(seenConfig, JSON.stringify(outcome));
   assert.deepEqual([seenConfig.provider, seenConfig.baseUrl, seenConfig.model, seenConfig.apiKeyEnv], ["openrouter", "https://proxy.example.com/api/v1", "user-model", "TEAM_OPENROUTER_KEY"]);
   assert.equal(outcome.model, "user-model");
   assert.deepEqual(outcome.effective.model, { value: "user-model", origin: "user" });
   assert.deepEqual(outcome.effective.apiKeyEnv, { value: "TEAM_OPENROUTER_KEY", origin: "project" });
 
-  // The result is valid against the result schema with the new block.
+  // The result schema documents the block.
   const schema = JSON.parse(fs.readFileSync(path.join(repo, "jgates", "schemas", "result", "result.schema.json"), "utf8"));
   assert.ok(schema.properties.semantic.properties.effective, "the result schema documents semantic.effective");
 });
@@ -287,7 +293,7 @@ test("plain http to a host that is not loopback without confirmation, a header w
   const bearer = jgates(h.env, ["providers", "add", "hdr-gw", "--base-url", "https://gw.example.com/v1", "--header", "X-Forward=Bearer abc", "--json"]);
   assert.deepEqual(fieldsOf(bearer), [["headers.X-Forward", "CREDENTIAL_HEADER"]]);
 
-  for (const name of ["openai", "claude", "ollama", "command", "mock", "codex-cli"]) {
+  for (const name of ["openai", "claude", "mock", "codex-cli"]) {
     const r = jgates(h.env, ["providers", "add", name, "--base-url", "https://gw.example.com/v1", "--json"]);
     assert.deepEqual(fieldsOf(r), [["name", "NAME_COLLIDES"]], name);
   }
@@ -304,10 +310,11 @@ test("plain http to a host that is not loopback without confirmation, a header w
 
   // The project's own base URL follows the same rule (allowInsecureHttp: true confirms it).
   const dir = project(h.env, ["provider: openai-compatible", "baseUrl: http://10.20.30.40:4000/v1"]);
-  const state = jgates(h.env, ["run", "--cwd", dir, "--no-interactive", "--json", "--only", "tool:builtin-pii", "--semantic"]);
-  assert.ok(state.doc, state.out + state.err);
-  assert.equal(state.doc.semantic.state, "not-configured");
-  assert.match(state.doc.semantic.reason, /baseUrl is refused \(INSECURE_HTTP\)/);
+  const state = jgates(h.env, ["semantic", "plan", "--cwd", dir, "--json"]);
+  assert.ok(state.doc?.plan, state.out + state.err);
+  assert.equal(state.doc.plan.ready, false);
+  const invalid = state.doc.plan.blockers.find((b) => b.code === "SEMANTIC_SETTINGS_INVALID");
+  assert.match(invalid.message, /baseUrl is refused \(INSECURE_HTTP\)/);
 });
 
 test("removing a connection and resetting a provider; the other keys of config.json are kept on every write", () => {
@@ -359,14 +366,14 @@ yml("openrouter");
 const openrouter = adapter.readSemanticState(ws).effective;
 let setError = null;
 try { providers.setProvider("openrouter", { model: "x" }); } catch (e) { setError = e.code; }
-let called = false;
 yml("litellm-local");
-const outcome = await adapter.runSemanticReview(ws, { env: process.env }, { callProvider: async () => { called = true; return { text: "{}", raw: null }; } });
+const { buildSemanticPlan } = await import(${url("core/semantic/index.js")});
+const plan = buildSemanticPlan({ workspacePath: ws });
 process.stdout.write(JSON.stringify({
   before, code, blocked: providers.userPreferencesBlocked(),
   afterState: after.state, afterKind: after.effective.kind, afterPreferences: after.effective.preferences, afterProblem: after.problems.some((p) => /jgates ci uses only the project/.test(p)),
   openrouterModel: openrouter.model, openrouterBase: openrouter.baseUrl.origin, listed: providers.readPreferences().connections,
-  setError, called, outcomeState: outcome.state,
+  setError, planReady: plan.ready, planBlockers: plan.blockers.map((b) => b.code),
 }));
 `,
   );
@@ -384,8 +391,8 @@ process.stdout.write(JSON.stringify({
     openrouterBase: "default",
     listed: {},
     setError: "PREFERENCES_BLOCKED",
-    called: false,
-    outcomeState: "not-configured",
+    planReady: false,
+    planBlockers: ["SEMANTIC_SETTINGS_INVALID"],
   });
 });
 
@@ -423,26 +430,7 @@ test("providers test lists the models of a connection or of a provider with its 
 
 // ---- the two implementations --------------------------------------------------------------------------------------------------
 
-test("both packages share the preferences: semantic-gate uses what jgates wrote, jgates lists what semantic-gate wrote, with the same rules", async () => {
-  const h = homes();
-  const gateway = await fakeGateway();
-  try {
-    const value = "shared-key-B2v7Ls4Qd9";
-    assert.equal(jgates(h.env, ["providers", "add", "litellm-local", "--base-url", gateway.url, "--key-env", "LITELLM_API_KEY", "--header", "X-Team=shared"]).code, 0);
-    assert.equal(jgates(h.env, ["secrets", "set", "LITELLM_API_KEY"], { input: `${value}\n` }).code, 0);
-    const listed = await runAsync(SG_CLI, h.env, ["models", "list", "litellm-local", "--json"]);
-    assert.equal(listed.code, 0, listed.out + listed.err);
-    assert.deepEqual(listed.doc.map((m) => m.id), ["gateway-model-a", "gateway-model-b"]);
-    assert.deepEqual(gateway.seen, [{ method: "GET", url: "/v1/models", auth: `Bearer ${value}`, team: "shared", model: null }]);
-  } finally {
-    await gateway.close();
-  }
-  const sgSet = spawnSync(process.execPath, [SG_CLI, "config", "set", "connections", JSON.stringify({ "from-sg": { type: "openai-compatible", baseUrl: "https://sg.example.com/v1", model: "m1" } })], { encoding: "utf8", env: h.env });
-  assert.equal(sgSet.status, 0, sgSet.stderr);
-  const list = jgates(h.env, ["providers", "list", "--json"]);
-  const fromSg = list.doc.providers.find((p) => p.name === "from-sg");
-  assert.deepEqual([fromSg.kind, fromSg.baseUrl, fromSg.model, fromSg.apiKeyEnv], ["connection", { value: "https://sg.example.com/v1", origin: "user" }, { value: "m1", origin: "user" }, { value: "FROM_SG_API_KEY", origin: "default" }]);
-
+test("both packages have the same table of providers and the same rules for a base URL and a header", async () => {
   // The same table of providers and the same verdicts on the same inputs.
   const jg = await mod("core/providers/index.js");
   const sg = await import(pathToFileURL(path.join(SG_DIST, "config.js")).href);

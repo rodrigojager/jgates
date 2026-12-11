@@ -9,7 +9,6 @@ import { SnapshotError } from "../../core/snapshot/index.js";
 import type { RunEvent } from "../../core/events/index.js";
 import { buildAgentContext } from "../../core/agent-context/index.js";
 import { RunProgress, formatElapsed, paint, terminalStyle, type Paint, type TerminalStyle } from "../terminal.js";
-import { readSemanticState, semanticHook } from "../../adapters/semantic-gate/index.js";
 import { ADAPTER_ID, selectionFromOptions } from "../../adapters/quality-bridge/index.js";
 import { BuiltinError } from "../../builtin/index.js";
 import { ROOT_FILE } from "../../core/config/load/index.js";
@@ -243,7 +242,6 @@ export const command: CommandModule = {
     { name: "disable-iac", type: "boolean", get description() { return tr("run_option_disable_iac"); } },
     { name: "run-project-tests", type: "boolean", get description() { return tr("run_option_run_project_tests"); } },
     { name: "enable-coverage", type: "boolean", get description() { return tr("run_option_enable_coverage"); } },
-    { name: "semantic", type: "boolean", get description() { return tr("run_option_semantic"); } },
     { name: "no-cache", type: "boolean", get description() { return tr("run_option_no_cache"); } },
     { name: "waiver", type: "string", get description() { return tr("run_option_waiver"); } },
     { name: "no-waivers", type: "boolean", get description() { return tr("run_option_no_waivers"); } },
@@ -358,8 +356,6 @@ async function runOnce(ctx: CommandContext, holder: { result: RunResult | null }
     const noWaivers = ctx.options["no-waivers"] === true;
     if (noWaivers && flagWaivers.length > 0) return usage("NO_WAIVERS_WITH_WAIVER", "run_no_waivers_with_waiver");
     const noCache = ctx.options["no-cache"] === true;
-    // The semantic gate is an optional integration: only this flag asks for it, never a profile or a template.
-    const semantic = semanticHook(ctx.options.semantic === true);
     const waiverFile = loadWaiverFile(path.join(workspacePath, WAIVERS_FILE));
     // The project's file first, then every --waiver: the first match wins. A file that cannot be read is reported by the run.
     const waivers = flagWaivers.length > 0 ? combineWaivers(waiverFile.waivers, flagWaivers) : undefined;
@@ -385,7 +381,7 @@ async function runOnce(ctx: CommandContext, holder: { result: RunResult | null }
     // A commit that cannot be written as a snapshot stops the run before anything starts (no run is left).
     const execute = async (options: RunOptions): Promise<RunResult | number> => {
       try {
-        return await withCancellation((signal) => executeRun({ ...options, ...(noCache ? { cache: false } : {}), ...(semantic ? { semantic } : {}), ...(waivers ? { waivers } : {}), ...(noWaivers ? { noWaivers: true } : {}), ...runControls(signal, failFast, eventsFile, progress) }));
+        return await withCancellation((signal) => executeRun({ ...options, ...(noCache ? { cache: false } : {}), ...(waivers ? { waivers } : {}), ...(noWaivers ? { noWaivers: true } : {}), ...runControls(signal, failFast, eventsFile, progress) }));
       } catch (error) {
         if (!(error instanceof SnapshotError)) throw error;
         const commit = options.plan?.scope.head ?? "-";
@@ -412,7 +408,6 @@ async function runOnce(ctx: CommandContext, holder: { result: RunResult | null }
     const selection = choseGates ? resolveGateSelection(workspacePath, { ...(selectionProfile !== undefined ? { profile: selectionProfile } : {}), ...(gatesOverride ? { gates: gatesOverride } : {}) }) : null;
     const gates: GateKind[] = selection?.gates ?? ["quality"];
     if (ctx.options["dry-run"] === true || gates.includes("semantic")) {
-      if (semantic && gates.includes("semantic")) return usage("OPTION_NOT_SUPPORTED", "run_semantic_flag_with_gates", { name: "--semantic" });
       const semanticChoices = semanticFlags(ctx);
       if (!semanticChoices.ok) return usage(semanticChoices.code, semanticChoices.key, semanticChoices.params);
       const combined = gates.includes("quality") && gates.includes("semantic");
@@ -449,18 +444,8 @@ async function runOnce(ctx: CommandContext, holder: { result: RunResult | null }
         attachQuality: str(ctx, "quality") ?? null,
       });
       if (ctx.options["dry-run"] === true) {
-        const advisory = semantic ? readSemanticState(workspacePath) : null;
-        const advisoryReview = advisory ? { requested: true, state: advisory.state, problems: advisory.problems } : undefined;
-        if (ctx.json) {
-          writeJson(ctx, { schemaVersion: 1, status: "OK", tool: "jgates", version: ctx.version, plan: gatePlan, ...(advisoryReview ? { advisoryReview } : {}) });
-        } else {
-          gatePlanText(ctx, gatePlan);
-          if (advisoryReview) {
-            const state = t(`run_advisory_state_${advisoryReview.state}`);
-            ctx.stdout(`${t("run_text_advisory_review", { state })}\n`);
-            for (const problem of advisoryReview.problems) ctx.stdout(`  - ${problem}\n`);
-          }
-        }
+        if (ctx.json) writeJson(ctx, { schemaVersion: 1, status: "OK", tool: "jgates", version: ctx.version, plan: gatePlan });
+        else gatePlanText(ctx, gatePlan);
         return 0;
       }
       if (!combined) return runSemanticOnly(ctx, gatePlan, eventsFile, style);
@@ -613,11 +598,6 @@ async function runOnce(ctx: CommandContext, holder: { result: RunResult | null }
       }
       for (const s of result.stages) ctx.stdout(`${stageLine(style, s)}\n`);
       for (const line of findingLines(result, t)) ctx.stdout(`${line}\n`);
-      if (result.semantic) {
-        const c = result.semantic.conclusion;
-        const detail = c ? ` (${String(c.status)}, ${String(c.score)})` : result.semantic.reason ? ` (${result.semantic.reason})` : "";
-        ctx.stdout(`${t("run_text_semantic", { state: result.semantic.state, detail })}\n`);
-      }
       ctx.stdout(`${t("run_text_run", { runId: result.runId })}\n${t("run_text_folder", { path: result.runDir })}\n`);
       // Where to go next: the file to fix from (for a person or an agent), the full result, the same summary on demand.
       const duration = Date.parse(result.finishedAt) - Date.parse(result.startedAt);

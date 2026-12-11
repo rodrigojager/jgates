@@ -177,7 +177,7 @@ export interface SemanticScopeResolution {
     /** scope-only: conclusions hold only for the declared and examined scope. */
     claim: "scope-only" | "repository-applicable";
   };
-  /** true when the files a context-only review reads on disk are the target's content. */
+  /** true when the files a review reads on disk are the target's content. */
   workingTreeMatchesTarget: boolean;
   blockers: ScopeBlocker[];
   warnings: ScopeBlocker[];

@@ -38,7 +38,8 @@
 .icon-action[aria-pressed="true"] svg.icon { fill: currentColor; fill-opacity: .18; }
 /* The tooltip opens towards the inside of the page: from the button's right edge leftwards (most icon actions sit at the
    right of a row or a header), so it never pushes the page sideways; a long label wraps. */
-.icon-action[data-tip]:hover::after, .icon-action[data-tip]:focus-visible::after { content: attr(data-tip); position: absolute; bottom: calc(100% + 7px); right: 0; background: var(--ink); color: var(--surface); font-size: 11px; font-weight: 550; line-height: 1.3; padding: 4px 8px; border-radius: 6px; width: max-content; max-width: 260px; white-space: normal; text-align: left; z-index: 30; pointer-events: none; }
+.icon-action[data-tip]:is(:hover, :focus-visible, :focus-within)::after { content: attr(data-tip); position: absolute; bottom: calc(100% + 7px); right: 0; background: var(--ink); color: var(--surface); font-size: 11px; font-weight: 550; line-height: 1.3; padding: 4px 8px; border-radius: 6px; width: max-content; max-width: 260px; white-space: normal; text-align: left; z-index: 30; pointer-events: none; }
+.top-actions .icon-action[data-tip]::after { top: calc(100% + 7px); bottom: auto; }
 .icon-action[aria-expanded="true"] { background: var(--mint); border-color: var(--accent); color: var(--accent); }
 
 /* Fold: one line that opens in place; its chevron turns. */

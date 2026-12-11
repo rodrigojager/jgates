@@ -10,9 +10,9 @@ Quality, cada mascote tem como título o que faz (a sua fase), com o seu status 
 
 | Mascote | Fase | Etapas que mostra |
 |---|---|---|
-| Atlas (bússola) | Reconhecimento: mapear o código, suas superfícies e fronteiras de confiança, e planejar a cobertura | `reconnaissance`, `coverage-planning`, `semantic-context` |
+| Atlas (bússola) | Reconhecimento: mapear o código, suas superfícies e fronteiras de confiança, e planejar a cobertura | `reconnaissance`, `coverage-planning`, `evidence-planning`, `semantic-context` |
 | Trace (lupa-serpente) | Caça guiada pela cobertura: caçar candidatos e achar as lacunas de cobertura | `hunting`, `coverage-critic`, `coverage-pass`, `hunt`, `semantic-review` |
-| Verdict (martelo de juiz) | Validação dos candidatos: tentar refutar cada candidato pelo código-fonte | `refutation`, `validate` |
+| Verdict (martelo de juiz) | Validação dos candidatos: tentar refutar cada candidato pelo código-fonte | `refutation`, `challenge`, `validate` |
 | Fit (caixa de encaixe) | Saída estruturada: registros no formato do esquema e a conferência do registro de cobertura | `structured-output`, ou nenhuma (feita pelo JGates) |
 | Seal (carimbo) | Verificação independente: reconferir os registros finais em contexto novo | `verification` |
 | Folio (prancheta de relatório) | Relatório neutro quanto ao alvo: o relatório legível a partir dos registros verificados | `reporting`, `report`, ou nenhuma (feita pelo JGates) |
@@ -28,9 +28,14 @@ vira `hunting`).
   reconfere cada registro mantido em contexto novo, fase 5, o Seal. As fases 4 (saída estruturada) e 6 (relatório) são
   código do JGates (ele valida e grava os registros e depois gera os relatórios), então o Fit e o Folio em geral não têm
   etapa de modelo.
-- **Revisão geral** (os prompts do Semantic em `semantic-gate/templates`, executados pelas etapas `hunt` / `validate` do
-  módulo de investigação embutido): `hunt` examina e reporta candidatos (Trace), `validate` julga cada candidato em
-  contexto novo (Verdict). A etapa de coleta de contexto vai para o Atlas. Ela não tem verificação independente.
+- **Revisão geral** (as três etapas do módulo dela, `jgates/src/core/semantic-modules/general-review`):
+  `evidence-planning` lê os assuntos e planeja o que cada dimensão precisa examinar (Atlas), `hunting` testa as
+  hipóteses planejadas contra o código e reporta candidatos (Trace), e `challenge` julga cada candidato em contexto
+  novo (Verdict). Ela não tem verificação independente.
+- **Toda execução** começa pela etapa que prepara o escopo, `semantic-context` (Atlas). As etapas do método ocupam o
+  lugar da etapa de revisão, `semantic-review`, que vai para o Trace quando a execução não registrou nenhuma etapa
+  própria. `hunt` (Trace) e `validate` (Verdict) são as duas etapas do módulo de investigação genérico do executor, que
+  nenhum dos métodos listados usa.
 - Um id de etapa que não está na lista também recebe um mascote, o da fase mais próxima: etapa em modo de verificação ou id
   de verificação vai para o Seal, id de relatório/resumo para o Folio, id de saída/formato/esquema/registro para o Fit,
   etapa `validate` ou id de refutação/crítica para o Verdict, id sobre reconhecimento/plano/contexto/escopo para o Atlas, o

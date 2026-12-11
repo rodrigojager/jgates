@@ -65,4 +65,4 @@ O `jgates pii check` encontra dados pessoais nos arquivos do próximo commit sem
 
 ## As skills
 
-O repositório traz três skills: `jgates/skill/SKILL.md` (o ciclo do `jgates`, inclusive o `jgates ci`), `use-jgates-quality` e `use-jgates-semantic` (os comandos de cada componente). Um agente nunca edita a política de CI nem o hash dela para fazer um job passar. Os comandos do JGates seguem o contrato acima; o semantic gate entra só quando pedido (veja [semantic gate](semantic-gate.pt-BR.md)).
+O repositório traz dois skills: `jgates/skill/SKILL.md` (o ciclo do `jgates`, inclusive o `jgates ci` e a revisão por IA) e `use-jgates-quality` (os comandos do componente `quality-gate`). Um agente nunca edita a política de CI nem o hash dela para fazer um job passar. Os comandos do JGates seguem o contrato acima; o semantic gate entra só quando pedido (veja [semantic gate](semantic-gate.pt-BR.md)).

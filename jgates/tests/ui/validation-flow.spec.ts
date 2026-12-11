@@ -87,6 +87,46 @@ const storedRequest = (page: Page) => page.evaluate((key) => JSON.parse(window.s
 const seedRequest = (page: Page, request: Record<string, unknown>) => page.evaluate(([key, value]) => window.sessionStorage.setItem(key, value), [REQUEST_KEY, JSON.stringify(request)] as const);
 const flow = (page: Page) => page.getByRole("navigation", { name: "Passos da validação" });
 
+for (const { width, colorScheme } of [{ width: 1280, colorScheme: "light" }, { width: 375, colorScheme: "dark" }] as const) {
+  test(`checkboxes and radios keep a 24 px target with a compact indicator at ${width} px in ${colorScheme}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.emulateMedia({ colorScheme });
+    await withServer(page, async ({ base }) => {
+      await seedRequest(page, { gates: "quality", profile: "minimal", target: "full" });
+      await open(page, base, "/validations/choose");
+      await page.getByTestId("profile-fold").locator("summary").press("Enter");
+      await page.getByTestId("customize").locator("summary").press("Enter");
+
+      const radio = page.locator('input[name="vch-profile"]:checked');
+      const checkbox = page.getByRole("checkbox", { name: /^Tamanho de arquivo/ });
+      for (const control of [checkbox, radio]) {
+        await expect(control).toBeVisible();
+        const indicator = await control.evaluate((input) => getComputedStyle(input, "::before").width);
+        expect(indicator).toBe("16px");
+        await expect(control).toHaveCSS("width", "24px");
+        await expect(control).toHaveCSS("height", "24px");
+      }
+
+      await expect(checkbox).toBeChecked();
+      // The corner is outside the indicator and still activates the control.
+      await checkbox.click({ position: { x: 1, y: 1 } });
+      await expect(checkbox).not.toBeChecked();
+      await checkbox.press("Space");
+      await expect(checkbox).toBeChecked();
+      await expect(checkbox).toHaveCSS("outline-style", "solid");
+
+      const selected = await radio.getAttribute("value");
+      await radio.press("ArrowDown");
+      await expect(radio).not.toHaveAttribute("value", selected!);
+      await expect(radio).toBeFocused();
+      await expect(radio).toHaveCSS("outline-style", "solid");
+
+      await page.emulateMedia({ forcedColors: "active" });
+      await expect(radio).toHaveCSS("appearance", "auto");
+    });
+  });
+}
+
 test("the Plano step of Nova validação checks and stores the choices like Continuar", async ({ page }) => {
   await withServer(page, async ({ base }) => {
     // A folder target without a folder: the step does not leave the screen, as the disabled Continuar does not.

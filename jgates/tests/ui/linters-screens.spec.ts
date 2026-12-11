@@ -108,6 +108,19 @@ test("the tools catalogue groups the engine's tools by section and group, and 't
     await expect(group.locator('[data-adapter="rumdl"] [data-testid="catalog-tier"]')).toHaveAttribute("data-tier", "extended");
     await expect(group.locator('[data-adapter="rumdl"] [data-testid="catalog-purpose"]')).not.toBeEmpty();
 
+    // A shared layout utility must not put the expanded panel beside its summary.
+    const bodyBelowTitle = await group.evaluate((details) => {
+      details.classList.add("row");
+      try {
+        const title = details.querySelector("summary")!.getBoundingClientRect();
+        const body = details.querySelector('[data-testid="catalog-card"]')!.getBoundingClientRect();
+        return body.top >= title.bottom;
+      } finally {
+        details.classList.remove("row");
+      }
+    });
+    expect(bodyBelowTitle).toBe(true);
+
     // The search box looks through the whole catalogue and opens the groups.
     await page.getByRole("searchbox", { name: "Buscar ferramenta ou linguagem" }).pressSequentially("rumdl");
     await expect(page.locator('[data-testid="catalog-card"][data-adapter="rumdl"]')).toBeVisible();
@@ -178,7 +191,10 @@ test("the review collapses the 'will run' list by area with a count on each head
     await expect(area).not.toHaveAttribute("open", "");
     await expect(area.getByTestId("plan-item").first()).toBeHidden();
     await area.locator("summary").press("Enter");
-    await expect(area.locator('[data-testid="plan-item"]').first()).toBeVisible();
+    const item = area.getByTestId("plan-item").first();
+    await expect(item).toBeVisible();
+    const [title, body] = await Promise.all([area.locator("summary").boundingBox(), item.boundingBox()]);
+    expect(body!.y).toBeGreaterThanOrEqual(title!.y + title!.height);
   });
 });
 

@@ -7,7 +7,6 @@ import {
   load, loadGate, readJson, recordingScript, runInvestigation, setupWorkspace, usage,
 } from "../../tests/v2/fixtures/semantic-executor/helpers.mjs";
 
-const { runSemanticReview } = await load("adapters/semantic-gate/index.js");
 const { providerToolBackend } = await load("core/semantic-executor/backends.js");
 const { BudgetMeter, estimateTokens } = await load("core/semantic-executor/budget.js");
 const { readSemanticRun } = await load("core/semantic/index.js");
@@ -41,7 +40,7 @@ function fakeAgent(ws, { inputTokens = 1200, outputTokens = 150, turns } = {}) {
   };
   fs.writeFileSync(script, [
     'if (process.argv.includes("--version")) {',
-    '  console.log("2.1.9 (Claude Code)");',
+    '  console.log("2.1.169 (Claude Code)");',
     '  process.exit(0);',
     '}',
     'for await (const chunk of process.stdin) {}',
@@ -99,34 +98,6 @@ test("15: a delayed tool-loop turn observes abort at the deadline and its late a
   assert.equal(recorded.tokens.input, attempt.estimatedInput);
   assert.equal(recorded.tokens.output, 0);
   assert.equal(recorded.tokens.reported, false);
-});
-
-test("15: the attached advisory passes an aborting signal to the provider", async (t) => {
-  const ws = workspace(t);
-  setOneSecondTimeout(ws);
-  fs.appendFileSync(path.join(ws.dir, sourcePath), "export const changed = true;\n");
-  const { signal: parent } = new AbortController();
-  const signals = [];
-  let aborted = false;
-  let lateReply;
-  const outcome = await runSemanticReview(ws.dir, { env: ws.env, signal: parent }, {
-    callProvider(request) {
-      signals.push(request.signal);
-      request.signal?.addEventListener("abort", () => { aborted = true; }, { once: true });
-      lateReply = delay(1500, { text: '{"status":"APPROVED","score":100}', raw: null });
-      return lateReply;
-    },
-  });
-  await lateReply;
-  assert.equal(signals.length, 1);
-  assert.ok(signals[0] instanceof AbortSignal);
-  assert.notEqual(signals[0], parent);
-  assert.equal(aborted, true);
-  assert.equal(parent.aborted, false);
-  assert.equal(outcome.state, "timeout");
-  assert.match(outcome.reason, /timed out|timeout|no answer within|tempo limite/i);
-  assert.equal(outcome.calls, 1);
-  assert.ok(!outcome.conclusion || outcome.conclusion.status !== "APPROVED");
 });
 
 async function runBudgetedTurn(maxTokens) {

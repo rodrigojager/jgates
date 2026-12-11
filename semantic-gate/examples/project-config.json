@@ -1,8 +1,0 @@
-{
-  "threshold": 90,
-  "includeUntracked": true,
-  "maxContextChars": 160000,
-  "contextStrategy": "auto",
-  "outputDir": ".quality/semantic-gate"
-}
-

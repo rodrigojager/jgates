@@ -17,7 +17,7 @@ import "./config-profiles.css";
 
 // Regras e configuração: the profiles first, then the index of every configuration screen (they are no longer in the
 // menu), then the editor of the profile on screen. Its path is the configuration area's own.
-export const screen: ScreenMeta = { id: "config-profiles", path: "/config", area: "config", navLabel: "cfgp_nav", navPath: "/config", order: 40, icon: "sliders" };
+export const screen: ScreenMeta = { id: "config-profiles", path: "/config", area: "config", navLabel: "cfgp_nav", navPath: "/config", order: 40, icon: "settings" };
 
 interface Area {
   id: string;
@@ -64,7 +64,7 @@ const indexGroups = (): Array<{ id: string; title: string; areas: Area[] }> => [
     areas: [
       { id: "yaml", icon: "doc", href: "#/config/yaml?file=jgates.yml", title: t("cfgp_hub_yaml_title"), text: t("cfgp_hub_yaml_text") },
       // The guided form of any configuration file or tool (screen config-form), the controls the YAML screen lacks.
-      { id: "form", icon: "sliders", href: "#/config/form", title: t("cfgp_hub_form_title"), text: t("cfgp_hub_form_text") },
+      { id: "form", icon: "settings", href: "#/config/form", title: t("cfgp_hub_form_title"), text: t("cfgp_hub_form_text") },
     ],
   },
 ];
@@ -145,7 +145,7 @@ export default function ConfigProfilesScreen() {
   if (diagnostics) {
     return (
       <div className="stack">
-        <PageHeader icon="sliders" title={t("cfgp_title")} purpose={t("cfgp_lead")} />
+        <PageHeader icon="settings" title={t("cfgp_title")} purpose={t("cfgp_lead")} />
         <ConfigDiagnostics
           diagnostics={diagnostics}
           onRetry={() => {
@@ -174,7 +174,7 @@ export default function ConfigProfilesScreen() {
   return (
     <div className="stack" aria-busy={list.reloading || view.reloading}>
       <PageHeader
-        icon="sliders"
+        icon="settings"
         title={t("cfgp_title")}
         purpose={t("cfgp_lead")}
         actions={

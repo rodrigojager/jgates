@@ -1,15 +1,18 @@
-// The agent CLIs the semantic gate can drive (claude-code, codex-cli, opencode, gemini-cli): whether each one is
+// The agent CLIs the semantic gate can drive (claude-code, codex-cli, opencode, antigravity-cli): whether each one is
 // installed (path, version), whether it is logged in, the models it offers, and how to open its own login.
 //
 // Rules:
 //  - JGates never logs in and never reads a credential. The login state comes from the CLI's own status command
-//    (`claude auth status`, `codex login status`, `opencode auth list`), run with a short timeout; gemini has no
-//    status command, so only the presence of its credential file (or of a key variable) is checked, never the content.
+//    (`claude auth status`, `codex login status`, `opencode auth list --standalone`, `agy login --status`), run with
+//    a short timeout. Antigravity's status line names the account: only the state and the login method are kept.
+//    OpenCode answers on a private server: its background service is the person's own, and JGates never starts it.
 //  - Only configuration files are read, for the model the user set in the CLI itself (~/.codex/config.toml `model`,
-//    ~/.claude/settings.json `model`, opencode.json `model`, ~/.gemini/settings.json `model.name`).
+//    ~/.claude/settings.json `model`). Antigravity's models are exactly the ones `agy models` lists for the account,
+//    with the effort in the model name; OpenCode's are exactly the ones it lists in the environment a review runs
+//    with (see cliEnvOf), where its own configuration files are not loaded.
 //  - Every argument is a constant of this file: no user text ever reaches a command line or a shell. On Windows the
-//    npm shims (.cmd) run through node with the shim's script, any other .cmd/.bat through `cmd.exe /d /s /c` with
-//    quoted constant arguments.
+//    npm shims (.cmd) run through node with the shim's script, or as the program the shim starts (OpenCode 2), any
+//    other .cmd/.bat through `cmd.exe /d /s /c` with quoted constant arguments.
 //  - Every command is bounded in time; a CLI that hangs is killed (with its process tree on Windows) and reported as
 //    "unknown" with the reason TIMEOUT.
 // The login opens a new visible terminal running the CLI's own login command (Windows `start`, macOS Terminal,
@@ -21,16 +24,16 @@ import os from "node:os";
 import path from "node:path";
 import { parse as parseJsonc } from "jsonc-parser";
 import { PROVIDER_CATALOG_TTL_MS } from "./catalog.js";
+import { antigravityHomeEnv, jgatesAntigravityHome, prepareJgatesAntigravityHome } from "./antigravity-home.js";
+import { jgatesCodexHome, jgatesCodexLoginCommand, prepareJgatesCodexHome } from "./codex-home.js";
+import { jgatesOpencodeConfigDir, opencodeEnv, prepareJgatesOpencodeConfigDir } from "./opencode-home.js";
 
-export const CLI_PROVIDER_IDS = ["claude-code", "codex-cli", "opencode", "gemini-cli"] as const;
+export const CLI_PROVIDER_IDS = ["claude-code", "codex-cli", "opencode", "antigravity-cli"] as const;
 export type CliProviderId = (typeof CLI_PROVIDER_IDS)[number];
 export type LoginState = "logged-in" | "not-logged-in" | "unknown";
 /** Why a login state is what it is: the source of the answer, or why there is none. */
 export type LoginReason =
   | "STATUS_COMMAND"
-  | "CREDENTIAL_FILE"
-  | "KEY_VARIABLE"
-  | "NO_CREDENTIAL_FOUND"
   | "NOT_INSTALLED"
   | "TIMEOUT"
   | "COMMAND_FAILED"
@@ -47,8 +50,8 @@ interface CliSpec {
   id: CliProviderId;
   name: string;
   command: string;
-  /** The CLI's own status command, or null when it has none (gemini). */
-  statusArgs: readonly string[] | null;
+  /** The CLI's own status command. */
+  statusArgs: readonly string[];
   loginArgs: readonly string[];
   install: string;
   /** Model names the CLI accepts, offered when the CLI cannot list its own (aliases, not dated ids). */
@@ -82,21 +85,26 @@ const SPECS: Record<CliProviderId, CliSpec> = {
     id: "opencode",
     name: "OpenCode",
     command: "opencode",
-    statusArgs: ["auth", "list"],
+    // On a private server, as every OpenCode command JGates runs. Without --standalone OpenCode 2 asks its background
+    // service, which it starts with the person's whole setup when it is not running, and which then keeps the folder
+    // it was asked from in use (a staged folder could no longer be removed).
+    statusArgs: ["auth", "list", "--standalone"],
     loginArgs: ["auth", "login"],
-    install: "npm install -g opencode-ai",
+    // OpenCode 2 (the only one a review accepts); opencode-ai is OpenCode 1.
+    install: "npm install -g @opencode/cli",
+    suggested: [],
+    modelsArgs: ["models", "--standalone"],
+  },
+  "antigravity-cli": {
+    id: "antigravity-cli",
+    name: "Antigravity CLI",
+    command: "agy",
+    statusArgs: ["login", "--status"],
+    loginArgs: ["login"],
+    // Google's own install script, one per shell (https://antigravity.google/docs/install/).
+    install: process.platform === "win32" ? "irm https://antigravity.google/cli/install.ps1 | iex" : "curl -fsSL https://antigravity.google/cli/install.sh | bash",
     suggested: [],
     modelsArgs: ["models"],
-  },
-  "gemini-cli": {
-    id: "gemini-cli",
-    name: "Gemini CLI",
-    command: "gemini",
-    statusArgs: null,
-    loginArgs: [],
-    install: "npm install -g @google/gemini-cli",
-    suggested: ["pro", "flash", "flash-lite", "auto"],
-    modelsArgs: null,
   },
 };
 
@@ -238,12 +246,33 @@ export function npmShimTarget(file: string): string | null {
   return isFile(target) ? target : null;
 }
 
+/**
+ * The program an npm .cmd shim starts directly (`"%dp0%\node_modules\...\opencode.exe" %*`), when it is one and the
+ * file exists: a package that ships a native binary (OpenCode 2) has no script for node to run.
+ */
+export function npmShimBinary(file: string): string | null {
+  if (!/\.cmd$/i.test(file)) return null;
+  let text: string;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+  // The whole line is the program and the arguments it passes on: a shim that runs a script with a node.exe next to it is not one.
+  const match = /^[ \t]*"%~?dp0%?\\([^"\r\n]+?\.exe)"[ \t]+%\*[ \t]*$/im.exec(text);
+  if (!match?.[1]) return null;
+  const target = path.join(path.dirname(file), match[1].replace(/\\/g, path.sep));
+  return isFile(target) ? target : null;
+}
+
 /** How a resolved executable is started without a shell: the program, its arguments and whether they are verbatim. */
 export function spawnPlan(file: string, args: readonly string[], platform: NodeJS.Platform = process.platform, env: NodeJS.ProcessEnv = process.env): { program: string; args: string[]; verbatim: boolean } {
   for (const arg of args) if (!SAFE_ARG.test(arg)) throw new Error(`refused argument: ${arg}`);
   if (platform === "win32" && /\.(cmd|bat)$/i.test(file)) {
     const target = npmShimTarget(file);
     if (target) return { program: process.execPath, args: [target, ...args], verbatim: false };
+    const binary = npmShimBinary(file);
+    if (binary) return { program: binary, args: [...args], verbatim: false };
     // Not an npm shim: cmd.exe runs it. The path comes from PATH and the arguments are constants; a path with a
     // character cmd.exe would expand inside quotes is refused.
     if (/["%^!\r\n]/.test(file)) throw new Error("refused path");
@@ -377,7 +406,10 @@ function textStatus(text: string, code: number | null): Parsed {
   return { state: "unknown", reason: code === 0 ? "UNRECOGNIZED_OUTPUT" : "COMMAND_FAILED", method: null };
 }
 
-/** `opencode auth list`: one line per stored credential, then "N credentials"; "0 credentials" when none. */
+/**
+ * `opencode auth list`. OpenCode 2: one line per login (`<provider>  <label>  stored`), or "No authenticated
+ * integrations" when there is none. OpenCode 1: one line per stored credential, then "N credentials".
+ */
 export function parseOpencodeStatus(r: RunResult): Parsed {
   const early = failed(r);
   if (early) return early;
@@ -386,8 +418,35 @@ export function parseOpencodeStatus(r: RunResult): Parsed {
   const lines = text.split("\n").map((l) => l.trim()).filter(Boolean);
   const entries = lines.filter((l) => /\b(oauth|api|stored|env|environment|wellknown|key)\s*$/i.test(l));
   if (entries.length > 0 || (count && Number(count[1]) > 0)) return { state: "logged-in", reason: "STATUS_COMMAND", method: null };
-  if ((count && Number(count[1]) === 0) || /\bno\s+credentials?\b/i.test(text)) return { state: "not-logged-in", reason: "STATUS_COMMAND", method: null };
+  if ((count && Number(count[1]) === 0) || /\bno\s+credentials?\b|\bno\s+authenticated\s+integrations\b/i.test(text)) return { state: "not-logged-in", reason: "STATUS_COMMAND", method: null };
   return { state: "unknown", reason: r.code === 0 ? "UNRECOGNIZED_OUTPUT" : "COMMAND_FAILED", method: null };
+}
+
+/**
+ * `agy login --status`: exit code 0 and "Signed in as <account> (<method>)." when signed in, 1 otherwise. The account
+ * is never kept: only the state and the method between the parentheses. An exit code 1 that is a usage error (a
+ * version without the option) says nothing about the login.
+ */
+export function parseAntigravityStatus(r: RunResult): Parsed {
+  const early = failed(r);
+  if (early) return early;
+  const text = `${plainText(r.stdout)}\n${plainText(r.stderr)}`;
+  const signedOut = /\bnot\s+(signed|logged)\s+in\b|\bnot\s+authenticated\b|\bno\s+credentials?\b/i.test(text);
+  if (r.code === 0 && !signedOut && /\b(signed|logged)\s+in\b/i.test(text)) {
+    return { state: "logged-in", reason: "STATUS_COMMAND", method: methodLabel(/\(([^()\r\n]+)\)\s*\.?\s*$/m.exec(text)?.[1]) };
+  }
+  const usageError = /\bflag\b|\busage\b|\bunknown\s+(command|option)\b/i.test(text);
+  if (signedOut || (r.code === 1 && !usageError)) return { state: "not-logged-in", reason: "STATUS_COMMAND", method: null };
+  return { state: "unknown", reason: r.code === 0 ? "UNRECOGNIZED_OUTPUT" : "COMMAND_FAILED", method: null };
+}
+
+/** `agy models`: a progress line, then one model per line as `<name><TAB><title>`. The names, in the order printed. */
+export function parseAntigravityModels(stdout: string): string[] {
+  return plainText(stdout)
+    .split("\n")
+    .filter((l) => l.includes("\t"))
+    .map((l) => (l.split("\t")[0] ?? "").trim())
+    .filter((name) => MODEL_ID.test(name));
 }
 
 /** `opencode models`: one provider/model id per line. */
@@ -450,21 +509,6 @@ function opencodeCatalog(stdout: string): Record<string, string[]> | null {
   }
 }
 
-/** OpenCode 1 emits one model ID followed by its JSON metadata with --verbose. */
-function opencodeVerboseCatalog(stdout: string): Record<string, string[]> {
-  const variants: Record<string, string[]> = Object.create(null);
-  for (const [, id, json] of plainText(stdout).matchAll(/^([^\s{}"]+\/[^\s{}"]+)\s*\n(\{[\s\S]*?^\})/gm)) {
-    if (!id || !json || !MODEL_ID.test(id)) continue;
-    try {
-      const meta = JSON.parse(json);
-      variants[id] = optionIds(Object.keys(meta?.variants ?? {}));
-    } catch {
-      // Keep other models when one record is incomplete.
-    }
-  }
-  return variants;
-}
-
 /** The top-level `model = "..."` of a Codex config.toml (before the first [table]). */
 export function codexConfigModel(text: string): string | null {
   for (const line of text.split(/\r?\n/)) {
@@ -518,31 +562,14 @@ export function configuredModel(id: CliProviderId, env: NodeJS.ProcessEnv = proc
       const dir = env.CLAUDE_CONFIG_DIR && env.CLAUDE_CONFIG_DIR.trim() !== "" ? env.CLAUDE_CONFIG_DIR : path.join(home, ".claude");
       return jsonModel(path.join(dir, "settings.json"), (d) => d.model);
     }
-    case "opencode": {
-      const base = env.XDG_CONFIG_HOME && env.XDG_CONFIG_HOME.trim() !== "" ? env.XDG_CONFIG_HOME : path.join(home, ".config");
-      for (const name of ["opencode.json", "opencode.jsonc", "config.json"]) {
-        const found = jsonModel(path.join(base, "opencode", name), (d) => d.model);
-        if (found) return found;
-      }
+    case "opencode":
+      // A review runs OpenCode without the person's own configuration files (see cliEnvOf), so the model one of them
+      // names is not the model a review would use, and may belong to a provider only that file defines.
       return null;
-    }
-    case "gemini-cli":
-      return jsonModel(path.join(home, ".gemini", "settings.json"), (d) => {
-        const model = d.model;
-        if (typeof model === "string") return model;
-        return model !== null && typeof model === "object" ? (model as Record<string, unknown>).name : undefined;
-      });
+    case "antigravity-cli":
+      // The models offered are exactly the ones `agy models` lists for the account: no file adds one.
+      return null;
   }
-}
-
-/** Gemini CLI has no status command: a key variable or its OAuth credential file present means logged in (the content is never read). */
-export function geminiLogin(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): Parsed & { checkedWith: string } {
-  for (const name of ["GEMINI_API_KEY", "GOOGLE_API_KEY"]) {
-    if ((env[name] ?? "").trim() !== "") return { state: "logged-in", reason: "KEY_VARIABLE", method: name, checkedWith: name };
-  }
-  const file = path.join(homeOf(env, platform), ".gemini", "oauth_creds.json");
-  if (isFile(file)) return { state: "logged-in", reason: "CREDENTIAL_FILE", method: "Google", checkedWith: file };
-  return { state: "unknown", reason: "NO_CREDENTIAL_FOUND", method: null, checkedWith: file };
 }
 
 // ---- the status ------------------------------------------------------------------------------------------------------------
@@ -586,11 +613,49 @@ export function dropCliStatusEntry(id: CliProviderId): void {
   for (const key of detectionInflight.keys()) if (key.startsWith(prefix)) detectionInflight.delete(key);
 }
 
-export function commandLineOf(spec: CliSpec): CliCommandLine {
-  return { command: spec.command, args: [...spec.loginArgs], display: [spec.command, ...spec.loginArgs].join(" ") };
+/**
+ * The environment JGates starts a CLI with: Codex gets the JGates Codex home (its login, status and models are those of
+ * JGates reviews, not the person's own ~/.codex); Antigravity gets the JGates Antigravity home as its home folder (no
+ * rules, skills, hooks or MCP servers of the person; its login is in the system keyring, so it is the person's own);
+ * OpenCode gets the environment of a review, whole (the JGates OpenCode configuration folder, no configuration of the
+ * project, and only the variables a review process gets: its login is in its own data folder, so it is the person's
+ * own, and the models it lists are the ones a review can use); every other CLI the caller's environment as it is.
+ */
+export function cliEnvOf(id: CliProviderId, env: NodeJS.ProcessEnv, platform: NodeJS.Platform = process.platform): NodeJS.ProcessEnv {
+  if (id === "opencode") {
+    try {
+      return opencodeEnv(env, prepareJgatesOpencodeConfigDir({ env, platform }));
+    } catch {
+      // A folder JGates cannot prepare (a customization someone put there): the status still asks with that folder; a
+      // review refuses to run with it and says why.
+      return opencodeEnv(env, jgatesOpencodeConfigDir({ env, platform }));
+    }
+  }
+  if (id === "antigravity-cli") {
+    try {
+      return antigravityHomeEnv(env, prepareJgatesAntigravityHome({ env, platform }), platform);
+    } catch {
+      // A folder JGates cannot prepare (a customization someone put there): the status still asks with that folder; a
+      // review refuses to run with it and says why.
+      return antigravityHomeEnv(env, jgatesAntigravityHome({ env, platform }), platform);
+    }
+  }
+  if (id !== "codex-cli") return env;
+  try {
+    return { ...env, CODEX_HOME: prepareJgatesCodexHome({ env, platform }) };
+  } catch {
+    // A folder JGates cannot prepare (an instruction file someone put there): the status still asks that folder; a
+    // review refuses to run with it and says why.
+    return { ...env, CODEX_HOME: jgatesCodexHome({ env, platform }) };
+  }
 }
 
-async function listedModels(spec: CliSpec, file: string, run: CliRunner, env: NodeJS.ProcessEnv, platform: NodeJS.Platform, timeoutMs: number, version: string | null, cwd?: string): Promise<{ list: string[] | null; problem: CliModels["problem"] } & Pick<CliModels, "reasoningEfforts" | "cliEfforts" | "variants">> {
+export function commandLineOf(spec: CliSpec, env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): CliCommandLine {
+  const display = spec.id === "codex-cli" ? jgatesCodexLoginCommand(jgatesCodexHome({ env, platform }), platform) : [spec.command, ...spec.loginArgs].join(" ");
+  return { command: spec.command, args: [...spec.loginArgs], display };
+}
+
+async function listedModels(spec: CliSpec, file: string, run: CliRunner, env: NodeJS.ProcessEnv, platform: NodeJS.Platform, timeoutMs: number, cwd?: string): Promise<{ list: string[] | null; problem: CliModels["problem"] } & Pick<CliModels, "reasoningEfforts" | "cliEfforts" | "variants">> {
   const deadline = Date.now() + timeoutMs;
   const ask = (args: readonly string[]) => run(file, args, { env, timeoutMs: Math.max(1, deadline - Date.now()), platform, cwd });
   const ok = (r: RunResult) => !r.timedOut && r.error === null && r.code === 0;
@@ -600,16 +665,24 @@ async function listedModels(spec: CliSpec, file: string, run: CliRunner, env: No
     return { list: null, problem: null, ...(efforts.length ? { cliEfforts: efforts } : {}) };
   }
   if (!spec.modelsArgs) return { list: null, problem: null };
-  const openCode2 = spec.id === "opencode" && Number(version?.split(".")[0]) >= 2;
+  if (spec.id === "antigravity-cli") {
+    // Exactly what `agy models` prints for the account, in its order: the effort is part of each name.
+    const r = await ask(spec.modelsArgs);
+    if (r.timedOut) return { list: null, problem: "TIMEOUT" };
+    if (r.error !== null || r.code !== 0) return { list: null, problem: "COMMAND_FAILED" };
+    const names = parseAntigravityModels(r.stdout);
+    return names.length > 0 ? { list: names, problem: null } : { list: null, problem: "UNRECOGNIZED_OUTPUT" };
+  }
   if (spec.id === "opencode") {
-    const detailed = await ask(openCode2 ? ["api", "model.list", "--standalone"] : ["models", "--verbose"]);
+    // The catalog of its private server, with the variants of each model; the plain list when that gives nothing.
+    const detailed = await ask(["api", "model.list", "--standalone"]);
     if (detailed.timedOut) return { list: null, problem: "TIMEOUT" };
     if (ok(detailed)) {
-      const variants = openCode2 ? opencodeCatalog(detailed.stdout) : opencodeVerboseCatalog(detailed.stdout);
+      const variants = opencodeCatalog(detailed.stdout);
       if (variants && Object.keys(variants).length > 0) return { list: Object.keys(variants).sort(), problem: null, variants };
     }
   }
-  const r = await ask(openCode2 ? [...spec.modelsArgs, "--standalone"] : spec.modelsArgs);
+  const r = await ask(spec.modelsArgs);
   let list: string[] | null = null;
   let problem: CliModels["problem"] = null;
   if (r.timedOut) problem = "TIMEOUT";
@@ -642,32 +715,29 @@ interface Detected {
 }
 
 async function statusOf(spec: CliSpec, options: Required<Pick<CliStatusOptions, "timeoutMs" | "modelsTimeoutMs" | "models">> & { env: NodeJS.ProcessEnv; platform: NodeJS.Platform; runner: CliRunner; cwd: string | undefined }): Promise<Detected> {
-  const { env, platform, runner, cwd } = options;
+  const { platform, runner, cwd } = options;
+  // The person's environment, for the model they set in the CLI itself; the CLI's own commands run with the
+  // environment JGates gives it (Codex: the JGates Codex home, so the login shown is the one reviews use).
+  const personEnv = options.env;
+  const env = cliEnvOf(spec.id, personEnv, platform);
   const file = resolveCliExecutable(spec.command, env, platform);
-  const base = { id: spec.id, name: spec.name, command: spec.command, loginCommand: commandLineOf(spec), install: spec.install };
+  const base = { id: spec.id, name: spec.name, command: spec.command, loginCommand: commandLineOf(spec, env, platform), install: spec.install };
   if (!file) {
     const status: CliProviderStatus = { ...base, installed: false, path: null, version: null, login: { state: "unknown", reason: "NOT_INSTALLED", method: null, checkedWith: null }, models: null, checkedAt: new Date().toISOString() };
     return { status, answered: true };
   }
   const versionRun = runner(file, ["--version"], { env, timeoutMs: options.timeoutMs, platform });
-  const statusRun = spec.statusArgs ? runner(file, spec.statusArgs, { env, timeoutMs: options.timeoutMs, platform }) : null;
+  const statusRun = runner(file, spec.statusArgs, { env, timeoutMs: options.timeoutMs, platform });
   const versionOf = (r: RunResult) => r.timedOut || r.error !== null ? null : parseVersion(`${r.stdout}\n${r.stderr}`);
-  const list = (version: string | null) => listedModels(spec, file, runner, env, platform, options.modelsTimeoutMs, version, cwd);
-  const modelsRun = !options.models ? null : spec.id === "opencode" ? versionRun.then((r) => list(versionOf(r))) : list(null);
+  const modelsRun = !options.models ? null : listedModels(spec, file, runner, env, platform, options.modelsTimeoutMs, cwd);
   const [versionResult, statusResult, modelsResult] = await Promise.all([versionRun, statusRun, modelsRun]);
 
-  let login: CliLogin;
-  if (spec.id === "gemini-cli") {
-    const g = geminiLogin(env, platform);
-    login = { state: g.state, reason: g.reason, method: g.method, checkedWith: g.checkedWith };
-  } else {
-    const parsed = spec.id === "claude-code" ? parseClaudeStatus(statusResult as RunResult) : spec.id === "codex-cli" ? parseCodexStatus(statusResult as RunResult) : parseOpencodeStatus(statusResult as RunResult);
-    login = { ...parsed, checkedWith: [spec.command, ...(spec.statusArgs ?? [])].join(" ") };
-  }
+  const parseStatus = { "claude-code": parseClaudeStatus, "codex-cli": parseCodexStatus, opencode: parseOpencodeStatus, "antigravity-cli": parseAntigravityStatus }[spec.id];
+  const login: CliLogin = { ...parseStatus(statusResult), checkedWith: [spec.command, ...spec.statusArgs].join(" ") };
 
   let models: CliModels | null = null;
   if (options.models) {
-    const configured = configuredModel(spec.id, env, platform);
+    const configured = configuredModel(spec.id, personEnv, platform);
     const fromCli = modelsResult?.list ?? null;
     const offered = fromCli ?? [...spec.suggested];
     const merged = [...new Set([...(configured ? [configured.model] : []), ...offered])];
@@ -689,7 +759,8 @@ async function statusOf(spec: CliSpec, options: Required<Pick<CliStatusOptions, 
   const answered =
     !versionResult.timedOut &&
     versionResult.error === null &&
-    (statusResult === null || spec.id === "gemini-cli" || (!statusResult.timedOut && statusResult.error === null)) &&
+    !statusResult.timedOut &&
+    statusResult.error === null &&
     (models === null || models.problem === null);
   return { status: { ...base, installed: true, path: file, version, login, models, checkedAt: new Date().toISOString() }, answered };
 }
@@ -803,34 +874,45 @@ const LINUX_TERMINALS: ReadonlyArray<{ program: string; before: readonly string[
 
 /** How a terminal running `command` is opened on the platform, or null when no terminal is known. */
 export function terminalPlan(spec: CliSpec, platform: NodeJS.Platform, env: NodeJS.ProcessEnv): { program: string; args: string[]; verbatim: boolean; method: string } | null {
-  const line = commandLineOf(spec);
+  const line = commandLineOf(spec, env, platform);
   for (const arg of [line.command, ...line.args]) if (!SAFE_ARG.test(arg)) throw new Error(`refused argument: ${arg}`);
+  const typed = [line.command, ...line.args].join(" ");
+  // Codex logs in to the JGates Codex home (env carries it, see cliEnvOf): a terminal that does not inherit the
+  // environment gets it on its command line.
+  const codexHome = spec.id === "codex-cli" && env.CODEX_HOME ? env.CODEX_HOME : null;
   const title = `JGates - ${spec.name} login`;
   if (platform === "win32") {
-    // cmd /c start "<title>" cmd /k <cli> <args>: a new console window that stays open after the login. Every word is
-    // a constant of this file.
-    return { program: env.ComSpec ?? "cmd.exe", args: ["/d", "/c", "start", `"${title}"`, "cmd.exe", "/k", line.display], verbatim: true, method: "windows-start" };
+    // cmd /c start "<title>" cmd /k <cli> <args>: a new console window that stays open after the login and inherits
+    // this environment. Every word is a constant of this file.
+    return { program: env.ComSpec ?? "cmd.exe", args: ["/d", "/c", "start", `"${title}"`, "cmd.exe", "/k", typed], verbatim: true, method: "windows-start" };
   }
   if (platform === "darwin") {
+    // Terminal.app starts a fresh shell: the variable goes in the script, quoted for sh and then for AppleScript.
+    const script = codexHome ? `export CODEX_HOME='${codexHome.replace(/'/g, `'\\''`)}'; ${typed}` : typed;
     return {
       program: "osascript",
-      args: ["-e", `tell application "Terminal" to do script "${line.display}"`, "-e", 'tell application "Terminal" to activate'],
+      args: ["-e", `tell application "Terminal" to do script "${script.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`, "-e", 'tell application "Terminal" to activate'],
       verbatim: false,
       method: "macos-terminal",
     };
   }
+  const prefix = codexHome ? ["env", `CODEX_HOME=${codexHome}`] : [];
   for (const terminal of LINUX_TERMINALS) {
-    if (resolveCliExecutable(terminal.program, env, platform)) return { program: terminal.program, args: [...terminal.before, line.command, ...line.args], verbatim: false, method: terminal.program };
+    if (resolveCliExecutable(terminal.program, env, platform)) return { program: terminal.program, args: [...terminal.before, ...prefix, line.command, ...line.args], verbatim: false, method: terminal.program };
   }
   return null;
 }
 
 /** Opens a new visible terminal running the CLI's own login command; JGates itself never logs in. */
 export async function openLoginTerminal(id: CliProviderId, options: { env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform; spawner?: TerminalSpawner } = {}): Promise<LoginTerminalResult> {
-  const env = options.env ?? process.env;
   const platform = options.platform ?? process.platform;
+  const own = options.env ?? process.env;
+  // Antigravity keeps its login in the system keyring, not in its home: `agy login` runs in the person's own
+  // environment, exactly as they would type it, and the JGates Antigravity home then sees that login. OpenCode keeps
+  // its login in its data folder, which a review shares with the person: `opencode auth login` runs the same way.
+  const env = id === "antigravity-cli" || id === "opencode" ? own : cliEnvOf(id, own, platform);
   const spec = SPECS[id];
-  const command = commandLineOf(spec);
+  const command = commandLineOf(spec, env, platform);
   const plan = terminalPlan(spec, platform, env);
   if (!plan) return { provider: id, opened: false, method: null, command, reason: "NO_TERMINAL" };
   const spawner = options.spawner ?? terminalSpawnerOverride ?? defaultTerminalSpawner;

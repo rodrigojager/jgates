@@ -4,6 +4,8 @@
 
 The interface follows the language chosen in Preferences (Português do Brasil or English). Long screens are grouped and collapsed with counts, every disabled control says why it is disabled, every dialog starts on its first field, and every screen also works at 375 px wide and with the keyboard only.
 
+During a validation, **Follow run** appears to the left of the branch in the top bar when you leave the live run page. Once the result is ready, **View results** opens the latest validation report. The shortcut disappears after you see the result, including when you watch the run finish on the live page.
+
 ## Home, Workspace and Environment
 
 **Home** shows the active workspace and suggests the next step. The doctor card shows prerequisites that need attention, and recent results link back to their reports. The workspace switcher opens or changes workspaces.
@@ -163,6 +165,16 @@ Logs open in UTF-8 pages with sensitive values masked. Results and History use t
 ## AI reviews and ASVS
 
 Use **Review with AI > New review** to choose the provider, scope and methods and preview the review. **Review with AI > History** opens past reviews and reports. **Review with AI > Providers and keys** manages user-level defaults and connections. See [AI review setup](semantic-gate.en.md). **Validate > ASVS coverage** shows the evidence collected for each requirement. See [the ASVS coverage guide](asvs-coverage.en.md).
+
+### Instructions of the review methods
+
+**Review with AI > Instructions** shows what each review method is told and lets you change it for the project without editing files by hand. Choose a method on the left; its parts are listed in the order a review uses them: the objective, the criteria (the general review has them), each stage and the extra instructions of the method. **All methods** holds one text that every stage of every method gets. Each part says whether it uses the default text or is customized.
+
+Open a part to read its default text and write yours. For a stage, choose between **Add after the default** and **Replace the default**; both can exist at once. Extra instructions are always added. **Save** writes the file, **Discard changes** drops what you typed, and **Restore the default** deletes the file after a confirmation. What you typed and did not save stays while you move between parts and methods, and is lost when you leave the screen.
+
+The answer format of each stage and the safety limits cannot be changed, because JGates checks every answer against that format and relies on those limits to keep a review safe. A text the server refuses is not saved, and the reason appears beside the part. A file with a problem is listed at the top of the screen and blocks every AI review until you correct the text, restore the default or delete the file. A file that changed on disk after the screen read it is never overwritten. Each result records which parts were customized.
+
+The files live in `.jgates/ai-review/` and are meant to be versioned with the project. In governed mode the screen is read-only. The preview of a new review says which methods have customized instructions and links to this screen. See [Customizing what the AI checks](semantic-methods.en.md#customizing-what-the-ai-checks) for the files and their rules.
 
 ## Preferences, Storage and About
 

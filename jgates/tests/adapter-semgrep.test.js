@@ -263,7 +263,7 @@ test("a rule id repeated across files is reported and blocks the plan", () => {
   }
 });
 
-test("with Semgrep absent from the tools image the stage is blocked and the decision is incomplete, never passed", () => {
+test("with Semgrep absent from the tools image the plan names it as a blocker and the run is refused, never passed", () => {
   const p = project({ JGATES_PYTHON: path.join(os.tmpdir(), "jgates-no-such-venv", "bin", "python"), JGATES_IMAGE_JSON: imageJsonWithout("semgrep") }, { withSemgrep: false });
   try {
     const planned = p.plan();
@@ -271,14 +271,21 @@ test("with Semgrep absent from the tools image the stage is blocked and the deci
     const item = p.item(planned);
     assert.equal(item.availability.status, "unavailable");
     assert.match(item.availability.reason, /jgates setup/);
-    assert.ok(planned.doc.plan.warnings.some((w) => w.code === "TOOL_MISSING"));
+    // The plan names the missing tool as a blocker of this item (the plan says so before anything runs).
+    const blockers = planned.doc.plan.blockers ?? [];
+    assert.ok(blockers.some((b) => b.code === "TOOL_UNAVAILABLE" && (b.items ?? []).includes("semgrep#sast") && /jgates setup/.test(b.message)), JSON.stringify(blockers));
+    // A required tool that cannot run makes the plan not approvable: the run is refused before anything runs, and
+    // never passes.
     const ran = p.run();
-    assert.equal(ran.code, 2, ran.out + ran.err);
-    assert.equal(ran.doc.decision, "incomplete");
-    const stage = ran.doc.stages.find((s) => s.id === "semgrep#sast");
-    assert.equal(stage.state, "blocked");
-    assert.match(stage.reason, /jgates setup/);
-    assert.deepEqual(found(ran.doc), []);
+    assert.equal(ran.code, 3, ran.out + ran.err);
+    assert.equal(ran.doc.code, "PLAN_NOT_APPROVABLE");
+    assert.equal(ran.doc.executed, false);
+    assert.notEqual(ran.doc.decision, "passed");
+    assert.deepEqual(ran.doc.blockers.flatMap(({ items }) => items ?? []), ["semgrep#sast"]);
+    for (const blocker of ran.doc.blockers) {
+      assert.equal(blocker.code, "TOOL_UNAVAILABLE");
+      assert.match(blocker.message, /jgates setup/);
+    }
   } finally {
     p.cleanup();
   }

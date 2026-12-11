@@ -12,7 +12,7 @@ import { isAlive, signalTree } from "../../core/runner/tree.js";
 import { listSequences, requestSequenceCancel } from "../../core/sequence/index.js";
 import { translator } from "../../i18n/index.js";
 import { HttpError, refuse } from "../http.js";
-import { JOB_ID_PATTERN, RUN_ID_PATTERN, jobView, type RunJob } from "../runs.js";
+import { JOB_ID_PATTERN, RUN_ID_PATTERN, jobView, runIdOfJob, type RunJob } from "../runs.js";
 import type { RouteDefinition, ServerContext } from "../types.js";
 import { PLAN_HASH_PATTERN, findPlan } from "./plans.js";
 
@@ -65,19 +65,10 @@ function jobOf(server: ServerContext, id: string) {
   return job;
 }
 
-/** The run ID of a job, read once from the first event its runner wrote (job.runId is only set when it ends). */
-const jobRunIds = new WeakMap<RunJob, string>();
-
-/** The running job of this server that executes `runId`, if any: a run followed by its run ID is cancelled as that job. */
+/** The running job of this server that executes the stored run. */
 function jobOfRun(server: ServerContext, runId: string): RunJob | null {
   const job = server.runs.active;
-  if (!job) return null;
-  let known = job.runId ?? jobRunIds.get(job) ?? null;
-  if (!known) {
-    known = readEvents(job.eventsFile, { after: 0 }).events[0]?.runId ?? null;
-    if (known) jobRunIds.set(job, known);
-  }
-  return known === runId ? job : null;
+  return job && runIdOfJob(job) === runId ? job : null;
 }
 
 const sequenceOfRunCache = new WeakMap<ServerContext, Map<string, { sequenceId: string | null; at: number }>>();

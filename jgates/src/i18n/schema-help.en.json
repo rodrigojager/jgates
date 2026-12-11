@@ -46,7 +46,7 @@
   "h_17632ec2b4a2": "Keeps only candidates whose check digits (CPF, CNPJ) or Luhn sum (credit-card) are valid. Default false.",
   "h_b72fa5919e3b": "Masks the matched value in every report. Default true; the built-in detector never reports raw values, so false is refused.",
   "h_c51774670499": "Observation only. Content correction is not available in the built-in detector.",
-  "h_681b1fc314f4": "External PII tools, defined once and used by name (extensions.semantic-gate.masking.tools). Each one runs without a shell on a temporary copy of the files and reports with the status line of jgates/schemas/pii/mask-tool-status.schema.json.",
+  "h_af6f9cd72c98": "External PII tools, defined once and used by name (fix.tools). Each one runs without a shell on a temporary copy of the files and reports with the status line of jgates/schemas/pii/mask-tool-status.schema.json.",
   "h_83832cf22baf": "jgates pii check and jgates pii fix: the external tools that detect and correct personal data in the project files, the files they cover and how long the originals are kept. The built-in detector only detects: without a tool here, jgates pii fix changes nothing.",
   "h_662d2497cb95": "Ids of tools defined in tools, run in this order (mode check in jgates pii check, mode fix in jgates pii fix).",
   "h_391897c7bab4": "Globs of the files covered (relative to the project). Default [\"**\"].",

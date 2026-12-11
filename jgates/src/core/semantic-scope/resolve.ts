@@ -582,7 +582,7 @@ export function resolveWithWorkspace(options: ResolveScopeOptions): { resolution
     }
   }
 
-  // 9. Does the working tree hold the target's content for what a context-only review reads from disk?
+  // 9. Does the working tree hold the target's content for what a review reads from disk?
   let matches = target.kind !== "commit";
   if (target.kind === "commit") {
     const head = git.repository ? git.head : null;

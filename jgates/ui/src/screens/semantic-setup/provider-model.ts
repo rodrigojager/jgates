@@ -69,8 +69,8 @@ export interface SemanticInfo {
 }
 
 /** The CLI providers in the order the cards show them. */
-export const CLI_IDS = ["claude-code", "codex-cli", "opencode", "gemini-cli"] as const;
-const CLI_NAMES: Record<string, string> = { "claude-code": "Claude Code", "codex-cli": "Codex CLI", opencode: "OpenCode", "gemini-cli": "Gemini CLI" };
+export const CLI_IDS = ["claude-code", "codex-cli", "opencode", "antigravity-cli"] as const;
+const CLI_NAMES: Record<string, string> = { "claude-code": "Claude Code", "codex-cli": "Codex CLI", opencode: "OpenCode", "antigravity-cli": "Antigravity CLI" };
 
 /** The name a person reads for a provider id (a CLI, an API provider) or a connection name (shown as it is). */
 export function providerLabel(id: string): string {
@@ -134,7 +134,7 @@ export function apiReadiness(entry: ProviderEntry, secret: SecretView | undefine
   return set ? "ready" : "key";
 }
 
-/** A provider the project can be saved with: ready, or a login the CLI cannot confirm (gemini has no status command). */
+/** A provider the project can be saved with: ready, or a login the CLI could not confirm (its status command gave no answer). */
 export const savable = (r: Readiness): boolean => r === "ready" || r === "unknown" || r === "local";
 
 /**

@@ -5,17 +5,18 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-// Configurable masking of the semantic-gate context (extensions.semantic-gate.masking and include) and the external
-// PII tools of .jgates/pii.yml (core/mask-tools). The review context is a stub and the provider is a fake that records
-// the prompt it would send: no git, no model, no tokens. The prompt itself is built by the semantic-gate package.
+// Configurable masking of what an AI review reads (extensions.semantic-gate.masking, include and excludes) and the
+// external PII tools of .jgates/pii.yml (core/mask-tools). The reviews run in-process with a scripted model that
+// records every text it receives: no model, no tokens.
 // Every sensitive-looking literal is assembled from parts at run time, so the repository gates do not flag this source.
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const DIST = path.resolve(here, "..", "dist");
-const load = (rel) => import(pathToFileURL(path.join(DIST, rel)).href);
-const { runSemanticReview, readSemanticState, loadGate } = await load("adapters/semantic-gate/index.js");
+const ROOT = path.resolve(here, "..", "..");
+const fixtures = await import(pathToFileURL(path.join(ROOT, "tests", "v2", "fixtures", "semantic-executor", "helpers.mjs")).href);
+const { load, recordingScript, runInvestigation, setupWorkspace, usage } = fixtures;
+const { readSemanticState } = await load("adapters/semantic-gate/index.js");
 const { maskText, defaultMaskRules } = await load("adapters/semantic-gate/mask.js");
-const { serializeFile, deserializeFile } = await load("adapters/semantic-gate/masking.js");
+const { buildSemanticPlan } = await load("core/semantic/index.js");
 const tools = await load("core/mask-tools/index.js");
 
 const tmp = (prefix) => fs.mkdtempSync(path.join(os.tmpdir(), prefix));
@@ -31,25 +32,6 @@ const VALUES = {
 };
 const SECRET_LINE = `${join("api", "_key")} = "${VALUES.secretValue}"`;
 const PRIVATE_KEY = [join("-----BEGIN ", "RSA PRIVATE", " KEY-----"), "MIIBOgIBAAJBAKj34GkxFhD90vcNLYLInFEX6Ppy1tPf9Cnzj4p4WGeKLs1Pt8Qu", join("-----END ", "RSA PRIVATE", " KEY-----")].join("\n");
-
-const APPROVED = JSON.stringify({ status: "APPROVED", score: 100, findings: [], hardBlockers: [], requiredFixPlan: [], approvalNotes: "fake" });
-
-function contextOf(files) {
-  return {
-    repoRoot: "/repo",
-    scope: "changed",
-    paths: [],
-    excludes: [],
-    includes: [],
-    ignoreFiles: [],
-    statusShort: files.map((f) => ` M ${f.path}`).join("\n"),
-    diffStat: "",
-    stagedDiffStat: "",
-    commandsExecuted: [],
-    changedFiles: files.map((f) => ({ changeKinds: ["unstaged"], ...f })),
-    warnings: [],
-  };
-}
 
 /** The fake external tool: one script, the behavior chosen by its first argument. */
 function writeToolScript(dir) {
@@ -88,7 +70,6 @@ switch (mode) {
   case "create": fs.writeFileSync(path.join(dir, "new.txt"), "x"); status({}); break;
   case "delete": fs.rmSync(first); status({}); break;
   case "unresolved": status({ detected: true, changed: false, counts: { [label]: 1 } }); break;
-  case "markers": fs.writeFileSync(first, fs.readFileSync(first, "utf8").replaceAll("@@jgates-mask-part", "@@gone")); status({ detected: true, changed: true, counts: { x: 1 } }); break;
   case "touch-other": fs.appendFileSync(path.join(dir, "b.txt"), "y"); status({ detected: true, changed: true, counts: { x: 1 } }); break;
   case "link": fs.symlinkSync(first, path.join(dir, "link.txt")); status({}); break;
   case "noop": status({}); break;
@@ -99,43 +80,49 @@ switch (mode) {
   return script;
 }
 
-/** A workspace with jgates.yml (the semantic block given as YAML lines) and, optionally, .jgates/pii.yml. */
+/**
+ * One review of a workspace with `files` (relative path -> text) and the semantic block given as YAML lines: the
+ * scripted model reads `read` (every file by default) and answers that it found nothing. Returns the outcome, the
+ * answer of each read and everything the provider received.
+ */
+async function review(files, { semantic = [], read = Object.keys(files) } = {}) {
+  const ws = setupWorkspace("jg-masking", files, { extra: semantic.map((l) => `    ${l}`) });
+  try {
+    const { script, requests } = recordingScript({
+      hunt: [
+        { toolCalls: read.map((p) => ({ name: "read_file", arguments: { path: p } })), usage: usage(10, 5) },
+        { text: JSON.stringify({ summary: "Clean.", examined: read }), usage: usage(10, 5) },
+      ],
+    });
+    const r = await runInvestigation(ws, { script });
+    const results = requests.flatMap((request) => request.messages).filter((m) => m.role === "tool").flatMap((m) => m.results);
+    const answers = Object.fromEntries(read.map((p, index) => [p, results[index]?.content ?? null]));
+    return { outcome: r.outcome, investigation: r.investigation, answers, sent: JSON.stringify(requests) };
+  } finally {
+    ws.cleanup();
+  }
+}
+
+/** A configuration folder with jgates.yml (the semantic block given as YAML lines) and, optionally, .jgates/pii.yml. */
 function project({ semantic = [], pii = null } = {}) {
   const dir = tmp("jgates-masking-");
   const aux = tmp("jgates-masking-aux-");
   const script = writeToolScript(aux);
-  const log = path.join(aux, "tool.log");
-  // The tool that hangs gets one second; the others have room for a slow machine.
-  const toolLine = (args) => `{ command: ${JSON.stringify(process.execPath)}, args: ${JSON.stringify([script, ...args])}, timeoutSeconds: ${args[0] === "sleep" ? 1 : 30} }`;
-  fs.writeFileSync(path.join(dir, "jgates.yml"), ["schemaVersion: 1", "extensions:", "  semantic-gate:", "    provider: command", "    model: fake-model", ...semantic.map((l) => `    ${l}`), ""].join("\n"));
+  const toolLine = (args) => `{ command: ${JSON.stringify(process.execPath)}, args: ${JSON.stringify([script, ...args])}, timeoutSeconds: 30 }`;
+  fs.writeFileSync(path.join(dir, "jgates.yml"), ["schemaVersion: 1", "extensions:", "  semantic-gate:", "    provider: mock", "    model: fake-model", ...semantic.map((l) => `    ${l}`), ""].join("\n"));
   if (pii) {
     fs.mkdirSync(path.join(dir, ".jgates"));
-    const lines = ["schemaVersion: 1", "tools:", ...Object.entries(pii).map(([id, args]) => `  ${id}: ${typeof args === "string" ? args : toolLine([...args.slice(0, 1), log, ...args.slice(1)])}`)];
+    const lines = ["schemaVersion: 1", "tools:", ...Object.entries(pii).map(([id, args]) => `  ${id}: ${typeof args === "string" ? args : toolLine([...args.slice(0, 1), "", ...args.slice(1)])}`)];
     fs.writeFileSync(path.join(dir, ".jgates", "pii.yml"), `${lines.join("\n")}\n`);
   }
-  const prompts = [];
   return {
     dir,
-    log,
-    prompts,
-    toolRuns: () => (fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []),
-    async review(files) {
-      const real = await loadGate();
-      const gate = { ...real, collectGitReviewContext: async () => contextOf(files) };
-      const callProvider = async (request) => {
-        prompts.push(request.prompt);
-        return { text: APPROVED, raw: null };
-      };
-      return runSemanticReview(dir, { env: process.env }, { loadGate: async () => gate, callProvider });
-    },
     cleanup() {
       fs.rmSync(dir, { recursive: true, force: true });
       fs.rmSync(aux, { recursive: true, force: true });
     },
   };
 }
-
-const sampleFile = (text, file = "src/app.js") => ({ path: file, diff: `+${text}\n` });
 
 async function withProject(options, fn) {
   const p = project(options);
@@ -148,64 +135,51 @@ async function withProject(options, fn) {
 
 // ---- entities, patterns and secrets --------------------------------------------------------------------------------------
 
-test("cpf is masked by default and turning it off leaves the CPF in the prompt", async () => {
-  await withProject({}, async (p) => {
-    const r = await p.review([sampleFile(`const doc = "${VALUES.cpf}";`)]);
-    assert.equal(r.state, "completed", JSON.stringify(r));
-    assert.ok(!p.prompts[0].includes(VALUES.cpf));
-    assert.ok(p.prompts[0].includes("[MASKED:cpf]"));
-    assert.equal(r.context.masked.cpf, 1);
-  });
-  await withProject({ semantic: ["masking:", "  pii:", "    cpf: false"] }, async (p) => {
-    const r = await p.review([sampleFile(`const doc = "${VALUES.cpf}";`)]);
-    assert.equal(r.state, "completed");
-    assert.ok(p.prompts[0].includes(VALUES.cpf), "with cpf: false the value reaches the provider");
-    assert.equal(r.context.masked.cpf, undefined, "a disabled entity has no count");
-  });
+test("cpf is masked by default and turning it off leaves the CPF in what the provider reads", async () => {
+  const files = { "src/app.js": `const doc = "${VALUES.cpf}";\n` };
+  const on = await review(files);
+  assert.equal(on.outcome.state, "completed", JSON.stringify(on.outcome.reason));
+  assert.ok(!on.sent.includes(VALUES.cpf));
+  assert.ok(on.sent.includes("[MASKED:cpf]"));
+  assert.equal(on.outcome.context.masked.cpf, 1);
+  const off = await review(files, { semantic: ["masking:", "  pii:", "    cpf: false"] });
+  assert.equal(off.outcome.state, "completed");
+  assert.ok(off.sent.includes(VALUES.cpf), "with cpf: false the value reaches the provider");
+  assert.equal(off.outcome.context.masked.cpf, undefined, "a disabled entity has no count");
 });
 
 test("e-mail is masked by default; ip-address only with ip-address: true", async () => {
-  const text = `contact ${VALUES.email} at ${VALUES.ip}`;
-  await withProject({}, async (p) => {
-    const r = await p.review([sampleFile(text)]);
-    assert.ok(!p.prompts[0].includes(VALUES.email));
-    assert.ok(p.prompts[0].includes("[MASKED:email]"));
-    assert.ok(p.prompts[0].includes(VALUES.ip), "ip-address is off by default");
-    assert.equal(r.context.masked.email, 1);
-  });
-  await withProject({ semantic: ["masking:", "  pii:", "    ip-address: true"] }, async (p) => {
-    const r = await p.review([sampleFile(text)]);
-    assert.ok(!p.prompts[0].includes(VALUES.ip));
-    assert.ok(p.prompts[0].includes("[MASKED:ip-address]"));
-    assert.equal(r.context.masked["ip-address"], 1);
-  });
+  const files = { "src/app.js": `// contact ${VALUES.email} at ${VALUES.ip}\n` };
+  const byDefault = await review(files);
+  assert.ok(!byDefault.sent.includes(VALUES.email));
+  assert.ok(byDefault.sent.includes("[MASKED:email]"));
+  assert.ok(byDefault.sent.includes(VALUES.ip), "ip-address is off by default");
+  assert.equal(byDefault.outcome.context.masked.email, 1);
+  const withIp = await review(files, { semantic: ["masking:", "  pii:", "    ip-address: true"] });
+  assert.ok(!withIp.sent.includes(VALUES.ip));
+  assert.ok(withIp.sent.includes("[MASKED:ip-address]"));
+  assert.equal(withIp.outcome.context.masked["ip-address"], 1);
 });
 
 test("a project pattern becomes [MASKED:<label>] and counts under its label", async () => {
-  await withProject({ semantic: ["masking:", "  patterns:", '    - { id: employee-id, regex: "EMP-\\\\d{6}", label: employee }'] }, async (p) => {
-    const r = await p.review([sampleFile(`owner: ${VALUES.employee}`)]);
-    assert.equal(r.state, "completed", JSON.stringify(r));
-    assert.ok(!p.prompts[0].includes(VALUES.employee));
-    assert.ok(p.prompts[0].includes("[MASKED:employee]"));
-    assert.equal(r.context.masked.employee, 1);
-    assert.equal(r.context.masked.total, 1);
-  });
+  const r = await review({ "src/app.js": `// owner: ${VALUES.employee}\n` }, { semantic: ["masking:", "  patterns:", '    - { id: employee-id, regex: "EMP-\\\\d{6}", label: employee }'] });
+  assert.equal(r.outcome.state, "completed", JSON.stringify(r.outcome.reason));
+  assert.ok(!r.sent.includes(VALUES.employee));
+  assert.ok(r.sent.includes("[MASKED:employee]"));
+  assert.equal(r.outcome.context.masked.employee, 1);
+  assert.equal(r.outcome.context.masked.total, 1);
 });
 
-test("secrets stay masked even with every entity off", async () => {
+test("secrets stay masked even with every entity off, and a file that usually holds secrets is never read", async () => {
   const off = ["cpf", "cnpj", "credit-card", "phone", "email", "ip-address"].map((e) => `    ${e}: false`);
-  await withProject({ semantic: ["masking:", "  pii:", ...off] }, async (p) => {
-    const r = await p.review([sampleFile(`${SECRET_LINE}\n${PRIVATE_KEY}\nmail ${VALUES.email}`), { path: ".env", content: "TOKEN=abcdef123456" }]);
-    assert.equal(r.state, "completed");
-    const sent = p.prompts[0];
-    assert.ok(!sent.includes(VALUES.secretValue));
-    assert.ok(!sent.includes("MIIBOgIBAAJBAKj34"));
-    assert.ok(sent.includes("[MASKED:secret]") && sent.includes("[MASKED:private-key]"));
-    assert.ok(sent.includes(VALUES.email), "the e-mail entity is off");
-    assert.equal(r.context.masked.secret, 2);
-    assert.deepEqual(r.context.excluded, [{ path: ".env", reason: "sensitive-file" }]);
-    assert.ok(!sent.includes("abcdef123456"));
-  });
+  const r = await review({ "src/app.js": `${SECRET_LINE}\n${PRIVATE_KEY}\n// mail ${VALUES.email}\n`, ".env": "TOKEN=abcdef123456\n" }, { semantic: ["masking:", "  pii:", ...off] });
+  assert.ok(!r.sent.includes(VALUES.secretValue));
+  assert.ok(!r.sent.includes("MIIBOgIBAAJBAKj34"));
+  assert.ok(r.sent.includes("[MASKED:secret]") && r.sent.includes("[MASKED:private-key]"));
+  assert.ok(r.sent.includes(VALUES.email), "the e-mail entity is off");
+  assert.equal(r.outcome.context.masked.secret, 2);
+  assert.match(r.answers[".env"], /^REFUSED \(SENSITIVE_FILE\)/);
+  assert.ok(!r.sent.includes("abcdef123456"));
 });
 
 test("e-mail and IP shapes: positive, negative and ambiguous cases", () => {
@@ -242,47 +216,28 @@ test("e-mail and IP shapes: positive, negative and ambiguous cases", () => {
 
 // ---- include and onMatch -------------------------------------------------------------------------------------------------
 
-test("include: only the listed paths enter the context; excludes and secret files still leave", async () => {
-  await withProject({ semantic: ['include: ["src/**"]', 'excludes: ["src/generated/**"]'] }, async (p) => {
-    const r = await p.review([
-      sampleFile("one", "src/a.js"),
-      sampleFile("two", "src/generated/b.js"),
-      sampleFile("three", "docs/readme.md"),
-      { path: "src/.env", content: "PASSWORD=hunter22" },
-    ]);
-    assert.equal(r.state, "completed", JSON.stringify(r));
-    assert.equal(r.context.files, 1);
-    const reasons = Object.fromEntries(r.context.excluded.map((e) => [e.path, e.reason]));
-    assert.deepEqual(reasons, { "src/generated/b.js": "excluded", "docs/readme.md": "not-included", "src/.env": "sensitive-file" });
-    const sent = p.prompts[0];
-    assert.ok(sent.includes("src/a.js"));
-    for (const text of ["+two", "+three", "hunter22"]) assert.ok(!sent.includes(text), text);
-  });
+test("include: only the listed paths are read; excludes and secret files are still refused", async () => {
+  const r = await review(
+    { "src/a.js": "// one\n", "src/generated/b.js": "// two\n", "docs/readme.md": "three\n", "src/.env": "PASSWORD=hunter22\n" },
+    { semantic: ['include: ["src/**"]', 'excludes: ["src/generated/**"]'] },
+  );
+  assert.match(r.answers["src/a.js"], /^<repository-file path="src\/a\.js"/);
+  assert.match(r.answers["src/generated/b.js"], /^REFUSED \(EXCLUDED_BY_SETTINGS\)/);
+  assert.match(r.answers["docs/readme.md"], /^REFUSED \(NOT_INCLUDED\)/);
+  assert.match(r.answers["src/.env"], /^REFUSED \(SENSITIVE_FILE\)/);
+  assert.ok(r.sent.includes("// one"));
+  for (const text of ["// two", "three\\n", "hunter22"]) assert.ok(!r.sent.includes(text), text);
 });
 
-test("onMatch block: a finding sends nothing and says why; without a finding the review goes on", async () => {
-  await withProject({ semantic: ["masking:", "  onMatch: block"] }, async (p) => {
-    const r = await p.review([sampleFile(`mail ${VALUES.email}`)]);
-    assert.equal(r.state, "blocked");
-    assert.equal(r.code, "MASKING_BLOCKED");
-    assert.match(r.reason, /onMatch is block/);
-    assert.equal(r.context.masked.email, 1);
-    assert.equal(r.calls, 0);
-    assert.equal(p.prompts.length, 0, "the provider was not called");
-    assert.ok(!JSON.stringify(r).includes(VALUES.email));
-  });
-  await withProject({ semantic: ["masking:", "  onMatch: block"] }, async (p) => {
-    const r = await p.review([sampleFile("nothing sensitive here")]);
-    assert.equal(r.state, "completed");
-    assert.equal(p.prompts.length, 1);
-  });
-  // A tool that detects something also blocks.
-  await withProject({ semantic: ["masking:", "  onMatch: block", "  tools: [corp]"], pii: { corp: ["mask"] } }, async (p) => {
-    const r = await p.review([sampleFile(`id ${VALUES.corp}`)]);
-    assert.equal(r.state, "blocked");
-    assert.equal(r.context.masked["corp-id"], 1);
-    assert.equal(p.prompts.length, 0);
-  });
+test("onMatch block: a file with a finding is not sent and the review says why; a file without one is read", async () => {
+  const r = await review({ "src/mail.js": `// mail ${VALUES.email}\n`, "src/plain.js": "// nothing sensitive here\n" }, { semantic: ["masking:", "  onMatch: block"] });
+  assert.match(r.answers["src/mail.js"], /^REFUSED \(MASKING_BLOCKED\)/);
+  assert.match(r.answers["src/mail.js"], /onMatch is block/);
+  assert.match(r.answers["src/plain.js"], /^<repository-file path="src\/plain\.js"/);
+  assert.ok(r.sent.includes("nothing sensitive here"));
+  assert.ok(!r.sent.includes(VALUES.email), "neither the value nor a masked copy of the file leaves");
+  assert.ok(!JSON.stringify(r.outcome).includes(VALUES.email));
+  assert.ok(r.investigation.boundary.refusals.some((refusal) => refusal.code === "MASKING_BLOCKED" && refusal.path === "src/mail.js"), JSON.stringify(r.investigation.boundary));
 });
 
 // ---- configuration errors ---------------------------------------------------------------------------------------------------
@@ -307,10 +262,11 @@ test("an invalid regex, a repeated id and an unknown tool are configuration erro
       assert.match(text, /extensions\.semantic-gate\.masking\.patterns\[0\]\.regex is not a valid regular expression/);
       assert.match(text, /extensions\.semantic-gate\.masking\.patterns\[2\]\.id repeats the id "twice"/);
       assert.match(text, /extensions\.semantic-gate\.masking\.tools\[0\]: the tool "missing-tool" is not defined in \.jgates\/pii\.yml/);
-      const r = await p.review([sampleFile("x")]);
-      assert.equal(r.state, "not-configured");
-      assert.match(r.reason, /masking\.patterns\[0\]\.regex/);
-      assert.equal(p.prompts.length, 0);
+      // A review of that project is not ready: nothing can be sent.
+      const plan = buildSemanticPlan({ workspacePath: p.dir, home: tmp("jgates-masking-home-"), env: process.env });
+      assert.equal(plan.ready, false);
+      const blocker = plan.blockers.find((b) => b.code === "SEMANTIC_SETTINGS_INVALID");
+      assert.match(blocker.message, /masking\.patterns\[0\]\.regex/);
     },
   );
   await withProject({ semantic: ["masking:", "  tools: [broken]"], pii: { broken: "{ args: [1] }" } }, async (p) => {
@@ -336,47 +292,51 @@ test("pii.yml with tools passes the schema of config validate; a wrong field is 
   assert.ok(bad.some((d) => d.path.startsWith("tools.corp-dlp")), JSON.stringify(bad));
 });
 
-// ---- the external tools in context mode ----------------------------------------------------------------------------------
+// ---- the external tools ---------------------------------------------------------------------------------------------------
 
-test("the tool's edits of the copy reach the prompt and its counts enter by label", async () => {
-  await withProject({ semantic: ["masking:", "  tools: [corp]"], pii: { corp: ["mask"] } }, async (p) => {
-    const r = await p.review([sampleFile(`id ${VALUES.corp} doc ${VALUES.cpf}`), { path: "lib/two.txt", content: `again ${VALUES.corp}` }]);
-    assert.equal(r.state, "completed", JSON.stringify(r));
-    const sent = p.prompts[0];
-    assert.ok(!sent.includes(VALUES.corp));
-    assert.equal((sent.match(/\[MASKED:corp-id\]/g) ?? []).length, 2);
-    assert.equal(r.context.masked["corp-id"], 2);
-    assert.equal(r.context.masked.cpf, 1);
-    assert.deepEqual(r.context.tools.map((t) => [t.id, t.ok, t.detected, t.changed]), [["corp", true, true, true]]);
-    const [run] = p.toolRuns();
-    assert.equal(run.env, "context");
-    assert.ok(run.cwdIsDir, "the tool runs in JGATES_MASK_DIR");
-    assert.ok(run.listOutside, "the file list is outside the copy");
-    assert.deepEqual(run.list, ["lib/two.txt", "src/app.js"]);
-    // The copy already carries the internal masks: the tool never sees the CPF.
-    assert.ok(run.texts.every((t) => !t.includes(VALUES.cpf)));
-    assert.ok(run.texts.some((t) => t.includes("[MASKED:cpf]")));
-  });
+test("a review of a project that masks with external tools sends nothing: they cannot be applied to each read", async () => {
+  const aux = tmp("jgates-masking-tool-");
+  const script = writeToolScript(aux);
+  const pii = ["schemaVersion: 1", "tools:", `  corp: { command: ${JSON.stringify(process.execPath)}, args: ${JSON.stringify([script, "mask", ""])} }`, ""].join("\n");
+  try {
+    const r = await review({ "src/app.js": `// id ${VALUES.corp}\n`, ".jgates/pii.yml": pii }, { semantic: ["masking:", "  tools: [corp]"], read: ["src/app.js"] });
+    assert.deepEqual([r.outcome.state, r.outcome.code, r.outcome.calls], ["unavailable", "MASKING_TOOLS_UNSUPPORTED", 0]);
+    assert.match(r.outcome.reason, /nothing was sent/);
+    assert.equal(r.sent, "[]", "the provider was not called");
+  } finally {
+    fs.rmSync(aux, { recursive: true, force: true });
+  }
 });
 
-test("several tools run in order, each on the result of the previous one", async () => {
-  await withProject({ semantic: ["masking:", "  tools: [first, second]"], pii: { first: ["mask", "CORP-\\d{4}", "stage"], second: ["mask", "\\[MASKED:stage\\]", "final"] } }, async (p) => {
-    const r = await p.review([sampleFile(`id ${VALUES.corp}`)]);
-    assert.equal(r.state, "completed", JSON.stringify(r));
-    assert.ok(p.prompts[0].includes("[MASKED:final]"));
-    assert.ok(!p.prompts[0].includes("[MASKED:stage]"));
-    assert.deepEqual(r.context.tools.map((t) => t.id), ["first", "second"]);
-  });
-});
+// ---- the core module (shared with pii check/fix) ---------------------------------------------------------------------
 
-test("a file with several parts keeps them apart through the tool", () => {
-  const file = { path: "a.js", content: "C", diff: "D", stagedDiff: "S" };
-  const s = serializeFile(file);
-  assert.deepEqual(s.fields, ["content", "diff", "stagedDiff"]);
-  assert.deepEqual(deserializeFile(s.text, s.fields), { content: "C", diff: "D", stagedDiff: "S" });
-  assert.equal(deserializeFile(s.text.replace("@@jgates-mask-part diff@@", "@@x@@"), s.fields), null);
-  assert.equal(serializeFile({ path: "b.bin", changeKinds: [] }), null);
-});
+function coreTool(mode, extra = []) {
+  const aux = tmp("jgates-mask-core-");
+  const script = writeToolScript(aux);
+  // The tool that hangs gets one second; the others have room for a slow machine.
+  return { def: { id: "t", command: process.execPath, args: [script, mode, "", ...extra], timeoutSeconds: mode === "sleep" ? 1 : 30, passEnv: [] }, cleanup: () => fs.rmSync(aux, { recursive: true, force: true }) };
+}
+
+async function runCore(mode, { files, toolMode = "fix", entries } = {}) {
+  const tool = coreTool(mode);
+  const ws = tools.createMaskWorkspace(entries ?? [{ path: "a.txt", content: `x ${VALUES.corp}` }, { path: "b.txt", content: "plain" }]);
+  try {
+    const outcome = await tools.runMaskTool(tool.def, ws, { mode: toolMode, ...(files ? { files } : {}) });
+    // A tool may have removed a file of the copy (a failure the outcome reports): its text is then null.
+    const text = (f) => {
+      try {
+        return ws.readText(f);
+      } catch {
+        return null;
+      }
+    };
+    return { outcome, texts: ws.files.map(text) };
+  } finally {
+    ws.cleanup();
+    tool.cleanup();
+    assert.ok(!fs.existsSync(ws.dir), "the copy is removed");
+  }
+}
 
 const FAILURES = [
   ["fail", "MASKING_COMMAND_FAILED", /exited with code 2/],
@@ -388,56 +348,30 @@ const FAILURES = [
   ["liar-changed", "MASKING_COMMAND_FAILED", /inconsistent status: the status says changed but no file changed/],
   ["create", "MASKING_COMMAND_FAILED", /created 1 file/],
   ["delete", "MASKING_COMMAND_FAILED", /removed 1 file/],
-  ["markers", "MASKING_COMMAND_FAILED", /part markers/],
   ["unresolved", "MASKING_UNRESOLVED", /detected sensitive data and changed nothing/],
 ];
 
 for (const [mode, code, reason] of FAILURES) {
-  test(`a tool that fails closed (${mode}) keeps the provider uncalled with ${code}`, async () => {
-    await withProject({ semantic: ["masking:", "  tools: [corp]"], pii: { corp: [mode] } }, async (p) => {
-      const file = mode === "markers" ? { path: "src/app.js", content: `x ${VALUES.corp}`, diff: "+y" } : sampleFile(`id ${VALUES.corp}`);
-      const r = await p.review([file]);
-      assert.equal(r.state, "unavailable", JSON.stringify(r));
-      assert.equal(r.code, code);
-      assert.match(r.reason, reason);
-      assert.match(r.reason, /nothing was sent/);
-      assert.equal(r.calls, 0);
-      assert.equal(p.prompts.length, 0, "the provider was not called");
-      assert.ok(!JSON.stringify(r).includes(VALUES.corp));
-      assert.ok(!r.reason.includes("tool crashed"), "stderr of the tool is not in the result");
-    });
+  test(`core: a tool that fails closed (${mode}) gives ${code}`, async () => {
+    const { outcome } = await runCore(mode);
+    assert.equal(outcome.ok, false, JSON.stringify(outcome));
+    assert.equal(outcome.code, code);
+    assert.match(outcome.reason, reason);
+    assert.ok(!JSON.stringify(outcome).includes(VALUES.corp));
+    assert.ok(!outcome.reason.includes("tool crashed"), "stderr of the tool is not in the outcome");
   });
 }
 
-test("a tool command that does not exist fails closed", async () => {
-  await withProject({ semantic: ["masking:", "  tools: [ghost]"], pii: { ghost: "{ command: jgates-no-such-pii-tool-xyz }" } }, async (p) => {
-    const r = await p.review([sampleFile("x")]);
-    assert.equal(r.code, "MASKING_COMMAND_FAILED");
-    assert.match(r.reason, /was not found/);
-    assert.equal(p.prompts.length, 0);
-  });
-});
-
-// ---- the core module (shared with pii check/fix) ---------------------------------------------------------------------
-
-function coreTool(mode, extra = []) {
-  const aux = tmp("jgates-mask-core-");
-  const script = writeToolScript(aux);
-  return { def: { id: "t", command: process.execPath, args: [script, mode, "", ...extra], timeoutSeconds: 5, passEnv: [] }, cleanup: () => fs.rmSync(aux, { recursive: true, force: true }) };
-}
-
-async function runCore(mode, { files, toolMode = "context", entries } = {}) {
-  const tool = coreTool(mode);
-  const ws = tools.createMaskWorkspace(entries ?? [{ path: "a.txt", content: `x ${VALUES.corp}` }, { path: "b.txt", content: "plain" }]);
+test("core: a tool command that does not exist fails closed", async () => {
+  const ws = tools.createMaskWorkspace([{ path: "a.txt", content: "x" }]);
   try {
-    const outcome = await tools.runMaskTool(tool.def, ws, { mode: toolMode, ...(files ? { files } : {}) });
-    return { outcome, texts: ws.files.map((f) => ws.readText(f)) };
+    const outcome = await tools.runMaskTool({ id: "ghost", command: "jgates-no-such-pii-tool-xyz", args: [], timeoutSeconds: 5, passEnv: [] }, ws, { mode: "fix" });
+    assert.equal(outcome.code, "MASKING_COMMAND_FAILED");
+    assert.match(outcome.reason, /was not found/);
   } finally {
     ws.cleanup();
-    tool.cleanup();
-    assert.ok(!fs.existsSync(ws.dir), "the copy is removed");
   }
-}
+});
 
 test("core: a file outside the list changed by the tool fails closed", async () => {
   const { outcome } = await runCore("touch-other", { files: ["a.txt"] });
@@ -460,7 +394,7 @@ test("core: check mode allows no change, and a detection without change is its n
   assert.equal(found.outcome.ok, true, JSON.stringify(found.outcome));
   assert.equal(found.outcome.status.detected, true);
   assert.deepEqual(found.outcome.changedFiles, []);
-  // In fix mode a detection without change is unresolved, as in context mode.
+  // In fix mode a detection without change is unresolved.
   const fix = await runCore("unresolved", { toolMode: "fix" });
   assert.equal(fix.outcome.code, "MASKING_UNRESOLVED");
   const fixed = await runCore("mask", { toolMode: "fix" });

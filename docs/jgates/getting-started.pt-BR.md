@@ -1,6 +1,6 @@
 # JGates: primeiros passos
 
-O JGates valida um repositório antes de uma aprovação: descobre os componentes, monta um plano que você pode revisar, executa as verificações e grava um resultado com a decisão e as evidências. O JGates reúne o quality gate (`quality-gate`) e o semantic gate (`semantic-gate`); o comando principal é o `jgates`.
+O JGates valida um repositório antes de uma aprovação: descobre os componentes, monta um plano que você pode revisar, executa as verificações e grava um resultado com a decisão e as evidências. O JGates reúne o quality gate (`quality-gate`) e o semantic gate (a revisão por IA); o comando principal é o `jgates`.
 
 Toda verificação roda dentro de um contêiner de uma imagem de ferramentas completa do JGates. O seu projeto é copiado para um volume do Docker e nunca é modificado; as dependências dele são instaladas em volumes próprios. Por isso a única coisa que você instala na sua máquina é o JGates e um motor de contêineres.
 
@@ -24,7 +24,7 @@ npm install git+https://github.com/rodrigojager/jgates
 npx jgates --version
 ```
 
-O npm baixa o repositório e roda o script `prepare`, que compila o JGates e a interface; isso leva alguns minutos. Daí em diante os comandos são `npx jgates`, `npx quality-gate` e `npx semantic-gate` (ou `node_modules/.bin/...`). Os exemplos abaixo escrevem `jgates` direto, como se ele estivesse no `PATH`.
+O npm baixa o repositório e roda o script `prepare`, que compila o JGates e a interface; isso leva alguns minutos. Daí em diante os comandos são `npx jgates` e `npx quality-gate` (ou `node_modules/.bin/...`). Os exemplos abaixo escrevem `jgates` direto, como se ele estivesse no `PATH`.
 
 Para ter o `jgates` no `PATH` sem depender de um projeto, instale numa pasta própria e coloque a pasta de executáveis dela no `PATH` (no Windows, adicione o `node_modules\.bin` dessa pasta ao `Path`):
 
@@ -41,11 +41,11 @@ git clone https://github.com/rodrigojager/jgates.git
 cd jgates
 npm install
 npm pack
-npm install --global ./jgates-0.4.2.tgz
+npm install --global ./jgates-0.5.0.tgz
 jgates help
 ```
 
-No Windows, o `npm install --global` coloca `jgates`, `quality-gate` e `semantic-gate` em `%APPDATA%\npm`, uma pasta que o instalador do Node.js já adiciona ao `Path`: abra um terminal novo e o `jgates --version` responde de qualquer pasta. Para atualizar, rode `jgates update`; num clone, rode `npm pack` de novo e repita o `npm install --global` com o arquivo novo. Depois de atualizar, rode `jgates setup` para preparar a imagem correspondente.
+No Windows, o `npm install --global` coloca `jgates` e `quality-gate` em `%APPDATA%\npm`, uma pasta que o instalador do Node.js já adiciona ao `Path`: abra um terminal novo e o `jgates --version` responde de qualquer pasta. Para atualizar, rode `jgates update`; num clone, rode `npm pack` de novo e repita o `npm install --global` com o arquivo novo. Depois de atualizar, rode `jgates setup` para preparar a imagem correspondente.
 
 O `npm install --global git+https://github.com/rodrigojager/jgates` **não funciona**: numa instalação global de uma dependência git, o npm liga os comandos a um clone temporário que depois apaga. Use a pasta com `--prefix`, a instalação dentro do projeto ou o tarball (veja [limitações](limitations.pt-BR.md)).
 

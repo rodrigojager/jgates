@@ -46,7 +46,7 @@
   "h_17632ec2b4a2": "Mantém só os candidatos cujos dígitos verificadores (CPF, CNPJ) ou soma de Luhn (cartão de crédito) são válidos. Padrão false.",
   "h_b72fa5919e3b": "Mascara o valor encontrado em todo relatório. Padrão true; o detector embutido nunca relata valores brutos, então false é recusado.",
   "h_c51774670499": "Só observação. A correção de conteúdo não está disponível no detector embutido.",
-  "h_681b1fc314f4": "Ferramentas externas de dados pessoais, definidas uma vez e usadas pelo nome (extensions.semantic-gate.masking.tools). Cada uma roda sem shell numa cópia temporária dos arquivos e informa o resultado com a linha de status de jgates/schemas/pii/mask-tool-status.schema.json.",
+  "h_af6f9cd72c98": "Ferramentas externas de dados pessoais, definidas uma vez e usadas pelo nome (fix.tools). Cada uma roda sem shell numa cópia temporária dos arquivos e informa o resultado com a linha de status de jgates/schemas/pii/mask-tool-status.schema.json.",
   "h_83832cf22baf": "jgates pii check e jgates pii fix: as ferramentas externas que detectam e corrigem dados pessoais nos arquivos do projeto, os arquivos que elas cobrem e por quanto tempo os originais ficam guardados. O detector embutido só detecta: sem uma ferramenta aqui, jgates pii fix não muda nada.",
   "h_662d2497cb95": "Ids de ferramentas definidas em tools, executadas nesta ordem (modo check em jgates pii check, modo fix em jgates pii fix).",
   "h_391897c7bab4": "Globs dos arquivos cobertos (relativos ao projeto). Padrão [\"**\"].",

@@ -5,7 +5,7 @@ This is the product repository of `jgates`: only what the project needs to build
 
 ## Architecture
 An npm workspace with three packages: `jgates/` (TypeScript core, CLI, local server and React UI), `semantic-gate/`
-(the AI review gate and its provider integrations) and `quality-gate/` (the legacy deterministic gate and its Docker
+(the provider library of the AI review) and `quality-gate/` (the legacy deterministic gate and its Docker
 sidecar); root `tests/` hold cross-package and package tests.
 
 ## Conventions

@@ -15,7 +15,9 @@ import { Icon, type IconName } from "../../components/icons";
 import { getLocale, t, tOr } from "../../i18n";
 import type { ScreenMeta } from "../../registry";
 import { approvedWithWaiversText, isApprovedWithWaivers, type Approval } from "../validations-result/ResultView";
+import { usePagePrimaryLink } from "../../app/page-primary";
 import "./overview.css";
+import { ProviderName } from "../../components/brand-icons";
 
 export const screen: ScreenMeta = { id: "overview", path: "/overview", area: "overview", order: 0, icon: "home" };
 
@@ -230,7 +232,7 @@ function ReviewCard({ list }: { list: { data: { runs: ReviewInfo[] } | null } })
           <p className="ov-meta small">
             {last.startedAt ? <span>{formatDateTime(last.startedAt)}</span> : null}
             {last.methods.length > 0 ? <span>{t("overview_ai_methods", { count: last.methods.length })}</span> : null}
-            {last.provider ? <span>{last.provider}</span> : null}
+            {last.provider ? <ProviderName provider={last.provider} /> : null}
           </p>
         </>
       ) : (
@@ -284,7 +286,7 @@ function ProjectCard({ data }: { data: Overview }) {
       </dl>
       <div className="row wrap ov-card-actions">
         <a className="btn" href="#/config" data-testid="overview-config">
-          <Icon name="sliders" />
+          <Icon name="settings" />
           {t("overview_project_config")}
         </a>
       </div>
@@ -435,7 +437,7 @@ function steps(data: Overview, readiness: Step | null): Step[] {
     ...(readiness ? [readiness] : []),
     ...(result ? [result] : []),
     { n: "01", icon: "folder", title: t("overview_step1_title"), text: t("overview_step1_text"), pending: step1, href: d.ambiguous.length > 0 ? "#/workspace?tab=components" : "#/workspace", open: t("overview_step1_open") },
-    { n: "02", icon: "sliders", title: t("overview_step2_title"), text: t("overview_step2_text"), pending: step2, href: "#/config", open: t("overview_step2_open") },
+    { n: "02", icon: "settings", title: t("overview_step2_title"), text: t("overview_step2_text"), pending: step2, href: "#/config", open: t("overview_step2_open") },
     { n: "03", icon: "play", title: t("overview_step3_title"), text: t("overview_step3_text"), pending: data.lastRun ? null : t("overview_step3_pending"), href: "#/validations/choose", open: t("overview_step3_open") },
   ];
 }
@@ -501,6 +503,8 @@ function NextStepBlock({ guide, onRecheck }: { guide: Guide; onRecheck: () => vo
   const title = env ? t(`overview_ready_fallback_${s.readiness}`) : s.title;
   const text = env ? (s.pending && s.pending !== title ? `${s.pending} ${t("overview_ready_pending")}` : t("overview_ready_pending")) : (s.pending ?? s.text);
   const icon: IconName = s.result ? "doc" : s.icon;
+  // The top bar shows its own shortcut to the same result as a secondary button while this primary is on screen.
+  usePagePrimaryLink(s.external ? null : s.href);
   return (
     <section className={`ov-guide${env ? " warn" : ""}`} aria-labelledby="ov-guide-title" data-testid="next-step" data-next={env ? "readiness" : s.n} data-readiness={s.readiness}>
       {env ? (
@@ -765,7 +769,7 @@ export default function OverviewScreen() {
             <div className="ov-section-head">
               <h2 id="ov-protection-title">{t("overview_protection")}</h2>
               <a className="ov-link" href="#/config">
-                <Icon name="sliders" />
+                <Icon name="settings" />
                 {t("overview_customize")}
               </a>
             </div>

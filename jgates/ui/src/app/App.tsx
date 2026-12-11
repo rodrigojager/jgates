@@ -5,7 +5,7 @@ import { POLICY_UNAVAILABLE_SCREENS, areaOfPath } from "./areas";
 import { currentPath, navigate, redirectOf, resolveScreen, startPath, useRoute } from "./route";
 import { useShell } from "./shell-context";
 import { Sidebar } from "./Sidebar";
-import { ActiveRunBanner, AreaUnavailable, ServerStopped, SessionExpired, SetupGate } from "./states";
+import { AreaUnavailable, ServerStopped, SessionExpired, SetupGate } from "./states";
 import { Topbar } from "./Topbar";
 import { PolicyUnavailable } from "../screens/policy/PolicyBand";
 
@@ -50,8 +50,7 @@ export function App() {
   }, [moved]);
   const path = route === "" ? start : (moved ?? route);
 
-  // After the user moves to another screen, focus goes to the content (not at first load, and not while typing in a screen
-  // that only changes its own hash).
+  // Start each new screen at the top, without moving the focus during the first load or a screen's own query changes.
   const found = resolveScreen(path);
   const focusKey = found ? found.mod.screen.id : (areaOfPath(path)?.id ?? path);
   const before = useRef<{ key: string; loaded: boolean } | null>(null);
@@ -60,12 +59,16 @@ export function App() {
   const loaded = info !== null;
   const chosen = route !== "";
   useEffect(() => {
+    const focusScreen = () => {
+      window.scrollTo(0, 0);
+      main.current?.focus({ preventScroll: true });
+    };
     const last = before.current;
     before.current = { key: focusKey, loaded };
     if (!last || last.key === focusKey) {
       if (loaded && pendingFocus.current) {
         pendingFocus.current = false;
-        main.current?.focus();
+        focusScreen();
       }
       return;
     }
@@ -74,10 +77,10 @@ export function App() {
       if (chosen) pendingFocus.current = true;
       if (!loaded) return;
       pendingFocus.current = false;
-      if (chosen) main.current?.focus();
+      if (chosen) focusScreen();
       return;
     }
-    main.current?.focus();
+    focusScreen();
   }, [focusKey, loaded, chosen]);
 
   const skip = (event: MouseEvent) => {
@@ -102,9 +105,6 @@ export function App() {
     if (path === "/overview" && !policyMode) body = <SetupGate key={info.workspace.id}>{body}</SetupGate>;
   } else body = <AreaUnavailable area={areaOfPath(path)} />;
 
-  const active = info?.runs.active ?? null;
-  const showRunBanner = connection === "ok" && active !== null && !path.startsWith(`/runs/${active.id}`);
-
   return (
     <div className="shell" data-drawer={drawerOpen ? "open" : "closed"}>
       <a className="skip" href="#content" onClick={skip}>
@@ -115,7 +115,6 @@ export function App() {
       <div className="app" {...(drawerOpen ? { inert: true } : {})}>
         <Topbar path={path} menuOpen={drawerOpen} onMenu={() => setDrawer(true)} />
         <main id="content" ref={main} className="main" tabIndex={-1}>
-          {showRunBanner && active ? <ActiveRunBanner runId={active.id} /> : null}
           {body}
         </main>
         <footer className="page-footer">
