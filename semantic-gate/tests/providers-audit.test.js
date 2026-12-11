@@ -15,6 +15,7 @@ import {
   agentCliStdin,
   antigravityReviewSettings,
   callProviderTurn,
+  codexSessionCommands,
   compareVersions,
   isAgentCliBackend,
   listProviderModels,
@@ -370,3 +371,25 @@ test("OpenRouter lists model-specific efforts and sends the selected level in th
   );
 });
 
+test("Codex: its log says which commands ran and which were rejected for want of a person's approval", () => {
+  // Lines as Codex 0.175.0 printed them on Windows: a command that ran, one that ran and failed, and one rejected.
+  const ran = ["exec", `"C:\\\\Program Files\\\\PowerShell\\\\7\\\\pwsh.exe" -NoProfile -Command 'Get-Content notes/a.txt' in D:\\work\\scope`, " succeeded in 165ms:", "first line"].join("\n");
+  const failedInSandbox = ["exec", `"C:\\\\Program Files\\\\PowerShell\\\\7\\\\pwsh.exe" -NoProfile -Command 'Set-Content -Path w.txt -Value hello' in D:\\work\\scope`, " exited 1 in 207ms:", "Access denied"].join("\n");
+  const rejected = [
+    "exec",
+    `"C:\\\\Program Files\\\\PowerShell\\\\7\\\\pwsh.exe" -Command 'Get-Content hello/infrastructure/config.py' in C:\\work\\scope`,
+    "2026-12-11T13:53:55.344692Z ERROR codex_app_server::bespoke_event_handling: client approval request failed",
+    " exited 1:",
+    '2026-12-11T13:53:55.409658Z ERROR codex_core::tools::router: error=exec_command failed: CreateProcess { message: "Rejected(\\"approval request failed\\")" }',
+  ].join("\n");
+  assert.deepEqual(codexSessionCommands(`${ran}\n${failedInSandbox}\n`), { ran: 2, rejected: [] });
+  const none = codexSessionCommands(`${rejected}\n${rejected}\n`);
+  assert.equal(none.ran, 0);
+  assert.deepEqual(none.rejected.map((r) => r.action), ["command", "command"]);
+  assert.match(none.rejected[0].target, /Get-Content hello\/infrastructure\/config\.py/);
+  // The plain-text answer of Codex carries them only when a command was rejected; no other output reads the log.
+  assert.deepEqual(parseAgentCliOutput("text", "{}\n", `${ran}\n`), { text: "{}", usage: null, isError: false, costUsd: null, turns: null });
+  const mixed = parseAgentCliOutput("text", "{}\n", `${ran}\n${rejected}\n`);
+  assert.deepEqual([mixed.commandsRun, mixed.refused.length], [1, 1]);
+  assert.equal(parseAgentCliOutput("claude-json", "not json", `${rejected}\n`).refused, undefined);
+});

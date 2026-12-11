@@ -20,6 +20,13 @@ export const JGATES_CODEX_CONFIG = [
   "[features]",
   "hooks = false",
   "",
+  "# Windows: Codex runs a command without asking a person only inside its sandbox, and that sandbox is off until a",
+  "# configuration turns it on. A review has nobody to ask: without it every command that reads a file is rejected.",
+  "# This mode needs no administrator and no setup; reads work, writes and the network are refused. Other systems",
+  "# ignore the table (their sandbox is always on).",
+  "[windows]",
+  'sandbox = "unelevated"',
+  "",
 ].join("\n");
 
 /** Instruction files Codex would load from its home; a JGates Codex home must not hold any. */

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.2 (2026-12-11)
+
+### Fixed
+
+- On Windows, every Codex review read no file: five of a queue of 11 methods ended "incomplete" with no file examined, and the general review ended **approved** although its agent had said it read nothing. Codex runs a command without asking a person only inside its sandbox, and on Windows that sandbox is off until a configuration turns it on. The person's own `~/.codex/config.toml` did; the Codex folder JGates uses since 0.5.0 did not, so Codex asked for an approval before every command and the headless session rejected each request (`Rejected("approval request failed")`). The `config.toml` JGates writes now sets `[windows] sandbox = "unelevated"`, the mode that needs no administrator and no setup: reads work, writes and the network are refused (checked with Codex 0.175.0). Nothing changes on other systems, and the login is kept.
+- A Codex stage that could run no command, because each one waited for a person's approval, now stops the review there and says why, with the agent's log, instead of going through every stage to end with nothing examined. One command refused while the others ran does not stop the review: the stage keeps its answer and its record notes the command.
+- The general review no longer counts a file as examined because the plan named it. Through an agent CLI the host sees no read, and the planning stage credited every file of the copy, so a review whose agent read nothing reported all files examined. A file now counts only when an artifact says it was read: the new `files_read` list of the plan, a reviewed path of an examined dimension, a candidate or the evidence of a verdict. And a review with a dimension left pending is incomplete, as the documentation already said; it used to end approved with the pending dimension only listed as a gap. A dimension the plan finds not applicable to the scope, with its reason, is reported as not applicable and is not work left undone. The module is `general-review@3`.
+
+### Added
+
+- `npm run check:agent-clis` (in `jgates/`): the release check of the agent CLIs. It runs real reviews with the real CLIs and their real logins through the built JGates CLI, on a small project with one planted defect, and fails when a review is not whole or the general review does not report the defect. The last three releases each shipped a Codex review that read nothing while every stand-in test passed; only a real run shows that. It uses a temporary data folder, so the person's workspaces and history are not touched.
+
 ## 0.5.1 (2026-12-11)
 
 ### Fixed

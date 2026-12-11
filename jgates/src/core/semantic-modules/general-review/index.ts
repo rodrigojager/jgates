@@ -6,8 +6,12 @@
 //   hunting            test the hypotheses against the code that was read; report each dimension examined or pending
 //   challenge          an independent fresh context per candidate that is free to reject it
 // The host, not the model, decides what a dimension's state is: a dimension counts as examined only when the hunting
-// artifact lists files that context actually read; everything else stays pending with its reason. The same module runs
-// in every scope mode (full-recommended, selected, incremental): the scope decides the subjects, never the dimensions.
+// artifact lists files that context actually read; everything else stays pending with its reason, and a review with a
+// pending dimension is incomplete (a dimension the plan found not applicable, with a reason, is not pending). A file
+// counts as examined only when an artifact says it was read: the plan's files_read, a reviewed path of an examined
+// dimension, a candidate or the evidence of a verdict; the files a plan says a dimension needs are not read files. The
+// same module runs in every scope mode (full-recommended, selected, incremental): the scope decides the subjects,
+// never the dimensions.
 import fs from "node:fs";
 import path from "node:path";
 import { normalizeScopePath } from "../../semantic-scope/index.js";
@@ -106,7 +110,7 @@ export function checkCriteria(text: string): string[] {
   return [`it does not name the dimension id${missing.length > 1 ? "s" : ""} ${missing.join(", ")}; the six ids are fixed, because the answers of the review are checked against them (${DIMENSIONS.map((d) => d.id).join(", ")})`];
 }
 
-const PLAN_SHAPE = `{"summary": "what the subjects are and how you will review them", "dimensions": [{"id": "${DIMENSIONS.map((d) => d.id).join("|")}", "files": ["workspace-relative paths to read for this dimension"], "hypotheses": ["a focused, falsifiable suspicion to test in this dimension"], "not_applicable": "optional: why the dimension needs no examination here"}]}`;
+const PLAN_SHAPE = `{"summary": "what the subjects are and how you will review them", "files_read": ["every file you read in this stage, and only those"], "dimensions": [{"id": "${DIMENSIONS.map((d) => d.id).join("|")}", "files": ["workspace-relative paths to read for this dimension"], "hypotheses": ["a focused, falsifiable suspicion to test in this dimension"], "not_applicable": "optional: why the dimension needs no examination here"}]}`;
 const HUNT_SHAPE = `{"summary": "...", "dimensions": [{"id": "<dimension id>", "state": "examined|pending", "reviewed_paths": ["files you actually read for it"], "checks": ["what you verified and what you found"], "reason": "required when pending: what stopped you"}], "candidates": [{"title": "...", "path": "...", "line": 12, "severity": "${SEVERITY_SHAPE}", "category": "<dimension id>", "rationale": "...", "hypothesis": "the planned hypothesis it tests"}], "gaps": [{"path": "optional", "reason": "..."}]}`;
 
 const str = (v: unknown, max: number): string => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
@@ -119,6 +123,8 @@ interface PlanEntry {
 }
 interface PlanValue {
   summary: string;
+  /** The files the planning context says it read (each one checked against what that context could read). */
+  filesRead: string[];
   dimensions: PlanEntry[];
 }
 interface HuntEntry {
@@ -162,8 +168,16 @@ function checkPlan(value: Record<string, unknown>, ctx: ArtifactCheckContext): A
     const na = str(rec.not_applicable, 300);
     dimensions.push({ id, files: [...new Set(files)], hypotheses, notApplicable: na === "" ? null : na });
   }
-  const accepted: PlanValue = { summary, dimensions };
-  return { ok: true, problems, value: accepted as unknown as Record<string, unknown>, examined: [...ctx.seen] };
+  // A plan names the files a dimension needs; that is not having read them. Only the files this context says it read
+  // count as examined, and only those it could read: a context that read nothing (its tools refused) credits none.
+  const filesRead: string[] = [];
+  for (const f of Array.isArray(value.files_read) ? value.files_read : []) {
+    const p = typeof f === "string" ? normalizeScopePath(f) : null;
+    if (p && ctx.seen.has(p)) filesRead.push(p);
+    else problems.push(`read file ${JSON.stringify(String(f).slice(0, 100))} is dropped: this context never read it`);
+  }
+  const accepted: PlanValue = { summary, filesRead: [...new Set(filesRead)], dimensions };
+  return { ok: true, problems, value: accepted as unknown as Record<string, unknown>, examined: accepted.filesRead };
 }
 
 function checkHunt(value: Record<string, unknown>, ctx: ArtifactCheckContext): ArtifactCheck {
@@ -280,11 +294,15 @@ export function dimensionCoverage(input: Pick<ModuleFinalizeInput, "accepted" | 
     const planned = plan?.dimensions.find((p) => p.id === d.id);
     const reported = hunt?.dimensions.find((h) => h.id === d.id);
     const mine = input.candidates.filter((c) => (c.details as { dimension?: string } | undefined)?.dimension === d.id);
-    const state = reported?.state === "examined" ? "examined" : "pending";
+    // A dimension the plan found not applicable (with its reason) and that hunting did not examine is not work left
+    // undone: it is reported as such, with the plan's reason.
+    const state = reported?.state === "examined" ? "examined" : planned?.notApplicable ? "not-applicable" : "pending";
     const reason =
       state === "examined"
         ? null
-        : (reported?.reason ?? (hunt ? "the hunting context did not report this dimension" : `hunting did not finish (${huntStage?.state ?? "not run"})`));
+        : state === "not-applicable"
+          ? planned?.notApplicable ?? null
+          : (reported?.reason ?? (hunt ? "the hunting context did not report this dimension" : `hunting did not finish (${huntStage?.state ?? "not run"})`));
     return {
       id: d.id,
       label: d.label,
@@ -316,17 +334,22 @@ function finalize(input: ModuleFinalizeInput): ModuleFinalizeOutput {
     generatedAt: input.now.toISOString(),
     dimensions,
   };
+  const examined = dimensions.filter((d) => d.state === "examined").length;
   return {
     files: [{ path: COVERAGE_FILE, content: `${JSON.stringify(doc, null, 2)}\n` }],
     gaps: pending.map((d) => ({ code: "DIMENSION_PENDING", reason: `${String(d.label)} was not examined: ${String(d.reason)}` })),
-    report: { dimensions: dimensions.map((d) => ({ id: d.id, state: d.state, ...(d.reason ? { reason: d.reason } : {}) })), examined: dimensions.length - pending.length, pending: pending.length, scopeMode: input.scope.resolution.mode },
+    report: { dimensions: dimensions.map((d) => ({ id: d.id, state: d.state, ...(d.reason ? { reason: d.reason } : {}) })), examined, pending: pending.length, notApplicable: dimensions.length - examined - pending.length, scopeMode: input.scope.resolution.mode },
+    // A review that left a dimension unexamined is not a whole review, whatever the files it read: it never ends approved.
+    ...(pending.length > 0
+      ? { incompleteReason: `${pending.length} of the ${dimensions.length} review dimensions ${pending.length === 1 ? "was" : "were"} not examined (${pending.map((d) => String(d.label)).join(", ")}).` }
+      : {}),
   };
 }
 
 export function generalReviewModule(): InvestigationModule {
   return {
     id: GENERAL_REVIEW_MODULE_ID,
-    version: "2",
+    version: "3",
     title: "General review with evidence discipline",
     objective: OBJECTIVE,
     criteria: CRITERIA,
@@ -344,7 +367,7 @@ export function generalReviewModule(): InvestigationModule {
         contexts: "once",
         receivesCriteria: true,
         instructions:
-          "Plan the review before judging anything. Read the subjects enough to know what they do. State in the summary what the subjects are meant to do: the declared objective when there is one, otherwise the one you infer from the code and its tests; functional correctness is judged against it. Plan every dimension of the criteria below: list the files that must be read to examine it and one to four focused, falsifiable hypotheses (a suspicion that the code can confirm or refute), and mark a dimension not_applicable only with a reason. Do not report findings in this stage. Answer with the plan artifact.",
+          "Plan the review before judging anything. Read the subjects enough to know what they do. State in the summary what the subjects are meant to do: the declared objective when there is one, otherwise the one you infer from the code and its tests; functional correctness is judged against it. Plan every dimension of the criteria below: list the files that must be read to examine it and one to four focused, falsifiable hypotheses (a suspicion that the code can confirm or refute), and mark a dimension not_applicable only with a reason. List in files_read every file you read in this stage, including the ones with nothing to plan for, and only those: a subject that no artifact of the review lists as read is counted as not examined, and a file you could not read is never listed. Do not report findings in this stage. Answer with the plan artifact.",
         artifact: { kind: "custom", shape: PLAN_SHAPE, validate: checkPlan },
       },
       {

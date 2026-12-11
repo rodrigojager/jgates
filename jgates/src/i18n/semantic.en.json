@@ -88,6 +88,7 @@
   "semantic_incomplete_unread": "The review finished, but no artifact declared {count, plural, one {# file} other {# files}} of the scope as read ({files}), so it is not complete.",
   "semantic_agent_refused_action": "{agent} ended the stage \"{stage}\" without a final answer: it tried {actions}, which a review session refuses, and a refused tool call ends its session. Nothing it had written is used. A review session may only read the files staged for it; run the review again. Agent log, in the folder of this run: {log}",
   "semantic_agent_refused_action_answered": "{agent} tried {actions} in the stage \"{stage}\", which a review session refuses. A review session may only read the files staged for it, so the answer of a session that tried anything else is not used; run the review again. Agent log, in the folder of this run: {log}",
+  "semantic_agent_no_command_ran": "{agent} ran no command in the stage \"{stage}\": {count, plural, one {the command it tried asked} other {the # commands it tried asked}} for a person's approval, which a review cannot give, and no file was read. This happens when the sandbox {agent} runs reviews in is not active on this machine. The review stopped here. Agent log, in the folder of this run: {log}",
   "semantic_deleted_not_examined": "deleted file: not examined from the base revision",
   "semantic_subject_not_read": "no context of the investigation read this subject",
   "semantic_coverage_pass_stopped": "the coverage pass stopped before reading it: {reason}",

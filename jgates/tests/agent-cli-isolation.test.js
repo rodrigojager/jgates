@@ -104,6 +104,8 @@ test("the JGates Codex home: created with its config.toml (no project AGENTS.md)
   const config = path.join(dir, "config.toml");
   assert.equal(fs.readFileSync(config, "utf8"), JGATES_CODEX_CONFIG);
   assert.match(JGATES_CODEX_CONFIG, /^project_doc_max_bytes = 0$/m);
+  // Windows: Codex's sandbox is off until its configuration turns it on, and without it a headless review reads nothing.
+  assert.match(JGATES_CODEX_CONFIG, /^\[windows\]\nsandbox = "unelevated"$/m);
   fs.writeFileSync(config, 'model = "changed by hand"\n');
   prepareJgatesCodexHome({ env });
   assert.equal(fs.readFileSync(config, "utf8"), JGATES_CODEX_CONFIG, "JGates rewrites its own file");
@@ -146,6 +148,38 @@ test("Codex review without the JGates login: unavailable, says how to log in, an
     assert.match(outcome.reason, /The model was not called\./);
     assert.deepEqual(contexts, [], "no stage process started");
     assert.notEqual(result.decision, "passed");
+  } finally {
+    ws.cleanup();
+  }
+});
+
+test("Codex review whose every command waits for a person's approval (its sandbox is not active): the review stops at the first stage with the reason, and nothing passes", async () => {
+  const ws = setupWorkspace("jg-codex-no-sandbox", { ...FIXTURES.clean }, { provider: "codex-cli" });
+  try {
+    const { result, outcome, contexts } = await inEnglish(() => runCliAudit(ws, { cli: "codex", extra: ["--fake-sandbox=off"] }));
+    assert.equal(contexts.length, 1, "the run stops at the first context: no later stage spends a call to read nothing");
+    assert.equal(outcome.state, "unavailable");
+    assert.match(outcome.reason, /^Codex CLI ran no command in the stage ".+": the 2 commands it tried asked for a person's approval, which a review cannot give, and no file was read\./);
+    assert.match(outcome.reason, /This happens when the sandbox Codex CLI runs reviews in is not active on this machine\./);
+    assert.match(outcome.reason, /Agent log, in the folder of this run: logs\/agent-cli\/\d{3}-[A-Za-z0-9_.-]+\.stderr\.log$/);
+    const log = path.join(result.runDir, ...outcome.reason.slice(outcome.reason.lastIndexOf("logs/")).split("/"));
+    assert.match(fs.readFileSync(log, "utf8"), /exec_command failed: .*approval request failed/, "the log the reason names holds the rejected commands");
+    assert.notEqual(outcome.conclusion?.status, "APPROVED");
+    assert.notEqual(result.decision, "passed");
+    const first = outcome.investigation.stages.flatMap((s) => s.contexts)[0];
+    assert.deepEqual([first.status, first.artifact], ["error", null]);
+  } finally {
+    ws.cleanup();
+  }
+});
+
+test("Codex review in which one command asked for an approval while the others ran: the answer stands and the context notes the rejected command", async () => {
+  const ws = setupWorkspace("jg-codex-one-rejected", { ...FIXTURES.clean }, { provider: "codex-cli" });
+  try {
+    const { outcome } = await runCliAudit(ws, { cli: "codex", extra: ["--fake-deny=command"] });
+    assert.equal(outcome.state, "completed", JSON.stringify(outcome.reason));
+    const noted = outcome.investigation.stages.flatMap((s) => s.contexts).filter((c) => c.notes.some((n) => /1 command\(s\) asked for a person's approval and were not run: command \(.*npm test/.test(n)));
+    assert.ok(noted.length >= 1, "a context that ran its reads and had one command rejected says so in its notes");
   } finally {
     ws.cleanup();
   }

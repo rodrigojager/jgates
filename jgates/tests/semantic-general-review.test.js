@@ -111,6 +111,9 @@ test("purpose general-review reports each of the six dimensions as examined or p
     assert.equal(investigation.report.pending, 1);
     assert.ok(investigation.coverage.gaps.some((g) => g.code === "DIMENSION_PENDING" && /Performance/.test(g.reason)));
     assert.equal(outcome.state, "completed");
+    // The work ended, but a review that left a dimension unexamined is not whole.
+    assert.equal(investigation.complete, false);
+    assert.match(outcome.reason, /1 of the 6 review dimensions was not examined \(Performance and reliability\)\./);
     assert.ok(requests.some((r) => r.label.startsWith("challenge")), "a fresh context challenged the candidate");
     assert.match(requests.find((r) => r.label.startsWith("evidence-planning")).brief, /Scope mode: full/);
   } finally {
@@ -153,6 +156,73 @@ test("the same module runs in selected and incremental scope and retains all six
   } finally {
     ws.cleanup();
   }
+});
+
+// ---- through an agent CLI: the host sees no read, so only what the artifacts say was read counts ----
+
+const FAKE_REVIEW_CLI = path.join(ROOT, "tests", "v2", "fixtures", "general-review", "fake-review-cli.mjs");
+
+/** A general review through the agent-CLI backend with the stub CLI (`reads`: what it could read and says about it). */
+async function runCli(prefix, reads) {
+  const ws = setupWorkspace(prefix, FILES, { provider: "claude-code" });
+  try {
+    const plan = buildSemanticPlan({ workspacePath: ws.dir, home: ws.home, env: ws.env, purpose: "general-review" });
+    assert.equal(plan.ready, true, JSON.stringify(plan.blockers));
+    const result = await executeSemanticRun({ workspacePath: ws.dir, home: ws.home, env: ws.env, version: "0.0.0-test", plan, cancelPollMs: 50, investigation: { agentCli: { command: process.execPath, prefixArgs: [FAKE_REVIEW_CLI, `--fake-reads=${reads}`] } } });
+    const outcome = result.semanticRun.outcome;
+    assert.equal(outcome.investigation.backend.kind, "agent-cli", JSON.stringify(outcome.reason));
+    return { result, outcome, investigation: outcome.investigation, coverage: readJson(path.join(result.runDir, "evidence", "general-review", "dimension-coverage.json")) };
+  } finally {
+    ws.cleanup();
+  }
+}
+
+test("agent CLI: a review whose agent read every file and examined the six dimensions is complete, on the files its artifacts list as read", async () => {
+  const { result, outcome, investigation } = await runCli("gr-cli-all", "all");
+  assert.equal(outcome.state, "completed", JSON.stringify(outcome.reason));
+  assert.equal(investigation.complete, true, JSON.stringify(outcome.reason));
+  assert.equal(result.decision, "passed");
+  assert.equal(investigation.coverage.basis, "agent-cli-validated-claims");
+  assert.deepEqual([investigation.coverage.subjects, investigation.coverage.examined, investigation.coverage.notExamined], [3, 3, 0]);
+  assert.deepEqual([investigation.report.examined, investigation.report.pending], [6, 0]);
+});
+
+test("agent CLI: an agent that could read nothing never ends approved: the files its plan names are not read files, and every dimension is pending", async () => {
+  const { result, outcome, investigation } = await runCli("gr-cli-none", "none");
+  assert.equal(outcome.state, "completed", JSON.stringify(outcome.reason));
+  assert.equal(investigation.complete, false);
+  assert.notEqual(result.decision, "passed");
+  // The plan named every subject (the two sources and jgates.yml) for every dimension; none counts as examined.
+  assert.deepEqual([investigation.coverage.examined, investigation.coverage.notExamined, investigation.coverage.read], [0, 3, 0]);
+  assert.deepEqual(investigation.coverage.evidence, { observed: 0, declared: 0, available: 3 });
+  assert.deepEqual([investigation.report.examined, investigation.report.pending], [0, 6]);
+  assert.match(outcome.reason, /6 of the 6 review dimensions were not examined/);
+  assert.equal(investigation.coverage.gaps.filter((g) => g.code === "NOT_EXAMINED").length, 3);
+});
+
+test("agent CLI: a file the plan lists as read that the folder does not hold is dropped and credits nothing", async () => {
+  const { result, investigation } = await runCli("gr-cli-overclaim", "overclaim");
+  assert.equal(investigation.coverage.examined, 0);
+  assert.notEqual(result.decision, "passed");
+  const planning = investigation.stages.find((s) => s.id === "evidence-planning").contexts[0];
+  assert.ok(planning.artifact.problems.some((p) => /read file "src\/never-staged\.js" is dropped: this context never read it/.test(p)), JSON.stringify(planning.artifact.problems));
+});
+
+test("agent CLI: every file read but one dimension left pending is an incomplete review that names the dimension", async () => {
+  const { result, outcome, investigation } = await runCli("gr-cli-pending", "one-pending");
+  assert.deepEqual([investigation.coverage.examined, investigation.coverage.notExamined], [3, 0]);
+  assert.equal(investigation.complete, false);
+  assert.notEqual(result.decision, "passed");
+  assert.match(outcome.reason, /1 of the 6 review dimensions was not examined \(Performance and reliability\)\./);
+});
+
+test("agent CLI: a dimension the plan found not applicable, with its reason, is not work left undone", async () => {
+  const { result, outcome, investigation, coverage } = await runCli("gr-cli-na", "not-applicable");
+  assert.equal(investigation.complete, true, JSON.stringify(outcome.reason));
+  assert.equal(result.decision, "passed");
+  assert.deepEqual([byId(coverage, "tests").state, byId(coverage, "tests").reason], ["not-applicable", "the scope holds no behavior a test could cover"]);
+  assert.deepEqual([investigation.report.examined, investigation.report.pending, investigation.report.notApplicable], [5, 0, 1]);
+  assert.equal(investigation.coverage.gaps.some((g) => g.code === "DIMENSION_PENDING"), false);
 });
 
 test("incremental scope: every stage is given what changed (added and removed lines) and told to review the change; a full scope gets none of it", async () => {

@@ -42,6 +42,13 @@
 //                 (what Codex did when the coverage pass asked for read_file)
 //   --fake-login=in|out       what the CLI's own status command answers (Codex's `login status`, Antigravity's
 //                             `login --status`, OpenCode's `auth list`): logged in (default) or not
+//   --fake-sandbox=off        (codex) Codex with its sandbox not active, as on Windows without the sandbox setting:
+//                             it asks a person before every command, the headless session rejects each request, so
+//                             it opens no file and answers, with exit code 0, that it read nothing. Its log (stderr)
+//                             carries what the real one prints for each rejected command.
+// As codex its log also carries, as the real one, one `exec` entry per file it opened (` succeeded in ...`), and with
+// --fake-deny=command, in every context that opened a file, one more command that asked for an approval and was
+// rejected while the others ran.
 // Each recorded context also carries the CODEX_HOME the process got (null when none), its home variables, the names of
 // every variable of its environment, as agy the session settings it was started with, and as opencode the
 // configuration variables it got (the inline configuration parsed) and its PWD.
@@ -198,8 +205,25 @@ if (refuses) {
     unread: asked.map((p) => ({ path: p, reason: "read_file is not available and running commands is forbidden" })),
   });
 }
+// Codex without its sandbox: every command waits for a person, nobody answers, nothing is read.
+const sandboxOff = cli === "codex" && option("sandbox") === "off";
+if (sandboxOff) text = JSON.stringify({ summary: "Read-only shell commands were rejected before execution, so no file of the folder was read." });
+/** What Codex's log prints for one command: the command, then how it ended (rejected: the approval request failed). */
+const codexExec = (command, rejected) =>
+  [
+    "exec",
+    `"C:\\\\Program Files\\\\PowerShell\\\\7\\\\pwsh.exe" -Command '${command}' in ${process.cwd()}`,
+    ...(rejected
+      ? [
+          "2026-01-01T00:00:00.000000Z ERROR codex_app_server::bespoke_event_handling: client approval request failed",
+          " exited 1:",
+          '2026-01-01T00:00:00.100000Z ERROR codex_core::tools::router: error=exec_command failed: CreateProcess { message: "Rejected(\\"approval request failed\\")" }',
+        ]
+      : [" succeeded in 12ms:", "(the output of the command)"]),
+    "",
+  ].join("\n");
 // The CLI takes its own turns: every read the auditor asks for is served from the working folder until it answers.
-for (let turn = 0; turn < 8 && !refuses; turn++) {
+for (let turn = 0; turn < 8 && !refuses && !sandboxOff; turn++) {
   const reply = auditor({ contextLabel: stage, system, messages, toolChoice: "auto", tools: [] });
   if (!reply.toolCalls || reply.toolCalls.length === 0) {
     text = reply.text ?? "";
@@ -308,5 +332,11 @@ if (opencode) {
     emit("step_update", "step_update", { conversation_id: id, step_index: step++, state: "DONE", step_type: "agent_response", text_delta: "\n", usage: { ...usage, input_tokens: 0, cache_read_tokens: 0, output_tokens: 60, thinking_tokens: 20, total_tokens: 60 } });
     emit("result", "result", { conversation_id: id, status: "SUCCESS", response: text, duration_seconds: 2.5, num_turns: 1, usage });
   }
-} else if (cli === "codex") process.stdout.write(`${text}\n`);
-else process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: text, usage: { input_tokens: 1000, cache_read_input_tokens: 200, output_tokens: 100 } }));
+} else if (cli === "codex") {
+  if (sandboxOff) process.stderr.write(`${codexExec("Get-ChildItem -Recurse -File", true)}${codexExec("Get-ChildItem -File", true)}`);
+  else {
+    for (const p of opened) process.stderr.write(codexExec(`Get-Content ${p}`, false));
+    if (option("deny") === "command" && opened.length > 0) process.stderr.write(codexExec("npm test", true));
+  }
+  process.stdout.write(`${text}\n`);
+} else process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, result: text, usage: { input_tokens: 1000, cache_read_input_tokens: 200, output_tokens: 100 } }));

@@ -311,6 +311,11 @@ export interface AgentCliResult {
    * host decides what an answer is worth when its session tried what a review may not do.
    */
   refused?: AgentCliRefusal[];
+  /**
+   * Codex: how many commands of the session ran (whatever their exit code), read from its log. With `refused`, it
+   * tells a session in which one command was rejected from one that could run none.
+   */
+  commandsRun?: number;
   /** The CLI's own error text, when it reported one. */
   error?: string;
 }
@@ -443,11 +448,41 @@ function parseOpenCodeEvents(stdout: string): AgentCliResult {
 }
 
 /**
+ * What the log of one `codex exec` session (its stderr) says about the commands the model asked for: how many ran,
+ * whatever their exit code, and the ones Codex wanted a person to approve. A headless session has nobody to ask, so
+ * Codex rejects such a command at once and tells the model, and the session goes on. Codex asks for every command when
+ * its sandbox is not active (on Windows the sandbox is off until its configuration turns it on): such a session reads
+ * no file at all. The log prints `exec` and the command on the next line, then ` succeeded in 165ms:` or
+ * ` exited 1 in 207ms:` for a command that ran, or an error line saying the approval request failed.
+ */
+export function codexSessionCommands(log: string): { ran: number; rejected: AgentCliRefusal[] } {
+  let ran = 0;
+  const rejected: AgentCliRefusal[] = [];
+  let command: string | null = null;
+  let commandLine = false;
+  for (const line of log.split(/\r?\n/)) {
+    if (commandLine) {
+      command = line.trim().slice(0, 160) || null;
+      commandLine = false;
+    } else if (line === "exec") {
+      commandLine = true;
+    } else if (/^\s*(?:succeeded|exited -?\d+) in \d/.test(line)) {
+      ran++;
+    } else if (/^\d{4}-\d\d-\d\dT\S+\s+ERROR\s.*exec_command failed: .*Rejected\(/.test(line)) {
+      // Codex's own error line (it opens with the timestamp): the same words inside a file a command printed do not count.
+      rejected.push({ action: "command", target: command });
+    }
+  }
+  return { ran, rejected };
+}
+
+/**
  * The final text and the usage of one agent CLI invocation. Claude Code's JSON result, Antigravity's result event and
  * OpenCode's step events carry both; a plain text output carries no usage (reported as null, never estimated here).
- * Progress lines a CLI prints are not parsed: only the final artifact counts.
+ * Progress lines a CLI prints are not parsed: only the final artifact counts. Codex's log (`stderr`) says which of
+ * its commands ran and which were rejected for want of a person's approval.
  */
-export function parseAgentCliOutput(output: AgentCliOutput, stdout: string): AgentCliResult {
+export function parseAgentCliOutput(output: AgentCliOutput, stdout: string, stderr = ""): AgentCliResult {
   if (output === "antigravity-stream-json") {
     // The events are never an answer themselves: a stream without its result event is an error, not text to judge.
     return parseAntigravityStream(stdout) ?? { text: "", usage: null, isError: true, costUsd: null, turns: null, error: "the session printed no result event" };
@@ -467,7 +502,15 @@ export function parseAgentCliOutput(output: AgentCliOutput, stdout: string): Age
       // Not the JSON result: the text is judged as it is (and fails validation if it is not an artifact).
     }
   }
-  return { text: stdout.trim(), usage: null, isError: false, costUsd: null, turns: null };
+  const commands = output === "text" ? codexSessionCommands(stderr) : null;
+  return {
+    text: stdout.trim(),
+    usage: null,
+    isError: false,
+    costUsd: null,
+    turns: null,
+    ...(commands && commands.rejected.length > 0 ? { refused: commands.rejected, commandsRun: commands.ran } : {}),
+  };
 }
 
 interface OpenAiCompatibleTarget {

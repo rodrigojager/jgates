@@ -245,10 +245,12 @@ export interface AgentCliGate {
   agentCliInvocation(provider: string, options: { model?: string; workdir: string; reasoningEffort?: string; variant?: string }): { command: string; args: string[]; output: AgentCliOutput; env?: Record<string, string> };
   /** What is written to the CLI's stdin for a prompt (Antigravity takes it as one NDJSON message). */
   agentCliStdin(output: AgentCliOutput, prompt: string): string;
+  /** `stderr`: the CLI's log. Codex's says which commands ran and which were rejected for want of a person's approval. */
   parseAgentCliOutput(
     output: AgentCliOutput,
     stdout: string,
-  ): { text: string; usage: { inputTokens: number; outputTokens: number } | null; isError: boolean; costUsd: number | null; turns: number | null; refused?: Array<{ action: string; target: string | null }>; error?: string };
+    stderr?: string,
+  ): { text: string; usage: { inputTokens: number; outputTokens: number } | null; isError: boolean; costUsd: number | null; turns: number | null; refused?: Array<{ action: string; target: string | null }>; commandsRun?: number; error?: string };
   CLI_REQUIREMENTS: Record<string, { name: string; minimum: string; update: string; install: string }>;
   parseVersion(output: string): string | undefined;
   compareVersions(a: string, b: string): number;
@@ -528,7 +530,7 @@ export function agentCliBackend(options: AgentCliOptions): InvestigationBackend 
         spec.transcript.push({ turn: 1, at: spec.now().toISOString(), role: "process", process: processInfo });
         return { status: "cancelled", text: null, turns: 1, notes };
       }
-      const parsed = options.gate.parseAgentCliOutput(inv.output, result.stdout);
+      const parsed = options.gate.parseAgentCliOutput(inv.output, result.stdout, result.stderr);
       const usage: CallUsage = {
         unit: "process",
         observedTurns: parsed.turns ?? null,
@@ -560,7 +562,22 @@ export function agentCliBackend(options: AgentCliOptions): InvestigationBackend 
       // before that is not a final answer. In OpenCode the model was told and the session went on to an answer: an
       // answer from a session that tried what a review may not do is not used either. Neither is ever read as an
       // answer, and the reason names the call, in the user's language.
-      if (parsed.refused && parsed.refused.length > 0) {
+      // Codex asks a person before a command its sandbox does not cover, and a headless session rejects the request at
+      // once and goes on. When its sandbox is not active it asks for every command: a session that ran none read no
+      // file, and whatever it answered says so; the review stops there with the reason, instead of going through every
+      // stage to end with nothing examined. A session that ran its other commands keeps its answer, with a note.
+      if (options.provider === "codex-cli" && parsed.refused && parsed.refused.length > 0) {
+        if ((parsed.commandsRun ?? 0) === 0) {
+          const error = translator("semantic")("semantic_agent_no_command_ran", {
+            agent: options.gate.CLI_REQUIREMENTS[options.provider]?.name ?? options.provider,
+            stage: spec.stage.label,
+            count: parsed.refused.length,
+            log: result.log,
+          });
+          return { status: "error", text: null, turns: 1, error, notes, ...tokenDetails };
+        }
+        notes.push(`${parsed.refused.length} command(s) asked for a person's approval and were not run: ${refusalText(parsed.refused)}`);
+      } else if (parsed.refused && parsed.refused.length > 0) {
         const error = translator("semantic")(options.provider === "opencode" ? "semantic_agent_refused_action_answered" : "semantic_agent_refused_action", {
           agent: options.gate.CLI_REQUIREMENTS[options.provider]?.name ?? options.provider,
           stage: spec.stage.label,
