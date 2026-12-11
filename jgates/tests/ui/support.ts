@@ -19,7 +19,9 @@ export const RUFF = process.env.JGATES_RUFF ?? path.join(VENV_BIN, process.platf
  * run natively with the test doubles above, the image's tools are the package's mirror of image.json, and no server
  * reaches a real container engine.
  */
-export const IN_IMAGE: NodeJS.ProcessEnv = { JGATES_IMAGE_JSON: path.join(REPO, "jgates", "release", "image-tools.json"), JGATES_CONTAINER_RUNTIME: "jgates-test-no-engine" };
+// JGATES_AGENT_LOGIN_PREFLIGHT=off: no plan starts a real agent CLI to ask for its login (a spec of that check removes it
+// and puts a stub CLI first on PATH).
+export const IN_IMAGE: NodeJS.ProcessEnv = { JGATES_IMAGE_JSON: path.join(REPO, "jgates", "release", "image-tools.json"), JGATES_CONTAINER_RUNTIME: "jgates-test-no-engine", JGATES_AGENT_LOGIN_PREFLIGHT: "off" };
 
 export const PYTEST_SECTION = `[tool.pytest.ini_options]\naddopts = "-q"\n`;
 export const PYPROJECT = `[project]

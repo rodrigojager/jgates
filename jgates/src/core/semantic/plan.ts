@@ -10,6 +10,7 @@ import { contentHash, workspaceId } from "../ids/index.js";
 import { computeSourceIdentity } from "../gates/source.js";
 import { readSemanticState, semanticPackageAvailable } from "../../adapters/semantic-gate/index.js";
 import { investigationBackendOf, type InvestigationBackendKind } from "../providers/index.js";
+import { cliLoginForPlan, isCliProviderId } from "../providers/cli-status.js";
 import { resolveSecret } from "../secrets/index.js";
 import { translator } from "../../i18n/index.js";
 // The registry of investigation modules (importing it registers every built-in module, the security-audit baseline too).
@@ -329,6 +330,21 @@ export function resolveQualityRun(home: string, wsId: string, ref: string): { ru
   return { runId: run.runId, dir: run.dir };
 }
 
+/**
+ * An agent CLI provider (claude-code, codex-cli, opencode, antigravity-cli) that is not installed or not logged in as
+ * JGates runs it: the review would end before its first stage, so it does not start (a queue as a whole). Checked
+ * bounded in time (cliLoginForPlan); an unknown state does not block, the review's own check stays the last guard.
+ * Other providers start no process here.
+ */
+function agentCliBlocker(provider: string | null, connection: boolean, command: string | null, env: NodeJS.ProcessEnv): { code: string; message: string } | null {
+  if (connection || !provider || !isCliProviderId(provider) || investigationBackendOf(provider, false) !== "agent-cli") return null;
+  const login = cliLoginForPlan(provider, { env, command });
+  if (!login) return null;
+  if (!login.installed) return { code: "SEMANTIC_AGENT_NOT_INSTALLED", message: t("semantic_blocker_agent_not_installed", { agent: login.name, install: login.install }) };
+  if (login.state === "not-logged-in") return { code: "SEMANTIC_AGENT_NOT_LOGGED_IN", message: t("semantic_blocker_agent_not_logged_in", { agent: login.name, command: login.loginCommand.display }) };
+  return null;
+}
+
 export function buildSemanticPlan(request: SemanticPlanRequest): SemanticPlan {
   const env = request.env ?? process.env;
   const home = request.home ?? resolveHome({ env });
@@ -352,6 +368,10 @@ export function buildSemanticPlan(request: SemanticPlanRequest): SemanticPlan {
   else if (state.state === "off") blockers.push({ code: "SEMANTIC_NOT_CONFIGURED", message: t("semantic_blocker_not_configured") });
   else if (state.state === "invalid") blockers.push({ code: "SEMANTIC_SETTINGS_INVALID", message: t("semantic_blocker_invalid", { problems: state.problems.join("; ") }) });
   else if (keyName && !resolveSecret(keyName, { env })) blockers.push({ code: "SEMANTIC_CREDENTIAL_MISSING", message: t("semantic_blocker_credential_missing", { name: keyName }) });
+  else {
+    const agent = agentCliBlocker(state.provider, state.effective?.kind === "connection", s?.command ?? null, env);
+    if (agent) blockers.push(agent);
+  }
   const providerOk = blockers.length === 0;
   const packageOk = semanticPackageAvailable(env);
   if (!packageOk) blockers.push({ code: "SEMANTIC_PACKAGE_MISSING", message: t("semantic_blocker_package") });

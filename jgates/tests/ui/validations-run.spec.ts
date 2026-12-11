@@ -222,6 +222,12 @@ test("the header keeps a finished validation until its result has been viewed", 
     await expect(follow).toBeVisible();
     writeStoredRun(fixture, workspace, storedResult({}));
     await expect(results).toHaveAttribute("href", `#/validations/result/${RUN_ID}`);
+    // The primary of a screen whose own primary action goes elsewhere (here Início's next step starts a validation).
+    await expect(results).toHaveClass(/primary/);
+    await page.goto(`${base}#/overview`);
+    await expect(page.getByTestId("next-step-action")).not.toHaveAttribute("href", `#/validations/result/${RUN_ID}`);
+    await expect(results).toHaveClass(/primary/);
+    await page.goto(`${base}#/preferences`);
     await page.reload();
     await results.click();
     await expect(page.getByTestId("result-banner")).toBeVisible();

@@ -3,7 +3,7 @@
 // turn them into the state of a card (ready, needs login, not installed...). Nothing here reads or keeps a credential.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../api";
-import { PROVIDER_BLOCKER_CODES, PROVIDER_STEP_ROUTE } from "../../components/ProviderFixLink";
+import { AGENT_LOGIN_BLOCKER_CODES, PROVIDER_BLOCKER_CODES, PROVIDER_STEP_ROUTE } from "../../components/ProviderFixLink";
 import { t, tOr } from "../../i18n";
 import type { ProviderEntry, SecretView } from "../providers/model";
 
@@ -234,3 +234,5 @@ export function useSemanticInfo(): { data: SemanticInfo | null; error: unknown; 
 export const PROVIDER_STEP_HREF = PROVIDER_STEP_ROUTE;
 /** Blocker codes the provider step resolves. */
 export const PROVIDER_BLOCKERS = PROVIDER_BLOCKER_CODES;
+/** Blocker codes of an agent CLI that is not installed or not logged in: the provider step resolves them too. */
+export const AGENT_LOGIN_BLOCKERS = AGENT_LOGIN_BLOCKER_CODES;

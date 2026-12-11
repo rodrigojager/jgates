@@ -176,6 +176,7 @@
   "nav_semantic": "Revisão por IA",
   "nav_section_semantic": "Semântica (IA)",
   "provider_fix_link": "Escolher o provedor",
+  "provider_login_fix_link": "Entrar pela etapa do provedor",
   "nothing_changed": "Nada foi alterado ainda.",
   "reason_not_editable": "Este arquivo não pode ser editado aqui.",
   "reason_governed": "Modo governado: a política fixa este arquivo, então ele não muda aqui.",

@@ -9,7 +9,7 @@ import { t, tOr } from "../../i18n";
 import type { ScreenMeta } from "../../registry";
 import { MethodApplicabilityDetails, RunChoicesForm, methodLabel, type MethodApplicability, type SemanticOptions } from "../semantic-config/RunChoicesForm";
 import { problemsOf, readChoices, readScope, requestBody, writeScope, type RunChoices, type ScopeChoices, type ScopeMode } from "./choices";
-import { PROVIDER_BLOCKERS, providerSummary, useSemanticInfo, type SemanticInfo } from "./provider-model";
+import { AGENT_LOGIN_BLOCKERS, PROVIDER_BLOCKERS, providerSummary, useSemanticInfo, type SemanticInfo } from "./provider-model";
 import { ProviderPicker } from "./provider-step";
 import "./setup.css";
 import { ProviderName } from "../../components/brand-icons";
@@ -236,6 +236,13 @@ function PreviewStep({ preview, options, choices, attachedQuality, onProvider, a
                     {t("semprov_blocker")}{" "}
                     <button type="button" className="semprov-linkbtn" data-testid="semsetup-blocker-provider" onClick={onProvider}>
                       {t("semprov_blocker_action")}
+                    </button>
+                  </>
+                ) : AGENT_LOGIN_BLOCKERS.has(b.code) ? (
+                  <>
+                    {b.message}{" "}
+                    <button type="button" className="semprov-linkbtn" data-testid="semsetup-blocker-login" onClick={onProvider}>
+                      {t("provider_login_fix_link")}
                     </button>
                   </>
                 ) : b.code.startsWith(INSTRUCTIONS_BLOCKER) ? (

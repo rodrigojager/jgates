@@ -20,6 +20,25 @@ import { activeSequenceWork } from "./sequence.js";
 
 const t = translator("shell");
 
+/** When this server process started: a result older than that is history, not news. */
+const SERVER_STARTED_MS = Date.now();
+
+/**
+ * The result the top bar offers to open: the latest finished validation, only when it finished after this server
+ * started (from this interface or from the command line). Opening `jgates ui` on an existing history offers nothing.
+ */
+function newResultOf(history: ReturnType<typeof listRunHeads>): string | null {
+  const latest = history.find((run) => !run.partial && run.decision !== null);
+  if (!latest) return null;
+  let finished = latest.time;
+  try {
+    finished = fs.statSync(path.join(latest.dir, "result.json")).mtimeMs;
+  } catch {
+    // No result file to date: the run's own time stands.
+  }
+  return finished >= SERVER_STARTED_MS ? latest.runId : null;
+}
+
 export { modeOf };
 
 function knownWorkspaces(server: ServerContext): Array<Record<string, unknown>> {
@@ -168,7 +187,7 @@ export const routes: RouteDefinition[] = [
           git: git ? { branch: git.branch, detached: git.detached, commit: git.commit, dirty } : null,
           runs: {
             count: history.length,
-            latestResultId: history.find((run) => !run.partial && run.decision !== null)?.runId ?? null,
+            latestResultId: newResultOf(history),
             activeRunId: job ? runIdOfJob(job) : active?.id ?? liveRun?.runId ?? null,
             active,
             semantic,

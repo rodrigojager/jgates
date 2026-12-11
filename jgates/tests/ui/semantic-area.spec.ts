@@ -569,3 +569,46 @@ test("every 'no provider' message leads to the provider step: the configuration 
   );
 });
 
+/**
+ * A stub `codex` first on the fixture's PATH whose own status command says it is not logged in (the server's plan asks
+ * it; no real CLI runs), with the plan's login check switched on.
+ */
+function codexNotLoggedIn(fixture: GateFixture): void {
+  const bin = path.join(fixture.home, "stub-bin");
+  const script = path.join(bin, "node_modules", "codex", "cli.js");
+  fs.mkdirSync(path.dirname(script), { recursive: true });
+  fs.writeFileSync(script, `if (process.argv.slice(2).join(" ") === "login status") { process.stderr.write("Not logged in\\n"); process.exitCode = 1; } else { process.exitCode = 2; }\n`);
+  if (process.platform === "win32") fs.writeFileSync(path.join(bin, "codex.cmd"), `@ECHO off\r\nnode "%dp0%\\node_modules\\codex\\cli.js" %*\r\n`);
+  else {
+    fs.writeFileSync(path.join(bin, "codex"), `#!${process.execPath}\nrequire(${JSON.stringify(script)});\n`);
+    fs.chmodSync(path.join(bin, "codex"), 0o755);
+  }
+  const PATH = `${bin}${path.delimiter}${fixture.env.PATH ?? fixture.env.Path ?? ""}`;
+  fixture.env.PATH = PATH;
+  if (process.platform === "win32") fixture.env.Path = PATH;
+  delete fixture.env.JGATES_AGENT_LOGIN_PREFLIGHT;
+  const yml = fs.readFileSync(path.join(fixture.dir, "jgates.yml"), "utf8");
+  fixture.write("jgates.yml", yml.replace("provider: mock\n    model: scripted-model", "provider: codex-cli\n    model: gpt-5.5"));
+}
+
+test("a saved Codex CLI without the JGates login: the preview blocks the review in pt-BR with the login command and leads to the provider step", async ({ page }) => {
+  await withGates(
+    page,
+    async ({ base }) => {
+      await stubCli(page);
+      await page.goto(`${base}#/semantic/setup?step=preview`);
+      await expect(page.getByTestId("semsetup-preview")).toBeVisible({ timeout: 60_000 });
+      const blocker = page.locator('[data-blocker="SEMANTIC_AGENT_NOT_LOGGED_IN"]');
+      await expect(blocker).toHaveCount(1);
+      await expect(blocker).toContainText("O Codex CLI está sem login do jeito que o JGates o executa");
+      await expect(blocker).toContainText(process.platform === "win32" ? "$env:CODEX_HOME = '" : "CODEX_HOME='");
+      await expect(blocker).toContainText("codex login");
+      await expect(page.getByTestId("semsetup-blocker-login")).toHaveText("Entrar pela etapa do provedor");
+      await page.getByTestId("semsetup-blocker-login").click();
+      await expect(page.getByTestId("semprov-step")).toBeVisible();
+      await expect(page.getByRole("button", { name: "Entrar no Claude Code" })).toBeVisible();
+    },
+    codexNotLoggedIn,
+  );
+});
+

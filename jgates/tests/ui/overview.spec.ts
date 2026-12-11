@@ -74,21 +74,31 @@ test("after a run the Overview shows real counts, the profile and one segment pe
     await expect(page.locator(".btn.primary")).toHaveCount(1);
     await expect(page.getByTestId("next-step").locator(".btn.primary")).toHaveCount(1);
     await expect(page.getByTestId("new-run")).not.toHaveClass(/primary/);
-    // The top bar's shortcut to the same result is secondary here, where "Abrir o resultado" is the primary, and the
-    // primary on a screen without it.
+    // The run finished before this server started: it is history, so the top bar offers no shortcut to it, here or on
+    // another screen (validations-run.spec covers a result that arrives while the server runs).
     const shortcut = page.locator(".top-actions").getByRole("link", { name: "Conferir resultados" });
-    await expect(shortcut).toHaveAttribute("href", `#/validations/result/${result.runId}`);
-    await expect(shortcut).not.toHaveClass(/primary/);
+    await expect(shortcut).toHaveCount(0);
     await page.getByRole("link", { name: "Idioma e preferências" }).click();
-    await expect(shortcut).toHaveClass(/primary/);
+    await expect(shortcut).toHaveCount(0);
     await page.getByRole("link", { name: "Início" }).first().click();
     await expect(page.getByTestId("next-step-action")).toBeVisible();
-    await expect(shortcut).not.toHaveClass(/primary/);
+    // A validation that finishes while this server runs is news: the shortcut appears, as a secondary button here,
+    // where the next step already opens the same result, and as the primary on another screen.
     // Where the project is in its journey.
     await expect(page.getByRole("navigation", { name: "Onde o projeto está" }).locator('[aria-current="step"]')).toHaveCount(1);
 
     const axe = await new AxeBuilder({ page }).analyze();
     expect(axe.violations).toEqual([]);
+
+    expect([0, 1, 2]).toContain(jgates(fixture, "run").status);
+    const fresh = lastResult(fixture);
+    await page.reload();
+    await expect(page.getByTestId("next-step-action")).toHaveAttribute("href", `#/validations/result/${fresh.runId}`);
+    await expect(shortcut).toHaveAttribute("href", `#/validations/result/${fresh.runId}`);
+    await expect(shortcut).not.toHaveClass(/primary/);
+    await expect(page.locator(".btn.primary")).toHaveCount(1);
+    await page.getByRole("link", { name: "Idioma e preferências" }).click();
+    await expect(shortcut).toHaveClass(/primary/);
   });
 });
 

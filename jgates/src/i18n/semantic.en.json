@@ -31,6 +31,8 @@
   "semantic_blocker_not_configured": "No provider is configured (jgates.yml > extensions.semantic-gate.provider); a Semantic run needs one.",
   "semantic_blocker_disabled": "AI review is switched off in jgates.yml. Turn it on in Tools.",
   "semantic_blocker_credential_missing": "The AI review provider needs the {name} credential. Set it in Providers and keys or in the environment.",
+  "semantic_blocker_agent_not_installed": "The AI review runs with {agent}, which is not installed where JGates runs it. Install it ({install}) or choose another provider, then check again in the provider step.",
+  "semantic_blocker_agent_not_logged_in": "{agent} is not logged in as JGates runs it, so the review would stop before calling the model. Log in with Log in in the provider step (or in Providers and keys), or run: {command}",
   "semantic_blocker_invalid": "The semantic-gate settings are invalid: {problems}",
   "semantic_blocker_package": "The semantic-gate package is not built (semantic-gate/dist).",
   "semantic_blocker_quality_not_found": "No finished Quality run matches {ref}.",

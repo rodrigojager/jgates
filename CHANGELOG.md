@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.1 (2026-12-11)
+
+### Fixed
+
+- A review whose provider is an agent CLI (`claude-code`, `codex-cli`, `opencode`, `antigravity-cli`) that is not installed or not logged in as JGates runs it no longer starts: the login was checked only in the provider step, so a provider already saved in `jgates.yml` skipped it, and a queue of 11 methods ended with 7 reviews "incomplete", each saying "Codex is not logged in for JGates". The Semantic plan now carries one blocker (`SEMANTIC_AGENT_NOT_LOGGED_IN` or `SEMANTIC_AGENT_NOT_INSTALLED`) naming the agent and the exact login command, so the preview, `jgates semantic plan`, `jgates semantic run` and the start of a queue refuse it as a whole; the preview links to the provider step, where **Log in** is. The check reuses a fresh answer of the provider status, otherwise runs the CLI's own status command for at most 5 seconds; an unclear answer does not block, and the review's own check stays.
+- The top bar's "Conferir resultados" offered the latest result of the history as soon as `jgates ui` opened, as the primary button of every screen. It now appears only for a validation that finished after this server started (started here or from the command line), until that result is opened; "Acompanhar a execução" still appears while a validation runs.
+
 ## 0.5.0 (2026-12-11)
 
 ### Reviews without the person's or the project's own agent instructions

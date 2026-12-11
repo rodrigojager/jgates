@@ -12,3 +12,6 @@ import { fileURLToPath } from "node:url";
 const here = path.dirname(fileURLToPath(import.meta.url));
 process.env.JGATES_IMAGE_JSON ??= path.resolve(here, "..", "..", "release", "image-tools.json");
 process.env.JGATES_CONTAINER_RUNTIME ??= "jgates-test-no-engine";
+// No plan starts a real agent CLI to ask for its login (core/providers/cli-status.ts cliLoginForPlan): a test of that
+// check sets the variable to something else and puts stub CLIs on its PATH.
+process.env.JGATES_AGENT_LOGIN_PREFLIGHT ??= "off";

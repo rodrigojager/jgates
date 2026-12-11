@@ -31,6 +31,8 @@
   "semantic_blocker_not_configured": "Nenhum provedor está configurado (jgates.yml > extensions.semantic-gate.provider); uma execução semântica precisa de um.",
   "semantic_blocker_disabled": "A revisão por IA está desativada no jgates.yml. Ative-a em Ferramentas.",
   "semantic_blocker_credential_missing": "O provedor da revisão por IA precisa da credencial {name}. Configure-a em Provedores e chaves ou no ambiente.",
+  "semantic_blocker_agent_not_installed": "A revisão por IA usa o {agent}, que não está instalado onde o JGates o executa. Instale-o ({install}) ou escolha outro provedor e verifique de novo na etapa do provedor.",
+  "semantic_blocker_agent_not_logged_in": "O {agent} está sem login do jeito que o JGates o executa, então a revisão pararia antes de chamar o modelo. Entre pelo botão Entrar na etapa do provedor (ou em Provedores e chaves), ou rode: {command}",
   "semantic_blocker_invalid": "As configurações do semantic-gate são inválidas: {problems}",
   "semantic_blocker_package": "O pacote semantic-gate não está compilado (semantic-gate/dist).",
   "semantic_blocker_quality_not_found": "Nenhuma execução Quality terminada corresponde a {ref}.",

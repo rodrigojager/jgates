@@ -22,6 +22,7 @@ import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { parse as parseJsonc } from "jsonc-parser";
 import { PROVIDER_CATALOG_TTL_MS } from "./catalog.js";
 import { antigravityHomeEnv, jgatesAntigravityHome, prepareJgatesAntigravityHome } from "./antigravity-home.js";
@@ -595,15 +596,20 @@ export interface CliStatusOptions {
 // to answer (a timeout or a command error), so the next request tries again.
 interface DetectionEntry {
   status: CliProviderStatus;
+  /** What the login state depends on (see loginContextOf); null when the CLI was not found. */
+  context: string | null;
 }
 
 const detectionCache = new Map<string, DetectionEntry>();
 /** Detections in flight, so two requests at once start the CLIs once. */
 const detectionInflight = new Map<string, Promise<CliProviderStatus>>();
+/** Login states a plan asked for itself (cliLoginForPlan), by CLI and login context. */
+const planLoginCache = new Map<string, { context: string; state: LoginState; reason: LoginReason; checkedAt: number }>();
 
 export function clearCliStatusCache(): void {
   detectionCache.clear();
   detectionInflight.clear();
+  planLoginCache.clear();
 }
 
 /** Drops one CLI's cached detection (its login terminal was opened: the next check asks the CLI again). */
@@ -611,6 +617,15 @@ export function dropCliStatusEntry(id: CliProviderId): void {
   const prefix = `${id}\0`;
   for (const key of detectionCache.keys()) if (key.startsWith(prefix)) detectionCache.delete(key);
   for (const key of detectionInflight.keys()) if (key.startsWith(prefix)) detectionInflight.delete(key);
+  for (const key of planLoginCache.keys()) if (key.startsWith(prefix)) planLoginCache.delete(key);
+}
+
+/**
+ * What a CLI's login state depends on: the executable and the folders JGates gives it (the JGates Codex home, the
+ * home folder, the configuration folders). Two answers with the same context are answers to the same question.
+ */
+function loginContextOf(file: string, env: NodeJS.ProcessEnv): string {
+  return JSON.stringify([file, ...["CODEX_HOME", "HOME", "USERPROFILE", "CLAUDE_CONFIG_DIR", "OPENCODE_CONFIG_DIR", "XDG_DATA_HOME"].map((k) => env[k] ?? null)]);
 }
 
 /**
@@ -712,6 +727,7 @@ async function listedModels(spec: CliSpec, file: string, run: CliRunner, env: No
 interface Detected {
   status: CliProviderStatus;
   answered: boolean;
+  context: string | null;
 }
 
 async function statusOf(spec: CliSpec, options: Required<Pick<CliStatusOptions, "timeoutMs" | "modelsTimeoutMs" | "models">> & { env: NodeJS.ProcessEnv; platform: NodeJS.Platform; runner: CliRunner; cwd: string | undefined }): Promise<Detected> {
@@ -724,7 +740,7 @@ async function statusOf(spec: CliSpec, options: Required<Pick<CliStatusOptions, 
   const base = { id: spec.id, name: spec.name, command: spec.command, loginCommand: commandLineOf(spec, env, platform), install: spec.install };
   if (!file) {
     const status: CliProviderStatus = { ...base, installed: false, path: null, version: null, login: { state: "unknown", reason: "NOT_INSTALLED", method: null, checkedWith: null }, models: null, checkedAt: new Date().toISOString() };
-    return { status, answered: true };
+    return { status, answered: true, context: null };
   }
   const versionRun = runner(file, ["--version"], { env, timeoutMs: options.timeoutMs, platform });
   const statusRun = runner(file, spec.statusArgs, { env, timeoutMs: options.timeoutMs, platform });
@@ -732,8 +748,7 @@ async function statusOf(spec: CliSpec, options: Required<Pick<CliStatusOptions, 
   const modelsRun = !options.models ? null : listedModels(spec, file, runner, env, platform, options.modelsTimeoutMs, cwd);
   const [versionResult, statusResult, modelsResult] = await Promise.all([versionRun, statusRun, modelsRun]);
 
-  const parseStatus = { "claude-code": parseClaudeStatus, "codex-cli": parseCodexStatus, opencode: parseOpencodeStatus, "antigravity-cli": parseAntigravityStatus }[spec.id];
-  const login: CliLogin = { ...parseStatus(statusResult), checkedWith: [spec.command, ...spec.statusArgs].join(" ") };
+  const login: CliLogin = { ...STATUS_PARSERS[spec.id](statusResult), checkedWith: [spec.command, ...spec.statusArgs].join(" ") };
 
   let models: CliModels | null = null;
   if (options.models) {
@@ -762,7 +777,7 @@ async function statusOf(spec: CliSpec, options: Required<Pick<CliStatusOptions, 
     !statusResult.timedOut &&
     statusResult.error === null &&
     (models === null || models.problem === null);
-  return { status: { ...base, installed: true, path: file, version, login, models, checkedAt: new Date().toISOString() }, answered };
+  return { status: { ...base, installed: true, path: file, version, login, models, checkedAt: new Date().toISOString() }, answered, context: loginContextOf(file, env) };
 }
 
 function detectOne(id: CliProviderId, options: CliStatusOptions, models: boolean): Promise<Detected> {
@@ -813,7 +828,7 @@ export async function cachedCliProvidersStatus(options: CliStatusOptions & { ref
         const started: Promise<CliProviderStatus> = detectOne(id, options, true)
           .then((d) => {
             // Only the detection still in flight for this CLI may fill the entry (a login drop or a newer refresh wins).
-            if (d.answered && detectionInflight.get(key) === started) detectionCache.set(key, { status: d.status });
+            if (d.answered && detectionInflight.get(key) === started) detectionCache.set(key, { status: d.status, context: d.context });
             return d.status;
           })
           .finally(() => {
@@ -828,6 +843,111 @@ export async function cachedCliProvidersStatus(options: CliStatusOptions & { ref
   );
   const latest = providers.reduce((a, p) => (p.checkedAt > a ? p.checkedAt : a), "");
   return { checkedAt: latest || new Date().toISOString(), timeoutMs: options.timeoutMs ?? STATUS_TIMEOUT_MS, providers };
+}
+
+// ---- the login check of a review plan ----------------------------------------------------------------------------------------
+//
+// A review plan is built synchronously (the preview, `jgates semantic plan`, `jgates semantic run`, a queue's start), and
+// a review that would end with "not logged in" must not start. The plan asks here, bounded: a fresh answer of the
+// detection cache (or of an earlier plan) is reused, otherwise the CLI's own status command runs once, through a small
+// node process (cli-status-probe) that uses the same runner as the detection, so a CLI that hangs is killed with its
+// process tree. A state that stays unknown (a timeout, an answer not understood) never blocks: the review's own check
+// before its first stage stays the last guard.
+
+/** Limit of the status command a plan runs (the probe process gets PLAN_PROBE_GRACE_MS more to start and to stop). */
+export const PLAN_LOGIN_TIMEOUT_MS = 5_000;
+const PLAN_PROBE_GRACE_MS = 4_000;
+/** How long a "not logged in" (or unknown) answer is reused: a person who logged in elsewhere sees the plan change soon. */
+const PLAN_NOT_LOGGED_IN_REUSE_MS = 30_000;
+/** Set to "off", a plan does not check the agent CLI (test harnesses that never start a real CLI); the run's own check stays. */
+export const PLAN_LOGIN_CHECK_ENV = "JGATES_AGENT_LOGIN_PREFLIGHT";
+
+const PROBE_SCRIPT = (() => {
+  const self = fileURLToPath(import.meta.url);
+  return path.join(path.dirname(self), `cli-status-probe${path.extname(self) || ".js"}`);
+})();
+
+const STATUS_PARSERS: Record<CliProviderId, (r: RunResult) => Parsed> = { "claude-code": parseClaudeStatus, "codex-cli": parseCodexStatus, opencode: parseOpencodeStatus, "antigravity-cli": parseAntigravityStatus };
+
+export interface PlanLoginAnswer {
+  id: CliProviderId;
+  name: string;
+  installed: boolean;
+  state: LoginState;
+  reason: LoginReason;
+  /** cache: a fresh answer of the detection cache or of an earlier plan; status-command: asked now; not-installed: no executable. */
+  source: "cache" | "status-command" | "not-installed";
+  loginCommand: CliCommandLine;
+  install: string;
+}
+
+/** The executable a review would start for `command` (the settings' own command, else the CLI's name), or null when there is none; undefined when it cannot be told. */
+function planExecutable(command: string, env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string | null | undefined {
+  if (/[\\/]/.test(command)) return isFile(command) ? path.resolve(command) : null;
+  if (path.extname(command) !== "") return undefined;
+  return resolveCliExecutable(command, env, platform);
+}
+
+function freshPlanLogin(id: CliProviderId, context: string, now: number): { state: LoginState; reason: LoginReason } | null {
+  const answers: Array<{ state: LoginState; reason: LoginReason; at: number }> = [];
+  const prefix = `${id}\0`;
+  for (const [key, entry] of detectionCache) {
+    if (key.startsWith(prefix) && entry.context === context) answers.push({ state: entry.status.login.state, reason: entry.status.login.reason, at: Date.parse(entry.status.checkedAt) });
+  }
+  const own = planLoginCache.get(`${id}\0${context}`);
+  if (own) answers.push({ state: own.state, reason: own.reason, at: own.checkedAt });
+  const newest = answers.sort((a, b) => b.at - a.at)[0];
+  if (!newest) return null;
+  const reuse = newest.state === "logged-in" ? PROVIDER_CATALOG_TTL_MS : PLAN_NOT_LOGGED_IN_REUSE_MS;
+  return now - newest.at < reuse ? { state: newest.state, reason: newest.reason } : null;
+}
+
+/** Runs one status command synchronously through the probe process; a probe that fails says nothing about the login. */
+function runStatusSync(file: string, args: readonly string[], cliEnv: NodeJS.ProcessEnv, ownEnv: NodeJS.ProcessEnv, timeoutMs: number): RunResult {
+  const r = spawnSync(process.execPath, [PROBE_SCRIPT], {
+    input: JSON.stringify({ file, args, env: cliEnv, timeoutMs }),
+    env: ownEnv,
+    encoding: "utf8",
+    timeout: timeoutMs + PLAN_PROBE_GRACE_MS,
+    killSignal: "SIGKILL",
+    windowsHide: true,
+    maxBuffer: MAX_OUTPUT * 3,
+  });
+  const empty = { code: null, stdout: "", stderr: "" };
+  if (r.error) return { ...empty, timedOut: (r.error as NodeJS.ErrnoException).code === "ETIMEDOUT", error: (r.error as NodeJS.ErrnoException).code === "ETIMEDOUT" ? null : r.error.message };
+  try {
+    const out = JSON.parse(r.stdout) as RunResult;
+    return { code: typeof out.code === "number" ? out.code : null, stdout: String(out.stdout ?? ""), stderr: String(out.stderr ?? ""), timedOut: out.timedOut === true, error: out.error === null ? null : String(out.error) };
+  } catch {
+    return { ...empty, timedOut: false, error: `status probe failed (exit ${String(r.status)})` };
+  }
+}
+
+/**
+ * Whether the agent CLI a review would run is installed and logged in, as JGates runs it (cliEnvOf): for the plan of a
+ * review, synchronously and bounded in time. null when it is not checked (PLAN_LOGIN_CHECK_ENV=off, or a `command`
+ * that cannot be resolved the way the review resolves it). Never reads a credential.
+ */
+export function cliLoginForPlan(id: CliProviderId, options: { env?: NodeJS.ProcessEnv; platform?: NodeJS.Platform; command?: string | null; timeoutMs?: number } = {}): PlanLoginAnswer | null {
+  const personEnv = options.env ?? process.env;
+  if (personEnv[PLAN_LOGIN_CHECK_ENV] === "off") return null;
+  const platform = options.platform ?? process.platform;
+  const spec = SPECS[id];
+  const env = cliEnvOf(id, personEnv, platform);
+  const base = { id, name: spec.name, loginCommand: commandLineOf(spec, env, platform), install: spec.install };
+  const command = options.command && options.command.trim() !== "" ? options.command.trim() : spec.command;
+  const file = planExecutable(command, env, platform);
+  if (file === undefined) return null;
+  if (file === null) return { ...base, installed: false, state: "unknown", reason: "NOT_INSTALLED", source: "not-installed" };
+  const context = loginContextOf(file, env);
+  const now = Date.now();
+  const cached = freshPlanLogin(id, context, now);
+  if (cached) return { ...base, installed: true, ...cached, source: "cache" };
+  const r = runStatusSync(file, spec.statusArgs, env, personEnv, options.timeoutMs ?? PLAN_LOGIN_TIMEOUT_MS);
+  const parsed = STATUS_PARSERS[id](r);
+  // A timeout or a command that could not start is asked again next time.
+  if (!r.timedOut && r.error === null) planLoginCache.set(`${id}\0${context}`, { context, state: parsed.state, reason: parsed.reason, checkedAt: now });
+  return { ...base, installed: true, state: parsed.state, reason: parsed.reason, source: "status-command" };
 }
 
 // ---- the login terminal ------------------------------------------------------------------------------------------------------

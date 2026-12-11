@@ -176,6 +176,7 @@
   "nav_semantic": "AI review",
   "nav_section_semantic": "Semantic (AI)",
   "provider_fix_link": "Choose the provider",
+  "provider_login_fix_link": "Log in from the provider step",
   "nothing_changed": "Nothing has changed yet.",
   "reason_not_editable": "This file cannot be edited here.",
   "reason_governed": "Governed mode: the policy fixes this file, so it cannot change here.",
