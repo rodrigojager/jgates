@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { answer, read, recorder } from "../../tests/v2/fixtures/complementary-a/analyst.mjs";
+import { answer, filesRead, read, recorder } from "../../tests/v2/fixtures/complementary-a/analyst.mjs";
 import { FIXTURES as AUDIT_FIXTURES, fakeAuditor, listed, runAudit } from "../../tests/v2/fixtures/cloudflare/auditor.mjs";
 import { load, readJson, setupWorkspace } from "../../tests/v2/fixtures/semantic-executor/helpers.mjs";
 import { cliFor, writeSeedRun } from "../../tests/v2/fixtures/reproduction/helpers.mjs";
@@ -112,6 +112,8 @@ function defaultsReviewer(paths = []) {
       if (turn === 0 && paths.length > 0) return read(paths);
       return answer({ summary: "Checked the configuration entry points.", manifests: paths });
     }
+    // This reviewer never reads in the coverage pass: what the recon did not declare stays unread.
+    if (stage === "coverage-pass") return answer({ summary: "Did not read the listed files.", examined: [], candidates: [], unread: [] });
     assert.equal(stage, "sweep");
     return answer({
       summary: "No insecure default was found.",
@@ -203,6 +205,7 @@ function configFilesReviewer({ readPaths, configFiles }) {
       if (turn === 0 && readPaths.length > 0) return read(readPaths);
       return answer({ summary: "Read the configuration; nothing insecure.", config_files: configFiles });
     }
+    if (stage === "coverage-pass") return answer({ summary: "Did not read the listed files.", examined: [], candidates: [], unread: [] });
     assert.equal(stage, "sweep");
     return answer({
       summary: "No insecure default was found.",
@@ -244,6 +247,78 @@ test("R1: config_files naming a file the context never read or outside the scope
   assert.deepEqual(readJson(path.join(result.runDir, "scope.json")).units.examined, []);
   const doc = readJson(path.join(result.runDir, "evidence", defaults, "defaults.json"));
   assert.deepEqual(doc.recon.config_files, []);
+});
+
+const configModule = 'import os\n\ndef payment_key():\n    return os.environ.get("PAYMENT_KEY") or None\n';
+const configTest = 'from app.config import payment_key\n\ndef test_payment_key_absent(monkeypatch):\n    monkeypatch.delenv("PAYMENT_KEY", raising=False)\n    assert payment_key() is None\n';
+
+test("R2: a test named after the configuration (tests/test_config.py) is not a configuration subject of the method", async (t) => {
+  const module = modules.insecureDefaults.insecureDefaultsModule();
+  for (const p of ["tests/test_config.py", "tests/fixtures/settings.json", "spec/config.spec.ts"]) {
+    assert.equal(module.inFocus({ path: p, readFile: () => configTest }), false, p);
+  }
+  assert.equal(module.inFocus({ path: "app/config.py", readFile: () => configModule }), true);
+  const files = { "app/config.py": configModule, "tests/test_config.py": configTest };
+  const ws = workspace(t, files);
+  const plan = planFor(ws, defaults, selection(Object.keys(files)));
+  const model = configFilesReviewer({ readPaths: ["app/config.py"], configFiles: ["app/config.py"] });
+  const { result, outcome, record } = await execute(ws, plan, { deps: { script: model.script } });
+
+  assert.equal(result.complete, true, JSON.stringify(outcome.reason));
+  assert.equal(outcome.conclusion.status, "APPROVED");
+  assert.deepEqual(coveragePaths(record, "OUT_OF_METHOD_FOCUS"), ["tests/test_config.py"]);
+  assert.deepEqual(coveragePaths(record, "NOT_EXAMINED"), []);
+  // Nothing was left unread: the coverage pass started no context.
+  assert.equal(model.requests.filter(({ contextLabel }) => contextLabel.startsWith("coverage-pass")).length, 0);
+  const doc = readJson(path.join(result.runDir, "evidence", defaults, "defaults.json"));
+  assert.deepEqual(doc.discovery.configFiles, ["app/config.py"]);
+});
+
+test("R2: a discovered file the recon read and found not to be configuration is credited through files_read", async (t) => {
+  const files = { "app/settings_view.py": 'def render(settings):\n    return str(settings)\n', "app/config.py": configModule };
+  const ws = workspace(t, files);
+  const plan = planFor(ws, defaults, selection(Object.keys(files)));
+  const module = modules.insecureDefaults.insecureDefaultsModule();
+  const model = recorder((stage, _request, turn) => {
+    if (stage === "recon") {
+      if (turn === 0) return read(Object.keys(files));
+      return answer({ summary: "One configuration reader; settings_view.py only renders a value.", config_files: ["app/config.py"], files_read: Object.keys(files) });
+    }
+    if (stage === "coverage-pass") assert.fail("every subject was declared: no coverage context may start");
+    return answer({ summary: "Nothing insecure.", categories: module.provenance.categories.map((id) => ({ id, state: "searched", derived_patterns: ["os.environ.get"], files_scanned: 2 })), candidates: [] });
+  });
+  const { result, outcome, record } = await execute(ws, plan, { deps: { script: model.script } });
+
+  assert.equal(result.complete, true, JSON.stringify(outcome.reason));
+  assert.deepEqual(coveragePaths(record, "NOT_EXAMINED"), []);
+  assert.match(model.requests.find(({ contextLabel }) => contextLabel.startsWith("recon")).system, /List in files_read every file you read/);
+});
+
+test("R2: a subject in focus the recon never declared is read by the coverage pass, which says what it holds, and the review completes", async (t) => {
+  const files = { "app/config.py": configModule, "deploy/settings.json": policy };
+  const ws = workspace(t, files);
+  const plan = planFor(ws, defaults, selection(Object.keys(files)));
+  const module = modules.insecureDefaults.insecureDefaultsModule();
+  const model = recorder((stage, request, turn, brief) => {
+    if (stage === "recon") {
+      if (turn === 0) return read(["app/config.py"]);
+      return answer({ summary: "One configuration reader.", config_files: ["app/config.py"] });
+    }
+    if (stage === "coverage-pass") {
+      assert.match(brief, /deploy\/settings\.json/);
+      if (turn === 0) return read(["deploy/settings.json"]);
+      assert.ok(filesRead(request)["deploy/settings.json"]);
+      return answer({ summary: "A policy file; approval is required.", examined: [{ path: "deploy/settings.json", note: "requireApproval is true; nothing open by default" }], candidates: [], unread: [] });
+    }
+    return answer({ summary: "Nothing insecure.", categories: module.provenance.categories.map((id) => ({ id, state: "searched", derived_patterns: ["os.environ.get"], files_scanned: 2 })), candidates: [] });
+  });
+  const { result, outcome, record } = await execute(ws, plan, { deps: { script: model.script } });
+
+  assert.equal(result.complete, true, JSON.stringify(outcome.reason));
+  assert.equal(outcome.conclusion.status, "APPROVED");
+  assert.deepEqual(coveragePaths(record, "NOT_EXAMINED"), []);
+  const doc = readJson(path.join(result.runDir, "evidence", defaults, "defaults.json"));
+  assert.deepEqual(doc.coveragePass.examined, [{ path: "deploy/settings.json", note: "requireApproval is true; nothing open by default" }]);
 });
 
 test("134: supporting configuration does not make an outside-focus subject applicable", async (t) => {

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.3 (2026-12-11)
+
+### Fixed
+
+- An insecure-defaults review ended "incomplete" although its agent did all its work: "no artifact declared 1 file of the scope as read (tests/test_config.py)". JGates decides from file names which files the method must examine, and a name with `config`, `settings` or `defaults` made a test file a configuration file. The agent rightly did not list a test among the configuration files it read, and nothing else in its answer could say "read, and it is not configuration". Tests and fixtures are no longer configuration subjects of the method, whatever their name, and its reconnaissance now lists every file it read (`files_read`), so a file named like configuration that is not is still examined. The module is `insecure-defaults@2`.
+- The same trap existed wherever a method is measured against every file it must examine, which is what made this kind of incomplete review come back release after release. Only the security audit had a stage that reads what the others left unread. The general review (`general-review@4`), insecure defaults and the differential review (`differential-review@2`) now share that stage: when files remain that no stage declared as read, a fresh context is given exactly those files, reads them and says in one line what each one holds for the method, or that it holds nothing; what it reports as a problem goes through the method's own challenge. The review is incomplete only when a file still ends unread, and the stage starts no context when nothing is left. Its instructions are customizable like the other stages (`coverage-pass.md`).
+- Post-patch validation was measured against every file of the patch while it examines the changed code its reproducer exercises: a patch that also changed a README ended incomplete. It now declares that focus, and its own report says whether the validation is whole.
+
+### Changed
+
+- `npm run check:agent-clis` also runs the insecure-defaults review, and its project has a configuration reader with a test named after it (`tests/test_config.py`), the case above.
+
 ## 0.5.2 (2026-12-11)
 
 ### Fixed

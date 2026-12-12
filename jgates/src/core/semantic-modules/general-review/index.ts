@@ -4,6 +4,8 @@
 // executor goes around them:
 //   evidence-planning  what to read per dimension and which focused hypotheses to test (explore, one context)
 //   hunting            test the hypotheses against the code that was read; report each dimension examined or pending
+//   coverage           only while a subject is unread: a fresh context per batch reads it and says what it holds
+//                      (complementary/coverage-pass.ts); its candidates are challenged like the hunting ones
 //   challenge          an independent fresh context per candidate that is free to reject it
 // The host, not the model, decides what a dimension's state is: a dimension counts as examined only when the hunting
 // artifact lists files that context actually read; everything else stays pending with its reason, and a review with a
@@ -18,6 +20,7 @@ import { normalizeScopePath } from "../../semantic-scope/index.js";
 import type { ArtifactCheck, ArtifactCheckContext, ArtifactCandidate, FindingSeverity, InvestigationModule, ModuleBriefInput, ModuleFinalizeInput, ModuleFinalizeOutput } from "../../semantic-executor/index.js";
 import type { ModuleApplicability, ModuleApplicabilityInput } from "../../semantic-executor/index.js";
 import { FINDING_SEVERITIES, SEVERITY_SHAPE } from "../../semantic-executor/index.js";
+import { coveragePassRecord, coveragePassStage } from "../complementary/coverage-pass.js";
 import { candidateChangeBrief, changesBrief, changesOf, reviewChanges } from "./changes.js";
 
 export const GENERAL_REVIEW_METHOD = "general-review";
@@ -112,6 +115,7 @@ export function checkCriteria(text: string): string[] {
 
 const PLAN_SHAPE = `{"summary": "what the subjects are and how you will review them", "files_read": ["every file you read in this stage, and only those"], "dimensions": [{"id": "${DIMENSIONS.map((d) => d.id).join("|")}", "files": ["workspace-relative paths to read for this dimension"], "hypotheses": ["a focused, falsifiable suspicion to test in this dimension"], "not_applicable": "optional: why the dimension needs no examination here"}]}`;
 const HUNT_SHAPE = `{"summary": "...", "dimensions": [{"id": "<dimension id>", "state": "examined|pending", "reviewed_paths": ["files you actually read for it"], "checks": ["what you verified and what you found"], "reason": "required when pending: what stopped you"}], "candidates": [{"title": "...", "path": "...", "line": 12, "severity": "${SEVERITY_SHAPE}", "category": "<dimension id>", "rationale": "...", "hypothesis": "the planned hypothesis it tests"}], "gaps": [{"path": "optional", "reason": "..."}]}`;
+const COVERAGE_CANDIDATE_SHAPE = `{"title": "...", "path": "...", "line": 12, "severity": "${SEVERITY_SHAPE}", "category": "<dimension id>", "rationale": "..."}`;
 
 const str = (v: unknown, max: number): string => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 
@@ -333,6 +337,7 @@ function finalize(input: ModuleFinalizeInput): ModuleFinalizeOutput {
     rigor: input.rigor,
     generatedAt: input.now.toISOString(),
     dimensions,
+    coveragePass: coveragePassRecord(input),
   };
   const examined = dimensions.filter((d) => d.state === "examined").length;
   return {
@@ -349,7 +354,7 @@ function finalize(input: ModuleFinalizeInput): ModuleFinalizeOutput {
 export function generalReviewModule(): InvestigationModule {
   return {
     id: GENERAL_REVIEW_MODULE_ID,
-    version: "3",
+    version: "4",
     title: "General review with evidence discipline",
     objective: OBJECTIVE,
     criteria: CRITERIA,
@@ -382,6 +387,19 @@ export function generalReviewModule(): InvestigationModule {
           "Test the planned hypotheses against the code: read the files each dimension needs, and report a candidate (report_candidate or in the artifact) only where the code you read shows a problem, with the dimension as its category. Candidates are hypotheses that an independent challenge judges later; do not confirm them yourself. Then report every dimension of the criteria below: examined (with the files you read and what you checked) or pending (with the reason). Never mark a dimension examined for files you did not read.",
         artifact: { kind: "custom", shape: HUNT_SHAPE, validate: checkHunt },
       },
+      coveragePassStage({
+        looksFor: "problems in the review dimensions of the criteria (structure, correctness, tests, safety and the others the planning stage covered)",
+        candidateShape: COVERAGE_CANDIDATE_SHAPE,
+        category: (details) => String(details.dimension),
+        details: (c, at, problems) => {
+          const dimension = String(c.category ?? "");
+          if (!DIMENSION_IDS.has(dimension)) {
+            problems.push(`the candidate at ${at.path} is dropped: ${JSON.stringify(dimension.slice(0, 40))} is not one of the six dimensions`);
+            return null;
+          }
+          return { dimension, hypothesis: "" };
+        },
+      }),
       {
         id: STAGES.challenge,
         label: "Independent challenge",

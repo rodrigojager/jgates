@@ -459,6 +459,10 @@ export function postPatchModule(): InvestigationModule {
     title: "Post-patch validation",
     objective: OBJECTIVE,
     provenance: { origin: "original JGates method", reference: "https://github.com/trailofbits/skills/tree/main/plugins/post-patch-validation (question only; no upstream text used)", execution: "core/regressions test-file runner (ephemeral containers of the tools image, no network, read-only tree)" },
+    // What it examines is the changed code its reproducer exercises, chosen by its own stage: the other subjects of the
+    // patch (documentation, configuration, other changed files) are outside its focus, never files it left unread.
+    // Whether the validation is whole is its own report's answer (incompleteReason).
+    focus: "the changed code the reproducer exercises and the tests run around it",
     minimum: { exploreCalls: 1, reserveCalls: 1 },
     applicability: (input): ModuleApplicability => {
       const facts = patchFacts(input);

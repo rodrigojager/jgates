@@ -156,6 +156,8 @@ test("the layout: a method's folder is named by its ID, which is the ID of its m
     ["stage-append:evidence-planning", "append", "evidence-planning.append.md"],
     ["stage:hunting", "replace", "hunting.md"],
     ["stage-append:hunting", "append", "hunting.append.md"],
+    ["stage:coverage-pass", "replace", "coverage-pass.md"],
+    ["stage-append:coverage-pass", "append", "coverage-pass.append.md"],
     ["stage:challenge", "replace", "challenge.md"],
     ["stage-append:challenge", "append", "challenge.append.md"],
     ["extra", "append", "extra.md"],
@@ -368,7 +370,7 @@ test("a file that cannot be used blocks the plan with its code and names the fil
   const without = (id) => DIMENSIONS.filter((d) => d !== id).map((d) => `- ${d}: a rule`).join("\n");
   const cases = [
     { name: "a folder that is no method's", files: { "general-reveiw/extra.md": "Our rules.\n" }, code: "SEMANTIC_INSTRUCTIONS_UNKNOWN_METHOD", file: `${FOLDER}/general-reveiw`, says: /Method folders: general-review, security-audit, / },
-    { name: "a file that matches no stage", files: { "general-review/huntng.md": "Our rules.\n" }, code: "SEMANTIC_INSTRUCTIONS_UNKNOWN_FILE", file: `${FOLDER}/general-review/huntng.md`, says: /objective\.md, criteria\.md, evidence-planning\.md, evidence-planning\.append\.md, hunting\.md, hunting\.append\.md, challenge\.md, challenge\.append\.md, extra\.md, README\.md/ },
+    { name: "a file that matches no stage", files: { "general-review/huntng.md": "Our rules.\n" }, code: "SEMANTIC_INSTRUCTIONS_UNKNOWN_FILE", file: `${FOLDER}/general-review/huntng.md`, says: /objective\.md, criteria\.md, evidence-planning\.md, evidence-planning\.append\.md, hunting\.md, hunting\.append\.md, coverage-pass\.md, coverage-pass\.append\.md, challenge\.md, challenge\.append\.md, extra\.md, README\.md/ },
     { name: "criteria for a method that has no criteria block", files: { "security-audit/criteria.md": "Our rules.\n" }, code: "SEMANTIC_INSTRUCTIONS_UNKNOWN_FILE", file: `${FOLDER}/security-audit/criteria.md`, says: /reconnaissance\.md/ },
     { name: "a folder inside a method's folder", files: { "general-review/drafts/hunting.md": "Our rules.\n" }, code: "SEMANTIC_INSTRUCTIONS_UNKNOWN_FILE", file: `${FOLDER}/general-review/drafts`, says: /hunting\.md/ },
     { name: "a stray file directly in the folder", files: { "notes.txt": "todo\n" }, code: "SEMANTIC_INSTRUCTIONS_UNKNOWN_FILE", file: `${FOLDER}/notes.txt`, says: /only extra\.md, a README\.md \(ignored\) and one folder per method/ },
@@ -505,7 +507,7 @@ test("resume: a run that would resume refuses after an instruction file changed,
     let failing = "hunting";
     const script = fakeReviewer({ requests, failAt: () => failing });
     const first = await review(ws, { script, configDir: policy });
-    assert.deepEqual(first.investigation.stages.map((s) => s.state), ["completed", "error", "not-run"]);
+    assert.deepEqual(first.investigation.stages.map((s) => s.state), ["completed", "error", "not-run", "not-run"]);
     assert.equal(first.result.complete, false);
     failing = null;
     const sent = requests.length;
@@ -557,7 +559,7 @@ test("export: the default texts copied unchanged into .jgates/ai-review give byt
     assert.ok(written.files.includes("general-review/criteria.md") && !written.files.includes("security-audit/criteria.md"));
     // The README explains the layout, replacing against adding, and what cannot be changed.
     const readme = fs.readFileSync(path.join(dir, "README.md"), "utf8");
-    for (const text of ["<method>/<stage>.append.md", "## Replace or add", "## What cannot be changed", "the boundary paragraph", "the shape of the answer", "65536 bytes", "`general-review` (General review with evidence discipline): stages `evidence-planning`, `hunting`, `challenge`; criteria given to `evidence-planning`, `hunting`"]) {
+    for (const text of ["<method>/<stage>.append.md", "## Replace or add", "## What cannot be changed", "the boundary paragraph", "the shape of the answer", "65536 bytes", "`general-review` (General review with evidence discipline): stages `evidence-planning`, `hunting`, `coverage-pass`, `challenge`; criteria given to `evidence-planning`, `hunting`"]) {
       assert.ok(readme.includes(text), text);
     }
     // Copied as they are, README included.
@@ -620,6 +622,8 @@ test("jgates semantic prompts: lists every part with its state, narrows with --m
       ["stage-append:evidence-planning", "default"],
       ["stage:hunting", "customized"],
       ["stage-append:hunting", "default"],
+      ["stage:coverage-pass", "default"],
+      ["stage-append:coverage-pass", "default"],
       ["stage:challenge", "default"],
       ["stage-append:challenge", "default"],
       ["extra", "default"],
@@ -646,7 +650,7 @@ test("jgates semantic prompts: lists every part with its state, narrows with --m
     const dir = path.join(ws.root, "exported");
     const first = jgates(["semantic", "prompts", "--export", dir, "--method", "general-review", "--json"], ws);
     assert.equal(first.code, 0, first.err + first.out);
-    assert.deepEqual(JSON.parse(first.out).export.files, ["README.md", "general-review/objective.md", "general-review/criteria.md", "general-review/evidence-planning.md", "general-review/hunting.md", "general-review/challenge.md"]);
+    assert.deepEqual(JSON.parse(first.out).export.files, ["README.md", "general-review/objective.md", "general-review/criteria.md", "general-review/evidence-planning.md", "general-review/hunting.md", "general-review/coverage-pass.md", "general-review/challenge.md"]);
     assert.equal(fs.readFileSync(path.join(dir, "general-review", "criteria.md"), "utf8"), `${generalReview().criteria}\n`);
     fs.writeFileSync(path.join(dir, "general-review", "hunting.md"), "MINE\n");
     const second = jgates(["semantic", "prompts", "--export", dir, "--json"], ws);

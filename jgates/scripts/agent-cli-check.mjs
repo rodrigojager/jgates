@@ -4,7 +4,8 @@
 // a review starts or instructs an agent CLI; it spends a few model calls per CLI.
 //
 //   node scripts/agent-cli-check.mjs [--provider codex-cli,claude-code] [--require codex-cli] [--model codex-cli=gpt-x]
-//                                    [--method general-review,security-audit] [--cli <path to dist/cli/main.js>]
+//                                    [--method general-review,security-audit,insecure-defaults]
+//                                    [--cli <path to dist/cli/main.js>]
 //                                    [--out <file.json>] [--keep]
 //
 // For each provider it reviews a small project (written to a temporary folder) with each method and checks that the
@@ -24,7 +25,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PROVIDERS = ["codex-cli", "claude-code", "antigravity-cli", "opencode"];
-const METHODS = ["general-review", "security-audit"];
+const METHODS = ["general-review", "security-audit", "insecure-defaults"];
 /** Plan blockers that mean "this CLI cannot be checked on this machine", not "the review is broken". */
 const NOT_CHECKABLE = new Set(["SEMANTIC_AGENT_NOT_INSTALLED", "SEMANTIC_AGENT_NOT_LOGGED_IN"]);
 /** Coverage gaps that mean work the method had to do was not done. */
@@ -91,6 +92,10 @@ const PROJECT = {
     "",
   ].join("\n"),
   "tests/test_core.py": ["from pricing.core import total", "", "", "def test_total():", '    assert total([{"price": 2, "quantity": 3}]) == 6', ""].join("\n"),
+  // A configuration reader and a test named after it: the test is not configuration, and a review that counts it as
+  // a configuration file it must examine and then finds it unread is the 0.5.2 incomplete insecure-defaults review.
+  "pricing/config.py": ["import os", "", "", "def currency():", '    return os.environ.get("PRICING_CURRENCY") or None', ""].join("\n"),
+  "tests/test_config.py": ["from pricing.config import currency", "", "", "def test_currency_absent(monkeypatch):", '    monkeypatch.delenv("PRICING_CURRENCY", raising=False)', "    assert currency() is None", ""].join("\n"),
 };
 
 // The data folder a review of this person uses, as the product itself resolves it.
@@ -150,6 +155,16 @@ function problemsOf(result, method) {
 }
 
 const rows = [];
+// Whatever an agent declares, the build under check must not make a test a configuration file the insecure-defaults
+// method has to examine: 0.5.2 did with tests/test_config.py, and its review ended incomplete whenever the agent rightly
+// left the test out. A real run shows that only when the model happens to leave it out, so the build is asked directly.
+if (methods.includes("insecure-defaults")) {
+  const { insecureDefaultsModule } = await import(pathToFileURL(path.join(path.dirname(cli), "..", "core", "semantic-modules", "insecure-defaults", "index.js")).href);
+  const testFile = "tests/test_config.py";
+  if (insecureDefaultsModule().inFocus({ path: testFile, readFile: () => PROJECT[testFile] }) !== false) {
+    rows.push({ provider: "-", method: "insecure-defaults", state: "failed", why: `${testFile} is a subject the method must examine: a test is not configuration` });
+  }
+}
 let linked = false;
 try {
   if (!fs.existsSync(real)) throw new Error(`the JGates data folder was not found (${real}): the logins of the agent CLIs live in it`);

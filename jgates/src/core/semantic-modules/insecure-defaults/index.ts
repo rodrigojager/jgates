@@ -9,6 +9,8 @@
 //   method        recon   (explore, one context): stack, config wrappers that can return defaults, manifests, derived
 //                         patterns per category
 //                 sweep   (explore, one context): one sweep per category, configurable vs unconditional candidates
+//                 coverage (explore, a fresh context per batch, only while a subject in focus is unread): reads it and
+//                         says what it holds for the method (complementary/coverage-pass.ts)
 //                 verify  (validate, a fresh context per candidate, with its category's corpus): the five-step ladder
 //   output        evidence/insecure-defaults/defaults.json (seed matches, recon, per-category search record with
 //                 seed-only gaps, candidates with the deciding step, shape, sink and deployment answer)
@@ -22,6 +24,7 @@
 import { categoriesOf } from "../../semantic-scope/index.js";
 import { SEVERITY_SHAPE, type ArtifactCheck, type ArtifactCheckContext, type InvestigationModule, type ModuleApplicability, type ModuleApplicabilityInput, type ModuleBriefInput, type ModuleFinalizeInput, type ModuleFinalizeOutput } from "../../semantic-executor/index.js";
 import { briefJson, checkCandidates, checkVerdict, isCodePath, isObj, isTestPath, list, maskBrief, seenPaths, seenRef, str, strings } from "../complementary/shared.js";
+import { coveragePassRecord, coveragePassStage } from "../complementary/coverage-pass.js";
 import { loadInsecureCategories, loadTobMethod, tobProvenance, type InsecureCategory, type TobMethodMaterial } from "../complementary/vendor.js";
 
 export const INSECURE_DEFAULTS_METHOD = "insecure-defaults";
@@ -46,7 +49,8 @@ export interface DefaultsFacts {
 const withoutLiterals = (line: string): string => line.replace(/(["'`])(?:\\.|(?!\1).)*\1/g, '"<literal>"');
 
 function defaultsRole(path: string, readFile: () => string | null): "configuration" | "manifest" | "initialization" | null {
-  if (NOT_APP_CONFIG.test(path)) return null;
+  // A test or a fixture never configures a deployment, whatever its name says (tests/test_config.py tests the loader).
+  if (NOT_APP_CONFIG.test(path) || isTestPath(path)) return null;
   if (MANIFEST.test(path)) return "manifest";
   if (categoriesOf(path).includes("configuration")) return "configuration";
   return isCodePath(path) && !isTestPath(path) && (readFile() ?? "").split(/\r?\n/).some((line) => READS_CONFIG.test(line)) ? "initialization" : null;
@@ -80,10 +84,12 @@ export function defaultsFacts(input: Pick<ModuleApplicabilityInput, "readableFil
   return { configFiles, initializationFiles, manifests, seedMatches, droppedSeeds: Object.fromEntries(categories.filter((c) => c.droppedSeeds.length > 0).map((c) => [c.id, c.droppedSeeds])) };
 }
 
-const RECON_SHAPE = `{"summary": "...", "stack": ["language or framework"], "config_wrappers": [{"path": "file you read", "line": 12, "name": "get_setting", "can_default": true}], "config_files": ["configuration files you read"], "manifests": ["deployment manifests you read"],"derived_patterns": {"<category id>": ["pattern for this stack"]}}`;
-/** Host addition to the vendored recon block (kept unchanged): a clean configuration file is credited only when listed. */
-const RECON_CONFIG_FILES = "List in config_files every configuration file you read, including the ones you found clean: a configuration file that no list names is not counted as examined.";
-const SWEEP_SHAPE =`{"summary": "...", "categories": [{"id": "<category id>", "state": "searched|pending", "derived_patterns": ["patterns you used beyond the seeds"], "files_scanned": 12, "reason": "required when pending"}], "candidates": [{"title": "...", "path": "file you read", "line": 12, "severity": "${SEVERITY_SHAPE}", "rationale": "...", "category_id": "<category id>", "shape": "configurable|unconditional", "setting": "the setting or literal's name (never its value)"}]}`;
+const CANDIDATE_CATEGORY = "insecure-default";
+const CANDIDATE_SHAPE = `{"title": "...", "path": "file you read", "line": 12, "severity": "${SEVERITY_SHAPE}", "rationale": "...", "category_id": "<category id>", "shape": "configurable|unconditional", "setting": "the setting or literal's name (never its value)"}`;
+const RECON_SHAPE =`{"summary": "...", "stack": ["language or framework"], "config_wrappers": [{"path": "file you read", "line": 12, "name": "get_setting", "can_default": true}], "config_files": ["configuration files you read"], "manifests": ["deployment manifests you read"], "files_read": ["every file you read in this stage, and only those"], "derived_patterns": {"<category id>": ["pattern for this stack"]}}`;
+/** Host addition to the vendored recon block (kept unchanged): a file is credited as examined only when a list names it. */
+const RECON_CONFIG_FILES = "List in config_files every configuration file you read, including the ones you found clean. List in files_read every file you read in this stage, including the ones the host discovery named that turned out not to be configuration, and only those: a file of the host discovery that no list names is not counted as examined.";
+const SWEEP_SHAPE =`{"summary": "...", "categories": [{"id": "<category id>", "state": "searched|pending", "derived_patterns": ["patterns you used beyond the seeds"], "files_scanned": 12, "reason": "required when pending"}], "candidates": [${CANDIDATE_SHAPE}]}`;
 const VERIFY_SHAPE = `{"candidateId": "C1", "confirmation": "confirmed|rejected|needs-validation", "reason": "...", "evidence": [{"path": "...", "line": 12, "note": "..."}], "severity": "${SEVERITY_SHAPE} (optional correction)", "decided_at_step": 4, "shape": "configurable|unconditional", "sink": {"path": "where the value reaches a security decision", "line": 30}, "deployment_supplies_var": "always|never|sometimes|unknown|not-applicable"}`;
 
 function factsOf(inputs: Readonly<Record<string, unknown>> | undefined): DefaultsFacts | null {
@@ -106,7 +112,19 @@ function checkRecon(value: Record<string, unknown>, ctx: ArtifactCheckContext, i
   // A configuration file read and found clean has no wrapper and no finding: this list is its only evidence of examination.
   const configFiles = seenPaths(value.config_files, ctx, problems, "configuration file");
   const manifests = seenPaths(value.manifests, ctx, problems, "manifest");
-  return { ok: true, problems, value: { summary, stack: strings(value.stack, 80, 12), config_wrappers: wrappers, config_files: configFiles, manifests, derived_patterns: derived }, examined: [...new Set([...wrappers.map((w) => w.path as string), ...configFiles, ...manifests])] };
+  const filesRead = seenPaths(value.files_read, ctx, problems, "read file");
+  return { ok: true, problems, value: { summary, stack: strings(value.stack, 80, 12), config_wrappers: wrappers, config_files: configFiles, manifests, files_read: filesRead, derived_patterns: derived }, examined: [...new Set([...wrappers.map((w) => w.path as string), ...configFiles, ...manifests, ...filesRead])] };
+}
+
+/** The method's record of a candidate (sweep or coverage pass); null drops it with the problem. */
+function candidateDetails(c: Record<string, unknown>, at: { path: string }, problems: string[], ids: readonly string[]): Record<string, unknown> | null {
+  const id = String(c.category_id ?? "");
+  if (!ids.includes(id)) {
+    problems.push(`the candidate at ${at.path} is dropped: ${JSON.stringify(id.slice(0, 40))} is not a category of this method`);
+    return null;
+  }
+  const shape = c.shape === "unconditional" ? "unconditional" : "configurable";
+  return { category_id: id, shape, setting: str(c.setting, 120) };
 }
 
 function checkSweep(value: Record<string, unknown>, ctx: ArtifactCheckContext, ids: readonly string[]): ArtifactCheck {
@@ -130,15 +148,7 @@ function checkSweep(value: Record<string, unknown>, ctx: ArtifactCheckContext, i
     categories.push({ id: c.id, state, derived_patterns: derivedPatterns, files_scanned: typeof c.files_scanned === "number" ? c.files_scanned : null, ...(state === "pending" ? { reason: reason || "no reason given" } : {}) });
   }
   for (const id of ids) if (!categories.some((c) => c.id === id)) gaps.push({ reason: `category ${id} was not reported by the sweep` });
-  const candidates = checkCandidates(value.candidates, ctx, problems, "insecure-default", (c, at) => {
-    const id = String(c.category_id ?? "");
-    if (!ids.includes(id)) {
-      problems.push(`the candidate at ${at.path} is dropped: ${JSON.stringify(id.slice(0, 40))} is not a category of this method`);
-      return null;
-    }
-    const shape = c.shape === "unconditional" ? "unconditional" : "configurable";
-    return { category_id: id, shape, setting: str(c.setting, 120) };
-  });
+  const candidates = checkCandidates(value.candidates, ctx, problems, CANDIDATE_CATEGORY, (c, at) => candidateDetails(c, at, problems, ids));
   return { ok: true, problems, value: { summary, categories }, candidates, examined: [...new Set(candidates.map((c) => c.path))], gaps };
 }
 
@@ -182,6 +192,7 @@ function finalize(input: ModuleFinalizeInput): ModuleFinalizeOutput {
     discovery: factsOf(input.inputs),
     recon: input.accepted[STAGES.recon] ?? null,
     categories: sweep?.categories ?? [],
+    coveragePass: coveragePassRecord(input),
     candidates: input.candidates.map((c) => ({ id: c.id, title: c.title, path: c.path, line: c.line, severity: c.severity, status: c.status, details: c.details ?? null, validation: c.validation })),
   };
   const pending = (sweep?.categories ?? []).filter((c) => c.state === "pending");
@@ -199,7 +210,7 @@ export function insecureDefaultsModule(options: { material?: TobMethodMaterial }
   const b = material.blocks;
   return {
     id: INSECURE_DEFAULTS_MODULE_ID,
-    version: "1",
+    version: "2",
     title: "Insecure defaults",
     objective: b.objective as string,
     // What this method examines: its completeness is measured against that, not against every file of the scope.
@@ -217,6 +228,12 @@ export function insecureDefaultsModule(options: { material?: TobMethodMaterial }
     stages: [
       { id: STAGES.recon, label: "Configuration reconnaissance", role: "explore", required: true, contexts: "once", instructions: `${b.recon as string}\n${RECON_CONFIG_FILES}`, artifact: { kind: "custom", shape: RECON_SHAPE, validate: (v, ctx) => checkRecon(v, ctx, ids) } },
       { id: STAGES.sweep, label: "Category sweeps", role: "explore", required: true, contexts: "once", instructions: b.sweep as string, artifact: { kind: "custom", shape: SWEEP_SHAPE, validate: (v, ctx) => checkSweep(v, ctx, ids) } },
+      coveragePassStage({
+        looksFor: "settings, fallbacks and deployment manifests that leave a protection open when a value is absent or left at its default",
+        candidateShape: CANDIDATE_SHAPE,
+        category: CANDIDATE_CATEGORY,
+        details: (c, at, problems) => candidateDetails(c, at, problems, ids),
+      }),
       { id: STAGES.verify, label: "Refuting verification", role: "validate", required: true, contexts: "per-candidate", instructions: b.verify as string, artifact: { kind: "custom", shape: VERIFY_SHAPE, validate: checkVerify } },
     ],
     brief: (input) => brief(input, categories),

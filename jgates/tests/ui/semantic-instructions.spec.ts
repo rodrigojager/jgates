@@ -145,10 +145,10 @@ test("the screen opens from the menu: the methods, the parts of the general revi
     await expect(detail.getByRole("heading", { name: "Revisão geral", level: 2 })).toBeVisible();
     await expect(detail.locator("code").first()).toHaveText(`${FOLDER}/general-review/`);
     const rows = detail.getByTestId("semins-entry");
-    await expect(rows).toHaveCount(6);
-    expect(await rows.evaluateAll((items) => items.map((item) => item.getAttribute("data-part")))).toEqual(["objective", "criteria", "stage:evidence-planning", "stage:hunting", "stage:challenge", "extra"]);
-    await expect(rows.locator("strong")).toHaveText(["Objetivo", "Critérios", "Etapa 1: Planejamento de evidências", "Etapa 2: Caça a problemas", "Etapa 3: Desafio independente", "Instruções extras deste método"]);
-    await expect(rows.getByTestId("semins-entry-state")).toHaveText(Array(6).fill("Padrão"));
+    await expect(rows).toHaveCount(7);
+    expect(await rows.evaluateAll((items) => items.map((item) => item.getAttribute("data-part")))).toEqual(["objective", "criteria", "stage:evidence-planning", "stage:hunting", "stage:coverage-pass", "stage:challenge", "extra"]);
+    await expect(rows.locator("strong")).toHaveText(["Objetivo", "Critérios", "Etapa 1: Planejamento de evidências", "Etapa 2: Caça a problemas", "Etapa 3: Leitura do que ficou sem ler", "Etapa 4: Desafio independente", "Instruções extras deste método"]);
+    await expect(rows.getByTestId("semins-entry-state")).toHaveText(Array(7).fill("Padrão"));
     await expect(head(page, "criteria")).toContainText("Entregues às etapas: Planejamento de evidências, Caça a problemas.");
     await expect(detail.locator('button[aria-expanded="true"]')).toHaveCount(0);
 
@@ -602,8 +602,8 @@ test("the same screen in English: names, states, the explanation and a refusal, 
       await expect(methods.first()).toHaveText("General review");
       await expect(methods.last()).toHaveText("All methods");
       const rows = page.getByTestId("semins-detail").getByTestId("semins-entry");
-      await expect(rows.locator("strong")).toHaveText(["Objective", "Criteria", "Stage 1: Evidence planning", "Stage 2: Hunting", "Stage 3: Independent challenge", "Extra instructions of this method"]);
-      await expect(rows.getByTestId("semins-entry-state")).toHaveText(Array(6).fill("Default"));
+      await expect(rows.locator("strong")).toHaveText(["Objective", "Criteria", "Stage 1: Evidence planning", "Stage 2: Hunting", "Stage 3: Reading what was left unread", "Stage 4: Independent challenge", "Extra instructions of this method"]);
+      await expect(rows.getByTestId("semins-entry-state")).toHaveText(Array(7).fill("Default"));
 
       const criteria = await openEntry(page, "criteria");
       await criteria.getByLabel("Your text, in place of the default").fill("Only correctness matters.");

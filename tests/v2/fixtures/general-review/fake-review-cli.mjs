@@ -13,6 +13,8 @@
 //       not-applicable  as all, but the plan marks one dimension (tests) not applicable with a reason and hunting leaves
 //                       it pending for that reason
 //       overclaim       it opens nothing and still lists in files_read a file that is not in the folder
+//       forgets-one     as all, but the plan and hunting never name the last subject (it seemed irrelevant): the
+//                       coverage pass is given it, reads it and says what it holds
 import fs from "node:fs";
 import path from "node:path";
 
@@ -57,12 +59,13 @@ if (canRead) {
   }
 }
 
-const REFUSED = "Could not list or read the staged files; the file-listing command was rejected.";
+const declared = reads === "forgets-one" ? opened.slice(0, -1) : opened;
+const REFUSED ="Could not list or read the staged files; the file-listing command was rejected.";
 let artifact;
 if (stage === "evidence-planning") {
   artifact = {
     summary: canRead ? "A pricing helper and its test." : `The subjects appear to form a small pricing module. ${REFUSED}`,
-    files_read: reads === "overclaim" ? ["src/never-staged.js"] : opened,
+    files_read: reads === "overclaim" ? ["src/never-staged.js"] : declared,
     dimensions: DIMENSIONS.map((id) => ({
       id,
       files: subjects,
@@ -77,10 +80,21 @@ if (stage === "evidence-planning") {
     dimensions: DIMENSIONS.map((id) =>
       pending(id)
         ? { id, state: "pending", reviewed_paths: [], checks: [], reason: !canRead ? REFUSED : reads === "not-applicable" ? "not applicable, as planned" : "ran out of time before the loops were examined" }
-        : { id, state: "examined", reviewed_paths: opened, checks: [`checked ${id}`] },
+        : { id, state: "examined", reviewed_paths: declared, checks: [`checked ${id}`] },
     ),
     candidates: [],
     gaps: canRead ? [] : [{ reason: "The available shell tool rejected the read-only file-listing attempts, so no subject file could be examined." }],
+  };
+} else if (stage === "coverage-pass") {
+  // The coverage pass lists the files no artifact declared; this agent reads them as it reads the subjects.
+  const toRead = listed("Files to read");
+  const read = canRead ? toRead.filter((p) => fs.existsSync(path.join(process.cwd(), ...p.split("/")))) : [];
+  for (const p of read) fs.readFileSync(path.join(process.cwd(), ...p.split("/")), "utf8");
+  artifact = {
+    summary: canRead ? "Read the remaining files." : REFUSED,
+    examined: read.map((p) => ({ path: p, note: "nothing for this review" })),
+    candidates: [],
+    unread: toRead.filter((p) => !read.includes(p)).map((p) => ({ path: p, reason: REFUSED })),
   };
 } else {
   process.stderr.write(`fake-review-cli: no answer for the stage ${stage}\n`);

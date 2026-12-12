@@ -85,11 +85,11 @@ async function run(ws, { scope = null, script }) {
 
 const byId = (doc, id) => doc.dimensions.find((d) => d.id === id);
 
-test("registration: the general review is an investigation module with the six dimensions and three stages", () => {
+test("registration: the general review is an investigation module with the six dimensions and four stages (the coverage pass runs only for an unread subject)", () => {
   assert.deepEqual(modules.unavailableModules, []);
   assert.ok(modules.registeredInvestigationModules().some((m) => m.methodId === "general-review" && m.module === "general-review"));
   assert.deepEqual(gr.DIMENSIONS.map((d) => d.id), DIMENSIONS);
-  assert.deepEqual(gr.generalReviewModule().stages.map((s) => s.id), ["evidence-planning", "hunting", "challenge"]);
+  assert.deepEqual(gr.generalReviewModule().stages.map((s) => s.id), ["evidence-planning", "hunting", "coverage-pass", "challenge"]);
 });
 
 test("purpose general-review reports each of the six dimensions as examined or pending with a scripted model", async () => {
@@ -185,6 +185,17 @@ test("agent CLI: a review whose agent read every file and examined the six dimen
   assert.equal(investigation.coverage.basis, "agent-cli-validated-claims");
   assert.deepEqual([investigation.coverage.subjects, investigation.coverage.examined, investigation.coverage.notExamined], [3, 3, 0]);
   assert.deepEqual([investigation.report.examined, investigation.report.pending], [6, 0]);
+});
+
+test("agent CLI: a subject the plan and hunting never named is given to the coverage pass, which reads it and says what it holds; the review completes", async () => {
+  const { result, outcome, investigation, coverage } = await runCli("gr-cli-forgets", "forgets-one");
+  assert.equal(investigation.complete, true, JSON.stringify(outcome.reason));
+  assert.equal(result.decision, "passed");
+  assert.deepEqual([investigation.coverage.subjects, investigation.coverage.examined, investigation.coverage.notExamined], [3, 3, 0]);
+  const pass = investigation.stages.find((s) => s.id === "coverage-pass");
+  assert.equal(pass.contexts.length, 1);
+  assert.equal(coverage.coveragePass.examined.length, 1);
+  assert.equal(coverage.coveragePass.examined[0].note, "nothing for this review");
 });
 
 test("agent CLI: an agent that could read nothing never ends approved: the files its plan names are not read files, and every dimension is pending", async () => {

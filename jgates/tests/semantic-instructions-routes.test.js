@@ -102,6 +102,8 @@ test("list: every method of the build with its parts in the order a review uses 
     ["stage-append:evidence-planning", "append", `${FOLDER}/general-review/evidence-planning.append.md`, "default"],
     ["stage:hunting", "replace", `${FOLDER}/general-review/hunting.md`, "default"],
     ["stage-append:hunting", "append", `${FOLDER}/general-review/hunting.append.md`, "default"],
+    ["stage:coverage-pass", "replace", `${FOLDER}/general-review/coverage-pass.md`, "default"],
+    ["stage-append:coverage-pass", "append", `${FOLDER}/general-review/coverage-pass.append.md`, "default"],
     ["stage:challenge", "replace", `${FOLDER}/general-review/challenge.md`, "default"],
     ["stage-append:challenge", "append", `${FOLDER}/general-review/challenge.append.md`, "default"],
     ["extra", "append", `${FOLDER}/general-review/extra.md`, "default"],
