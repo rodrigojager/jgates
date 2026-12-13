@@ -84,7 +84,9 @@ export function finalizeAudit(input: ModuleFinalizeInput): ModuleFinalizeOutput 
   const ledgerProblems = validateLedger(ledger);
 
   const decided = input.candidates.filter((c) => c.status === "confirmed" || c.status === "needs-validation" || c.status === "rejected");
-  const unvalidated = input.candidates.filter((c) => c.status === "unresolved" || c.status === "open");
+  // A suggestion or nit the budget left unjudged is listed as not validated but is not work left undone.
+  const minor = new Set(input.minorNotValidated ?? []);
+  const unvalidated = input.candidates.filter((c) => (c.status === "unresolved" || c.status === "open") && !minor.has(c.id));
   const records = decided
     .map((c) => finalRecord(c, input.readFile))
     .filter((r): r is Record<string, unknown> => r !== null)

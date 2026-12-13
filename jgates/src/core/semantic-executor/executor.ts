@@ -40,6 +40,12 @@ export const AGENT_WOULD_FOLLOW = "AGENT_WOULD_FOLLOW_AS_INSTRUCTIONS";
 const MAX_CANDIDATES = 50;
 /** How many unread files one context of a coverage pass is asked to read. */
 const COVERAGE_BATCH = 40;
+/** Severities that never block a review: judged after the others, and not work left undone when the budget stops them. */
+const MINOR_SEVERITIES: ReadonlySet<string> = new Set(["suggestion", "nit"]);
+const SEVERITY_ORDER = ["blocking", "important", "suggestion", "nit"];
+/** The candidates in the order they are judged: the most severe first, otherwise as they were found. */
+const byBlockingFirst = (list: Candidate[]): Candidate[] =>
+  list.map((c, i) => ({ c, i })).sort((a, b) => (SEVERITY_ORDER.indexOf(a.c.severity) - SEVERITY_ORDER.indexOf(b.c.severity)) || a.i - b.i).map(({ c }) => c);
 
 /**
  * What a coverage pass did (coverage.pass of the record): the files it was the first to read and why it stopped with
@@ -457,7 +463,8 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
             ? { code: "NOT_EXAMINED", path: p, reason: removed.has(p) ? t("semantic_deleted_not_examined") : passReasons.get(p) ?? recordText("semantic_subject_not_read") }
             : { code: "OUT_OF_METHOD_FOCUS", path: p, reason: `outside what this method examines (${module.focus})` },
         ),
-      ...candidates.filter((c) => c.status === "unresolved" || c.status === "open").map((c) => ({ code: "NOT_VALIDATED", candidate: c.id, path: c.path, reason: c.reason ?? "the candidate was not validated" })),
+      // A suggestion or nit the budget left unjudged is said apart: it never blocks, so it is not work left undone.
+      ...candidates.filter((c) => c.status === "unresolved" || c.status === "open").map((c) => ({ code: minorLeftByBudget.has(c.id) ? "MINOR_NOT_VALIDATED" : "NOT_VALIDATED", candidate: c.id, path: c.path, reason: c.reason ?? "the candidate was not validated" })),
       ...[...refused.entries()].map(([p, code]) => ({ code: "CONTEXT_REFUSED", path: p, refusal: code, reason: `the host refused it (${code}); claims that needed it are limited` })),
       ...stages.filter((st) => st.state !== "completed").map((st) => ({ code: "STAGE_INCOMPLETE", stage: st.id, state: st.state, reason: st.reason ?? st.state })),
       ...declaredGaps.map((g) => ({ code: "DECLARED_BY_MODEL", ...(g.path ? { path: g.path } : {}), stage: g.stage, reason: g.reason })),
@@ -748,6 +755,19 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
       ? `the budget cannot fund the ${module.id} minimum before any work starts (${min.exploreCalls} exploration call(s) and ${min.reserveCalls} reserved validation call(s); ${limits.maxCalls - reserve.calls} and ${reserve.calls} available)`
       : null;
   if (budgetGate) exhausted = { dimension: "calls", stage: module.stages[0]?.id ?? "-", message: budgetGate };
+  // A budget that ran out only where suggestions and nits waited to be judged (they are judged last) leaves work that
+  // never blocks: those candidates stay not validated, are said to be so, and the review stays whole. Any other work
+  // the budget stopped (a stage, a blocking or important candidate, a token overrun) leaves it incomplete.
+  let seriousBudgetHit = budgetGate !== null;
+  const minorLeftByBudget = new Set<string>();
+  function leftByBudget(candidate: Candidate | null, reason: string): void {
+    if (candidate && MINOR_SEVERITIES.has(candidate.severity)) minorLeftByBudget.add(candidate.id);
+    else seriousBudgetHit = true;
+    if (candidate) {
+      candidate.status = "unresolved";
+      candidate.reason = reason;
+    }
+  }
   // The stages restored from the run this one resumes are reported as they stand and never run again.
   const restoredStages = (resumed as { stages: string[] } | null)?.stages.length ?? 0;
   for (let si = 0; si < restoredStages; si++) {
@@ -780,7 +800,8 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
           ? reviewUnits.map((unit) => ({ candidate: null, unit }))
           : spec.contexts === "coverage"
             ? []
-            : (spec.verify ? candidates.filter((c) => c.status === "confirmed" || c.status === "needs-validation") : candidates.filter((c) => c.status === "open")).map((candidate) => ({ candidate, unit: null }));
+            : // The most severe first: when the budget runs out, what is left unjudged is what never blocks.
+              byBlockingFirst(spec.verify ? candidates.filter((c) => c.status === "confirmed" || c.status === "needs-validation") : candidates.filter((c) => c.status === "open")).map((candidate) => ({ candidate, unit: null }));
     const maxTurns = spec.maxTurns ?? DEFAULT_TURNS[spec.role][options.rigor];
     let budgetHit: { dimension: string; message: string } | null = null;
     const budgetStop = (): { dimension: string; message: string } | null => budgetHit;
@@ -818,10 +839,7 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
         // The budget is spent: the remaining contexts never start, their candidates stay unresolved.
         ctxRec.status = "budget";
         ctxRec.budget = budgetHit;
-        if (candidate) {
-          candidate.status = "unresolved";
-          candidate.reason = `${notDone}: ${budgetHit.message}`;
-        }
+        leftByBudget(candidate, `${notDone}: ${budgetHit.message}`);
         continue;
       }
       contextsSeen.push(ctx.seen);
@@ -875,6 +893,7 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
         rec.limitations.push({ code: "TOKEN_BUDGET_OVERRUN", message });
         budgetHit = { dimension: "tokens", message };
         exhausted = { ...budgetHit, stage: spec.id };
+        seriousBudgetHit = true;
       };
       const first = await backend.runContext(contextSpec);
       recordTokenOverrun(first);
@@ -927,10 +946,7 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
         budgetHit = result.budget ?? { dimension: "calls", message: "the budget is spent" };
         ctxRec.budget = budgetHit;
         exhausted ??= { dimension: budgetHit.dimension, stage: spec.id, message: budgetHit.message };
-        if (candidate) {
-          candidate.status = "unresolved";
-          candidate.reason = `${notDone}: ${budgetHit.message}`;
-        }
+        leftByBudget(candidate, `${notDone}: ${budgetHit.message}`);
         continue;
       }
       // answered: the claims count only from a valid artifact.
@@ -976,8 +992,14 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
     else if (statuses.includes("error")) rec.state = "error";
     else if (statuses.includes("timeout")) rec.state = "timeout";
     else if (spec.contexts === "once" && rec.contexts.some((c) => c.artifact && !c.artifact.valid)) rec.state = "invalid";
-    else if (statuses.includes("budget") || rec.limitations.some((item) => item.code === "TOKEN_BUDGET_OVERRUN")) rec.state = "budget-exhausted";
-    else rec.state = "completed";
+    else if (rec.limitations.some((item) => item.code === "TOKEN_BUDGET_OVERRUN")) rec.state = "budget-exhausted";
+    else if (statuses.includes("budget")) {
+      const minorOnly = rec.contexts.filter((c) => c.status === "budget").every((c) => c.candidate !== null && minorLeftByBudget.has(c.candidate));
+      if (minorOnly) {
+        rec.state = "completed";
+        rec.limitations.push({ code: "MINOR_NOT_VALIDATED", message: recordText("semantic_minor_not_validated", { count: rec.contexts.filter((c) => c.status === "budget").length }) });
+      } else rec.state = "budget-exhausted";
+    } else rec.state = "completed";
     if (rec.state === "budget-exhausted") rec.reason = budgetHit?.message ?? "the budget is spent";
     if (rec.state === "invalid") rec.reason = "a context ended without a valid artifact";
     if (spec.contexts === "per-candidate" && fixedTargets.length === 0) rec.reason = "no candidate to validate";
@@ -1124,7 +1146,9 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
         scope: prep,
         rigor: options.rigor,
         runDir: options.runDir,
-        budget: { limits, reserve, exhausted },
+        // Only a budget that stopped work that counts: one spent where only suggestions and nits waited is not.
+        budget: { limits, reserve, exhausted: seriousBudgetHit ? exhausted : null },
+        minorNotValidated: [...minorLeftByBudget],
         usage: { calls: meter.snapshot().calls },
         read: readPaths(),
         unread: unreadDue(),
@@ -1151,7 +1175,9 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
   // ---- outcome ----
   const usage = usageOf();
   const required = stages.filter((st) => st.required);
-  const unresolved = candidates.filter((c) => c.status === "unresolved");
+  // A suggestion or nit the budget left unjudged is reported (MINOR_NOT_VALIDATED) but is not work left undone.
+  const unresolved = candidates.filter((c) => c.status === "unresolved" && !minorLeftByBudget.has(c.id));
+  const stoppedByBudget = seriousBudgetHit ? exhausted : null;
   const invalidContexts = stages.flatMap((stage) => stage.limitations.filter((item) => item.code === "CONTEXT_ARTIFACT_INVALID"));
   let outcomeState: ResultSemantic["state"];
   let reason: string | undefined;
@@ -1170,9 +1196,9 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
   } else if (finalizeError) {
     outcomeState = "unavailable";
     reason = `The ${module.id} report could not be produced: ${finalizeError}`;
-  } else if (exhausted || unresolved.length > 0 || invalidContexts.length > 0 || required.some((st) => st.state !== "completed")) {
+  } else if (stoppedByBudget || unresolved.length > 0 || invalidContexts.length > 0 || required.some((st) => st.state !== "completed")) {
     outcomeState = "budget-exhausted";
-    reason = `The investigation is incomplete: ${exhausted ? `${exhausted.message} during ${exhausted.stage}` : "required work did not finish"}; ${unresolved.length} candidate(s) unresolved.`;
+    reason = `The investigation is incomplete: ${stoppedByBudget ? `${stoppedByBudget.message} during ${stoppedByBudget.stage}` : "required work did not finish"}; ${unresolved.length} candidate(s) unresolved.`;
     if (invalidContexts.length > 0) reason = `${reason} ${invalidContexts.map((item) => item.message).join(" ")}`;
   } else {
     outcomeState = "completed";

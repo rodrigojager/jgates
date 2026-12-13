@@ -173,6 +173,36 @@ test("72: a spent call budget leaves the malformed candidate unresolved without 
   assertCalls(run, 10);
 });
 
+const severe = (line, title, severity) => ({ ...catalogCandidate(line, title), severity });
+const challengeOrder = (requests) => requests.map(({ contextLabel }) => contextLabel).filter((l) => l.startsWith("challenge:") && !l.endsWith(":repair")).filter((l, i, all) => all.indexOf(l) === i);
+
+test("budget: the challenges judge the most severe candidates first, and a nit the budget left unjudged does not make the review incomplete", async (t) => {
+  const candidates = [severe(4, "Unused marker", "nit"), severe(2, "Quantity accumulation ignores negatives", "important"), severe(1, "Stock helper name", "suggestion")];
+  const run = await general(t, {
+    "challenge:C2": [read(Object.keys(catalog)), answer({ ...verdict("C2", candidates[1], "rejected"), reason: "Quantities are validated upstream." })],
+  }, { candidates, maxCalls: 8 });
+  assert.deepEqual(challengeOrder(run.requests), ["challenge:C2", "challenge:C3"], "important first, then suggestion, the nit last");
+  assert.equal(run.outcome.state, "completed", run.outcome.reason);
+  assert.equal(run.result.complete, true, run.outcome.reason);
+  assert.deepEqual(candidateStates(run.investigation), [["C1", "unresolved"], ["C2", "rejected"], ["C3", "confirmed"]]);
+  const gaps = run.investigation.coverage.gaps.filter(({ code }) => /NOT_VALIDATED/.test(code));
+  assert.deepEqual(gaps.map(({ code, candidate }) => [code, candidate]), [["MINOR_NOT_VALIDATED", "C1"]]);
+  const challenge = stageOf(run.investigation, "challenge");
+  assert.equal(challenge.state, "completed");
+  assert.match(challenge.limitations.find(({ code }) => code === "MINOR_NOT_VALIDATED").message, /1 suggestion\(s\) or nit\(s\) were not validated/);
+  // The finding is still listed, as not validated.
+  assert.ok(run.outcome.conclusion.findings.some(({ line, confirmation }) => line === 4 && confirmation === "needs-validation"));
+});
+
+test("budget: an important candidate the budget left unjudged keeps the review incomplete", async (t) => {
+  const candidates = [severe(4, "Unused marker", "important"), severe(2, "Quantity accumulation", "important"), severe(1, "Stock helper", "important")];
+  const run = await general(t, {}, { candidates, maxCalls: 8 });
+  assert.equal(run.outcome.state, "budget-exhausted");
+  assert.equal(run.result.complete, false);
+  assert.equal(run.result.decision, "incomplete");
+  assert.deepEqual(run.investigation.coverage.gaps.filter(({ code }) => /NOT_VALIDATED/.test(code)).map(({ code, candidate }) => [code, candidate]), [["NOT_VALIDATED", "C3"]]);
+});
+
 test("72: a required once-stage stays invalid after a failed repair and keeps prior candidates", async (t) => {
   const module = generalReviewModule();
   const once = module.stages.find(({ id }) => id === "hunting");

@@ -220,7 +220,10 @@ export interface ModuleFinalizeInput {
   scope: ScopeRunPreparation;
   rigor: SemanticRigor;
   runDir: string;
+  /** `exhausted` only when the budget stopped work that counts (not when only suggestions and nits were left unjudged). */
   budget: { limits: BudgetLimits; reserve: BudgetReserve; exhausted: { dimension: string; stage: string; message: string } | null };
+  /** IDs of the suggestions and nits the budget left unjudged: reported as not validated, never work left undone. */
+  minorNotValidated?: readonly string[];
   usage: { calls: number };
   /** Workspace-relative files the investigation read. */
   read: readonly string[];

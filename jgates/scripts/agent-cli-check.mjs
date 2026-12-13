@@ -145,7 +145,9 @@ function problemsOf(result, method) {
   if (!(coverage.examined > 0)) problems.push("no file was examined");
   const undone = (coverage.gaps ?? []).filter((g) => UNDONE.has(g.code));
   if (undone.length > 0) problems.push(`${undone.length} gap(s) of work left undone (${[...new Set(undone.map((g) => g.code))].join(", ")}): ${String(undone[0].path ?? undone[0].stage ?? undone[0].reason).slice(0, 160)}`);
-  const failed = (investigation.stages ?? []).flatMap((s) => (s.contexts ?? []).filter((c) => c.status !== "answered").map((c) => `${c.label} (${c.status})`));
+  // A suggestion or nit the budget left unjudged never started its context: that is reported, not work left undone.
+  const minor = new Set((coverage.gaps ?? []).filter((g) => g.code === "MINOR_NOT_VALIDATED").map((g) => g.candidate));
+  const failed = (investigation.stages ?? []).flatMap((s) => (s.contexts ?? []).filter((c) => c.status !== "answered" && !(c.status === "budget" && minor.has(c.candidate))).map((c) => `${c.label} (${c.status})`));
   if (failed.length > 0) problems.push(`context(s) without an answer: ${failed.slice(0, 3).join(", ")}`);
   // Independent of the coverage the run reports: the planted defect is in the code, and only reading the code finds it.
   if (method === "general-review" && !(investigation.candidates ?? []).some((c) => c.path === PLANTED)) {
