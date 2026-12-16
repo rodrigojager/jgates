@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- The smoke gate of the tools image failed on three cases in every release since 0.4.1 (`scan-links/bad`, `scan-links/clean`, `scan-secrets/bad`), so a release was approved by comparing the failures with a known list. lychee and trufflehog declare the network, a governed run leaves such a tool out unless the policy allows the network, and the policy the smoke writes did not: the links group had no tool left (`REQUIREMENT_UNCOVERED`) and trufflehog never ran. Both work offline on their fixtures (a broken local link; detection without the verification), so the policy of a group with such a tool now allows the network while the container still has none. The whole gate is expected to pass again. Only `scripts/image-gates.mjs` changed: no tool, no image.
+
 ## 0.5.3 (2026-12-11)
 
 ### Fixed

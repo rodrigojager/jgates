@@ -179,6 +179,22 @@ test("V2-54: the smoke group of a linter descriptor group fails its bad side unl
   assert.equal(gates.summarize("x/bad", ran, { decision: "failed", stages, findings: [finding("tool-a")] }, "failed", adapters).ok, true);
 });
 
+test("V2-54: a descriptor group with a tool that declares the network allows it in its policy, and the real groups cover lychee and trufflehog", () => {
+  const place = { section: "other", group: "demo", capability: "links" };
+  const [offline] = gates.linterSmokeGroups([{ id: "tool-a", place, run: { network: false } }]);
+  assert.equal("allowNetwork" in offline, false);
+  const [online] = gates.linterSmokeGroups([{ id: "tool-a", place, run: { network: false } }, { id: "tool-b", place, run: { network: true } }]);
+  assert.equal(online.allowNetwork, true);
+  // A governed run leaves a network tool out unless the policy allows the network: without it scan-links has no tool.
+  const real = gates.linterSmokeGroups();
+  assert.equal(real.find((g) => g.id === "scan-links").allowNetwork, true);
+  assert.ok(real.find((g) => g.id === "scan-links").toolsOn.includes("lychee"));
+  assert.equal(real.find((g) => g.id === "scan-secrets").allowNetwork, true);
+  assert.ok(real.find((g) => g.id === "scan-secrets").toolsOn.includes("trufflehog"));
+  // A tool whose fixtures need the network stays exempt, with its reason, and joins no group.
+  for (const tool of ["v8r", "kubeconform", "dustilock"]) assert.equal(real.some((g) => g.toolsOn.includes(tool)), false, tool);
+});
+
 function put(base, files) {
   for (const [name, content] of Object.entries(files)) {
     const file = path.join(base, ...name.split("/"));

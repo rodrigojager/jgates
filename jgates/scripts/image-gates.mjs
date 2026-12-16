@@ -770,6 +770,10 @@ export const SMOKE_GROUPS = [
  * clean twins and must pass. The group's id is its derived template (lint-markdown, scan-secrets); the policy switches
  * on that template and each tool by name (a tool above the profile's tier runs only when named). Fixtures of two tools
  * of one group must not share a file name.
+ *
+ * A tool that declares the network (lychee, trufflehog) joins its group when its fixtures need none: the group's policy
+ * then allows the network (a governed run leaves such a tool out otherwise), and the container still has none. What the
+ * smoke proves is the offline part of the tool: lychee on local links, trufflehog's detection without the verification.
  */
 export function linterSmokeGroups(descriptors = readDescriptors()) {
   const groups = new Map();
@@ -791,6 +795,7 @@ export function linterSmokeGroups(descriptors = readDescriptors()) {
         templates: [id],
         toolsOn: ds.map((d) => d.id),
         eachTool: true,
+        ...(ds.some((d) => d.run?.network === true) ? { allowNetwork: true } : {}),
         bad: { copy: ds.map((d) => ({ from: `linters/${d.id}/bad`, to: "." })) },
         clean: { copy: ds.map((d) => ({ from: `linters/${d.id}/clean`, to: "." })) },
       };
@@ -905,7 +910,7 @@ function writePolicy(dir, group) {
   const templates = [{ id: "base", source: "builtin:base", activation: "always" }, ...(group.templates ?? []).map((id) => ({ id, source: `builtin:${id}`, activation: "always" }))];
   const list = templates.map((t) => `  - id: ${t.id}\n    source: ${t.source}\n    activation: ${t.activation}\n`).join("");
   const files = {
-    "jgates.yml": `schemaVersion: 2\nextends:\n  - .jgates/profiles.yml\nselection:\n  profile: gate\ntemplates:\n${list}`,
+    "jgates.yml": `schemaVersion: 2\nextends:\n  - .jgates/profiles.yml\nselection:\n  profile: gate\n${group.allowNetwork ? "execution:\n  network: allow\n" : ""}templates:\n${list}`,
     ".jgates/profiles.yml": `schemaVersion: 1\nprofiles:\n  gate:\n    label: gate\n    extends: builtin:minimal\n    checks:\n${checks}`,
     ".jgates/quality-policy.json": `${JSON.stringify({ schemaVersion: 1, budgets: { maxFileLines: 5000 } }, null, 2)}\n`,
   };
