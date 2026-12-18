@@ -174,28 +174,27 @@ test("artifacts: one complete object followed only by stray closing characters i
   assert.equal(exec.parseArtifactText('[1]"}').code, "malformed-output", "only an object is looked for");
 });
 
-test("artifacts: a repair answer one or two closing brackets short at its end is read with the closers it needed", () => {
+test("artifacts: a complete answer one or two closing brackets short at its end is read with the closers it needed", () => {
   // The shapes of the real answers of the 0.6.0 agent check (general review, Codex evidence-planning and its repair,
   // Claude Code hunting and its repair): every value complete, the last run of closers miscounted.
   const plan = { summary: "s", dimensions: [{ id: "tests", guarantees: [{ key: "g", omitted: [{ class: "c", kind: "not-relevant" }] }] }], behavior: { b: [{ k: 1 }] } };
   const full = JSON.stringify(plan);
   assert.ok(full.endsWith("}]}}"));
   for (const [sent, label] of [["}]}", "one closer missing"], ["}}", "two closers missing"], ["}}}", "an array closer swapped for a brace and one missing"]]) {
-    assert.equal(exec.parseArtifactText(full.slice(0, -4) + sent).code, "malformed-output", `${label}: a first answer gets the repair request`);
-    const r = exec.parseArtifactText(full.slice(0, -4) + sent, { closeTail: true });
+    const r = exec.parseArtifactText(full.slice(0, -4) + sent);
     assert.deepEqual(r.value, plan, label);
     assert.deepEqual(r.closedTail, { sent, used: "}]}}" }, label);
     assert.equal("droppedTail" in r, false, label);
   }
-  const fenced = exec.parseArtifactText("```json\n" + full.slice(0, -1) + "\n```", { closeTail: true });
+  const fenced = exec.parseArtifactText("```json\n" + full.slice(0, -1) + "\n```");
   assert.deepEqual(fenced.value, plan, "inside a fence");
   // A clean answer and the stray-tail slip are unchanged.
-  assert.equal("closedTail" in exec.parseArtifactText(full, { closeTail: true }), false);
-  assert.equal(exec.parseArtifactText(full + "}", { closeTail: true }).droppedTail, "}");
+  assert.equal("closedTail" in exec.parseArtifactText(full), false);
+  assert.equal(exec.parseArtifactText(full + "}").droppedTail, "}");
   // Not rewritten: three closers short, no closer at all, a string left open, a mismatch before the final run, text
   // after the run, an array at the top.
   for (const text of [full.slice(0, -3), full.slice(0, -4), '{"a":"b}}', '{"a":[1}]', `${full.slice(0, -1)} ok`, "[{\"a\":1}"]) {
-    assert.equal(exec.parseArtifactText(text, { closeTail: true }).code, "malformed-output", text.slice(-30));
+    assert.equal(exec.parseArtifactText(text).code, "malformed-output", text.slice(-30));
   }
 });
 
@@ -597,9 +596,9 @@ test("a final answer that is not valid JSON gets one repair request; the repaire
   try {
     const read = { toolCalls: [{ name: "read_file", arguments: { path: "src/app.js" } }, { name: "read_file", arguments: { path: "jgates.yml" } }], usage: usage(10, 5) };
     const valid = JSON.stringify({ summary: "Clean.", examined: ["src/app.js", "jgates.yml"] });
-    // The model leaves the object open, as a real one did on a long answer; asked once, it returns the same answer as
-    // valid JSON.
-    const { script, requests } = recordingScript({ hunt: [read, { text: valid.slice(0, -1), usage: usage(10, 5) }], "hunt:repair": [{ text: valid, usage: usage(10, 5) }] });
+    // The answer is cut inside its last string, as a long answer can be; asked once, the model returns the same answer
+    // as valid JSON. (An answer whose only slip is a missing closing bracket is read without a repair request.)
+    const { script, requests } = recordingScript({ hunt: [read, { text: valid.slice(0, valid.lastIndexOf('"')), usage: usage(10, 5) }], "hunt:repair": [{ text: valid, usage: usage(10, 5) }] });
     const r = await runInvestigation(ws, { script });
     assert.equal(r.outcome.state, "completed", JSON.stringify(r.outcome.reason));
     const context = r.investigation.stages[0].contexts[0];

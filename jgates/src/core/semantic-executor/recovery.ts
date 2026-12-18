@@ -45,9 +45,8 @@ export async function recoverArtifact(input: RecoveryInput): Promise<RecoveryRes
   let result = first;
   let repairCode: RepairCode | null = null;
   const repair: RecoveryResult["repair"] = { attempted: false, status: null, outcome: null };
-  // The answer to a repair request may also have its last closing brackets rewritten (parseArtifactText closeTail).
-  const inspect = (answer: ContextRunResult, closeTail = false) => {
-    const parsed = answer.status === "answered" ? parseArtifactText(answer.text, { closeTail }) : null;
+  const inspect = (answer: ContextRunResult) => {
+    const parsed = answer.status === "answered" ? parseArtifactText(answer.text) : null;
     const check = parsed && "value" in parsed ? validateArtifact(contract, parsed.value, checkContext) : null;
     return { parsed, check };
   };
@@ -68,7 +67,7 @@ export async function recoverArtifact(input: RecoveryInput): Promise<RecoveryRes
     repair.outcome = next.status === "budget" ? "no-budget" : "failed";
     // Preserve the original artifact problem if the repair produced no answer. Cancellation still stops the run.
     const useRepair = next.status === "cancelled" || (next.status === "answered" && Boolean(next.text?.trim()));
-    if (useRepair) ({ parsed, check } = inspect(next, true));
+    if (useRepair) ({ parsed, check } = inspect(next));
     result = {
       ...(useRepair ? next : first),
       turns: first.turns + next.turns,

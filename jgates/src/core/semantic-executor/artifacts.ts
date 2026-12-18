@@ -126,16 +126,15 @@ export function duplicateKey(text: string): string | null {
  * One slip is tolerated, because models make it at the end of a long answer and a repair request repeats it: a complete
  * object followed only by stray closing punctuation (at most MAX_STRAY_TAIL characters among `"`, `'`, `]`, `}`, `)`,
  * backticks and whitespace). The tail is dropped and reported in `droppedTail`; the object is validated like any other.
- * With `closeTail` (the answer to a repair request, which repeated the slip of the first answer), a second slip of the
- * same kind is tolerated too: every value complete and only the last run of closing brackets one or two short (see
- * rebalancedTail); the closers are rewritten and reported in `closedTail`. A first answer with that slip still gets the
- * repair request, since an answer that stops short may have been cut.
+ * A second slip of the same kind is tolerated too: every value complete and only the last run of closing brackets one or
+ * two short (see rebalancedTail); the closers are rewritten and reported in `closedTail`. A repair request is no cure
+ * for it: models repeated the slip, and a real Codex repair answer dropped every result of the stage it was asked to
+ * retype ("the instruction prohibits re-examining files"). An answer cut before any closing bracket still gets one.
  * Text before the object, a second object or any other text after it stays malformed. An object that repeats a key is
  * refused as `duplicate-key` (see duplicateKey), for every method, before any contract sees it.
  */
 export function parseArtifactText(
   text: string | null,
-  options: { closeTail?: boolean } = {},
 ): { value: Record<string, unknown>; droppedTail?: string; closedTail?: { sent: string; used: string } } | { code: "empty-output" | "malformed-output" | "not-an-object" | "duplicate-key"; problem: string; detail?: string } {
   const raw = (text ?? "").trim();
   if (raw === "") return { code: "empty-output", problem: "the context ended without a final answer" };
@@ -164,7 +163,7 @@ export function parseArtifactText(
       }
     }
     if (!read) {
-      const rebalanced = options.closeTail ? rebalancedTail(body) : null;
+      const rebalanced = rebalancedTail(body);
       if (rebalanced === null) return malformed;
       try {
         parsed = JSON.parse(rebalanced.text);

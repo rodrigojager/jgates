@@ -31,7 +31,8 @@ const catalogCandidates = [
   catalogCandidate(4, "Unused catalog marker"),
 ];
 const catalogVerdict = verdict("C3", catalogCandidates[2]);
-const truncatedVerdict = JSON.stringify(catalogVerdict).slice(0, -1);
+// Cut inside its last string: an answer whose only slip is a missing closing bracket is read without a repair request.
+const truncatedVerdict = JSON.stringify(catalogVerdict).slice(0, JSON.stringify(catalogVerdict).lastIndexOf('"'));
 
 async function general(t, overrides, {
   files = catalog, candidates = catalogCandidates, maxCalls = 11, module = generalReviewModule(),
