@@ -167,11 +167,47 @@ test("artifacts: one complete object followed only by stray closing characters i
     `${REAL_VERDICT}]}]}]}]}]}`, // closing characters, but more than the bound
     `${REAL_VERDICT},`,
     `${REAL_VERDICT}{`,
-    REAL_VERDICT.slice(0, -1), // an object that never closes
+    REAL_VERDICT.slice(0, -3), // an object that never closes and sent no closing bracket (it may be cut short)
     '{"a":1]}', // brackets that do not match
   ];
   for (const text of refused) assert.equal(exec.parseArtifactText(text).code, "malformed-output", text.slice(-40));
   assert.equal(exec.parseArtifactText('[1]"}').code, "malformed-output", "only an object is looked for");
+});
+
+test("artifacts: a repair answer one or two closing brackets short at its end is read with the closers it needed", () => {
+  // The shapes of the real answers of the 0.6.0 agent check (general review, Codex evidence-planning and its repair,
+  // Claude Code hunting and its repair): every value complete, the last run of closers miscounted.
+  const plan = { summary: "s", dimensions: [{ id: "tests", guarantees: [{ key: "g", omitted: [{ class: "c", kind: "not-relevant" }] }] }], behavior: { b: [{ k: 1 }] } };
+  const full = JSON.stringify(plan);
+  assert.ok(full.endsWith("}]}}"));
+  for (const [sent, label] of [["}]}", "one closer missing"], ["}}", "two closers missing"], ["}}}", "an array closer swapped for a brace and one missing"]]) {
+    assert.equal(exec.parseArtifactText(full.slice(0, -4) + sent).code, "malformed-output", `${label}: a first answer gets the repair request`);
+    const r = exec.parseArtifactText(full.slice(0, -4) + sent, { closeTail: true });
+    assert.deepEqual(r.value, plan, label);
+    assert.deepEqual(r.closedTail, { sent, used: "}]}}" }, label);
+    assert.equal("droppedTail" in r, false, label);
+  }
+  const fenced = exec.parseArtifactText("```json\n" + full.slice(0, -1) + "\n```", { closeTail: true });
+  assert.deepEqual(fenced.value, plan, "inside a fence");
+  // A clean answer and the stray-tail slip are unchanged.
+  assert.equal("closedTail" in exec.parseArtifactText(full, { closeTail: true }), false);
+  assert.equal(exec.parseArtifactText(full + "}", { closeTail: true }).droppedTail, "}");
+  // Not rewritten: three closers short, no closer at all, a string left open, a mismatch before the final run, text
+  // after the run, an array at the top.
+  for (const text of [full.slice(0, -3), full.slice(0, -4), '{"a":"b}}', '{"a":[1}]', `${full.slice(0, -1)} ok`, "[{\"a\":1}"]) {
+    assert.equal(exec.parseArtifactText(text, { closeTail: true }).code, "malformed-output", text.slice(-30));
+  }
+});
+
+test("artifacts: evidence at line 1 of an empty file names the file without a line", () => {
+  const seen = new Set(["pkg/__init__.py", "pkg/core.py"]);
+  const ctx = { seen, candidate: { id: "C5", path: "pkg/core.py" }, readable: () => true, lines: (p) => (p === "pkg/__init__.py" ? 0 : 10) };
+  const verdict = (evidence) => exec.validateArtifact({ kind: "verdict" }, { candidateId: "C5", confirmation: "rejected", reason: "r", evidence }, ctx);
+  const ok = verdict([{ path: "pkg/__init__.py", line: 1, note: "the file is empty" }]);
+  assert.equal(ok.ok, true, JSON.stringify(ok.problems));
+  assert.deepEqual(ok.value.evidence, [{ path: "pkg/__init__.py", note: "the file is empty" }]);
+  assert.equal(verdict([{ path: "pkg/__init__.py", line: 2 }]).ok, false, "any other line of an empty file points nowhere");
+  assert.equal(verdict([{ path: "pkg/core.py", line: 11 }]).ok, false, "a line past a non-empty file still points nowhere");
 });
 
 test("artifacts: an object that repeats a key is refused, compared after its escapes, at any depth up to the bound", () => {

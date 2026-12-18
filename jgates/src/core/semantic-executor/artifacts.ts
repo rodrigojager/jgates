@@ -47,6 +47,47 @@ function firstObjectEnd(body: string): number | null {
   return null;
 }
 
+/**
+ * The closing brackets an answer needed at its end, when every value is complete and only the last run of closing
+ * brackets is miscounted: real answers with deeply nested plans (the general review's guarantees and failure classes)
+ * ended `]}}` where `]}]}}` was needed, or `}}}}` where `]}}}` was, and the repair request repeated the slip. The run of
+ * `]` and `}` the model sent at the end (non-empty, at most MAX_STRAY_TAIL, one or two brackets short of the needed
+ * count) is replaced by the closers the open containers need. A string left open, a closing bracket that does not match
+ * before that run, or an answer that sent no closing bracket at all (it may be cut short) is not rewritten.
+ */
+function rebalancedTail(body: string): { text: string; sent: string; used: string } | null {
+  if (body[0] !== "{") return null;
+  let tailStart = body.length;
+  while (tailStart > 0 && /[\]}\s]/.test(body[tailStart - 1] ?? "")) tailStart--;
+  const sent = body.slice(tailStart).replace(/\s+/g, "");
+  if (sent === "" || sent.length > MAX_STRAY_TAIL) return null;
+  const expected: string[] = [];
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < tailStart; i++) {
+    const c = body[i];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (c === "\\") escaped = true;
+      else if (c === '"') inString = false;
+      continue;
+    }
+    if (c === '"') inString = true;
+    else if (c === "{") expected.push("}");
+    else if (c === "[") expected.push("]");
+    else if (c === "}" || c === "]") {
+      if (expected.pop() !== c) return null;
+      if (expected.length === 0) return null;
+    }
+  }
+  if (inString || expected.length === 0 || expected.length > MAX_STRAY_TAIL) return null;
+  // Too many closers after a complete object is the stray tail; this slip is one or two closers short.
+  if (sent.length >= expected.length || expected.length - sent.length > 2) return null;
+  const used = expected.reverse().join("");
+  if (used === sent) return null;
+  return { text: body.slice(0, tailStart) + used, sent, used };
+}
+
 /** How deep `duplicateKey` looks into nested objects and arrays (upstream: the same bound on answer nesting). */
 export const DUPLICATE_KEY_DEPTH = 64;
 
@@ -85,18 +126,24 @@ export function duplicateKey(text: string): string | null {
  * One slip is tolerated, because models make it at the end of a long answer and a repair request repeats it: a complete
  * object followed only by stray closing punctuation (at most MAX_STRAY_TAIL characters among `"`, `'`, `]`, `}`, `)`,
  * backticks and whitespace). The tail is dropped and reported in `droppedTail`; the object is validated like any other.
+ * With `closeTail` (the answer to a repair request, which repeated the slip of the first answer), a second slip of the
+ * same kind is tolerated too: every value complete and only the last run of closing brackets one or two short (see
+ * rebalancedTail); the closers are rewritten and reported in `closedTail`. A first answer with that slip still gets the
+ * repair request, since an answer that stops short may have been cut.
  * Text before the object, a second object or any other text after it stays malformed. An object that repeats a key is
  * refused as `duplicate-key` (see duplicateKey), for every method, before any contract sees it.
  */
 export function parseArtifactText(
   text: string | null,
-): { value: Record<string, unknown>; droppedTail?: string } | { code: "empty-output" | "malformed-output" | "not-an-object" | "duplicate-key"; problem: string; detail?: string } {
+  options: { closeTail?: boolean } = {},
+): { value: Record<string, unknown>; droppedTail?: string; closedTail?: { sent: string; used: string } } | { code: "empty-output" | "malformed-output" | "not-an-object" | "duplicate-key"; problem: string; detail?: string } {
   const raw = (text ?? "").trim();
   if (raw === "") return { code: "empty-output", problem: "the context ended without a final answer" };
   const fenced = /^```(?:json)?\s*\n([\s\S]*?)\n```$/i.exec(raw);
   const body = fenced ? (fenced[1] ?? "").trim() : raw;
   let parsed: unknown;
   let droppedTail: string | null = null;
+  let closedTail: { sent: string; used: string } | null = null;
   let accepted = body;
   try {
     parsed = JSON.parse(body);
@@ -104,21 +151,34 @@ export function parseArtifactText(
     // The parser's own words (what it met and where) are what a repair request gives back to the model.
     const malformed = { code: "malformed-output" as const, problem: "the final answer is not valid JSON", detail: error instanceof Error ? error.message.slice(0, 300) : "" };
     const end = firstObjectEnd(body);
-    if (end === null) return malformed;
-    const tail = body.slice(end);
-    if (tail.length > MAX_STRAY_TAIL || !STRAY_TAIL.test(tail)) return malformed;
-    try {
-      parsed = JSON.parse(body.slice(0, end));
-    } catch {
-      return malformed;
+    const tail = end === null ? null : body.slice(end);
+    let read = false;
+    if (end !== null && tail !== null && tail.length <= MAX_STRAY_TAIL && STRAY_TAIL.test(tail)) {
+      try {
+        parsed = JSON.parse(body.slice(0, end));
+        droppedTail = tail;
+        accepted = body.slice(0, end);
+        read = true;
+      } catch {
+        read = false;
+      }
     }
-    droppedTail = tail;
-    accepted = body.slice(0, end);
+    if (!read) {
+      const rebalanced = options.closeTail ? rebalancedTail(body) : null;
+      if (rebalanced === null) return malformed;
+      try {
+        parsed = JSON.parse(rebalanced.text);
+      } catch {
+        return malformed;
+      }
+      closedTail = { sent: rebalanced.sent, used: rebalanced.used };
+      accepted = rebalanced.text;
+    }
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { code: "not-an-object", problem: "the final answer is not a JSON object" };
   const repeated = duplicateKey(accepted);
   if (repeated !== null) return { code: "duplicate-key", problem: `the final answer repeats the key ${JSON.stringify(repeated.slice(0, 120))} in one object; every key appears once` };
-  return { value: parsed as Record<string, unknown>, ...(droppedTail !== null ? { droppedTail } : {}) };
+  return { value: parsed as Record<string, unknown>, ...(droppedTail !== null ? { droppedTail } : {}), ...(closedTail !== null ? { closedTail } : {}) };
 }
 
 const str = (v: unknown, max: number): string => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
@@ -196,9 +256,12 @@ function checkVerdict(value: Record<string, unknown>, ctx: ArtifactCheckContext)
       problems.push(`evidence ${p} was never read by this context`);
       continue;
     }
-    const line = rec.line === undefined || rec.line === null ? undefined : rec.line;
+    let line = rec.line === undefined || rec.line === null ? undefined : rec.line;
+    const total = line === undefined ? null : ctx.lines(p);
+    // An empty file has no line, and its line 1 is the file itself: models cite it to show the file is empty (a real
+    // challenge did, again after the repair request). The reference keeps the file without a line.
+    if (line === 1 && total === 0) line = undefined;
     if (line !== undefined) {
-      const total = ctx.lines(p);
       if (typeof line !== "number" || !Number.isInteger(line) || line < 1 || (total !== null && line > total)) {
         problems.push(`evidence ${p}:${String(line)} points to no line of the file`);
         continue;

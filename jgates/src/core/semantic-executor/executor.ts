@@ -985,6 +985,9 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
         if (parsed.droppedTail !== undefined) {
           ctxRec.notes = [...ctxRec.notes, `the final answer was one complete JSON object followed by ${parsed.droppedTail.length} stray closing character(s) (${JSON.stringify(parsed.droppedTail)}); they were dropped and the object was read`];
         }
+        if (parsed.closedTail !== undefined) {
+          ctxRec.notes = [...ctxRec.notes, `the final answer was complete but ended with the closing brackets ${JSON.stringify(parsed.closedTail.sent)} where ${JSON.stringify(parsed.closedTail.used)} was needed; they were replaced and the object was read`];
+        }
         ctxRec.artifact = { valid: check.ok, ...(check.ok ? {} : { code: "invalid-field" }), problems: check.problems.map(brief) };
         if (check.ok && check.value) {
           if (spec.contexts === "once") accepted[spec.id] = check.value;
