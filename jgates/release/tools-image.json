@@ -1,13 +1,13 @@
 {
   "schemaVersion": 1,
   "name": "jgates-tools",
-  "reference": "ghcr.io/rodrigojager/jgates-tools@sha256:5689a41c4dd999dc62e47e9ef4e1d8f9a0ead7618b4e4f4582279f237cbfd0a4",
-  "digest": "sha256:5689a41c4dd999dc62e47e9ef4e1d8f9a0ead7618b4e4f4582279f237cbfd0a4",
-  "imageVersion": "0.5.3",
-  "jgatesVersion": "0.5.3",
+  "reference": "ghcr.io/rodrigojager/jgates-tools@sha256:f95ad35b47c89572ba6b402566a22ff092969936675900b457227f07bfc8e5c7",
+  "digest": "sha256:f95ad35b47c89572ba6b402566a22ff092969936675900b457227f07bfc8e5c7",
+  "imageVersion": "0.6.0",
+  "jgatesVersion": "0.6.0",
   "platform": "linux/amd64",
-  "sizeBytes": 4588969750,
-  "compressedBytes": 4588969750,
-  "uncompressedBytes": 12867547136.0,
+  "sizeBytes": 4603192336,
+  "compressedBytes": 4603192336,
+  "uncompressedBytes": 12948410368.0,
   "published": true
 }
