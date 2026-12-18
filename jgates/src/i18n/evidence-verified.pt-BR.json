@@ -1,0 +1,8 @@
+{
+  "semev_verified_title": "Registros verificados de forma independente",
+  "semev_verified_records": "{count} de {of, plural, one {# registro verificado} other {# registros verificados}} de forma independente",
+  "semev_verified_summary": "{verified} de {total, plural, one {# registro verificado} other {# registros verificados}} de forma independente; {demoted} rebaixados, {disputed} contestados.",
+  "semev_verified_outcome_verified": "Verificado",
+  "semev_verified_outcome_demoted": "Rebaixado para aguarda validação",
+  "semev_verified_outcome_disputed": "Contestado"
+}

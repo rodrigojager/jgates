@@ -183,9 +183,12 @@ test("cancel stops only the run's own processes, keeps the partial evidence and 
   const p = workspace("hang");
   const { newGateRunId } = await load("core/gates/index.js");
   const runId = newGateRunId("semantic");
-  // A process the run does not own: it must survive the cancellation.
-  const unrelated = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"], { stdio: "ignore" });
+  // A process the run does not own: it must survive the cancellation. It lives until the test ends (test.after
+  // stops it), so a slow machine cannot mistake its own natural exit for a stop.
+  const unrelated = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
   pids.push(unrelated.pid);
+  let unrelatedExit = null;
+  unrelated.on("exit", (code, signal) => (unrelatedExit = { code, signal }));
   const child = spawn(process.execPath, [MAIN, "semantic", "run", "--cwd", p.dir, "--run-id", runId, "--json"], { env: p.env, stdio: ["ignore", "pipe", "pipe"] });
   pids.push(child.pid);
   let out = "";
@@ -211,6 +214,7 @@ test("cancel stops only the run's own processes, keeps the partial evidence and 
   assert.ok(events.some((e) => e.type === "cancel-requested"));
   assert.equal(events.at(-1).type, "run-finished");
   await until(() => p.providerClosed() >= p.providerRequests(), 15_000, "the pending provider request to be closed");
+  assert.equal(unrelatedExit, null, `an unrelated process is never stopped (it exited: ${JSON.stringify(unrelatedExit)})`);
   assert.equal(alive(unrelated.pid), true, "an unrelated process is never stopped");
   const history = p.cli("semantic", "history", "--cwd", p.dir, "--json");
   assert.equal(history.doc.runs[0].runId, runId);

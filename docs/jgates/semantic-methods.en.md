@@ -41,7 +41,7 @@ an AI reading of the source, not a deterministic check.
 | `variant-analysis` | on request | Starts from a known finding and looks for the same root cause elsewhere. Adapted from Trail of Bits. |
 | `insecure-defaults` | on request | Looks for fail-open and insecure default configurations. It examines the configuration files, the code that reads settings and the deployment manifests; tests and fixtures are never configuration, whatever their name. The reconnaissance lists every file it read, so a file named like configuration that is not is still examined, and a coverage pass reads any file it must examine that no stage declared. Adapted from Trail of Bits. |
 | `cross-component` | on request | Reasons across component boundaries and groups findings that share a root cause. Original JGates work. |
-| `property-reasoning` | on request | States the invariants of boundary, authorization and parsing code, argues each against the code and proposes property tests. Original JGates work. |
+| `property-reasoning` | on request | States the invariants of boundary, authorization and parsing code, argues each against the code and proposes property tests. In lifecycle and state code an invariant can range over an operation sequence (exclusivity, idempotence, freshness, isolation, recoverability, persistence, conservation, ordering, compatibility; at most 12 steps and 4 actors): it records the initial state, the actors, the ordered steps, the smallest known counterexample beside a valid neighbouring sequence, the source of the guarantee and any replay seed and barriers. A sequence over the bounds or malformed is never cut: its invariant stays unknown with the reason. Shown under Trace. Original JGates work. |
 | `post-patch-validation` | on request | Does the reproducer fail before a patch and pass after it? The host runs it, not the model. It examines the changed code its reproducer exercises; the other files of the patch are outside its focus. Original JGates work. |
 | `supply-chain-assessment` | on request | Interprets the install-time and provenance signals of the lockfiles. Original JGates work. |
 | `dependency-deployment` | on request | Traces a known affected dependency version into each declared production build, using source evidence. |
@@ -68,6 +68,16 @@ It also follows these rules:
 - **Severity has a scale.** `blocking`: a concrete defect that must stop approval (the requirement missing, a regression, an authorization bypass, a contract broken without migration, data loss, unbounded work in a hot path). `important`: fix in the same cycle (a business rule without a behavior-level test, a bug fix without a regression test, complexity far above the need). `suggestion` and `nit` never block.
 - **Every problem cites file and line**, says what breaks and for whom, and names the smallest fix.
 
+**Guarantees and failure classes.** Besides the dimensions, the planning stage states what each changed behavior promises, as a guarantee the code can prove wrong: who acts, on what trigger, from which state, the expected transition, the outcome a caller can observe, what must never happen, a concrete counterexample and the evidence that would refute it. It says where the expectation comes from: an explicit contract (a doc comment, an interface or API description), a test, or its own inference. Two calls that look alike can promise different things (one that work was accepted, another that it finished), and a contract that admits two readings is recorded as uncertain instead of picking one. For each guarantee it then selects the failure classes worth pursuing, with a short reason (inputs, outputs and representations; identity and lifetime; concurrency and ordering; completion and recovery; retry and duplication; authority and trust; entry points and interaction; compatibility and evolution; delivery and evidence), and records the meaningful omissions as not relevant, unsupported by this review, or relevant and left unexamined. A selected class is a question to pursue, never a finding. Hunting says for each guarantee whether the path it read is clean, shows an issue or lacks the evidence, and a problem may name the guarantee it breaks; its challenge then says whether that guarantee is violated, upheld or still uncertain. These answers are shown under the Atlas phase of the result. An answer that is missing or malformed is listed there as a gap and never makes the review incomplete: the six dimensions alone decide that.
+
+**Routes, completion points and lifetimes.** Hunting also follows three kinds of path for the guarantees of the plan. Competing routes: the triggers, handlers, consumers, fallbacks and cancellations that can reach one effect, whether one actor owns it alone, and what a refusal, a timeout, a late answer or a duplicate delivery does to it (an effect no route applies, one two routes apply, or one route that suppresses another). An event with several legitimate consumers is recorded as not exclusive and is not a problem by itself, and a route that leaves what the review may read (another component, when cross-component is not enabled) is recorded as a boundary instead of being guessed. Completion points: the stages the code signals (created, dispatched, accepted, executed, completed, durably confirmed) and the one it promises, so that a success given before that stage, the missing transition and the recovery a caller has are visible; an acknowledgement that promises only admission is held to admission. Lifetimes: the states an owner can reach, the subscriptions, timers, caches, handles and pending callbacks it holds and where each is released, and, when a new owner can take the same identifier while the old one's work is pending, the guard that protects it or the adverse effect without one. Every file and line these entries cite was read by hunting, or the entry is left out and listed. They are shown under the Trace phase of the result, as how the review described the code: they do not prove that an effect occurs.
+
+**Forward and backward traces, and the Deep second look.** For a guarantee that protects a sensitive effect, hunting also traces both ways. Forward, it follows an input through its transformation and validation to the final effect. Backward, it starts at the effect (a persistent write, a privileged call, a consumer) and lists every producer in scope that reaches it, each with whether it is guarded and by what, alternate callers included. It then reconciles the two: a producer that reaches the effect without the guard the forward trace relies on is the defect, and a producer that already has an equivalent guard disproves the suspicion. A link it may not follow is listed as not followed with its reason, and a step or producer that cites a file hunting did not read is never shown as read: it is listed as not followed too. At Deep rigor, hunting keeps part of its own turns for a second look: it takes the highest-impact path it first judged clean whose premise can be contested, changes one assumption (ordering, ownership, caller or the moment a failure happens), and records the initial premise, what it changed, what it read and the revised conclusion, or why no path was eligible. The second look happens inside the same hunting context and its turn limit: it adds no call, no context and no stage, and it is not asked at Quick or Standard rigor. When a Deep hunt ends without it, the Trace phase says so. Both are shown under the Trace phase of the result.
+
+**Nearby variants.** For its most severe candidates, hunting also looks for nearby variants in the same context. It first states the causal precondition in its own words, without naming the file, then takes the next most plausible sibling paths already in scope and varies one dimension at a time: the entry point, the state, the version, the owner or the timing. Each sibling keeps the premise it shares with the candidate, the difference, the evidence for or against and its disposition: affected, guarded by a local contract of its own, or not examined with the reason. Similar names alone support nothing: a sibling called affected or guarded without code the context read is kept as not examined. An affected sibling becomes its own finding with the same root-cause key as the first one, so the two are grouped and each is challenged on its own. A sibling not examined is a suggestion to verify, never a finding, and no file is counted as examined for it. After the challenge, the siblings of a rejected candidate are shown as belonging to it. When the evidence points to the same defect repeated across components, hunting suggests the `variant-analysis` method; that method runs only when it was selected, with its own budget, and the Trace phase says whether it ran, was not selected or ran out of budget. In a queue, `variant-analysis` starts from the confirmed findings of the earlier reviews of that queue; run alone, it starts from the earlier reviews of the workspace.
+
+**Controls in the challenge.** The challenge of each candidate also records its controls, apart from the verdict. The failing scenario keeps its trigger, the outcome that should follow and the actual behavior separate, and says whether that behavior was observed in code the challenge read or inferred. Beside it come the cases a correct fix must keep: a valid neighbour (the nearest valid case, whether the code keeps it, and the locations read to say so), and where relevant the boundary case, an operation the defect leaves unaffected and whether recovery is possible after the failure, with the evidence the challenge could not establish. A fix that refuses everything passes the failing case and breaks the valid neighbour, which is why the neighbour matters. Controls never decide a verdict: a confirmed finding without a valid neighbour stands, lists the neighbour as missing and is shown with a weaker proof. They are shown under the Verdict phase of the result, on each finding and in the terminal. The general review writes no test: when `confirm-by-reproduction` reproduces a finding, its reproducer is given the finding's controls and asked for one named control case per control, whose names become the expected control cases of the regression proposal.
+
 **Reviewing only what changed.** With an incremental scope (what changed between a base and a target, plus the uncommitted entries you choose) the changed files are the subjects, and every stage is also given the change itself, computed by JGates against the base: the line ranges that were added or rewritten in each file, the lines that were removed with their text, the functions touched, who calls them and the tests that mention them. The agent is told to review the change and what it affects, reading the rest of each file as context, and to report a problem in code the change did not touch only when the change causes it or makes it reachable. The challenge of each problem gets the change of the file it points at. In a full or selected scope nothing of this is sent: the files are reviewed as they are. To compare before and after in depth (removed protections, regressions, callers broken by the change), add the differential review.
 
 There is no numeric score. The review ends **approved** with only suggestions and nits, **needs changes** with a confirmed important problem (or a serious one still unconfirmed), **rejected** with a confirmed blocking problem, and **incomplete** when a dimension or a file of the scope was not examined. A file counts as examined only when the agent says it read it (in the list of files its plan read, or as a file reviewed for a dimension it examined); the files a plan intends to read do not count, so an agent that could read nothing never ends approved. A dimension the plan found not applicable to the scope, with its reason, is reported as such and does not make the review incomplete. When the plan and hunting leave a file of the scope undeclared (often one that seemed irrelevant), a coverage pass gives it to a fresh context that reads it and says in one line what it holds for the review, or that it holds nothing; the review is incomplete only if a file still ends unread. The challenges judge the most severe problems first; when the call budget runs out with only suggestions and nits left, those are listed as not validated and the review stays whole, because they never block.
@@ -85,6 +95,7 @@ jgates semantic run --method confirm-by-reproduction --from <sem_...> [--finding
 - A finding is **confirmed by execution** (evidence basis `execution`) only when the test ran, failed, and the judgment attributes the failure to the defect. The earlier run is never rewritten: its result shows the finding as confirmed, with a link to the reproduction run, the test and its masked output.
 - Anything else (the test passed, did not load, was refused, the environment failed, the budget ended, or the reviewer found no deterministic test that can show the defect and said why, in which case nothing is written or executed) leaves the finding `needs-validation` and shows "reproduction attempted" with the reason. **A failed reproduction never rejects a finding and never lowers its severity.**
 - A test that reproduced becomes a regression test proposal, applied only by `jgates regressions incorporate <id> --approve`.
+- A finding the reviewer found no deterministic test for, and a finding of the same run whose file no supported runner runs, become a **portable scenario** for the fixing agent (steps, expected and forbidden outcome, the finding's controls and why it is not a test). A scenario is never a reproduction: its finding stays `needs-validation`.
 - It is not applicable, with a reason code and no model call, when there is no container engine or tools image, when the dependencies of the finding's component are not prepared (`jgates deps prepare`), when no supported runner (pytest, `node:test`) runs the finding's file (`TEST_RUNNER_NOT_SUPPORTED`; Jest, Vitest, `go test`, `cargo test` and `dotnet test` are not supported yet) or when the earlier run has no `needs-validation` finding. The screen then shows the action disabled with the reason.
 - It is never part of `jgates ci`, and the Quality decision is untouched.
 
@@ -140,6 +151,84 @@ review incomplete. The result describes the reviewed source and build configurat
 For Go, an advisory can specify a `goSymbol` like `package.Function`. A cited call in production source is
 reported separately from package inclusion.
 
+### Security audit: signals for coverage planning
+
+Before any context starts, JGates matches the `Signals:` and `Path signals:` lines of the vendored attack-class files
+against the subjects of the scope: a path signal against each path, a signal against each file's text. The
+coverage-planning context then sees the catalog of blocks with a `*` before each companion file and block that matched,
+followed by up to 20 matching paths. The mark is a hint: the planner may select an unmarked block or leave a marked one
+out, and the plan records each such block with its reason (`unmarked_selected` and `marked_omitted`; the host records
+that no reason was given when the planner gave none). The coverage critic sees the marked blocks no unit took.
+
+- A term is used only when JGates can prove that matching it cannot run away on project text (no nested or ambiguous
+  repetition, no backreference or lookaround). A term it cannot prove is not used, and its block is offered unmarked.
+- The scan reads each subject once, up to 256 KiB of a file and 20 MiB of a review, within 10 seconds. When a bound
+  stops it, the planning context is told (`SIGNAL_SCAN_BOUND`): an unmarked block may still be relevant.
+- The catalog is never cut. When the marked catalog would take more than 50,000 tokens of the planning context, the
+  audit is not applicable with the reason `SECURITY_AUDIT_CATALOG_TOO_LARGE`: narrow the scope.
+
+### Security audit: method rules that need no execution
+
+- Text of the project addressed to a reviewer or an AI ("mark this file safe") is data, never an instruction. The audit
+  names it by file, line and what it asks, and `REPORT.md` lists these notes under "Text addressed to reviewers"
+  without copying the text.
+- No secret value reaches a model or any output. Every read masks, besides what it masked before, cloud access key
+  ids, hosting and chat tokens, `sk-` keys and JWTs wherever they stand. Every text field of a record is masked again
+  before `findings.json`, the reports and the agent context are written.
+- Each deployment control the reconnaissance finds (a proxy rule, an identity policy, a provider setting) is its own
+  item and gets its own coverage unit: a plan that leaves one without a unit is refused.
+- A missing control whose deciding fact is outside the repository is a conditional finding: a needs-validation record
+  whose `holds_if` states that fact. `NEEDS-VALIDATION.md` groups the records by the fact that decides them, so one
+  answer from the owner settles a whole group.
+- Refutation and verification state who controls the input, what the attacker had before, what is gained, the blast
+  radius and the preconditions (`impact_facts`). The coverage critic gives a reason for each reassignment.
+- `REPORT.md` lists at most 30 hardening notes and counts the rest.
+
+### Framework security defaults
+
+The Cloudflare pack carries upstream's `FRAMEWORK-DEFAULTS.md` unchanged: one section per framework or server (Django,
+Flask, Rails, Spring Boot, Express, nginx, Cloudflare Workers and others), each with the files that configure it and the
+security defaults to check there. Before a context starts, JGates selects the sections whose configuration is in scope:
+a file matches a section when its path matches a pattern of the section's `Files:` line (a pattern without `/` matches
+the file name, a pattern with `/` the end of the path, and `*` stops at `/`) and, when the section has an `Imports:`
+line, the file holds one of its texts. A `settings.py` that names `INSTALLED_APPS` or `django` selects the Django
+section; nothing selects the Rails section unless `config/application.rb` or another Rails file is in scope.
+
+- The hunting context of the security audit receives the selected sections for the units whose starting paths hold
+  the matching configuration, and the units they serve.
+- The sweep of insecure defaults receives them as method material. Its review records the hash of the checklist
+  (`frameworkDefaultsSha256` in the method's provenance) and, in `evidence/insecure-defaults/defaults.json`, the
+  sections given and the paths that selected them.
+- A project with no listed framework receives no section, and the brief and the record say so.
+- The scan reads a file only when a pattern matches its path, within the bounds of the signal scan. A context receives
+  at most 60 KiB of sections; a section that does not fit is named, never cut.
+
+### Test validation
+
+The review option **Test validation** (`validation`) decides what happens to the tests a review proposes. Set it for
+one review in the setup screen or with `--validation`, keep a project default in `jgates.yml` under
+`extensions.semantic-gate.defaults.validation`, or fix it for governed use under `semantic.options.validation` in
+`.jgates/policy.yml`. It has one meaning wherever it is set or read. The values go from the least to the most strict
+(`off`, `generate`, `validate`, `compare`), and a policy only raises it: a required value below the one in effect is
+accepted, not applied, and named (see [Review options](semantic-gate.en.md#review-options)).
+
+| Value | What happens |
+| --- | --- |
+| `off` | No optional test is written: property reasoning keeps its invariants and writes no test. The tests that are a method's own evidence (confirm-by-reproduction, post-patch validation) are still written. |
+| `generate` | Proposed tests are saved and nothing runs them. The default of a quick review. |
+| `validate` | The eligible proposals run on an isolated copy of the reviewed code, with an approved test recipe (node:test or pytest), in a container. The default of a standard and a deep review. |
+| `compare` | As `validate`, and the same test runs against the defective and the corrected version when both exist. |
+
+Which proposals are eligible depends on the rigor: a quick or standard review validates the proposals linked to an
+important or blocking finding, a deep review every eligible one. A value you choose applies as chosen at every rigor, so
+a quick review with `validate` validates the important and blocking ones. Confirmed findings run first, then the most
+severe. A scenario, a proposal changed after the review recorded it, a proposals file that cannot be read and a test
+no approved recipe runs never run; a proposal whose finding was rejected runs only when you ask for it by reference.
+Each proposal left out is listed with its code and its reason.
+
+The proposals do not exist before the review, so the preview states the mode and an upper bound: how many tests may
+run, with which runners, in containers and with no model call. The result shows what was selected and what ran.
+
 ## Customizing what the AI checks
 
 Every method tells the model what to look for through text: an objective for the method, instructions for each of its stages and, in the general review, a block of criteria. You can replace any of that text and add criteria of your own, so that a method becomes your version of it. You do it with Markdown files in the project, under `.jgates/ai-review/`:
@@ -193,7 +282,15 @@ The criteria of the general review are one block that its planning and hunting s
 ## Sources, pins and attribution
 
 - The security audit adapts [cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill) pinned
-  at `c1c8a8c1471069fb0e188eeaff69b8e8db6564a8` (MIT, Cloudflare, Inc.), vendored in `jgates/vendor/cloudflare-security-audit`.
+  at `0f8d276b99c3d6ad50bd37c919d8ee76f92c5ba9` (MIT, Cloudflare, Inc.), vendored in `jgates/vendor/cloudflare-security-audit`.
+  Its attack-class files are copied unchanged: 24 ordinary blocks and 305 classes in ten companion files. A block keeps
+  the exact name it has in the file, including "More to check: <topic>" and a parenthetical inside a bold class name,
+  and every block of the earlier pin keeps its reference. The `Signals:` and `Path signals:` lines are read as data of
+  their block; the block is given to the hunting context as the file has it. The new blocks have no ASVS entry yet.
+  A review records the hash of the material it received (`vendoredSha256` in the `module` block of
+  `evidence/investigation.json`). A baseline planned with other material is not carried into a new audit: the audit
+  starts a fresh coverage ledger and its prior-run record says the baseline was planned with other material. The pack's
+  own identity, the hash of every file of the folder, is the `artifact.sha256` of `jgates-pack.json`.
 - Differential review, variant analysis and insecure defaults adapt [trailofbits/skills](https://github.com/trailofbits/skills)
   pinned at `e4dd0bb5b15535f7c5a0834187dffba6ac37e4ff` (CC-BY-SA-4.0, Trail of Bits), vendored in
   `jgates/vendor/trailofbits-skills`. The adapted `method.md` files are CC BY-SA 4.0 too (ShareAlike); each pack carries its
@@ -219,7 +316,9 @@ jgates tools distribution
   refuses exclusions and paths outside the scope; every refusal is recorded and lowers the affected verdicts to
   `needs-validation`.
 - `property-reasoning`, `post-patch-validation` and `confirm-by-reproduction` may propose regression tests. They are applied only by
-  `jgates regressions incorporate <id> --approve`.
+  `jgates regressions incorporate <id> --approve`. Each proposal records its owning package, framework and import base;
+  `property-reasoning` keeps a test only where that package can carry it (node:test, or Vitest or Jest with an example to
+  adapt to, fast-check only where the package uses it) and otherwise proposes a portable scenario with the reason.
 - The security audit's coverage ledger feeds the [ASVS coverage map](asvs-coverage.en.md): a requirement is examined by
   it only when units of its attack-class block were examined in that run, always with the basis "AI review of the
   source", counted apart from the deterministic checks. A unit that a model proposed as not applicable never makes a
@@ -233,4 +332,4 @@ The scope ledger records whether a subject was available, declared examined by t
 
 An invalid candidate response gets one repair tied to that candidate within the existing budget. A failed repair keeps the candidate diagnostic and the other valid decisions. ASVS citations must refer to actual lines in the recorded source revision. The review distinguishes stale Quality source and settings and shows the linked run before consent.
 
-Post-patch validation confirms a fix when the same named case fails before the patch and passes afterward under a compatible runner. Skipped, TODO-only, missing and unrelated cases are inconclusive. A proposal that only reads the code is shown as source-only evidence.
+Post-patch validation measures a repair against its claim with the same rule as `jgates regressions check-patch`. The reproducer names its cases: the asserting case and the failure it shows while the defect exists, a valid-path control, a boundary and an independent control when it has them, and the cases that exercise an interruption, a retry, a delayed completion or a competing caller. Each end of the patch is recorded as an attempt of the reproducer, bound to the finding, the two snapshots, the patch and the test. The repair is closed only when the asserting case reproduced the declared failure before the patch and passes after it, every declared control ran on both ends and passed, and no stress case failed. A broken control is a regression candidate, like a broken nearby test. A control or stress case that did not run, a missing snapshot, an interrupted run or a changed dependency leaves the repair open, and the report gives each open question with its reason, impact and next proof. A reproducer that only reads the code is source-only evidence and never closes a repair. A written reproducer whose asserting case was fixed becomes a proposal linked to the finding.

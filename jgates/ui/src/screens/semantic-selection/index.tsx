@@ -24,9 +24,20 @@ export const screen: ScreenMeta = { id: "semantic-selection", path: "/semantic/s
 
 type SelectionEntryState = "waiting" | "running" | "passed" | "failed" | "incomplete" | "invalid" | "cancelled" | "not-applicable" | "not-run";
 
+/** One comparison of a series (core/semantic-scope/types.ts SeriesSlice). */
+interface SeriesSlice {
+  index: number;
+  label: string;
+  base: string;
+  target: string;
+  kind: "step" | "whole";
+}
+
 interface SelectionEntryView {
   method: string;
   runId: string;
+  /** The slice of the series this entry reviews; null in an ordinary queue. */
+  slice: SeriesSlice | null;
   state: SelectionEntryState;
   /** Stages of the entry's run that completed, of how many; null before the run has a record. */
   progress: { done: number; total: number } | null;
@@ -48,7 +59,11 @@ interface SelectionView {
   current: string | null;
   live: boolean;
   stopped: string | null;
+  /** The series the queue runs, or null for an ordinary queue. */
+  series: { base: string; commits: Array<{ ref: string; commit: string }> } | null;
   entries: SelectionEntryView[];
+  /** The entries by slice: one row per slice of a series, its state done only when every applicable cell completed. */
+  rows: Array<{ slice: SeriesSlice | null; cells: SelectionEntryView[]; state: SelectionEntryState }>;
 }
 
 const POLL_MS = 3000;
@@ -68,12 +83,17 @@ function shareOf(entry: SelectionEntryView): number {
   return ENDED.has(entry.state) ? 1 : 0;
 }
 
-function stateText(entry: SelectionEntryView): string {
+function stateText(entry: Pick<SelectionEntryView, "state" | "progress">): string {
   if (entry.state === "running" && entry.progress && entry.progress.total > 0) {
     // The phase being worked on is the one after those already completed.
     return t("semsel_state_running_phase", { phase: Math.min(entry.progress.done + 1, entry.progress.total), total: entry.progress.total });
   }
   return tOr(`semsel_state_${entry.state}`, entry.state);
+}
+
+/** A slice as people read it: the references they gave, and whether it is a step or the whole series. */
+function sliceTitle(slice: SeriesSlice | null): string {
+  return slice ? t("semsel_slice", { label: slice.label, kind: t(`semsel_slice_${slice.kind}`) }) : "";
 }
 
 /** The entry shown when nothing is running and the person has not chosen: the next in line while the queue is live, else the last one that ran. */
@@ -198,7 +218,7 @@ function StatePill({ entry }: { entry: SelectionEntryView }) {
 }
 
 /** The state of a row of the queue: always its icon, its name only when it needs attention (the name stays as a tooltip and for assistive technology). */
-function RowState({ entry }: { entry: SelectionEntryView }) {
+function RowState({ entry }: { entry: Pick<SelectionEntryView, "state" | "progress"> }) {
   const text = stateText(entry);
   const shown = ATTENTION.has(entry.state);
   return (
@@ -461,6 +481,42 @@ export default function SemanticSelectionScreen({ params }: { params: Record<str
                     </span>
                   </button>
                 )}
+                {selection.series ? (
+                  // A series: one row per slice, its state over its cells, and its cells (one per method) inside.
+                  <ol className="semsel-rows" aria-label={t("semsel_slices_label")} data-testid="semsel-slices">
+                    {(selection.rows ?? []).map((row, rowIndex) => (
+                      <li key={row.slice?.index ?? `row-${rowIndex}`} className="stack" style={{ gap: 2 }} data-testid="semsel-slice" data-state={row.state} data-kind={row.slice?.kind ?? "step"}>
+                        <span className="semsel-row-top" style={{ padding: "6px 10px 0" }}>
+                          <span className="semsel-row-name">
+                            <span className="semsel-row-n">{rowIndex + 1}</span> {sliceTitle(row.slice)}
+                          </span>
+                          <RowState entry={{ state: row.state, progress: null }} />
+                        </span>
+                        <ol className="semsel-rows" aria-label={sliceTitle(row.slice)} style={{ paddingLeft: 12 }}>
+                          {row.cells.map((entry) => (
+                            <li key={entry.runId}>
+                              <button
+                                type="button"
+                                className="semsel-row"
+                                aria-current={!showReport && entry.runId === selected.runId ? "true" : undefined}
+                                onClick={() => setPinned(entry.runId === selection.current ? null : entry.runId)}
+                                data-testid="semsel-row"
+                                data-run={entry.runId}
+                                data-state={entry.state}
+                              >
+                                <span className="semsel-row-top">
+                                  <span className="semsel-row-name">{methodName(entry.method)}</span>
+                                  <RowState entry={entry} />
+                                </span>
+                                <progress className="semsel-mini" max={1} value={shareOf(entry)} aria-hidden="true" />
+                              </button>
+                            </li>
+                          ))}
+                        </ol>
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
                 <ol className="semsel-rows" aria-label={t("semsel_rows_label")}>
                   {entries.map((entry, index) => (
                     <li key={entry.runId}>
@@ -485,6 +541,7 @@ export default function SemanticSelectionScreen({ params }: { params: Record<str
                     </li>
                   ))}
                 </ol>
+                )}
               </section>
             )}
             {showReport ? (
@@ -500,6 +557,7 @@ export default function SemanticSelectionScreen({ params }: { params: Record<str
                 <div className="semsel-panel-head">
                   <h2 id="semsel-panel-title">
                     {selectedIndex + 1}. {methodName(selected.method)}
+                    {selected.slice ? ` · ${sliceTitle(selected.slice)}` : null}
                   </h2>
                   <StatePill entry={selected} />
                   {ended ? (

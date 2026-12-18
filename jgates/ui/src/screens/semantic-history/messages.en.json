@@ -22,5 +22,12 @@
   "semhist_separate_title": "A separate gate.",
   "semhist_separate_body": "AI reviews never change a Quality result, and Quality history never lists them. Their decision is advisory.",
   "semhist_reproduces": "Tried to reproduce findings of",
-  "semhist_reproduction_counts": "Reproduction: {confirmed} confirmed by execution, {attempted} attempted"
+  "semhist_reproduction_counts": "Reproduction: {confirmed} confirmed by execution, {attempted} attempted",
+  "semhist_compare_with": "Compare with an earlier review",
+  "semhist_compare_choose": "Choose the earlier review to compare with the review of {when}: press \"Use as the earlier review\" on its row. Only reviews that started before it are offered; load older reviews if the one you want is not listed.",
+  "semhist_compare_cancel": "Cancel the comparison",
+  "semhist_compare_pick": "Use as the earlier review",
+  "semhist_compare_title": "Comparison of two reviews",
+  "semhist_compare_pair": "Earlier: {earlier} · Later: {later}",
+  "semhist_compare_close": "Close the comparison"
 }

@@ -8,11 +8,14 @@ import { DependencyDeploymentResults, type DependencyDeploymentReport } from "./
 import { useReproduction, type ReproFinding, type ReproReport } from "./Reproduction";
 import { ResumeOffer, ResumedNote, type ResumeInfo, type ResumedFrom } from "./Resume";
 import { ActiveWorkNotice, useActiveWork } from "./active";
+import { EvidenceSections, UnderVerdictSections, type ReviewEvidence } from "./EvidenceSections";
+import { FindingEvidence } from "./FindingEvidence";
 import { HandOver, loadFinalReport } from "./FinalReport";
 import { severityName } from "./handover";
 import { methodName } from "./method-name";
 import { explain, type Explanation } from "./reasons";
 import { ProviderName } from "../../components/brand-icons";
+import { EffectiveRunOptions, type EffectiveRunOption } from "../semantic-config/RunChoicesForm";
 
 /** The report of GET /api/semantic/runs/:id/report (server/routes/semantic-views.ts). */
 export interface SemanticReport {
@@ -33,6 +36,8 @@ export interface SemanticReport {
   summary: string | null;
   rigor: string | null;
   methods: string[];
+  /** The run options the review used, with their origin (absent from an older server). */
+  effectiveOptions?: EffectiveRunOption[];
   provider: string | null;
   model: string | null;
   mode: string | null;
@@ -45,7 +50,8 @@ export interface SemanticReport {
   };
   scope: { subjects: number; toExamine: number; covered: number; repositoryFiles: number; claim: string | null; completion: number | null; repositoryCoverage: number | null; inheritedCoverage: string | null };
   investigation: { basis: string | null; subjects: number; examined: number; notExamined: number; evidence?: { observed: number; declared: number; available: number } | null; gaps: Array<Record<string, unknown>> } | null;
-  findings: Array<{ severity: string; confirmation: string; category: string; message: string; path: string | null; line: number | null } & ReproFinding>;
+  /** `ref`: the occurrence the evidence of the review shows for the finding (null: its conclusion linked no candidate). */
+  findings: Array<{ severity: string; confirmation: string; category: string; message: string; path: string | null; line: number | null; ref?: string | null } & ReproFinding>;
   /** The ASVS review's answers (null when the run did not run that method). */
   asvsReview?: AsvsReviewReport | null;
   dependencyDeployment?: DependencyDeploymentReport | null;
@@ -110,7 +116,7 @@ function UnitList({ id, title, hint, items, testId }: { id: string; title: strin
 }
 
 /** Results of a Semantic run: the four unit groups, scope completion apart from repository coverage, confirmation apart from severity, and usage. */
-export function SemanticResultsView({ report }: { report: SemanticReport }) {
+export function SemanticResultsView({ report, evidence }: { report: SemanticReport; evidence?: ReviewEvidence | null | undefined }) {
   const decision = report.decision ?? "-";
   const u = report.units;
   const exhausted = report.usage.budget?.exhausted ?? null;
@@ -185,8 +191,10 @@ export function SemanticResultsView({ report }: { report: SemanticReport }) {
           <dd>{report.provider ? <ProviderName provider={report.provider}>{[report.provider, report.model].filter(Boolean).join(" · ")}</ProviderName> : report.model || "-"}</dd>
           <dt>{t("semres_mode")}</dt>
           <dd>{report.mode ? tOr(`semres_mode_${report.mode}`, report.mode) : "-"}</dd>
+          <EffectiveRunOptions options={report.effectiveOptions ?? []} testPrefix="semres-option" />
         </dl>
       </section>
+      {report.lifecycle !== "running" ? <UnderVerdictSections evidence={evidence} /> : null}
 
       {report.dependencyDeployment ? <DependencyDeploymentResults report={report.dependencyDeployment} /> : null}
 
@@ -267,6 +275,7 @@ export function SemanticResultsView({ report }: { report: SemanticReport }) {
                     <th scope="row">
                       {f.message}
                       <div className="small muted">{f.category}</div>
+                      <FindingEvidence refs={[f.ref]} evidence={evidence} />
                     </th>
                     <td>{severityName(f.severity)}</td>
                     <td>
@@ -288,6 +297,8 @@ export function SemanticResultsView({ report }: { report: SemanticReport }) {
           </div>
         ) : null}
       </section>
+
+      {report.lifecycle !== "running" ? <EvidenceSections evidence={evidence} /> : null}
 
       <section className="card flat stack" aria-labelledby="semres-usage">
         <h2 id="semres-usage">{t("semres_usage_title")}</h2>

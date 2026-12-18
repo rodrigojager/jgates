@@ -318,6 +318,45 @@ try {
 
 What each method tells the model (its objective, its criteria and the instructions of each stage) is part of JGates, and a project can replace or extend it with files under `.jgates/ai-review/`. `jgates semantic prompts` lists every part and says which ones the project changed. See [customizing what the AI checks](semantic-methods.en.md#customizing-what-the-ai-checks).
 
+## Review options
+
+Besides the methods, rigor, budget, context limits and scope, a review has options, each with a fixed set of values and a default for each rigor. An option is a run choice: it is chosen when a review starts, it is not a setting of the provider. An option marked as saved can also have a project default, which is saved configuration in `jgates.yml`:
+
+```yaml
+extensions:
+  semantic-gate:
+    provider: anthropic
+    defaults:
+      <option>: <value>
+```
+
+The value a review uses is resolved once, in this order:
+
+1. **Policy.** `.jgates/policy.yml` may require one value or forbid some. In governed use the policy folder decides; otherwise the policy of the folder the configuration is read from does. A policy can only make a review stricter. Each option orders its values from the least to the most strict (Test validation: `off`, `generate`, `validate`, `compare`; the two ways of assessing are equally strict). A required value takes effect when it is at least as strict as the value the review would use without it, and a request or project default below it is refused; a request may still choose a stricter value. A forbidden value takes effect while a value at least as strict stays allowed. A policy value that would make the option less strict (`require: off` on a deep review, forbidding `compare`) is accepted and not applied: the stricter value stays, and the preview, the result, `jgates semantic plan` and every copy of the report name it. A review that asks for a forbidden value, or a project default the policy refuses, does not start, with the code `SEMANTIC_POLICY_OPTION`. A policy that forbids an option's default without naming a value at least as strict to use is refused as `SEMANTIC_POLICY_INVALID`. The same rules apply to a Contributor review.
+2. **Request.** What the person chose for this review.
+3. **Project.** The default in `jgates.yml`.
+4. **Default.** The option's own default at the chosen rigor.
+
+```yaml
+# .jgates/policy.yml
+schemaVersion: 1
+semantic:
+  options:
+    <option>:
+      require: <value>      # or: forbid: [<value>, ...]
+```
+
+Where you see and set them:
+
+- **Setup screen.** Each option is one choice. The first value, "inherit", sends nothing, and says which value applies and where it comes from. A choice is remembered as the default of the next setup. An option the policy fixes shows the value and the reason.
+- **Preview and result.** Each option in effect, with its origin and any policy value that was not applied. The run keeps the same values in its `request.json` and in its `result.json`.
+- **History.** Each review of **Review with AI > History** lists the options it ran with, one line each with its origin, as its `result.json` records them (`options` of each entry of `GET /api/semantic/runs`).
+- **Semantic gate card.** One field per saved option, for the project default.
+- **Terminal.** One flag per option, in `jgates semantic plan|run` and in a combined `jgates run --gates quality,semantic`. `jgates semantic plan` prints each option with its origin. An unknown option or value is refused, never ignored. `--resume` takes no option: the resumed review sends the options of the review it continues.
+- **API.** `options` in the bodies of `POST /api/semantic/scope/preview`, `POST /api/semantic/runs`, `POST /api/sequence/plan` and `POST /api/sequences`, with only the chosen options. `GET /api/semantic/options` lists the options with the value a review inherits, its origin, the lock reason and the values allowed.
+
+A review started from the interface is started with the plan it showed: when the policy, the settings or the files changed between the preview and the start, it does not start and says `SEMANTIC_PLAN_CHANGED`. Open the preview again. In a combined run (`jgates run --gates quality,semantic`) the options are part of the AI settings the run is bound to.
+
 ## The result
 
 A review writes its own `result.json` (gate `semantic`), with its decision, its findings and, in `semanticRun.outcome`, how the review went. The state of the outcome is one of these:
@@ -338,6 +377,8 @@ The codes of an `unavailable` review include `MASKING_TOOLS_UNSUPPORTED` (the pr
 
 Only a completed review that examined everything it had to and found nothing that blocks is favorable; any other state never is. A review never approves or fails a validation: its decision binds nothing outside its own run. The interface shows the state of the AI review in a card in **Project > Tools**, which edits the essential fields as described in [preferences and connections](#preferences-and-connections).
 
+What the checkout does not hold is said out loud. A Git LFS pointer read as a pointer (in a commit, or in a checkout that never fetched the content), a submodule that is not initialized, a path the sparse checkout leaves out and a link (never followed) are each a gap `NOT_HELD_BY_CHECKOUT` of every method whose scope holds them. A file of the working tree that Git LFS already replaced with its content is an ordinary file. Except for a link, such an entry leaves a review incomplete only when it is in the method's focus. A shallow clone is a warning (`SCOPE_SHALLOW_CLONE`), not a blocker. The Trace card shows the units examined out of the total and the number of gaps; the section **What the review did not cover**, under Trace, counts units and files apart, each with its own total, lists those entries with the methods they affect, and the findings whose variant search did not run. A security audit that did not finish opens its `REPORT.md` with "X of Y units examined; A of B files read", and the report says that the method checked no dependency advisory: that belongs to the dependency checks of Quality and to the Supply-chain assessment method.
+
 A Quality result written by an earlier version may carry a `semantic` block (the review that `jgates run` could attach then). JGates still opens those results; no run writes that block anymore.
 
 ## Trying to reproduce a finding
@@ -345,6 +386,20 @@ A Quality result written by an earlier version may carry a `semantic` block (the
 A finding a Semantic run could not settle stays `needs-validation`. Afterwards you can ask JGates to try to reproduce it: on the report of the AI review (the screen of the run when it ends, or **Review with AI > History**, then the run) each `needs-validation` finding of a method that reads source code has **Try to reproduce**, and the top of the list has **Try to reproduce all (N)**. Nothing starts at that click: a confirmation first says how many findings will be tried, the most model calls the attempt may spend, and that it runs the project's tests in a container without network. Only **Confirm and start** starts a Semantic run of the method `confirm-by-reproduction` (see [the Semantic methods](semantic-methods.en.md#confirm-by-reproduction)), which you follow like any other Semantic run. From the terminal: `jgates semantic run --method confirm-by-reproduction --from <sem_...> [--finding C1]`.
 
 When it ends, the earlier result shows each finding it tried: **confirmed by execution**, with a link to the reproduction run, the test and its output (secrets masked), or **reproduction attempted** with the reason, still `needs-validation`. A failed reproduction never rejects a finding and never lowers its severity; the earlier run is not rewritten. The action is disabled, with the reason, for a finding whose file no supported test runner (pytest, `node:test`) runs, and for every finding when there is no container engine ready or the project's dependencies are not prepared (the screen then offers **Prepare dependencies**).
+
+## Comparing two reviews
+
+After a repair, compare the new review with an earlier one of the same project: in **Review with AI > History**, press **Compare with an earlier review** on the later review's row, then **Use as the earlier review** on the row of the earlier one. From the terminal: `jgates semantic compare <earlier> <later>` (a `sem_` ID, `run:<ID>` or `selection:<ID>`; `--json` for the whole comparison), or `GET /api/semantic/compare?earlier=<kind>:<id>&later=<kind>:<id>`; `jgates semantic report <later> --compare <earlier>` adds the comparison to the report and to the copy for the agent. Neither stored review is changed, and the Quality comparison of the history is a different thing.
+
+The comparison shows both reviews side by side (runs, revision and local changes, base, methods, scope, settings, coverage) and says whether they can be compared at all. Each earlier finding gets one outcome with its reason: **Verified correction** only when the later review ran the method that found it, its scope covers the location, the file changed, and either a test of the finding's own assertion that reproduced it before passes now or the later review rejected it citing evidence it read. A passing control is never enough. The same rejection on code that did not change is **Withdrawn**: nothing was corrected. A finding still reported is **Still present** (or **Partly improved** with a lower severity). A missing method, an unfinished run, a location outside the scope, unknown changes, no match or an ambiguous match is an **Insufficient reassessment**. Each new finding is **Introduced by the repair** (on lines the repair changed, in a file the earlier review examined), an **Older problem found now** (on unchanged lines) or **New, origin unknown**. Findings are matched by their match key, then by category, guarantee and path with renames followed, each one once; a tie is listed apart, never guessed.
+
+## Reviewing a series of changes
+
+When one change builds on another (base → A → B → C), review them as a series: in **Review with AI > New review**, choose **Incremental**, give the base and list the references in order under **Series of changes**, one per line. From the terminal: `jgates semantic run --base main --series feature-a --series feature-b --series feature-c` (`--series` repeats, in order). Every reference is resolved to its commit once, before anything runs, and the queue, each review and its saved request record those commits, so a branch that moves later, or a rerun, reviews the same commits. A series reviews committed work only: uncommitted changes are left out, and the preview says so. Nothing switches a branch, fetches, or touches the index or the working tree.
+
+A series of n references runs n steps (each change against the one before it) and, for more than one reference, the whole series against the base; one reference is one comparison. Each comparison is its own review of each chosen method, in a queue, so even one method makes a queue when there is more than one comparison. Each review gets the budget of one review divided by the number of comparisons (rounded down, at least one call); the preview shows each comparison with its commits, the share of each review and the total. A reference that names no commit, a repeated reference (by name or by commit), or a reference that does not contain the one before it is refused before anything runs; compare diverged history with an explicit base and target instead. Cancelling the queue leaves the comparisons that did not start as not run.
+
+The queue shows one row per comparison with the review of each method inside it. A comparison reads done only when every review of it whose method applies completed; one with a cancelled, incomplete or not-run review keeps that state. The final report lists the comparisons with their state and how many of their reviews completed, and its six phase cards count comparisons, so with one comparison cancelled no card reads done. A problem seen in several comparisons is listed and counted once (its occurrences are linked by their match key), and its card says what the series observed: **first seen in** a comparison, **seen only in the whole series**, or **not seen at the tip**. These are observations, not causes: a review that did not finish, or that looked elsewhere, gives the same observation, so each is shown with the state of the comparison it rests on, and the attribution of the finding, when there is one, stays beside it. The terminal report, the Markdown export and the copy for a coding agent say the same.
 
 ## Resuming a review that stopped
 

@@ -182,6 +182,32 @@ test("secrets stay masked even with every entity off, and a file that usually ho
   assert.ok(!r.sent.includes("abcdef123456"));
 });
 
+test("token forms are masked on a read wherever they stand, also outside an assignment, and every line keeps its number", async () => {
+  const tokens = {
+    cloud: join("AKIA", "Q7XW2JTB", "5MNP4RCZ"),
+    hosting: join("ghp", "_", "a1B2c3D4e5F6g7H8i9J0k1L2"),
+    sk: join("sk", "-", "proj4a7Bc9De1Fg3Hi5Jk"),
+    chat: join("xox", "b-", "1234567890-abcdefghij"),
+    jwt: join("eyJ", "hbGciOiJIUzI1NiJ9", ".", "eyJzdWIiOiIxMjM0NTYifQ", ".", "c2lnbmF0dXJl"),
+  };
+  const off = ["cpf", "cnpj", "credit-card", "phone", "email", "ip-address"].map((e) => `    ${e}: false`);
+  const lines = ["// replica", `// cloud ${tokens.cloud} in us-east-1`, `send(${JSON.stringify(tokens.hosting)});`, `call([${JSON.stringify(tokens.sk)}]);`, `// chat ${tokens.chat}`, `fetch(url, { headers: { a: "Bearer ${tokens.jwt}" } });`, "end();"];
+  const r = await review({ "src/app.js": `${lines.join("\n")}\n` }, { semantic: ["masking:", "  pii:", ...off] });
+  assert.equal(r.outcome.state, "completed", JSON.stringify(r.outcome.reason));
+  for (const [kind, value] of Object.entries(tokens)) assert.ok(!r.sent.includes(value), `${kind} reached the provider`);
+  assert.equal(r.outcome.context.masked.secret, 5);
+  const shown = r.answers["src/app.js"];
+  assert.match(shown, /\n2: \/\/ cloud \[MASKED:secret\] in us-east-1\n/);
+  assert.match(shown, /\n3: send\("\[MASKED:secret\]"\);\n/);
+  assert.match(shown, /\n6: fetch\(url, \{ headers: \{ a: "Bearer \[MASKED:secret\]" \} \}\);\n/);
+  assert.match(shown, /\n7: end\(\);/);
+  // The same forms through maskText alone, and a near miss that is not a token.
+  const counts = {};
+  assert.equal(maskText(`id ${tokens.cloud}, ${tokens.sk}`, counts, defaultMaskRules()), "id [MASKED:secret], [MASKED:secret]");
+  assert.equal(counts.secret, 2);
+  assert.equal(maskText("AKIA123 sk-short", {}, defaultMaskRules()), "AKIA123 sk-short");
+});
+
 test("e-mail and IP shapes: positive, negative and ambiguous cases", () => {
   const all = { ...defaultMaskRules(), entities: { ...defaultMaskRules().entities, "ip-address": true } };
   const masked = (text) => {

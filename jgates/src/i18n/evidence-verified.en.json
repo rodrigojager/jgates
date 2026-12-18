@@ -1,0 +1,8 @@
+{
+  "semev_verified_title": "Records verified independently",
+  "semev_verified_records": "{count} of {of, plural, one {# record} other {# records}} verified independently",
+  "semev_verified_summary": "{verified} of {total, plural, one {# record} other {# records}} verified independently; {demoted} demoted, {disputed} disputed.",
+  "semev_verified_outcome_verified": "Verified",
+  "semev_verified_outcome_demoted": "Demoted to needs validation",
+  "semev_verified_outcome_disputed": "Disputed"
+}

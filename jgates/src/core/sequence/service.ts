@@ -377,6 +377,7 @@ async function transition(state: SequenceState, ctx: TransitionContext): Promise
     quality: ctx.qualityRunId,
     ...(request.semantic.purpose ? { purpose: request.semantic.purpose } : {}),
     ...(request.semantic.rigor ? { rigor: request.semantic.rigor } : {}),
+    ...(request.semantic.options ? { options: request.semantic.options } : {}),
     scope: request.semantic.scope,
   });
   let current: SourceIdentity | null = null;
@@ -477,6 +478,7 @@ async function runSemantic(state: SequenceState, ctx: TransitionContext, semanti
         ...(state.details.request.semantic.purpose ? { purpose: state.details.request.semantic.purpose } : {}),
         ...(state.details.request.semantic.rigor ? { rigor: state.details.request.semantic.rigor } : {}),
         scope: state.details.request.semantic.scope ?? null,
+        ...(state.details.request.semantic.options && Object.keys(state.details.request.semantic.options).length > 0 ? { options: state.details.request.semantic.options } : {}),
       },
     });
   } catch (error) {

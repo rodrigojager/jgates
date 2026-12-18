@@ -187,8 +187,9 @@ async function gitRefs(dir: string) {
   const git = resolveGit(process.env);
   if (!git) notes.push("git-missing");
   else {
-    // Read-only, no pager, no file system monitor of the repository; a time limit stops a Git that does not answer.
-    const r = await runGitAsync(git, ["-c", "core.fsmonitor=false", "log", "-n", String(MAX_COMMITS), "--no-color", "--format=%H%x1f%h%x1f%s%x1f%cs", "HEAD", "--"], dir, process.env, {}, 15_000);
+    // Read-only and guarded (no pager, no file system monitor or driver of the repository); a time limit stops a Git
+    // that does not answer.
+    const r = await runGitAsync(git, ["log", "-n", String(MAX_COMMITS), "--no-color", "--format=%H%x1f%h%x1f%s%x1f%cs", "HEAD", "--"], dir, process.env, {}, 15_000);
     if (r.status !== 0) notes.push("git-failed");
     else {
       for (const line of r.stdout.split("\n")) {

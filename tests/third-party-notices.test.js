@@ -48,7 +48,8 @@ test('license limits are noted', () => {
 });
 
 test('every vendored pack and the shipped Semgrep pack are in THIRD_PARTY_NOTICES.md with pin and license', () => {
-  assert.match(notices, /c1c8a8c1471069fb0e188eeaff69b8e8db6564a8/);
+  assert.match(notices, /0f8d276b99c3d6ad50bd37c919d8ee76f92c5ba9/);
+  assert.doesNotMatch(notices, /c1c8a8c1471069fb0e188eeaff69b8e8db6564a8/, 'the earlier Cloudflare pin is gone');
   assert.match(notices, /e4dd0bb5b15535f7c5a0834187dffba6ac37e4ff/);
   assert.match(notices, /CC BY-SA 4\.0|CC-BY-SA-4\.0/);
   assert.match(notices, /jgates\/packs\/semgrep\/jgates-semgrep/);

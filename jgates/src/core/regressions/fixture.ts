@@ -2,9 +2,11 @@
 // code from the files the run may read (never the workspace itself). A test container sees it read-only at /workspace;
 // the workspace's prepared dependency volumes are mounted over its empty mount points (`node_modules`), read-only too.
 // The host dependencies folder is never used (ADR-0006). A fixture is removed after its runs.
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { resolveGit, runGit } from "../snapshot/git.js";
+import { repositoryRootOf } from "../snapshot/git-guard.js";
+import { SafeWorkspaceReader, safeWalk } from "../semantic-scope/safe-read.js";
 
 export interface FixtureFile {
   /** Relative to the fixture, forward slashes. */
@@ -65,41 +67,37 @@ export function removeFixture(dir: string): void {
 
 /**
  * The files of a working tree for a fixture: Git's tracked and untracked-but-not-ignored files when it is a repository,
- * otherwise a walk that skips node_modules and .git; bounded in count and size (null with the reason when too large).
+ * otherwise a walk that skips node_modules and .git and never enters a link; bounded in count and size (the reason when
+ * too large). Every file is read through the safe read: a link is never copied, whether it points inside or outside.
+ * When Git is missing, refuses or fails in a repository the fixture is refused: a walk there would copy ignored files.
  */
 export function workspaceFiles(workspacePath: string, env: NodeJS.ProcessEnv = process.env): { files: FixtureFile[] } | { problem: string } {
-  let rels: string[] | null = null;
-  const git = spawnSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd: workspacePath, env, encoding: "utf8", timeout: 30_000, windowsHide: true, maxBuffer: 64 * 1024 * 1024 });
-  if (git.status === 0) rels = String(git.stdout).split("\0").filter((p) => p !== "");
-  if (rels === null) {
-    rels = [];
-    const walk = (rel: string): void => {
-      for (const e of fs.readdirSync(path.join(workspacePath, rel), { withFileTypes: true })) {
-        if (SKIP.has(e.name)) continue;
-        const next = rel === "" ? e.name : `${rel}/${e.name}`;
-        if (e.isDirectory()) walk(next);
-        else if (e.isFile()) (rels as string[]).push(next);
-        if ((rels as string[]).length > MAX_WORKSPACE_FILES) return;
-      }
-    };
-    walk("");
-  }
+  let rels: string[];
+  const executable = resolveGit(env);
+  if (repositoryRootOf(workspacePath) !== null) {
+    if (!executable) return { problem: "the workspace is a Git repository and Git was not found, so its files cannot be listed" };
+    const git = runGit(executable, ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], workspacePath, env);
+    if (git.status !== 0) {
+      const reason = git.stderr.split(/\r?\n/).map((l) => l.trim()).find((l) => l !== "") ?? `exit ${String(git.status)}`;
+      return { problem: `Git could not list the files of the repository (${reason.slice(0, 300)})` };
+    }
+    rels = git.stdout.split("\0").filter((p) => p !== "");
+  } else rels = safeWalk(workspacePath, { skip: SKIP, maxFiles: MAX_WORKSPACE_FILES, stopAbove: true }).files;
   const files: FixtureFile[] = [];
   let bytes = 0;
+  const tooLarge = { problem: `the workspace is too large for an isolated copy (more than ${MAX_WORKSPACE_FILES} files or ${MAX_WORKSPACE_BYTES / 1024 / 1024} MB)` };
+  const reader = new SafeWorkspaceReader(workspacePath);
   for (const rel of rels) {
     const safe = safeRelative(rel);
     if (!safe || safe.split("/").some((x) => SKIP.has(x))) continue;
-    const abs = path.join(workspacePath, ...safe.split("/"));
-    let content: Buffer;
-    try {
-      if (!fs.statSync(abs).isFile()) continue;
-      content = fs.readFileSync(abs);
-    } catch {
-      continue; // Deleted in the working tree.
+    const read = reader.read(safe, MAX_WORKSPACE_BYTES - bytes);
+    if (!read.ok) {
+      if (read.code === "TOO_LARGE") return tooLarge;
+      continue; // Deleted in the working tree, not a file, or a link: never copied.
     }
-    bytes += content.length;
-    files.push({ path: safe, content });
-    if (files.length > MAX_WORKSPACE_FILES || bytes > MAX_WORKSPACE_BYTES) return { problem: `the workspace is too large for an isolated copy (more than ${MAX_WORKSPACE_FILES} files or ${MAX_WORKSPACE_BYTES / 1024 / 1024} MB)` };
+    bytes += read.content.length;
+    files.push({ path: safe, content: read.content });
+    if (files.length > MAX_WORKSPACE_FILES || bytes > MAX_WORKSPACE_BYTES) return tooLarge;
   }
   return { files };
 }

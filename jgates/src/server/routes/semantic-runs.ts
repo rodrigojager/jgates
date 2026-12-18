@@ -18,6 +18,7 @@ import {
   findSemanticRun,
   listSemanticRuns,
   newSelection,
+  queuePlanOf,
   selectionView,
   writeSelection,
   readSemanticRun,
@@ -112,7 +113,9 @@ export function activeSemanticWork(server: ServerContext): { first: string; runI
   const methods = selections.get(server)?.get(first) ?? [];
   const live = listSemanticRuns(server.home, server.workspace.id).find((r) => r.live);
   const method = live?.methods[0] ?? null;
-  const at = method ? methods.indexOf(method) : -1;
+  // A series runs one method more than once: the place of the live run in its queue, found by its run ID, comes first.
+  const queued = live && methods.length > 1 ? (findSelection(server.home, server.workspace.id, first)?.methods.findIndex((m) => m.runId === live.runId) ?? -1) : -1;
+  const at = queued >= 0 ? queued : method ? methods.indexOf(method) : -1;
   return { first, runId: live?.runId ?? first, method, position: at >= 0 ? at + 1 : 1, total: Math.max(methods.length, 1) };
 }
 
@@ -176,6 +179,7 @@ function startResumed(server: ServerContext, resume: string, others: string[]): 
     scope: request.scope,
     methods: [request.method],
     reproduction: null,
+    ...(request.options ? { options: request.options } : {}),
   });
   if (!plan.ready) throw fail(422, "SEMANTIC_NOT_READY", { detail: plan.blockers.map((b) => b.message).join(" ") }, { blockers: plan.blockers, runId: resume });
   const runId = newGateRunId("semantic");
@@ -309,7 +313,7 @@ export function semanticRunRoutes({ cancelGraceMs = CANCEL_GRACE_MS } = {}): Rou
       additionalProperties: false,
     },
     handler({ body, server }) {
-      const choices = (body ?? {}) as { quality?: string; purpose?: SemanticPurpose; methods?: string[]; rigor?: SemanticRigor; budget?: { maxCalls?: number; maxTokens?: number }; scope?: ScopeRequest; reproduction?: { from?: string; finding?: string }; resume?: string };
+      const choices = (body ?? {}) as { quality?: string; purpose?: SemanticPurpose; methods?: string[]; rigor?: SemanticRigor; budget?: { maxCalls?: number; maxTokens?: number }; scope?: ScopeRequest; options?: Record<string, string>; reproduction?: { from?: string; finding?: string }; resume?: string };
       if (choices.resume !== undefined) return startResumed(server, choices.resume, Object.keys(choices).filter((k) => k !== "resume"));
       const { quality } = choices;
       const asked = choices.reproduction && (choices.reproduction.from || choices.reproduction.finding) ? choices.reproduction : null;
@@ -326,23 +330,31 @@ export function semanticRunRoutes({ cancelGraceMs = CANCEL_GRACE_MS } = {}): Rou
         ...(choices.budget ? { budget: choices.budget } : {}),
         ...(choices.methods ? { methods: choices.methods } : {}),
         ...(asked ? { reproduction: { from: asked.from ?? null, findings: asked.finding ? [asked.finding] : [] } } : {}),
+        ...(choices.options ? { options: choices.options } : {}),
         scope: choices.scope ?? null,
       });
       if (!plan.ready) throw fail(422, "SEMANTIC_NOT_READY", { detail: plan.blockers.map((b) => b.message).join(" ") }, { blockers: plan.blockers, plan });
-      const methodIds = plan.methods.map((m) => m.id);
-      // Several methods are a queue: it is written here, before the answer, so the screen the start lands on finds it
-      // at once (the child that runs it takes a moment to start, and works on this same record).
-      const queue = methodIds.length > 1 ? newSelection(methodIds) : null;
+      // More than one cell is a queue (several methods, or a series, also of one method): it is written here, before
+      // the answer, so the screen the start lands on finds it at once (the child that runs it takes a moment to start,
+      // and works on this same record).
+      const cells = queuePlanOf(plan);
+      const queue = cells.cells.length > 1 ? newSelection(cells.cells, undefined, new Date(), cells.series) : null;
       if (queue) writeSelection(server.home, server.workspace.id, queue);
       const runId = queue?.selectionId ?? newGateRunId("semantic");
+      // A series reaches the child as the commits resolved here, never as the names again: a branch that moves before
+      // the child starts changes nothing of what runs.
+      const series = plan.scope.resolution.series;
+      const scope = series && choices.scope ? { ...choices.scope, base: series.base, series: series.commits.map((c) => c.commit) } : (choices.scope ?? null);
       launchRun(server, runId, [
         ...(quality ? ["--quality", quality] : []),
-        ...semanticChoiceArgs(choices),
+        // The overrides, and the hash of this plan: the child resolves again under the same policy and refuses to start
+        // (SEMANTIC_PLAN_CHANGED) when its own plan differs from the one answered here.
+        ...semanticChoiceArgs({ ...choices, scope, expectPlan: plan.planHash }),
         // Several methods: the child runs them in order, one Semantic run each; runId names the first one.
         ...(plan.methodSelection === "explicit" ? [`--method=${plan.methods.map((m) => m.id).join(",")}`] : []),
         ...(asked?.from ? ["--from", asked.from] : []),
         ...(asked?.finding ? ["--finding", asked.finding] : []),
-      ], methodIds);
+      ], cells.cells.map((c) => c.method));
       server.log(`semantic run ${runId} started`);
       return {
         status: 202,
@@ -351,8 +363,8 @@ export function semanticRunRoutes({ cancelGraceMs = CANCEL_GRACE_MS } = {}): Rou
           status: "OK",
           gate: "semantic",
           run: { runId, lifecycle: "running", planHash: plan.planHash, scopeHash: plan.scope.resolution.scopeHash },
-          // Several methods are a queue, named by its first run: the screen of the queue follows all of them.
-          selection: plan.methods.length > 1 ? runId : null,
+          // More than one cell is a queue, named by its first run: the screen of the queue follows all of them.
+          selection: queue ? runId : null,
           // The methods in the order they run.
           methods: plan.methods.map((m) => ({ id: m.id, applicability: m.applicability })),
         },

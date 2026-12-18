@@ -41,6 +41,7 @@ function writeTree(dir, files) {
 
 const RUN_ID = "run_20260101T000000Z_00000000";
 const JOB_ID = "job_0123456789abcdef";
+const SEM_RUN_ID = "sem_20260101T000000Z_00000000";
 /** A well-formed value for each path parameter name; an unknown name fails the coverage test. */
 const PARAM_SAMPLES = {
   instance: "ruff-api",
@@ -54,8 +55,14 @@ const PARAM_SAMPLES = {
   candidate: "C1",
   // An adapter id (/api/tool-rules/:adapter).
   adapter: "agent-config",
-  // `id` depends on the group: a job or run id, a profile, a template, an architecture rule.
-  id: (route) => (route.path.startsWith("/api/runs/") ? JOB_ID : "standard"),
+  // A Semantic run that holds proposals (/api/semantic/proposals/:run/:id).
+  run: SEM_RUN_ID,
+  // What a Semantic report covers (/api/semantic/reports/:kind/:id/groups): one run or a selection.
+  kind: "run",
+  // `id` depends on the group: a job or run id, a proposal of a run, a Semantic report, a profile, a template, an
+  // architecture rule.
+  id: (route) =>
+    route.path.startsWith("/api/runs/") ? JOB_ID : route.path.startsWith("/api/semantic/proposals/") ? "P1" : route.path.startsWith("/api/semantic/reports/") ? SEM_RUN_ID : "standard",
 };
 /** Parameters that name a document, a run, a profile, a template or a rule: the ones traversal is tried on. */
 const ID_PARAMS = new Set(Object.keys(PARAM_SAMPLES));

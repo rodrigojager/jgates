@@ -1,0 +1,9 @@
+{
+  "git_refused_foreign_worktree": "O JGates não roda o git no repositório em {root}: a configuração core.worktree dele aponta o git para outro diretório ({worktree}), onde um comando do git poderia ler ou alterar arquivos fora do workspace.",
+  "git_refused_foreign_worktree_fix": "Se não foi você que definiu o core.worktree, remova-o (em {root}, rode: git config --unset core.worktree) e tente de novo.",
+  "git_refused_too_old": "O Git {version} é antigo demais para o JGates: ler um repositório sem iniciar os programas que ele nomeia exige o git 2.45 ou posterior, então o JGates não roda o git nele.",
+  "git_refused_too_old_unknown": "O git que o JGates encontrou não informou uma versão que ele consiga verificar: ler um repositório sem iniciar os programas que ele nomeia exige o git 2.45 ou posterior, então o JGates não roda o git nele.",
+  "git_refused_too_old_fix": "Instale o git 2.45 ou posterior (ou indique um em JGATES_GIT) e tente de novo.",
+  "git_refused_unreadable": "O JGates não roda o git neste repositório porque não consegue saber quais programas o repositório nomeia: {detail}.",
+  "git_refused_unreadable_fix": "Em {dir}, rode git config --list: o git informa o arquivo e a linha que não consegue ler. Corrija-os e tente de novo."
+}

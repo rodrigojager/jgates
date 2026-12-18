@@ -7,6 +7,12 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ModuleRunFacts } from "../../semantic-executor/index.js";
 import { coverageId, refProblems, type CanonicalRefs, type LedgerUnit } from "./ledger.js";
+import { loadVendored } from "./source.js";
+
+/** The investigation record of a run folder, where the material hash a review was planned with is recorded. */
+const INVESTIGATION_RECORD = "evidence/investigation.json";
+/** What a baseline planned with other vendored material is told apart by (the preview reads this phrase). */
+export const OTHER_MATERIAL = "planned with other material";
 
 export const AUDIT_DIR = "evidence/security-audit";
 export const LEDGER_FILE = `${AUDIT_DIR}/coverage-ledger.json`;
@@ -16,7 +22,10 @@ export type SourceState = "same" | "changed";
 
 export interface PriorAnalysis {
   baselineRunId: string | null;
-  /** none: no baseline; missing: the baseline has no security-audit ledger; read: compared with the current source. */
+  /**
+   * none: no baseline; missing: the baseline has no security-audit ledger, or it was planned with other vendored
+   * material (its recorded material hash is absent or differs); read: compared with the current source.
+   */
   state: "none" | "missing" | "read";
   message: string;
   units: Array<{ unit: LedgerUnit; source: SourceState }>;
@@ -55,8 +64,21 @@ const readJson = (file: string): unknown => {
   }
 };
 
-/** Reads the baseline's ledger and records and compares them with the current source. */
-export function analyzePrior(run: ModuleRunFacts): PriorAnalysis {
+/** The material hash a run was planned with (`module.provenance.vendoredSha256` of its investigation record). */
+function recordedMaterial(runDir: string): string | null {
+  const record = readJson(path.join(runDir, ...INVESTIGATION_RECORD.split("/")));
+  const mod = record && typeof record === "object" ? (record as { module?: unknown }).module : null;
+  const provenance = mod && typeof mod === "object" ? (mod as { provenance?: unknown }).provenance : null;
+  const sha = provenance && typeof provenance === "object" ? (provenance as { vendoredSha256?: unknown }).vendoredSha256 : null;
+  return typeof sha === "string" && sha !== "" ? sha : null;
+}
+
+/**
+ * Reads the baseline's ledger and records and compares them with the current source. A baseline planned with other
+ * vendored material (`materialSha256`, the hash of the texts this run's contexts receive) is not carried: the run
+ * starts a fresh ledger and says why.
+ */
+export function analyzePrior(run: ModuleRunFacts, materialSha256: string = loadVendored().sha256): PriorAnalysis {
   const baselineRunId = run.scope.resolution.reuse?.baselineRunId ?? null;
   if (!baselineRunId) {
     return { baselineRunId: null, state: "none", message: "No prior security-audit ledger: the run names no baseline, so it inherits no coverage and no prior records.", units: [], records: [] };
@@ -67,6 +89,11 @@ export function analyzePrior(run: ModuleRunFacts): PriorAnalysis {
   const findings = readJson(path.join(dir, ...FINDINGS_FILE.split("/")));
   if (!Array.isArray(ledger) || !Array.isArray(findings)) {
     return { baselineRunId, state: "missing", message: `The baseline ${baselineRunId} has no compatible security-audit ledger and records; nothing of it is inherited (recorded, not treated as empty coverage).`, units: [], records: [] };
+  }
+  const baselineMaterial = recordedMaterial(dir);
+  if (baselineMaterial !== materialSha256) {
+    const recorded = baselineMaterial === null ? "records no material hash" : `records material ${baselineMaterial.slice(0, 12)}`;
+    return { baselineRunId, state: "missing", message: `The baseline ${baselineRunId} was ${OTHER_MATERIAL} (it ${recorded}, this run uses ${materialSha256.slice(0, 12)}); nothing of it is inherited and this run starts a fresh ledger.`, units: [], records: [] };
   }
   const units: PriorAnalysis["units"] = [];
   for (const raw of ledger) {

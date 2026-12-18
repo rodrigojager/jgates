@@ -41,7 +41,7 @@ git clone https://github.com/rodrigojager/jgates.git
 cd jgates
 npm install
 npm pack
-npm install --global ./jgates-0.5.3.tgz
+npm install --global ./jgates-0.6.0.tgz
 jgates help
 ```
 

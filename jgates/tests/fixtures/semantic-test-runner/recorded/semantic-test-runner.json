@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "source": "Recorded from raw runs of the recipes' commands inside the tools image by jgates/tests/docker/semantic-tests-pytest.test.js (JGATES_SEMANTIC_RUNNER_RECORD=<file>); the node:test runs in the copy ran without a node_modules volume (their files import node: modules only); the run that never finishes stays as written by hand.",
+  "source": "Recorded from raw runs of the recipes' commands inside the tools image by jgates/tests/docker/semantic-tests-pytest.test.js (JGATES_SEMANTIC_RUNNER_RECORD=<file>); the node:test runs in the copy ran without a node_modules volume (their files import node: modules only); the run that never finishes stays as written by hand. The PASSED summary line of the pytest-fails run is the one -rA prints for its passing case, added by hand where the raw run predates -rA.",
   "matching": "The first run whose runner is the container's recipe, whose file is the test file, whose dependencies flag (when set) says whether a dependency volume is mounted, and whose when-conditions (a tree file that contains / lacks a text) all hold.",
   "runs": [
     {
@@ -44,7 +44,7 @@
         }
       ],
       "exitCode": 1,
-      "stdout": "F.                                                                       [100%]\n=================================== FAILURES ===================================\n_______________________ test_total_ignores_the_discount ________________________\ntests/test_fails.py:6: in test_total_ignores_the_discount\n    assert total([{\"price\": 10, \"quantity\": 3}], discount=10) == 30.0\nE   AssertionError: assert 27.0 == 30.0\nE    +  where 27.0 = total([{'price': 10, 'quantity': 3}], discount=10)\n=========================== short test summary info ============================\nFAILED tests/test_fails.py::test_total_ignores_the_discount - AssertionError:...\n1 failed, 1 passed in 0.63s\n",
+      "stdout": "F.                                                                       [100%]\n=================================== FAILURES ===================================\n_______________________ test_total_ignores_the_discount ________________________\ntests/test_fails.py:6: in test_total_ignores_the_discount\n    assert total([{\"price\": 10, \"quantity\": 3}], discount=10) == 30.0\nE   AssertionError: assert 27.0 == 30.0\nE    +  where 27.0 = total([{'price': 10, 'quantity': 3}], discount=10)\n=========================== short test summary info ============================\nPASSED tests/test_fails.py::test_total_of_one_item\nFAILED tests/test_fails.py::test_total_ignores_the_discount - AssertionError:...\n1 failed, 1 passed in 0.63s\n",
       "stderr": ""
     },
     {

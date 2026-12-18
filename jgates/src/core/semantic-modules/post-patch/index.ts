@@ -23,8 +23,18 @@
 //                 record of the earlier host sandbox listed its permission flags there instead) and evidence/post-patch-validation/validation.json (reproduced, fixed, regressions,
 //                 evidence basis "execution"); a reproducer the model wrote that failed before and passed after becomes a
 //                 regression proposal (evidence/regressions/proposals.json) with that execution evidence
-//   claims        reproduced after an observed failure; fixed only when the same failing cases pass after the patch
-//                 and the reproducer provides behavioral evidence. Without execution the method is unavailable.
+//   claims        the reproducer declares its asserting case, the failure text it shows while the defect exists, a
+//                 valid-path control (and a boundary and an independent control when it has them) and the stress cases
+//                 it exercises (interruption, retry, delayed completion, competing caller): named cases of the same file.
+//                 Each run at each end is appended as an attempt (origin "method", claimed defect-present before and
+//                 defect-absent after) bound to the claim: the finding, the asserting case, both snapshots, the patch
+//                 identity and the test digest. What the attempts show is patchOutcome, the one rule a patch check
+//                 (core/regressions/patch-check.ts) also applies: the repair closes only when the original failure was
+//                 reproduced and is gone, every declared control ran on both ends and holds, and no stress case broke,
+//                 with behavioral evidence (a source-only reproducer never closes it). A not-reproduced or not-fixed
+//                 original failure, a broken control (a regression candidate, as a broken neighbour) and a broken
+//                 stress case become candidates the assessment interprets; everything else the outcome leaves open is
+//                 a gap with its reason. Without execution the method is unavailable.
 //   applicability not applicable without a patch (POST_PATCH_NO_PATCH: no incremental scope with a base, or no changed code)
 //                 or, asked by the run before any context starts, without a container engine or the tools image (the
 //                 engine's own code: ENGINE_NOT_INSTALLED, ENGINE_STOPPED, UNSUPPORTED_PLATFORM, IMAGE_MISSING). Without
@@ -33,14 +43,18 @@
 //   overlap       the differential review argues what a change breaks from source; the Quality test checks run the
 //                 project's suites on the current tree only. This module adds the observed before/after behavior of one
 //                 reproducer and the nearby tests, in isolation, which neither provides.
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { translator } from "../../../i18n/index.js";
 import { openTarget } from "../../semantic-scope/index.js";
 import type { ArtifactCandidate, ArtifactCheck, ArtifactCheckContext, InvestigationModule, ModuleApplicability, ModuleApplicabilityInput, ModuleBriefInput, ModuleFinalizeInput, ModuleFinalizeOutput } from "../../semantic-executor/index.js";
-import { checkProposedTest, proposalsFile, PYTEST_PROPOSAL_PATTERN, REGRESSIONS_DIR, sha256 } from "../../regressions/proposals.js";
+import { checkProposedTest, NO_EXPECTATION, proposalsFile, PYTEST_PROPOSAL_PATTERN, REGRESSIONS_DIR, sha256, type ExpectedFailure, type TestProposal } from "../../regressions/proposals.js";
 import { removeFixture, writeFixture, type Fixture, type FixtureFile } from "../../regressions/fixture.js";
-import { DEPENDENCIES_NOT_PREPARED, TEST_RECIPES, dependencyMountPoints, notRunTest, recipeFor, runTestFile, testEnvironment, testRuntime, type TestRecipe, type TestRun } from "../../regressions/runner.js";
+import { finalizeView, proposalTarget } from "../../regressions/capabilities.js";
+import { DEPENDENCIES_NOT_PREPARED, TEST_RECIPES, WORKSPACE_COPY_UNAVAILABLE, dependencyMountPoints, notRunTest, recipeFor, runTestFile, testEnvironment, testRuntime, type TestRecipe, type TestRun, type TestRunnerId } from "../../regressions/runner.js";
+import { appendAttempt, placementOf, treeManifest, type TestAttempt } from "../../regressions/observations.js";
+import { PATCH_STRESS_KINDS, patchOutcome, type PatchClaim, type PatchOutcome, type PatchStressCase } from "../../semantic-evidence/sections/patch.js";
 import { resolveHome } from "../../home/index.js";
 import { workspaceId } from "../../ids/index.js";
 import { briefJson, checkVerdict, isCodePath, isTestPath, isObj, maskBrief, seenPaths, seenRef, str } from "../complementary/shared.js";
@@ -56,6 +70,7 @@ export const VALIDATION_FILE = "evidence/post-patch-validation/validation.json";
 export const STAGES = { reproducer: "reproducer", assessment: "assessment" } as const;
 export const CAUSES = ["patch", "reproducer", "environment", "unknown"] as const;
 const t = translator("regressions");
+const tEv = translator("evidence-patch");
 const isPatchTestPath = (file: string): boolean => isTestPath(file) || TEST_RECIPES.pytest.files.test(file);
 const isRunnableTest = (file: string): boolean => isPatchTestPath(file) && recipeFor(file) !== null;
 const isPatchCode = (file: string): boolean => isCodePath(file) && !isPatchTestPath(file);
@@ -118,11 +133,36 @@ export function patchFacts(input: ModuleApplicabilityInput): PatchFacts | { miss
 
 const inputsOf = (inputs: Readonly<Record<string, unknown>> | undefined): PatchInputs | null => (inputs?.facts ? (inputs as unknown as PatchInputs) : null);
 
+/** The seams a test replaces: where the tests run and how one file runs (the real engine belongs to the Docker suite). */
+export interface PostPatchSeams {
+  runtime?: typeof testRuntime;
+  environment?: typeof testEnvironment;
+  runTest?: typeof runTestFile;
+}
+
+/** A named case of the reproducer that must pass on both ends of the patch. */
+export interface PatchControlCase {
+  name: string;
+}
+
+/** The controls a reproducer declares: the valid path (required), a boundary and an independent caller when it has them. */
+export interface PatchControls {
+  valid_path: PatchControlCase | null;
+  boundary: PatchControlCase | null;
+  independent: PatchControlCase | null;
+}
+
 type End = "before" | "after";
 interface ExecutionRecord {
   executed: boolean;
   executedAt: string;
   reason: string | null;
+  /** The runner recipe of the reproducer. */
+  recipe: TestRunnerId;
+  /** The snapshot of each end: its commit (null: the working tree) and the manifest of every file its fixture held ("" when none was built). */
+  trees: Record<End, { commit: string | null; manifest: string }>;
+  /** Set when nothing could run (no engine or image, no fixture), with its code and reason. */
+  skipped: { code: string; reason: string } | null;
   reproducer: { source: "patch-test" | "proposed"; path: string; sha256: string };
   /** dependencies: the workspace's dependency volume was mounted in the fixture's containers (false: not prepared). */
   fixtures: Record<End, { files: number; dependencies: boolean }>;
@@ -152,7 +192,7 @@ function manifestsFor(paths: readonly string[], ctx: ArtifactCheckContext): stri
   return [...out].filter((m) => ctx.run?.scope.guard.check(m).code !== "EXCLUDED");
 }
 
-async function execute(ctx: ArtifactCheckContext, inputs: PatchInputs, reproducer: { source: "patch-test" | "proposed"; path: string; content: string }, neighbours: string[], recipe: TestRecipe, signal: AbortSignal): Promise<ExecutionRecord> {
+async function execute(ctx: ArtifactCheckContext, inputs: PatchInputs, reproducer: { source: "patch-test" | "proposed"; path: string; content: string }, neighbours: string[], recipe: TestRecipe, signal: AbortSignal, seams: PostPatchSeams): Promise<ExecutionRecord> {
   const run = ctx.run!;
   const key = `${run.runDir}\u0000${reproducer.path}\u0000${sha256(reproducer.content)}\u0000${neighbours.join(",")}`;
   const cached = executions.get(key);
@@ -162,6 +202,9 @@ async function execute(ctx: ArtifactCheckContext, inputs: PatchInputs, reproduce
     executed: false,
     executedAt: new Date().toISOString(),
     reason: null,
+    recipe: recipe.id,
+    trees: { before: { commit: facts.baseline.commit, manifest: "" }, after: { commit: facts.target.commit, manifest: "" } },
+    skipped: null,
     reproducer: { source: reproducer.source, path: reproducer.path, sha256: sha256(reproducer.content) },
     fixtures: { before: { files: 0, dependencies: false }, after: { files: 0, dependencies: false } },
     before: null,
@@ -199,14 +242,19 @@ async function execute(ctx: ArtifactCheckContext, inputs: PatchInputs, reproduce
     if (i >= 0) list.splice(i, 1);
     list.push({ path: reproducer.path, content: reproducer.content });
   }
+  // The snapshot each end ran on: every file its fixture holds, with its content hash.
+  record.trees.before.manifest = treeManifest(before);
+  record.trees.after.manifest = treeManifest(after);
   const work = path.join(run.runDir, "work", "post-patch");
   const dirs: Record<End, string> = { before: path.join(work, "before"), after: path.join(work, "after") };
+  const runTest = seams.runTest ?? runTestFile;
   try {
     // Where the tests run: a container engine with the tools image (or JGates inside the image), and the workspace's
     // prepared dependency volumes. Without them nothing runs and nothing is claimed.
-    const prepared = await testEnvironment({ env, home: resolveHome({ env }), workspace: workspaceId(workspacePath), run: path.basename(run.runDir) });
+    const prepared = await (seams.environment ?? testEnvironment)({ env, home: resolveHome({ env }), workspace: workspaceId(workspacePath), run: path.basename(run.runDir) });
     if (!prepared.ok) {
       record.reason = `${prepared.code}: ${prepared.reason}`;
+      record.skipped = { code: prepared.code, reason: prepared.reason };
       record.before = notRunTest(reproducer.path, record.reason);
       record.after = notRunTest(reproducer.path, record.reason);
     } else {
@@ -217,7 +265,7 @@ async function execute(ctx: ArtifactCheckContext, inputs: PatchInputs, reproduce
       const mountPoints = [...new Set([...recipes].flatMap((r) => dependencyMountPoints(environment, r)))];
       const fx: Record<End, Fixture> = { before: writeFixture(dirs.before, before, { mountPoints }), after: writeFixture(dirs.after, after, { mountPoints }) };
       record.fixtures = { before: { files: fx.before.files, dependencies: fx.before.mountPoints.length > 0 }, after: { files: fx.after.files, dependencies: fx.after.mountPoints.length > 0 } };
-      const runAt = (end: End, file: string, testRecipe: TestRecipe): Promise<TestRun> => runTestFile(environment, fx[end], file, { recipe: testRecipe, signal });
+      const runAt = (end: End, file: string, testRecipe: TestRecipe): Promise<TestRun> => runTest(environment, fx[end], file, { recipe: testRecipe, signal });
       record.before = await runAt("before", reproducer.path, recipe);
       record.after = await runAt("after", reproducer.path, recipe);
       for (const { file: n, recipe: neighbourRecipe } of neighbourRecipes) {
@@ -232,6 +280,10 @@ async function execute(ctx: ArtifactCheckContext, inputs: PatchInputs, reproduce
   } catch (error) {
     record.executed = false;
     record.reason = `the isolated fixtures could not be prepared: ${error instanceof Error ? error.message.slice(0, 200) : String(error)}`;
+    // A reproducer end that never ran is an attempt on a tree that could not be built: its outcome stays unknown.
+    if (!record.before?.executed || !record.after?.executed) record.skipped = { code: WORKSPACE_COPY_UNAVAILABLE, reason: record.reason };
+    record.before ??= notRunTest(reproducer.path, record.reason, WORKSPACE_COPY_UNAVAILABLE);
+    record.after ??= notRunTest(reproducer.path, record.reason, WORKSPACE_COPY_UNAVAILABLE);
   } finally {
     for (const d of Object.values(dirs)) removeFixture(d);
   }
@@ -248,8 +300,49 @@ async function execute(ctx: ArtifactCheckContext, inputs: PatchInputs, reproduce
 
 const outcomeText = (r: AnyRun | null): string => (!r ? "absent" : !r.executed ? `not executed (${r.reason ?? "-"})` : `${r.outcome}${r.tests ? ` (${r.tests.pass}/${r.tests.total} passed)` : ""}${r.reason ? `: ${r.reason}` : ""}`);
 
-const REPRO_SHAPE = `{"summary": "...", "defect": "the behavior the patch fixes", "target": {"path": "changed code file you read", "line": 12}, "reproducer": {"source": "patch-test|proposed", "path": "patch-test: the changed test file you read", "name": "proposed: short-name.test.mjs or test_<name>.py", "content": "proposed: a test in the changed source file's language that calls the affected operation and asserts its observed behavior"}, "neighbours": ["runnable test files near the change that you read"]}`;
+const CLAIM_SHAPE = `{"failure": "text the failure message of the asserting case contains while the defect exists", "assertion": "the exact name of the test case of the reproducer that asserts it"}`;
+const REPRO_SHAPE = `{"summary": "...", "defect": "the behavior the patch fixes", "target": {"path": "changed code file you read", "line": 12}, "reproducer": {"source": "patch-test|proposed", "path": "patch-test: the changed test file you read", "name": "proposed: short-name.test.mjs or test_<name>.py", "content": "proposed: a test in the changed source file's language that calls the affected operation and asserts its observed behavior"}, "expected": ${CLAIM_SHAPE}, "controls": {"valid_path": {"name": "exact name of the case that exercises the valid request and must pass before and after"}, "boundary": {"name": "a case at the boundary of the fix, or null"}, "independent": {"name": "a case of an independent caller or input the fix must not affect, or null"}}, "stress": [{"kind": "${PATCH_STRESS_KINDS.join("|")}", "name": "exact name of a case that exercises it, only when it applies"}], "neighbours": ["runnable test files near the change that you read"]}`;
 const ASSESS_SHAPE = `{"candidateId": "C1", "confirmation": "confirmed|rejected|needs-validation", "reason": "...", "evidence": [{"path": "...", "line": 12, "note": "..."}], "severity": "optional correction", "cause": "${CAUSES.join("|")}"}`;
+
+const MAX_STRESS = 8;
+
+/**
+ * What a reproducer declares beside its content, bounded: the asserting case and its failure text, the controls and
+ * the stress cases (named cases of the same file). It fills the proposal's `expected`. What is missing is null (or no
+ * control, no stress case), with a note pushed: the outcome then leaves the repair open and says why.
+ */
+export function checkClaimCases(value: Record<string, unknown>, problems: string[]): { expected: ExpectedFailure; controls: PatchControls; stress: PatchStressCase[] } {
+  const text = (v: unknown, max: number): string | null => (typeof v === "string" && v.trim() !== "" ? v.trim().slice(0, max) : null);
+  const raw = isObj(value.expected) ? value.expected : {};
+  const failure = text(raw.failure, 400);
+  const assertion = text(raw.assertion, 300);
+  if (failure === null || assertion === null) problems.push("expected: failure and assertion are required; without them the original failure cannot be rechecked");
+  const rawControls = isObj(value.controls) ? value.controls : {};
+  const used = new Set<string>(assertion ? [assertion] : []);
+  const control = (key: keyof PatchControls): PatchControlCase | null => {
+    const entry = rawControls[key];
+    const name = text(isObj(entry) ? entry.name : entry, 300);
+    if (name === null || used.has(name)) return null;
+    used.add(name);
+    return { name };
+  };
+  const controls: PatchControls = { valid_path: control("valid_path"), boundary: control("boundary"), independent: control("independent") };
+  if (!controls.valid_path) problems.push("controls.valid_path: no valid-path case other than the assertion was given; the repair can never be closed");
+  const stress: PatchStressCase[] = [];
+  for (const s of Array.isArray(value.stress) ? value.stress : []) {
+    if (!isObj(s)) continue;
+    const name = text(s.name, 300);
+    const kind = PATCH_STRESS_KINDS.find((k) => k === s.kind);
+    if (name === null || !kind || used.has(name) || stress.length >= MAX_STRESS) {
+      problems.push(`stress: ${JSON.stringify(String(s.name ?? "").slice(0, 80))} is dropped: it needs a kind (${PATCH_STRESS_KINDS.join(", ")}) and a case name not used by the assertion or a control`);
+      continue;
+    }
+    used.add(name);
+    stress.push({ kind, name });
+  }
+  const names = [controls.valid_path, controls.boundary, controls.independent].filter((c): c is PatchControlCase => c !== null).map((c) => c.name);
+  return { expected: { failure, assertion, controls: names, ...(stress.length > 0 ? { stress } : {}) }, controls, stress };
+}
 
 function checkPytestProposal(raw: Record<string, unknown>, problems: string[]): { file: string; content: string } | null {
   const file = String(raw.name ?? raw.file ?? "").trim();
@@ -296,34 +389,102 @@ function checkReproducer(value: Record<string, unknown>, ctx: ArtifactCheckConte
       return ok;
     })
     .slice(0, MAX_NEIGHBOURS);
+  // What the reproducer declares, a test of the patch as much as a test this context wrote: the outcome is measured against it.
+  const { expected, controls, stress } = checkClaimCases(value, problems);
   // The runs happen in the settle step (settleReproducer), once this artifact is known to be valid.
-  return { ok: true, problems, value: { summary, defect, target, reproducer: { source: reproducer.source, path: reproducer.path, content: reproducer.content }, neighbours }, examined: [target.path, ...neighbours, ...(reproducer.source === "patch-test" ? [reproducer.path] : [])], gaps: [] };
+  return { ok: true, problems, value: { summary, defect, target, reproducer: { source: reproducer.source, path: reproducer.path, content: reproducer.content }, expected, controls, stress, neighbours }, examined: [target.path, ...neighbours, ...(reproducer.source === "patch-test" ? [reproducer.path] : [])], gaps: [] };
 }
 
-/** After a valid reproducer artifact: runs the reproducer and the neighbours at both ends, in containers, and turns the runs into candidates. */
-async function settleReproducer(check: ArtifactCheck, ctx: ArtifactCheckContext, signal: AbortSignal): Promise<ArtifactCheck> {
+/** The reproducer as patchOutcome reads a test: its content digest and what it declares (nothing else of a proposal is read). */
+function claimTest(reproducer: { path: string; content: string }, expected: ExpectedFailure, recipe: TestRecipe): TestProposal {
+  return {
+    id: "",
+    kind: "test",
+    runner: recipe.id === "pytest" ? "pytest" : "node-test",
+    file: path.posix.basename(reproducer.path),
+    content: reproducer.content,
+    sha256: sha256(reproducer.content),
+    expected,
+    title: "",
+    rationale: "",
+    origin: { runId: "", method: POST_PATCH_METHOD, stage: STAGES.reproducer, candidate: null, candidateStatus: null, invariant: null, occurrence: null },
+    execution: null,
+    status: "proposed",
+  };
+}
+
+/** The two attempts of the reproducer, one per end, as the observations record them (the finding is set when they are appended). */
+function reproducerAttempts(ex: ExecutionRecord, reproducer: { path: string; content: string }): TestAttempt[] {
+  const digest = sha256(reproducer.content);
+  return (["before", "after"] as const).map((end) => {
+    const run = ex[end] ?? notRunTest(reproducer.path, ex.reason ?? "the reproducer was not run", WORKSPACE_COPY_UNAVAILABLE);
+    return {
+      schemaVersion: 1,
+      attemptId: `att_${crypto.randomBytes(8).toString("hex")}`,
+      at: ex.executedAt,
+      proposal: null,
+      occurrence: null,
+      digest,
+      adaptedFrom: null,
+      tree: { role: end, commit: ex.trees[end].commit, manifest: ex.trees[end].manifest },
+      claim: end === "before" ? "defect-present" : "defect-absent",
+      recipe: ex.recipe,
+      ...placementOf(run),
+      run,
+      origin: "method",
+      skipped: ex.skipped,
+    };
+  });
+}
+
+/** The identity of the patch: the SHA-256 of the manifests of the two trees the reproducer ran on. */
+const patchIdOf = (ex: ExecutionRecord): string => sha256(`jgpatch1\u0000${ex.trees.before.manifest}\u0000${ex.trees.after.manifest}`);
+
+/** Which part of the claim a candidate of the outcome is about (the finding of the claim is the first of them). */
+type ClaimPart = "original" | "control" | "stress";
+
+/** After a valid reproducer artifact: runs the reproducer and the neighbours at both ends, in containers, and turns what the outcome settles against the repair into candidates. */
+async function settleReproducer(check: ArtifactCheck, ctx: ArtifactCheckContext, signal: AbortSignal, seams: PostPatchSeams): Promise<ArtifactCheck> {
   const inputs = inputsOf(ctx.run?.inputs);
-  const value = check.value as { target: { path: string; line: number | null }; reproducer: { source: "patch-test" | "proposed"; path: string; content: string }; neighbours: string[]; unavailable?: string } | undefined;
+  const value = check.value as { target: { path: string; line: number | null }; reproducer: { source: "patch-test" | "proposed"; path: string; content: string }; expected: ExpectedFailure; controls: PatchControls; stress: PatchStressCase[]; neighbours: string[]; unavailable?: string } | undefined;
   if (!inputs || !ctx.run || !value) return { ok: false, problems: [...check.problems, "the reproducer stage needs the patch facts of the run"] };
   if (value.unavailable) return check;
-  const { target, reproducer, neighbours } = value;
+  const { target, reproducer, neighbours, expected } = value;
   const runner = runnerForSource(target.path);
   if (!("runner" in runner)) return { ...check, value: { target, unavailable: runner.reason } };
   const recipe = TEST_RECIPES[runner.runner];
-  const execution = await execute(ctx, inputs, reproducer, neighbours, recipe, signal);
+  const execution = await execute(ctx, inputs, reproducer, neighbours, recipe, signal, seams);
   const evidence = evidenceOf(recipe, reproducer.content, target.path, ctx.run.scope.guard.readable());
+  const attempts = reproducerAttempts(execution, reproducer);
+  // The one rule of what closes a repair, the same a patch check applies to the same attempts.
+  const outcome = patchOutcome(claimTest(reproducer, expected, recipe), attempts);
   const candidates: ArtifactCandidate[] = [];
   const gaps: Array<{ path?: string; reason: string }> = [];
   if (needsDependencies(execution)) gaps.push({ reason: `${DEPENDENCIES_NOT_PREPARED}: ${DEPENDENCIES_REASON}` });
-  if (!execution.executed) {
-    gaps.push({ path: reproducer.path, reason: `not executed: ${execution.reason ?? "-"}; nothing is claimed` });
-  } else {
-    const at = { path: target.path, line: target.line };
-    if (execution.before?.outcome !== "failed") {
-      candidates.push({ ...at, title: "The reproducer does not fail before the patch", severity: "important", category: "post-patch", rationale: `Before the patch the reproducer ${outcomeText(execution.before)}: the defect is not demonstrated, so the patch's effect is not shown.`, details: { kind: "not-reproduced", before: outcomeText(execution.before), after: outcomeText(execution.after), evidence_basis: "execution" } });
-    } else if (execution.after?.outcome !== "passed") {
-      candidates.push({ ...at, title: "The reproducer still fails after the patch", severity: "blocking", category: "post-patch", rationale: `The reproducer failed before the patch (${outcomeText(execution.before)}) and after it ${outcomeText(execution.after)}.`, details: { kind: "not-fixed", before: outcomeText(execution.before), after: outcomeText(execution.after), evidence_basis: "execution" } });
-    }
+  if (!execution.executed) gaps.push({ path: reproducer.path, reason: `not executed: ${execution.reason ?? "-"}; nothing is claimed` });
+  const at = { path: target.path, line: target.line };
+  const runs = { before: outcomeText(execution.before), after: outcomeText(execution.after), evidence_basis: "execution" };
+  const part = (claim: ClaimPart, extra: Record<string, unknown>) => ({ ...extra, ...runs, claim, test: reproducer.path });
+  if (outcome.original === "not-reproduced") {
+    candidates.push({ ...at, title: "The reproducer does not fail before the patch", severity: "important", category: "post-patch", rationale: `Before the patch the asserting case ${JSON.stringify(expected.assertion)} ${outcome.because === "different-failure" ? "failed with another failure than the declared one" : "passed"} (the reproducer ${runs.before}): the defect is not demonstrated, so the patch's effect is not shown.`, details: part("original", { kind: "not-reproduced", because: outcome.because }) });
+  } else if (outcome.original === "not-fixed") {
+    candidates.push({ ...at, title: "The reproducer still fails after the patch", severity: "blocking", category: "post-patch", rationale: `The asserting case ${JSON.stringify(expected.assertion)} reproduced the declared failure before the patch and still fails after it (before: ${runs.before}; after: ${runs.after}).`, details: part("original", { kind: "not-fixed" }) });
+  }
+  // A control that breaks is a regression candidate, as a nearby test that breaks.
+  for (const [name, state] of Object.entries(outcome.controlCases)) {
+    if (state !== "broken") continue;
+    candidates.push({ ...at, title: `Control case ${JSON.stringify(name.slice(0, 120))} of the reproducer does not hold across the patch`, severity: "blocking", category: "post-patch", rationale: `The control ${JSON.stringify(name)} must pass before and after the patch; it failed on at least one end (before: ${runs.before}; after: ${runs.after}).`, details: part("control", { kind: "regression", case: name }) });
+  }
+  for (const s of value.stress) {
+    if (outcome.stress[s.name] !== "broken") continue;
+    candidates.push({ ...at, title: `Stress case ${JSON.stringify(s.name.slice(0, 120))} (${s.kind}) fails after the patch`, severity: "important", category: "post-patch", rationale: `The ${s.kind} case ${JSON.stringify(s.name)} fails on the repaired tree (after: ${runs.after}): the repair does not cover that path.`, details: part("stress", { kind: "stress", case: s.name, stress_kind: s.kind }) });
+  }
+  // Everything else the outcome leaves open is a gap with its reason, never a candidate.
+  for (const q of outcome.open) {
+    if (q.code === "not-reproduced") continue;
+    gaps.push({ path: reproducer.path, reason: `${q.code}${q.subject ? ` (${q.subject})` : ""}: ${tEv(q.reason)}${q.detail ? ` [${q.detail.slice(0, 200)}]` : ""}` });
+  }
+  if (execution.executed) {
     for (const n of execution.neighbours) {
       if (n.regression) {
         candidates.push({ path: n.path, line: null, title: `Nearby test ${n.path} passes before the patch and fails after it`, severity: "blocking", category: "post-patch", rationale: `Before: ${outcomeText(n.before)}; after: ${outcomeText(n.after)}.`, details: { kind: "regression", test: n.path, before: outcomeText(n.before), after: outcomeText(n.after), evidence_basis: "execution" } });
@@ -332,7 +493,7 @@ async function settleReproducer(check: ArtifactCheck, ctx: ArtifactCheckContext,
       }
     }
   }
-  return { ok: true, problems: check.problems, value: { ...check.value, execution, evidence }, candidates, examined: check.examined ?? [], gaps };
+  return { ok: true, problems: check.problems, value: { ...check.value, execution, evidence, attempts, outcome }, candidates, examined: check.examined ?? [], gaps };
 }
 
 function checkAssessment(value: Record<string, unknown>, ctx: ArtifactCheckContext): ArtifactCheck {
@@ -356,12 +517,14 @@ function brief(input: ModuleBriefInput): string | null {
     ].join("\n");
   }
   if (input.stage.id === STAGES.assessment && input.candidate) {
-    const accepted = input.accepted[STAGES.reproducer] as { reproducer?: { path: string; content: string }; execution?: ExecutionRecord } | undefined;
+    const accepted = input.accepted[STAGES.reproducer] as { reproducer?: { path: string; content: string }; expected?: ExpectedFailure; execution?: ExecutionRecord; outcome?: PatchOutcome } | undefined;
     const ex = accepted?.execution;
     const test = (input.candidate.details as { test?: string } | undefined)?.test;
     const n = test ? ex?.neighbours.find((x) => x.path === test) : null;
+    const o = accepted?.outcome;
     return [
       briefJson("Execution records of the host (observed, masked):", n ? { test: n.path, before: runView(n.before), after: runView(n.after) } : { reproducer: accepted?.reproducer?.path ?? null, before: runView(ex?.before ?? null), after: runView(ex?.after ?? null) }),
+      !n && o ? briefJson("What the host's rule settles from those runs (the declared cases; interpret only whose failure it is):", { declared: accepted?.expected ?? null, original: o.original, because: o.because, controls: o.controlCases, stress: o.stress }) : "",
       accepted?.reproducer ? briefJson("The reproducer (untrusted):", accepted.reproducer) : "",
     ]
       .filter(Boolean)
@@ -372,43 +535,65 @@ function brief(input: ModuleBriefInput): string | null {
 
 function finalize(input: ModuleFinalizeInput): ModuleFinalizeOutput {
   const inputs = inputsOf(input.inputs);
-  const accepted = input.accepted[STAGES.reproducer] as { defect?: string; target?: { path: string; line: number | null }; reproducer?: { source: "patch-test" | "proposed"; path: string; content: string }; neighbours?: string[]; execution?: ExecutionRecord; evidence?: ReturnType<typeof evidenceOf>; unavailable?: string } | undefined;
+  const accepted = input.accepted[STAGES.reproducer] as { defect?: string; target?: { path: string; line: number | null }; reproducer?: { source: "patch-test" | "proposed"; path: string; content: string }; expected?: ExpectedFailure; controls?: PatchControls; stress?: PatchStressCase[]; neighbours?: string[]; execution?: ExecutionRecord; evidence?: ReturnType<typeof evidenceOf>; attempts?: TestAttempt[]; unavailable?: string } | undefined;
   const ex = accepted?.execution;
   for (const key of [...executions.keys()]) if (key.startsWith(`${input.runDir}\u0000`)) executions.delete(key);
-  // Nothing is claimed without execution: a run whose reproducer never ran ends without a favorable outcome.
   if (accepted?.unavailable) throw new Error(accepted.unavailable);
-  if (!ex?.executed || !accepted?.target || !accepted.reproducer) throw new Error(`the reproducer was not executed (${ex?.reason ?? "no reproducer was accepted"}); post-patch validation claims nothing without execution`);
+  const runId = path.basename(input.runDir);
+  // The finding of the claim: the first candidate the outcome raised against the repair (its original failure, a
+  // control, a stress case); null when the runs raised none.
+  const findingCandidate = input.candidates.find((c) => typeof (c.details as { claim?: unknown } | undefined)?.claim === "string") ?? null;
+  const claim: PatchClaim | null = ex && accepted?.reproducer && inputs
+    ? { finding: findingCandidate ? `${runId}/${findingCandidate.id}` : null, assertion: accepted.expected?.assertion ?? "", beforeCommit: inputs.facts.baseline.commit, afterCommit: inputs.facts.target.commit, patchId: patchIdOf(ex), testDigest: sha256(accepted.reproducer.content) }
+    : null;
+  // Every run at each end is an attempt of the reproducer, bound to the finding: recorded also when nothing ran, so the
+  // observations keep the uncertainty.
+  const recordGaps: Array<{ code: string; reason: string }> = [];
+  const attempts = (accepted?.attempts ?? []).map((a) => ({ ...a, occurrence: claim?.finding ?? null }));
+  try {
+    for (const a of attempts) appendAttempt(input.runDir, a);
+  } catch (error) {
+    recordGaps.push({ code: "OBSERVATIONS_NOT_RECORDED", reason: `the attempts of the reproducer could not be appended to the observations: ${error instanceof Error ? error.message.slice(0, 200) : String(error)}` });
+  }
+  // Nothing is claimed without execution: a run whose reproducer never ran ends without a favorable outcome.
+  if (!ex?.executed || !accepted?.target || !accepted.reproducer || !claim) throw new Error(`the reproducer was not executed (${ex?.reason ?? "no reproducer was accepted"}); post-patch validation claims nothing without execution`);
   const runner = runnerForSource(accepted.target.path);
   if (!("runner" in runner)) throw new Error(runner.reason);
-  const evidence = accepted.evidence ?? evidenceOf(TEST_RECIPES[runner.runner], accepted.reproducer.content, accepted.target.path);
-  const beforeCases = ex.before?.cases;
-  const afterCases = ex.after?.cases;
-  const failed = beforeCases?.filter((test) => test.status === "failed") ?? [];
-  const reproduced = ex.before?.executed === true && ex.before.outcome === "failed" && failed.length > 0;
-  const haveIdentities = !!beforeCases && !!afterCases && failed.every((test) => test.name !== "");
-  const sameCasesPassed = haveIdentities && failed.every(({ name }) => {
-    const before = beforeCases.filter((test) => test.name === name);
-    const after = afterCases.filter((test) => test.name === name);
-    return before.length === 1 && after.length === 1 && after[0]?.status === "passed";
-  });
-  const fixed = reproduced && ex.after?.executed === true && ex.after.outcome === "passed" && evidence.kind === "behavioral" && sameCasesPassed;
-  const fixClaim = evidence.kind === "source-only" ? "source-only" : fixed ? "confirmed"
-    : reproduced && ex.after?.executed && ex.after.outcome === "failed" ? "not-fixed" : "unconfirmed";
-  const fixClaimReason = !haveIdentities ? t("regressions_post_patch_case_identity_unavailable")
-    : fixClaim === "source-only" ? evidence.reason
-    : fixClaim === "unconfirmed" ? t("regressions_post_patch_case_unconfirmed") : null;
-  const incompleteReason = fixClaim === "source-only" || fixClaim === "unconfirmed" ? fixClaimReason : null;
+  const recipe = TEST_RECIPES[runner.runner];
+  const evidence = accepted.evidence ?? evidenceOf(recipe, accepted.reproducer.content, accepted.target.path);
+  const expected = accepted.expected ?? { ...NO_EXPECTATION, controls: [] };
+  // Direct execution (the runs, below) is reported apart from this interpretation of them.
+  const outcome = patchOutcome(claimTest(accepted.reproducer, expected, recipe), attempts);
+  const reproduced = outcome.original === "fixed" || outcome.original === "not-fixed";
+  // A passing source check never demonstrates runtime behavior: only behavioral evidence fixes or closes.
+  const behavioral = evidence.kind === "behavioral";
+  const fixed = behavioral && outcome.original === "fixed";
+  const closes = behavioral && outcome.closes;
+  const fixClaim = !behavioral ? "source-only" : closes ? "confirmed" : outcome.original === "not-fixed" ? "not-fixed" : "unconfirmed";
+  const brokenStress = Object.entries(outcome.stress).find(([, state]) => state === "broken");
+  const fixClaimReason = fixClaim === "source-only" ? evidence.reason
+    : fixClaim !== "unconfirmed" ? null
+    : outcome.controls === "broken" ? tEv("semev_patch_controls", { state: tEv("semev_patch_case_broken") })
+    : brokenStress ? tEv("semev_patch_stress_case", { name: brokenStress[0], state: tEv("semev_patch_case_broken") })
+    : outcome.open[0] ? tEv(outcome.open[0].reason)
+    : t("regressions_post_patch_case_unconfirmed");
+  // A repair the outcome leaves open without a candidate against it is an incomplete validation, with its reason.
+  const raised = input.candidates.some((c) => typeof (c.details as { claim?: unknown } | undefined)?.claim === "string");
+  const incompleteReason = fixClaim === "source-only" || (fixClaim === "unconfirmed" && !raised) ? fixClaimReason : null;
   const regressions = ex.neighbours.filter((n) => n.regression).map((n) => n.path);
   const proposals =
-    accepted?.reproducer?.source === "proposed" && reproduced && fixed
+    accepted.reproducer.source === "proposed" && fixed
       ? proposalsFile(input.runDir, POST_PATCH_METHOD, [
           {
             file: path.posix.basename(accepted.reproducer.path),
             content: accepted.reproducer.content,
             title: `Reproducer: ${String(accepted.defect ?? "").slice(0, 160)}`,
             rationale: `Failed before the patch (${inputs?.facts.baseline.ref ?? inputs?.facts.baseline.commit.slice(0, 12) ?? "base"}) and passed after it, in isolated fixtures run in containers of the tools image.`,
-            origin: { stage: STAGES.reproducer, candidate: null, candidateStatus: null, invariant: null },
-            execution: { before: { outcome: ex.before?.outcome, tests: ex.before?.tests }, after: { outcome: ex.after?.outcome, tests: ex.after?.tests }, executedAt: ex.executedAt, baseline: inputs?.facts.baseline ?? null, evidence },
+            origin: { stage: STAGES.reproducer, candidate: findingCandidate?.id ?? null, candidateStatus: findingCandidate?.status ?? null, invariant: null, occurrence: claim.finding },
+            execution: { before: { outcome: ex.before?.outcome, tests: ex.before?.tests }, after: { outcome: ex.after?.outcome, tests: ex.after?.tests }, executedAt: ex.executedAt, baseline: inputs?.facts.baseline ?? null, evidence, claim, attempts: attempts.map((a) => a.attemptId) },
+            expected,
+            // The package of the changed code and what it allows (capabilities.ts), from the files this run may read.
+            target: proposalTarget(accepted.target.path, finalizeView(input)),
           },
         ])
       : null;
@@ -424,8 +609,14 @@ function finalize(input: ModuleFinalizeInput): ModuleFinalizeOutput {
     changedCode: accepted?.target ?? null,
     reproducer: accepted?.reproducer ? { source: accepted.reproducer.source, path: accepted.reproducer.path, sha256: sha256(accepted.reproducer.content) } : null,
     executed: true,
+    claim,
+    controls: accepted.controls ?? { valid_path: null, boundary: null, independent: null },
+    stress: accepted.stress ?? [],
+    attempts: attempts.map((a) => ({ attemptId: a.attemptId, role: a.tree.role, claim: a.claim, commit: a.tree.commit, manifest: a.tree.manifest })),
+    outcome,
     reproduced,
     fixed,
+    closes,
     evidence,
     fixClaim,
     fixClaimReason,
@@ -441,21 +632,24 @@ function finalize(input: ModuleFinalizeInput): ModuleFinalizeOutput {
   return {
     files: [{ path: VALIDATION_FILE, content: `${JSON.stringify(doc, null, 2)}\n` }, ...(proposals ? [{ path: proposals.path, content: proposals.content }] : [])],
     gaps: [
+      ...recordGaps,
+      // What the outcome leaves open: each unanswered question with its reason, impact and next proof.
+      ...outcome.open.filter((q) => q.code !== "not-reproduced").map((q) => ({ code: `PATCH_OPEN_${q.code.toUpperCase().replace(/-/g, "_")}`, path: accepted.reproducer!.path, reason: `${q.subject ? `${q.subject}: ` : ""}${tEv(q.reason)} ${tEv(q.impact)} ${tEv("semev_patch_next", { next: tEv(q.next) })}` })),
       ...(needsDependencies(ex) ? [{ code: DEPENDENCIES_NOT_PREPARED, reason: DEPENDENCIES_REASON }] : []),
       ...ex.neighbours.filter((n) => !n.regression && n.after && n.after.outcome !== "passed").map((n) => ({ code: "NEIGHBOUR_INCONCLUSIVE", path: n.path, reason: `before ${outcomeText(n.before)}, after ${outcomeText(n.after)}` })),
     ],
     ...(incompleteReason ? { incompleteReason } : {}),
-    report: { executed: true, reproduced, fixed, evidence, fixClaim, fixClaimReason, regressions: regressions.length, neighbours: ex.neighbours.length, proposal: proposals !== null, dependenciesPrepared: ex.fixtures.before.dependencies || ex.fixtures.after.dependencies },
+    report: { executed: true, reproduced, fixed, closes, original: outcome.original, controls: outcome.controls, finding: claim.finding, evidence, fixClaim, fixClaimReason, regressions: regressions.length, neighbours: ex.neighbours.length, proposal: proposals !== null, dependenciesPrepared: ex.fixtures.before.dependencies || ex.fixtures.after.dependencies },
   };
 }
 
 const OBJECTIVE =
   "Validate a patch by execution: identify the defect the patch fixes and a reproducer that demonstrates it (a test the patch adds or changes, or a small test you write in the changed file’s language), and the existing tests near the change that must keep passing. The host runs them before and after the patch in isolated fixtures; only those runs decide whether the defect was reproduced, whether the patch fixes it and whether a nearby test regressed.";
 
-export function postPatchModule(): InvestigationModule {
+export function postPatchModule(seams: PostPatchSeams = {}): InvestigationModule {
   return {
     id: POST_PATCH_MODULE_ID,
-    version: "1",
+    version: "2",
     title: "Post-patch validation",
     objective: OBJECTIVE,
     provenance: { origin: "original JGates method", reference: "https://github.com/trailofbits/skills/tree/main/plugins/post-patch-validation (question only; no upstream text used)", execution: "core/regressions test-file runner (ephemeral containers of the tools image, no network, read-only tree)" },
@@ -478,7 +672,7 @@ export function postPatchModule(): InvestigationModule {
     },
     // Asked by the run only (never by a plan preview): the reproducer runs in containers of the tools image.
     prerequisites: async (input) => {
-      const runtime = await testRuntime(input.env);
+      const runtime = await (seams.runtime ?? testRuntime)(input.env);
       return runtime.ok ? null : { code: runtime.code, missing: "container engine and tools image", reason: `post-patch validation runs the reproducer and the nearby tests in containers of the tools image: ${runtime.reason}` };
     },
     stages: [
@@ -489,8 +683,8 @@ export function postPatchModule(): InvestigationModule {
         required: true,
         contexts: "once",
         instructions:
-          "Read the changed code and the tests your brief lists. State the defect the patch fixes and the changed code file it lives in. Choose the reproducer: a runnable test file the patch adds or changes (source patch-test, give its path), or write a minimal deterministic test for the changed source file’s runner that calls the affected operation, fails while the defect exists and passes once it is fixed (source proposed, give name and content). List up to five existing runnable tests near the change that must keep passing. Do not predict the results: the host executes everything after you answer.",
-        artifact: { kind: "custom", shape: REPRO_SHAPE, validate: checkReproducer, settle: settleReproducer },
+          "Read the changed code and the tests your brief lists. State the defect the patch fixes and the changed code file it lives in. Choose the reproducer: a runnable test file the patch adds or changes (source patch-test, give its path), or write a minimal deterministic test for the changed source file’s runner that calls the affected operation, fails while the defect exists and passes once it is fixed (source proposed, give name and content). Whichever you choose, declare its cases by their exact names: expected (the asserting case and the text its failure message contains while the defect exists), controls (valid_path: a valid request that must pass before and after the patch; boundary and independent: a case at the boundary of the fix and one of an independent caller or input, when the reproducer has them, else null) and stress (the cases that exercise an interruption, a retry, a delayed completion or a competing caller, only those that apply to the defect). Without a valid-path control the repair can never be closed. List up to five existing runnable tests near the change that must keep passing. Do not predict the results: the host executes everything after you answer.",
+        artifact: { kind: "custom", shape: REPRO_SHAPE, validate: checkReproducer, settle: (check, ctx, signal) => settleReproducer(check, ctx, signal, seams) },
       },
       {
         id: STAGES.assessment,
@@ -499,7 +693,7 @@ export function postPatchModule(): InvestigationModule {
         required: true,
         contexts: "per-candidate",
         instructions:
-          "You judge one failure the host observed while validating the patch; your brief has the execution records. Read the code and tests involved. Confirm it when the failure is the patch's (it does not fix the defect, or it breaks the nearby test); reject it when the records and the code you read show the failure comes from the reproducer itself (it tests something else) or from the environment of the fixture (cite what shows it), and say which cause; answer needs-validation when you cannot tell. Cite the files you read; the execution records are observed facts, never your guess.",
+          "You judge one failure the host observed while validating the patch; your brief has the execution records. Read the code and tests involved. The host's rule has already settled which declared case failed on which end; judge only whose failure it is. Confirm it when the failure is the patch's (it does not fix the defect, it breaks a control or the nearby test, or it leaves a stress path failing); reject it when the records and the code you read show the failure comes from the reproducer itself (it tests something else) or from the environment of the fixture (cite what shows it), and say which cause; answer needs-validation when you cannot tell. Cite the files you read; the execution records are observed facts, never your guess.",
         artifact: { kind: "custom", shape: ASSESS_SHAPE, validate: checkAssessment },
       },
     ],

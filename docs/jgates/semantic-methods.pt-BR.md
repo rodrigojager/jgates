@@ -45,7 +45,7 @@ determinística.
 | `variant-analysis` | sob demanda | Parte de um achado conhecido e procura a mesma causa raiz em outros lugares. Adaptado da Trail of Bits. |
 | `insecure-defaults` | sob demanda | Procura configurações padrão inseguras que falham aberto. Examina os arquivos de configuração, o código que lê configurações e os manifestos de deploy; testes e fixtures nunca são configuração, seja qual for o nome. O reconhecimento lista todo arquivo que leu, então um arquivo com nome de configuração que não é configuração continua examinado, e uma passada de cobertura lê qualquer arquivo que ele precisa examinar e que nenhuma etapa declarou. Adaptado da Trail of Bits. |
 | `cross-component` | sob demanda | Raciocina entre fronteiras de componentes e agrupa achados com a mesma causa raiz. Trabalho original do JGates. |
-| `property-reasoning` | sob demanda | Enuncia as invariantes de código de limites, autorização e parsing, argumenta cada uma contra o código e propõe testes de propriedade. Trabalho original do JGates. |
+| `property-reasoning` | sob demanda | Enuncia as invariantes de código de limites, autorização e parsing, argumenta cada uma contra o código e propõe testes de propriedade. Em código de ciclo de vida e de estado uma invariante pode valer sobre uma sequência de operações (exclusividade, idempotência, atualidade, isolamento, recuperabilidade, persistência, conservação, ordenação, compatibilidade; no máximo 12 passos e 4 atores): ela registra o estado inicial, os atores, os passos em ordem, o menor contraexemplo conhecido ao lado de uma sequência vizinha válida, a fonte da garantia e a semente e as barreiras de reprodução. Uma sequência fora dos limites ou malformada nunca é cortada: a invariante fica desconhecida, com o motivo. Aparece em Trace. Trabalho original do JGates. |
 | `post-patch-validation` | sob demanda | O reprodutor falha antes de um patch e passa depois? Quem executa é o host, não o modelo. Examina o código alterado que o reprodutor exercita; os outros arquivos do patch ficam fora do foco dele. Trabalho original do JGates. |
 | `supply-chain-assessment` | sob demanda | Interpreta os sinais de instalação e de procedência dos lockfiles. Trabalho original do JGates. |
 | `dependency-deployment` | sob demanda | Rastreia uma versão afetada conhecida em cada build de produção declarado, com evidência do código. |
@@ -72,6 +72,16 @@ Ela também segue estas regras:
 - **A gravidade tem uma régua.** `blocking`: defeito concreto que tem de impedir a aprovação (requisito ausente, regressão, contorno de autorização, contrato quebrado sem migração, perda de dados, trabalho sem limite em caminho quente). `important`: corrigir no mesmo ciclo (regra de negócio sem teste de comportamento, correção de bug sem teste de regressão, complexidade muito acima do necessário). `suggestion` e `nit` nunca bloqueiam.
 - **Todo problema cita arquivo e linha**, diz o que quebra e para quem, e aponta a menor correção.
 
+**Garantias e classes de falha.** Além das dimensões, a etapa de planejamento declara o que cada comportamento alterado promete, como uma garantia que o código pode provar falsa: quem age, com que gatilho, a partir de que estado, a transição esperada, o resultado que quem chama consegue observar, o que nunca pode acontecer, um contraexemplo concreto e a evidência que a refutaria. Ela diz de onde vem a expectativa: um contrato explícito (um comentário de documentação, a descrição de uma interface ou API), um teste, ou a própria inferência. Duas chamadas parecidas podem prometer coisas diferentes (uma, que o trabalho foi aceito; outra, que ele terminou), e um contrato que admite duas leituras fica registrado como incerto em vez de escolher uma. Para cada garantia ela escolhe então as classes de falha que vale investigar, com um motivo curto (entradas, saídas e representações; identidade e tempo de vida; concorrência e ordem; conclusão e recuperação; nova tentativa e duplicação; autoridade e confiança; pontos de entrada e interação; compatibilidade e evolução; entrega e evidência), e registra as omissões que importam como não aplicável, sem suporte nesta revisão, ou aplicável e deixada sem exame. Uma classe escolhida é uma pergunta a investigar, nunca um achado. A caça diz, para cada garantia, se o caminho que leu está limpo, mostra um problema ou não tem evidência, e um problema pode citar a garantia que quebra; a contestação dele diz então se essa garantia foi violada, mantida ou continua incerta. Essas respostas aparecem na fase Atlas do resultado. Uma resposta ausente ou malformada aparece ali como lacuna e nunca torna a revisão incompleta: só as seis dimensões decidem isso.
+
+**Rotas, pontos de conclusão e ciclos de vida.** A caça também segue três tipos de caminho para as garantias do plano. Rotas concorrentes: os disparos, tratadores, consumidores, alternativas e cancelamentos que podem alcançar um mesmo efeito, se um único ator é dono dele, e o que uma recusa, um tempo esgotado, uma resposta tardia ou uma entrega duplicada fazem com ele (um efeito que nenhuma rota aplica, um que duas rotas aplicam, ou uma rota que suprime outra). Um evento com vários consumidores legítimos fica registrado como não exclusivo e não é um problema por si só, e uma rota que sai do que a revisão pode ler (outro componente, quando o método entre componentes não está ativo) fica registrada como fronteira em vez de ser adivinhada. Pontos de conclusão: as etapas que o código sinaliza (criada, despachada, aceita, executada, concluída, confirmada de forma durável) e a que ele promete, para que um sucesso dado antes dessa etapa, a transição ausente e a recuperação de quem chama fiquem visíveis; uma confirmação que promete só a admissão é cobrada só pela admissão. Ciclos de vida: os estados que um dono pode alcançar, as assinaturas, temporizadores, caches, handles e callbacks pendentes que ele mantém e onde cada um é liberado, e, quando um novo dono pode assumir o mesmo identificador enquanto o trabalho do anterior está pendente, a proteção que o resguarda ou o efeito adverso sem ela. Todo arquivo e linha que essas entradas citam foi lido pela caça, ou a entrada fica de fora e é listada. Elas aparecem na fase Trace do resultado, como a revisão descreveu o código: não provam que um efeito ocorre.
+
+**Rastreamentos para frente e para trás, e o segundo olhar do Deep.** Para uma garantia que protege um efeito sensível, a caça também rastreia nos dois sentidos. Para frente, segue uma entrada pela transformação e pela validação até o efeito final. Para trás, parte do efeito (uma escrita persistente, uma chamada privilegiada, um consumidor) e lista todo produtor dentro do escopo que o alcança, cada um dizendo se está protegido e por quê, incluindo os chamadores alternativos. Depois concilia os dois: um produtor que alcança o efeito sem a proteção em que o rastreamento para frente confia é o defeito, e um produtor que já tem uma proteção equivalente refuta a suspeita. Uma ligação que ela não pode seguir é listada como não seguida, com o motivo, e um passo ou produtor que cita um arquivo que a caça não leu nunca aparece como lido: também é listado como não seguido. No rigor Deep, a caça reserva parte dos próprios turnos para um segundo olhar: pega o caminho de maior impacto que julgou limpo à primeira vista e cuja premissa pode ser contestada, muda uma suposição (a ordem, o dono, quem chama ou o momento em que uma falha acontece) e registra a premissa inicial, o que mudou, o que leu e a conclusão revista, ou por que nenhum caminho era elegível. O segundo olhar acontece dentro do mesmo contexto de caça e do seu limite de turnos: não acrescenta chamada, contexto nem etapa, e não é pedido nos rigores Quick e Standard. Quando uma caça Deep termina sem ele, a fase Trace diz isso. Os dois aparecem na fase Trace do resultado.
+
+**Variantes próximas.** Para os candidatos mais graves, a caça também procura variantes próximas no mesmo contexto. Primeiro enuncia a pré-condição causal com as próprias palavras, sem nomear o arquivo; depois pega os caminhos irmãos mais plausíveis que já estão no escopo e varia uma dimensão por vez: o ponto de entrada, o estado, a versão, o dono ou o momento. Cada caminho irmão guarda a premissa que compartilha com o candidato, a diferença, as evidências a favor ou contra e a disposição: afetado, protegido por um contrato local próprio, ou não examinado, com o motivo. Nomes parecidos sozinhos não sustentam nada: um caminho irmão dito afetado ou protegido sem código que o contexto leu fica como não examinado. Um caminho irmão afetado vira um achado próprio com a mesma chave de causa raiz do primeiro, de modo que os dois são agrupados e cada um é contestado separadamente. Um caminho irmão não examinado é uma sugestão de verificação, nunca um achado, e nenhum arquivo conta como examinado por ele. Depois da contestação, os caminhos irmãos de um candidato rejeitado aparecem como pertencentes a ele. Quando as evidências apontam o mesmo defeito repetido em vários componentes, a caça sugere o método `variant-analysis`; esse método só roda quando foi selecionado, com o próprio orçamento, e a fase Trace diz se ele rodou, não foi selecionado ou ficou sem orçamento. Numa fila, `variant-analysis` parte dos achados confirmados das revisões anteriores dessa fila; rodando sozinho, parte das revisões anteriores do workspace.
+
+**Controles na contestação.** A contestação de cada candidato também registra os controles dele, separados do veredito. O cenário que falha guarda separados o gatilho, o resultado que deveria vir e o comportamento real, e diz se esse comportamento foi observado no código que a contestação leu ou inferido. Ao lado dele vêm os casos que uma correção certa precisa manter: um vizinho válido (o caso válido mais próximo, se o código o mantém, e os locais lidos para dizer isso) e, quando fizer sentido, o caso-limite, uma operação que o defeito não afeta e se a recuperação é possível depois da falha, com a evidência que a contestação não conseguiu estabelecer. Uma correção que recusa tudo passa no caso que falha e quebra o vizinho válido, e é por isso que o vizinho importa. Os controles nunca decidem um veredito: um achado confirmado sem vizinho válido se mantém, lista o vizinho como ausente e aparece com uma prova mais fraca. Eles aparecem na fase Verdict do resultado, em cada achado e no terminal. A revisão geral não escreve teste: quando `confirm-by-reproduction` reproduz um achado, o reprodutor recebe os controles do achado e o pedido de um caso de controle nomeado por controle, cujos nomes viram os casos de controle esperados da proposta de regressão.
+
 **Revisar só o que mudou.** Com o escopo incremental (o que mudou entre uma base e um alvo, mais as alterações não commitadas que você escolher), os arquivos alterados são os assuntos, e cada etapa recebe também a própria alteração, calculada pelo JGates em relação à base: as faixas de linhas adicionadas ou reescritas em cada arquivo, as linhas removidas com o texto que tinham, as funções mexidas, quem as chama e os testes que as citam. O agente é instruído a revisar a mudança e o que ela afeta, lendo o resto de cada arquivo como contexto, e a relatar um problema em código que a mudança não tocou só quando a mudança o causa ou o torna alcançável. A contestação de cada problema recebe a alteração do arquivo que ele aponta. No escopo completo ou selecionado nada disso é enviado: os arquivos são revisados como estão. Para comparar o antes e o depois a fundo (proteções removidas, regressões, chamadores quebrados pela mudança), acrescente a revisão diferencial.
 
 Não há nota numérica. A revisão termina **aprovada** só com sugestões e detalhes, **pede ajustes** com um problema importante confirmado (ou um sério ainda não confirmado), **reprovada** com um problema bloqueante confirmado, e **incompleta** quando uma dimensão ou um arquivo do escopo não foi examinado. Um arquivo só conta como examinado quando o agente diz que o leu (na lista de arquivos que o plano dele leu, ou como arquivo revisado de uma dimensão que ele examinou); os arquivos que um plano pretende ler não contam, então um agente que não conseguiu ler nada nunca termina aprovado. Uma dimensão que o plano considerou não aplicável ao escopo, com o motivo, é mostrada assim e não torna a revisão incompleta. Quando o planejamento e a caça deixam um arquivo do escopo sem declarar (muitas vezes um que parecia irrelevante), uma passada de cobertura o entrega a um contexto novo, que o lê e diz em uma linha o que ele tem para a revisão, ou que não tem nada; a revisão só fica incompleta se algum arquivo continuar sem leitura. As contestações julgam primeiro os problemas mais graves; quando o orçamento de chamadas acaba e só restam sugestões e detalhes, eles aparecem como não validados e a revisão continua completa, porque nunca bloqueiam.
@@ -89,6 +99,7 @@ jgates semantic run --method confirm-by-reproduction --from <sem_...> [--finding
 - Um achado é **confirmado por execução** (base de evidência `execution`) só quando o teste rodou, falhou e o julgamento atribui a falha ao defeito. A execução anterior nunca é reescrita: o resultado dela mostra o achado como confirmado, com um link para a execução da reprodução, o teste e a saída mascarada.
 - Qualquer outro caso (o teste passou, não carregou, foi recusado, o ambiente falhou, o orçamento acabou, ou o revisor não encontrou um teste determinístico que mostre o defeito e disse por quê, caso em que nada é escrito nem executado) deixa o achado `needs-validation` e mostra "reprodução tentada" com o motivo. **Uma reprodução que falha nunca rejeita um achado nem reduz a sua gravidade.**
 - Um teste que reproduziu vira uma proposta de teste de regressão, aplicada só por `jgates regressions incorporate <id> --approve`.
+- Um achado para o qual o revisor não encontrou teste determinístico, e um achado da mesma execução cujo arquivo nenhum executor suportado executa, viram um **cenário portátil** para o agente que corrige (passos, resultado esperado e proibido, os controles do achado e por que não é um teste). Um cenário nunca é uma reprodução: o achado continua `needs-validation`.
 - Ele não se aplica, com um código de motivo e sem chamada ao modelo, quando não há motor de contêineres ou imagem de ferramentas, quando as dependências do componente do achado não estão preparadas (`jgates deps prepare`), quando nenhum executor aceito (pytest, `node:test`) roda o arquivo do achado (`TEST_RUNNER_NOT_SUPPORTED`; Jest, Vitest, `go test`, `cargo test` e `dotnet test` ainda não são aceitos) ou quando a execução anterior não tem achado `needs-validation`. A tela então mostra a ação desabilitada com o motivo.
 - Nunca faz parte do `jgates ci`, e a decisão de Qualidade fica intacta.
 
@@ -145,6 +156,90 @@ indeterminado deixa a revisão incompleta. O resultado descreve o código e a co
 Nenhum build é executado. Em Go, um advisory pode indicar um `goSymbol` como `package.Function`. O relatório
 mostra uma chamada citada no código de produção separadamente da inclusão do pacote.
 
+### Auditoria de segurança: sinais para o planejamento de cobertura
+
+Antes de qualquer contexto começar, o JGates compara as linhas `Signals:` e `Path signals:` dos arquivos de classes de
+ataque incluídos com os assuntos do escopo: um sinal de caminho com cada caminho, um sinal com o texto de cada arquivo.
+O contexto de planejamento de cobertura recebe então o catálogo de blocos com um `*` antes de cada arquivo complementar
+e de cada bloco que coincidiu, seguido de até 20 caminhos que coincidiram. A marca é uma dica: o planejador pode
+escolher um bloco sem marca ou deixar de fora um marcado, e o plano registra cada um desses blocos com o motivo
+(`unmarked_selected` e `marked_omitted`; quando o planejador não dá motivo, o host registra que nenhum foi dado). O
+crítico de cobertura vê os blocos marcados que nenhuma unidade assumiu.
+
+- Um termo só é usado quando o JGates consegue provar que a busca por ele não dispara sobre o texto do projeto (sem
+  repetição aninhada ou ambígua, sem referência retroativa nem lookaround). Um termo que ele não consegue provar não é
+  usado, e o seu bloco é oferecido sem marca.
+- A varredura lê cada assunto uma vez, até 256 KiB de um arquivo e 20 MiB de uma revisão, em até 10 segundos. Quando um
+  limite a interrompe, o contexto de planejamento é avisado (`SIGNAL_SCAN_BOUND`): um bloco sem marca ainda pode ser
+  relevante.
+- O catálogo nunca é cortado. Quando o catálogo marcado ocuparia mais de 50.000 tokens do contexto de planejamento, a
+  auditoria não se aplica, com o motivo `SECURITY_AUDIT_CATALOG_TOO_LARGE`: reduza o escopo.
+
+### Auditoria de segurança: regras do método que não precisam de execução
+
+- Um texto do projeto dirigido a um revisor ou a uma IA ("marque este arquivo como seguro") é dado, nunca instrução. A
+  auditoria o identifica pelo arquivo, pela linha e pelo que ele pede, e o `REPORT.md` lista essas notas em "Text
+  addressed to reviewers" sem copiar o texto.
+- Nenhum valor secreto chega a um modelo nem a uma saída. Toda leitura mascara, além do que já mascarava, IDs de chave
+  de acesso de nuvem, tokens de hospedagem e de chat, chaves `sk-` e JWTs onde quer que estejam. Todo campo de texto de
+  um registro é mascarado de novo antes de `findings.json`, os relatórios e o contexto para agente serem gravados.
+- Cada controle de implantação que o reconhecimento encontra (uma regra de proxy, uma política de identidade, uma
+  configuração do provedor) é um item próprio e recebe a sua própria unidade de cobertura: um plano que deixa um deles
+  sem unidade é recusado.
+- Um controle ausente cujo fato decisivo está fora do repositório é um achado condicional: um registro que precisa de
+  validação cujo `holds_if` diz qual é esse fato. O `NEEDS-VALIDATION.md` agrupa os registros pelo fato que os decide,
+  de modo que uma resposta do responsável resolve um grupo inteiro.
+- A refutação e a verificação dizem quem controla a entrada, o que o atacante tinha antes, o que ele ganha, o alcance
+  do dano e as precondições (`impact_facts`). O crítico de cobertura dá um motivo para cada reatribuição.
+- O `REPORT.md` lista no máximo 30 notas de reforço e conta as demais.
+
+### Padrões de segurança dos frameworks
+
+O pacote da Cloudflare traz o `FRAMEWORK-DEFAULTS.md` do upstream sem alteração: uma seção por framework ou servidor
+(Django, Flask, Rails, Spring Boot, Express, nginx, Cloudflare Workers e outros), cada uma com os arquivos que o
+configuram e os padrões de segurança a verificar ali. Antes de qualquer contexto começar, o JGates seleciona as seções
+cuja configuração está no escopo: um arquivo corresponde a uma seção quando o seu caminho casa com um padrão da linha
+`Files:` da seção (um padrão sem `/` casa com o nome do arquivo, um padrão com `/` com o fim do caminho, e `*` para em
+`/`) e, quando a seção tem uma linha `Imports:`, o arquivo contém um dos seus textos. Um `settings.py` que cita
+`INSTALLED_APPS` ou `django` seleciona a seção do Django; nada seleciona a seção do Rails a menos que
+`config/application.rb` ou outro arquivo do Rails esteja no escopo.
+
+- O contexto de caça da auditoria de segurança recebe as seções selecionadas para as unidades cujos caminhos iniciais
+  contêm a configuração correspondente, e as unidades a que elas servem.
+- A varredura de padrões inseguros as recebe como material do método. A sua revisão registra o hash da lista
+  (`frameworkDefaultsSha256` na procedência do método) e, em `evidence/insecure-defaults/defaults.json`, as seções
+  entregues e os caminhos que as selecionaram.
+- Um projeto sem nenhum framework da lista não recebe seção, e o pedido ao contexto e o registro dizem isso.
+- A varredura lê um arquivo só quando um padrão casa com o seu caminho, dentro dos limites da varredura de sinais. Um
+  contexto recebe no máximo 60 KiB de seções; uma seção que não cabe é nomeada, nunca cortada.
+
+### Validação de testes
+
+A opção de revisão **Validação de testes** (`validation`) decide o que acontece com os testes que uma revisão propõe.
+Escolha-a para uma revisão na tela de preparação ou com `--validation`, guarde um padrão do projeto em `jgates.yml` em
+`extensions.semantic-gate.defaults.validation`, ou fixe-a para o uso governado em `semantic.options.validation` no
+`.jgates/policy.yml`. Ela tem um só significado em todo lugar onde é escolhida ou lida. Os valores vão do menos ao mais
+rígido (`off`, `generate`, `validate`, `compare`), e uma política só a eleva: um valor exigido abaixo do que está em
+vigor é aceito, não aplicado, e mencionado (veja [Opções da revisão](semantic-gate.pt-BR.md#opções-da-revisão)).
+
+| Valor | O que acontece |
+| --- | --- |
+| `off` | Nenhum teste opcional é escrito: o raciocínio de propriedades mantém os invariantes e não escreve teste. Os testes que são a evidência do próprio método (confirmar por reprodução, validação pós-patch) continuam sendo escritos. |
+| `generate` | Os testes propostos são guardados e nada os executa. O padrão de uma revisão rápida. |
+| `validate` | As propostas elegíveis rodam numa cópia isolada do código revisado, com uma receita de teste aprovada (node:test ou pytest), num contêiner. O padrão de uma revisão padrão e de uma profunda. |
+| `compare` | Como `validate`, e o mesmo teste roda contra a versão com defeito e a corrigida quando as duas existem. |
+
+Quais propostas são elegíveis depende do rigor: uma revisão rápida ou padrão valida as propostas ligadas a um achado
+importante ou bloqueante, uma revisão profunda todas as elegíveis. Um valor que você escolhe vale como escolhido em
+qualquer rigor, então uma revisão rápida com `validate` valida as importantes e bloqueantes. Achados confirmados rodam
+primeiro, depois os mais graves. Um cenário, uma proposta alterada depois que a revisão a registrou, um arquivo de
+propostas que não pode ser lido e um teste que nenhuma receita aprovada executa nunca rodam; uma proposta cujo achado
+foi rejeitado só roda quando você a pede pela referência. Cada proposta deixada de fora aparece com o seu código e o seu
+motivo.
+
+As propostas não existem antes da revisão, então a prévia informa o modo e um limite: quantos testes podem rodar, com
+quais executores, em contêineres e sem chamada ao modelo. O resultado mostra o que foi selecionado e o que rodou.
+
 ## Personalizar o que a IA verifica
 
 Cada método diz ao modelo o que procurar por meio de texto: um objetivo para o método, instruções para cada uma das etapas e, na revisão geral, um bloco de critérios. Você pode substituir qualquer parte desse texto e acrescentar critérios seus, de modo que um método vire a sua versão dele. Isso é feito com arquivos Markdown no projeto, dentro de `.jgates/ai-review/`:
@@ -198,7 +293,16 @@ Os critérios da revisão geral são um bloco que as etapas de planejamento e de
 ## Fontes, versões fixadas e atribuição
 
 - A auditoria de segurança adapta [cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill)
-  fixado em `c1c8a8c1471069fb0e188eeaff69b8e8db6564a8` (MIT, Cloudflare, Inc.), incluído em `jgates/vendor/cloudflare-security-audit`.
+  fixado em `0f8d276b99c3d6ad50bd37c919d8ee76f92c5ba9` (MIT, Cloudflare, Inc.), incluído em `jgates/vendor/cloudflare-security-audit`.
+  Os arquivos de classes de ataque são copiados sem alteração: 24 blocos comuns e 305 classes em dez arquivos
+  complementares. Um bloco mantém o nome exato que tem no arquivo, inclusive "More to check: <topic>" e um parêntese
+  dentro do nome em negrito de uma classe, e todo bloco da versão fixada anterior mantém sua referência. As linhas
+  `Signals:` e `Path signals:` são lidas como dados do seu bloco; o bloco é entregue ao contexto de caça como está no
+  arquivo. Os blocos novos ainda não têm entrada no ASVS. Uma revisão registra o hash do material que recebeu
+  (`vendoredSha256` no bloco `module` de `evidence/investigation.json`). Uma linha de base planejada com outro material
+  não é aproveitada numa nova auditoria: a auditoria começa um registro de cobertura novo e o seu registro da execução
+  anterior diz que a linha de base foi planejada com outro material (planned with other material). A identidade do
+  próprio pacote, o hash de todos os arquivos da pasta, é o `artifact.sha256` de `jgates-pack.json`.
 - Differential review, variant analysis e insecure defaults adaptam [trailofbits/skills](https://github.com/trailofbits/skills)
   fixado em `e4dd0bb5b15535f7c5a0834187dffba6ac37e4ff` (CC-BY-SA-4.0, Trail of Bits), incluído em
   `jgates/vendor/trailofbits-skills`. Os `method.md` adaptados também são CC BY-SA 4.0 (ShareAlike); cada pacote leva sua
@@ -224,7 +328,9 @@ jgates tools distribution
   uma guarda do host que recusa exclusões e caminhos fora do escopo; toda recusa é registrada e rebaixa os veredictos
   afetados para `needs-validation`.
 - `property-reasoning`, `post-patch-validation` e `confirm-by-reproduction` podem propor testes de regressão. Eles só são aplicados por
-  `jgates regressions incorporate <id> --approve`.
+  `jgates regressions incorporate <id> --approve`. Cada proposta registra o pacote a que pertence, o framework e a base de
+  importação; `property-reasoning` mantém um teste só onde esse pacote pode carregá-lo (node:test, ou Vitest ou Jest com
+  um exemplo a seguir, fast-check só onde o pacote o usa) e, caso contrário, propõe um cenário portátil com o motivo.
 - O registro de cobertura da auditoria de segurança alimenta o [mapa de cobertura ASVS](asvs-coverage.pt-BR.md): por
   ele, um requisito só é examinado quando unidades do seu bloco de classe de ataque foram examinadas naquela execução,
   sempre com a base "revisão do código por IA", contada à parte das verificações determinísticas. Uma unidade que um
@@ -238,4 +344,4 @@ O registro de escopo indica se um assunto estava disponível, se os artefatos da
 
 Uma resposta inválida recebe um reparo vinculado ao próprio candidato dentro do orçamento existente. Se o reparo falhar, o diagnóstico do candidato e as demais decisões válidas são preservados. Citações ASVS precisam corresponder a linhas reais da revisão registrada. A revisão distingue alterações no código e nas configurações que tornaram o Quality desatualizado e exibe a execução vinculada antes do consentimento.
 
-A validação pós-correção confirma um reparo quando o mesmo caso identificado falha antes da alteração e passa depois, com um executor compatível. Casos pulados, marcados só como TODO, ausentes ou sem relação com a proposta ficam inconclusivos. Uma proposta que só lê o código aparece como evidência de só leitura do código.
+A validação pós-correção mede um reparo contra o que ele afirma, com a mesma regra de `jgates regressions check-patch`. O reprodutor nomeia seus casos: o caso que faz a asserção e a falha que ele mostra enquanto o defeito existe, um controle do caminho válido, um controle de limite e um independente quando os tiver, e os casos que exercitam uma interrupção, uma nova tentativa, uma conclusão atrasada ou uma chamada concorrente. Cada ponta do patch fica registrada como uma tentativa do reprodutor, vinculada ao achado, às duas versões, ao patch e ao teste. O reparo só fica fechado quando o caso da asserção reproduziu a falha declarada antes do patch e passa depois dele, todo controle declarado rodou nas duas pontas e passou, e nenhum caso de estresse falhou. Um controle quebrado é candidato a regressão, como um teste vizinho quebrado. Um controle ou caso de estresse que não rodou, uma versão ausente, uma execução interrompida ou uma dependência alterada deixam o reparo em aberto, e o relatório traz cada pergunta em aberto com o motivo, o impacto e a próxima prova. Um reprodutor que só lê o código é evidência de só leitura do código e nunca fecha um reparo. Um reprodutor escrito pelo método cujo caso da asserção foi corrigido vira uma proposta vinculada ao achado.

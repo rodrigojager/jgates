@@ -135,6 +135,10 @@ const TABLE: ReadonlyArray<readonly [string, string]> = [
   ["it does not name the dimension id ", "ele não cita o id de dimensão "],
   ["; the six ids are fixed, because the answers of the review are checked against them (", "; os seis ids são fixos, porque as respostas da revisão são conferidas com eles ("],
   ["the criteria could not be checked: ", "não foi possível verificar os critérios: "],
+  // The git guard's reasons for GIT_GUARD_UNREADABLE (core/snapshot/git-guard.ts); git's own text after them stays as is.
+  ["the repository configuration could not be read: ", "não foi possível ler a configuração do repositório: "],
+  ["the repository configuration was read only in part", "a configuração do repositório foi lida só em parte"],
+  ["the repository configuration was not read within {} ms", "a configuração do repositório não foi lida em {} ms"],
 ];
 
 const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

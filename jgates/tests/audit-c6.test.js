@@ -69,7 +69,8 @@ function assertSkipped(snapshot, stageIds) {
 }
 
 test("103: a skipped method projects every mascot and every not-run stage as skipped", () => {
-  assertSkipped(projectSemanticMascots({ stages: propertyStages, skipped: true }), ["invariants", "falsify"]);
+  const stages = propertyStages.map((s) => ({ ...s, id: `property-reasoning/${s.id}` }));
+  assertSkipped(projectSemanticMascots({ stages, skipped: true }), ["property-reasoning/invariants", "property-reasoning/falsify"]);
 });
 
 function storedView(fixture, method, outcome, stages, subjects = 1) {

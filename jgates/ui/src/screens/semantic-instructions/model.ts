@@ -109,11 +109,11 @@ export const entryOfPart = (entries: Entry[], part: string): Entry | undefined =
 export const methodLabel = (id: string): string => methodName(id);
 
 /**
- * The name of a stage: the word the run screen uses for it when it has one, else this screen's own translation of the
- * method's label, else the label the method itself gives.
+ * The name of a stage: the word the run screen uses for this method's stage when it has one, else this screen's own
+ * translation of the method's label, else the label the method itself gives.
  */
 export function stageName(method: string | null, stage: { id: string; label: string }): string {
-  const shared = stageLabel(stage.id);
+  const shared = stageLabel(method ? `${method}/${stage.id}` : stage.id);
   if (shared !== stage.id) return shared;
   return tOr(`semins_stage_${method ?? ""}_${stage.id}`, stage.label);
 }

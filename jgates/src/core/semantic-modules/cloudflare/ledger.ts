@@ -114,8 +114,16 @@ export function semanticKey(u: Pick<LedgerUnit, "canonical_refs" | "starting_pat
   return JSON.stringify([u.canonical_refs, [...u.starting_paths].sort(), [...u.selected_companion_blocks].sort()]);
 }
 
+/** What the ledger is checked against beyond its own units. */
+export interface LedgerReferences {
+  /** Whether a block reference names an ordinary attack-class block of the vendored files. */
+  ordinary?: (ref: string) => boolean;
+  /** The fingerprints of the records the ledger is written with: every result_fingerprints entry must be one of them. */
+  records?: ReadonlySet<string>;
+}
+
 /** The state-table and identity checks of the ledger (upstream validate-coverage-ledger.cjs, adapted). */
-export function validateLedger(units: readonly LedgerUnit[]): string[] {
+export function validateLedger(units: readonly LedgerUnit[], refs: LedgerReferences = {}): string[] {
   const problems: string[] = [];
   const ids = new Set<string>();
   for (const u of units) {
@@ -123,6 +131,13 @@ export function validateLedger(units: readonly LedgerUnit[]): string[] {
     if (ids.has(u.coverage_id)) problems.push(`${where}: duplicate coverage_id`);
     ids.add(u.coverage_id);
     if (coverageId(u.canonical_refs) !== u.coverage_id) problems.push(`${where}: coverage_id does not match its canonical references`);
+    // The ordinary block is the unit's own class: asserted, because a prior carry rebuilds it.
+    const ordinaryBlock = u.ordinary_attack_class_block ?? null;
+    const attackClass = u.canonical_refs?.attack_class;
+    if (ordinaryBlock !== null && ordinaryBlock !== attackClass) problems.push(`${where}: ordinary_attack_class_block differs from canonical_refs.attack_class`);
+    else if (ordinaryBlock === null && typeof attackClass === "string" && refs.ordinary?.(attackClass)) problems.push(`${where}: ordinary_attack_class_block is missing for the ordinary class ${attackClass}`);
+    if (ordinaryBlock !== null && (u.excluded_blocks ?? []).some((e) => e?.block === ordinaryBlock)) problems.push(`${where}: the unit excludes its own ordinary block`);
+    if (refs.records) for (const fp of u.result_fingerprints ?? []) if (!refs.records.has(fp)) problems.push(`${where}: result fingerprint ${fp} has no record`);
     const empty = u.reviewed_paths.length === 0 && u.local_checks.length === 0;
     const owner = u.agent_id;
     if (owner !== null && !AGENT_ID.test(owner)) problems.push(`${where}: agent_id is not canonical`);

@@ -80,6 +80,7 @@
   "pii_cmd_text_not_applied": "  Not applied: {path} ({reason})",
   "pii_cmd_text_staged_again": "The changed files went back to the index.",
   "pii_cmd_text_stage_failed": "git add of the changed files failed: {detail}",
+  "pii_cmd_text_not_staged": "  Not staged: {path} (its attributes name the content filter {filter}; the index still holds the earlier bytes: check the file and stage it yourself)",
   "pii_cmd_text_history": "The fix does not clean the Git history: a value already committed stays in the earlier commits (see git filter-repo).",
   "pii_cmd_text_undo_done": "{count, plural, one {# file} other {# files}} restored from the fix {id}.",
   "pii_cmd_text_not_restored": "  Not restored: {path} ({reason})",

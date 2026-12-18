@@ -10,12 +10,15 @@ import { Icon, type IconName } from "../../components/icons";
 import { IconButton } from "../../components/page";
 import { useToast } from "../../components/Toast";
 import { t, tOr } from "../../i18n";
-import { resolveSemanticMascot } from "../../mascots/semantic/catalog.js";
+import { countSemanticPhases } from "../../../../src/core/semantic-mascots/index";
+import { slicePhaseCounts, sliceRows, type ReportSliceRow } from "../../../../src/core/semantic/report-text";
 import { PhaseCards, type SemanticMascotSnapshot } from "../semantic-run/SemanticMascotStrip";
 import { useActiveWork, type ActiveWork } from "./active";
 import { ReportReproduction } from "./ReportReproduction";
 import { newReviewWith } from "./Resume";
-import { agentText, confirmationName, locationText, markdownText, notConcluded, reviewReason, severityName, stateName, verdictOf, verdictRest, type FinalFinding, type FinalReport, type ReviewState } from "./handover";
+import { EvidenceSections, HANDOVER_ID, loadEvidence, openPhase, phaseFacts, UnderVerdictSections, useEvidence, type ReviewEvidence } from "./EvidenceSections";
+import { FindingEvidence } from "./FindingEvidence";
+import { agentText, confirmationName, locationText, markdownText, notConcluded, reviewName, reviewReason, seriesNotes, severityName, sliceName, stateName, verdictOf, verdictRest, type EvidenceDetail, type FinalFinding, type FinalReport, type ReviewState } from "./handover";
 import { methodName } from "./method-name";
 import { Verdict } from "./Verdict";
 import "./final-report.css";
@@ -36,7 +39,7 @@ function download(filename: string, content: string, type: string): void {
 
 /**
  * Copy for a coding agent, and the report as Markdown or JSON. `load` gives the report: the queue screen already has
- * it, the result of one run asks for it at the click.
+ * it, the result of one run asks for it at the click. The evidence of the same review goes with it.
  */
 export function HandOver({ load }: { load: () => Promise<FinalReport> }) {
   const handover = useHandOver(load);
@@ -48,21 +51,27 @@ export function HandOver({ load }: { load: () => Promise<FinalReport> }) {
   );
 }
 
+/** The evidence of the review a report is about; a review whose evidence cannot be read is handed over without it. */
+const evidenceOf = (report: FinalReport): Promise<ReviewEvidence | null> => loadEvidence(report.kind, report.id).catch(() => null);
+
 /**
- * The hand-over in two parts, so a verdict can hold its actions: `actions` (copy for the agent, the main one, and the
- * two exports as icon buttons) and `details` (what the copy is, and the text to copy by hand when the browser refuses).
+ * The hand-over in two parts, so a verdict can hold its actions: `actions` (copy for the agent, the main one, the
+ * choice between the concise and the detailed copy, and the two exports as icon buttons) and `details` (what the copy
+ * is, and the text to copy by hand when the browser refuses). `actions` is what the Folio phase card opens.
  */
-function useHandOver(load: () => Promise<FinalReport>): { actions: ReactNode; details: ReactNode } {
+function useHandOver(load: () => Promise<FinalReport>, known?: ReviewEvidence | null): { actions: ReactNode; details: ReactNode } {
   const toast = useToast();
   const [error, setError] = useState<unknown>(null);
   const [manual, setManual] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [detail, setDetail] = useState<EvidenceDetail>("concise");
 
-  async function run(action: (report: FinalReport) => Promise<void> | void): Promise<void> {
+  async function run(action: (report: FinalReport, evidence: ReviewEvidence | null) => Promise<void> | void): Promise<void> {
     setError(null);
     setBusy(true);
     try {
-      await action(await load());
+      const report = await load();
+      await action(report, known !== undefined ? known : await evidenceOf(report));
     } catch (e) {
       setError(e);
     } finally {
@@ -70,8 +79,8 @@ function useHandOver(load: () => Promise<FinalReport>): { actions: ReactNode; de
     }
   }
   const copy = (): Promise<void> =>
-    run(async (report) => {
-      const text = agentText(report);
+    run(async (report, evidence) => {
+      const text = agentText(report, evidence, detail);
       try {
         await navigator.clipboard.writeText(text);
         setManual(null);
@@ -85,18 +94,23 @@ function useHandOver(load: () => Promise<FinalReport>): { actions: ReactNode; de
 
   return {
     actions: (
-      <div className="row wrap semfin-handover-actions" data-testid="semfin-handover">
+      <div className="row wrap semfin-handover-actions" data-testid="semfin-handover" id={HANDOVER_ID} tabIndex={-1}>
         <button type="button" className="btn primary" onClick={copy} disabled={busy} data-testid="semfin-copy">
           <Icon name="copy" />
           {t("semfin_copy")}
         </button>
-        <IconButton icon="markdown" label={t("semfin_export_markdown")} onClick={() => void run((report) => download(`${report.id}.md`, markdownText(report), "text/markdown"))} disabled={busy} testId="semfin-markdown" />
-        <IconButton icon="json" label={t("semfin_export_json")} onClick={() => void run((report) => download(`${report.id}.json`, `${JSON.stringify(report, null, 2)}\n`, "application/json"))} disabled={busy} testId="semfin-json" />
+        <select value={detail} onChange={(e) => setDetail(e.target.value === "detailed" ? "detailed" : "concise")} aria-label={t("semev_detail_label")} data-testid="semfin-detail">
+          <option value="concise">{t("semev_detail_concise")}</option>
+          <option value="detailed">{t("semev_detail_detailed")}</option>
+        </select>
+        <IconButton icon="markdown" label={t("semfin_export_markdown")} onClick={() => void run((report, evidence) => download(`${report.id}.md`, markdownText(report, evidence, detail), "text/markdown"))} disabled={busy} testId="semfin-markdown" />
+        <IconButton icon="json" label={t("semfin_export_json")} onClick={() => void run((report, evidence) => download(`${report.id}.json`, `${JSON.stringify(evidence ? { ...report, evidence } : report, null, 2)}\n`, "application/json"))} disabled={busy} testId="semfin-json" />
       </div>
     ),
     details: (
       <>
         <p className="muted small">{t("semfin_copy_hint")}</p>
+        <p className="muted small">{t("semev_detail_hint")}</p>
         {error ? <ErrorNotice error={error} /> : null}
         {manual !== null ? (
           <label className="stack" style={{ gap: 6 }}>
@@ -109,7 +123,7 @@ function useHandOver(load: () => Promise<FinalReport>): { actions: ReactNode; de
   };
 }
 
-function FindingCard({ finding, onOpenRun, active }: { finding: FinalFinding; onOpenRun?: ((runId: string) => void) | undefined; active: ActiveWork | null }) {
+function FindingCard({ finding, onOpenRun, active, evidence, notes = [] }: { finding: FinalFinding; onOpenRun?: ((runId: string) => void) | undefined; active: ActiveWork | null; evidence: ReviewEvidence | null | undefined; notes?: string[] }) {
   return (
     <li className="semfin-finding" data-testid="semfin-finding" data-severity={finding.severity} data-confirmation={finding.confirmation}>
       <div className="row wrap semfin-finding-top">
@@ -124,6 +138,17 @@ function FindingCard({ finding, onOpenRun, active }: { finding: FinalFinding; on
         <span>{finding.category}</span>
       </div>
       {finding.detail ? <p lang="en">{finding.detail}</p> : null}
+      {/* A series: what the slices observed of this finding, each with the state of the slice it rests on. */}
+      {notes.length > 0 ? (
+        <ul className="small semfin-series-notes" data-testid="semfin-series-notes" style={{ listStyle: "none", padding: 0, margin: 0 }}>
+          {notes.map((note) => (
+            <li key={note}>
+              <Icon name="info" /> {note}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <FindingEvidence refs={finding.refs ?? []} evidence={evidence} />
       <div className="row wrap small muted semfin-finding-foot">
         <span>
           {t("semfin_found_by", { methods: finding.sources.map((s) => methodName(s.method)).join(", ") })}
@@ -146,7 +171,7 @@ function FindingCard({ finding, onOpenRun, active }: { finding: FinalFinding; on
 }
 
 /** The findings as one list from the most to the least serious, or under the method that found each. */
-function Findings({ report, onOpenRun, active }: { report: FinalReport; onOpenRun?: ((runId: string) => void) | undefined; active: ActiveWork | null }) {
+function Findings({ report, onOpenRun, active, evidence }: { report: FinalReport; onOpenRun?: ((runId: string) => void) | undefined; active: ActiveWork | null; evidence: ReviewEvidence | null | undefined }) {
   const [grouping, setGrouping] = useState<"severity" | "method">("severity");
   const [severity, setSeverity] = useState("all");
   const [confirmation, setConfirmation] = useState("all");
@@ -155,7 +180,7 @@ function Findings({ report, onOpenRun, active }: { report: FinalReport; onOpenRu
   const groups: Array<{ id: string; title: string; findings: FinalFinding[] }> =
     grouping === "severity"
       ? severities.map((s) => ({ id: s, title: severityName(s), findings: shown.filter((f) => f.severity === s) }))
-      : report.reviews.map((r) => ({ id: r.runId ?? r.method, title: methodName(r.method), findings: shown.filter((f) => f.sources.some((s) => s.runId === r.runId)) }));
+      : report.reviews.map((r) => ({ id: r.runId ?? `${r.method}:${r.slice?.index ?? ""}`, title: reviewName(r), findings: shown.filter((f) => f.sources.some((s) => s.runId === r.runId)) }));
   return (
     <section className="stack" aria-labelledby="semfin-findings-title">
       <div>
@@ -200,7 +225,7 @@ function Findings({ report, onOpenRun, active }: { report: FinalReport; onOpenRu
                 <h4 className="eyebrow">{g.title}</h4>
                 <ul className="semfin-findings">
                   {g.findings.map((f) => (
-                    <FindingCard key={f.key} finding={f} onOpenRun={onOpenRun} active={active} />
+                    <FindingCard key={f.key} finding={f} onOpenRun={onOpenRun} active={active} evidence={evidence} notes={seriesNotes(report, f)} />
                   ))}
                 </ul>
               </div>
@@ -239,9 +264,9 @@ function NotConcluded({ report, onOpenRun }: { report: FinalReport; onOpenRun?: 
               const why = reviewReason(report, r);
               const tone = STATE_TONE[r.state];
               return (
-                <tr key={r.runId ?? r.method} data-state={r.state}>
+                <tr key={r.runId ?? `${r.method}:${r.slice?.index ?? ""}`} data-state={r.state}>
                   <th scope="row">
-                    {report.reviews.indexOf(r) + 1}. {methodName(r.method)}
+                    {report.reviews.indexOf(r) + 1}. {reviewName(r)}
                   </th>
                   <td>
                     <Pill {...(tone ? { tone } : {})}>{stateName(r.state)}</Pill>
@@ -284,6 +309,48 @@ function NotConcluded({ report, onOpenRun }: { report: FinalReport; onOpenRun?: 
   );
 }
 
+/** A series: one row per slice with its state, how many of its reviews completed, and each review with the way to it. */
+function SeriesSlices({ report, onOpenRun }: { report: FinalReport; onOpenRun?: ((runId: string) => void) | undefined }) {
+  const rows = sliceRows(report);
+  if (rows.length === 0) return null;
+  return (
+    <section className="stack" aria-labelledby="semfin-series-title" data-testid="semfin-series">
+      <div>
+        <h3 id="semfin-series-title">{t("semfin_series_title")}</h3>
+        <p className="muted small">{t("semfin_series_observed")}</p>
+      </div>
+      <ol className="stack" style={{ gap: 8, margin: 0, paddingLeft: 20 }}>
+        {rows.map((row) => {
+          const tone = STATE_TONE[row.state];
+          return (
+            <li key={row.slice.index} data-testid="semfin-series-slice" data-state={row.state} data-kind={row.slice.kind}>
+              <div className="row wrap">
+                <strong style={{ overflowWrap: "anywhere" }}>{sliceName(row.slice)}</strong>
+                <Pill {...(tone ? { tone } : {})}>{stateName(row.state)}</Pill>
+                <span className="muted small">{t("semfin_series_complete", { complete: row.complete, total: row.applicable })}</span>
+              </div>
+              <ul className="row wrap small muted" style={{ listStyle: "none", padding: 0, margin: "4px 0 0" }}>
+                {row.reviews.map((r) => (
+                  <li key={r.runId ?? r.method}>
+                    {onOpenRun && r.runId && r.state !== "not-applicable" ? (
+                      <button type="button" className="linklike" onClick={() => onOpenRun(r.runId as string)}>
+                        {methodName(r.method)}
+                      </button>
+                    ) : (
+                      methodName(r.method)
+                    )}{" "}
+                    ({stateName(r.state)})
+                  </li>
+                ))}
+              </ul>
+            </li>
+          );
+        })}
+      </ol>
+    </section>
+  );
+}
+
 /** The one line under the title: who reviewed, how, and when. */
 export function reportMeta(report: FinalReport): string {
   return [
@@ -309,7 +376,6 @@ const tileCount = (report: FinalReport, states: ReviewState[]): number => states
 
 /** The reviews that ran (so they have phases to count); a review that did not apply or never ran has none. */
 const RAN: ReadonlySet<ReviewState> = new Set<ReviewState>(["passed", "failed", "incomplete", "invalid", "cancelled"]);
-const PHASES = ["atlas", "trace", "verdict", "fit", "seal", "folio"] as const;
 
 /**
  * The six phases over the reviews of the report: a phase is done when it completed in every review that ran, and
@@ -318,8 +384,9 @@ const PHASES = ["atlas", "trace", "verdict", "fit", "seal", "folio"] as const;
  * not: a run whose snapshot cannot be read leaves every phase it may have missed "unknown", never done. Null when no
  * review ran; undefined until the snapshots came.
  */
-function usePhaseTotals(report: FinalReport): Array<{ mascot: string; state: string; line: string }> | null | undefined {
-  const runs = report.reviews.filter((r) => r.runId !== null && RAN.has(r.state)).map((r) => r.runId as string);
+function usePhaseTotals(report: FinalReport): Array<{ mascot: string; state: string; applies: boolean; line: string }> | null | undefined {
+  const ran = report.reviews.filter((r) => r.runId !== null && RAN.has(r.state));
+  const runs = ran.map((r) => r.runId as string);
   // What the count depends on: a review of an ended queue changes when a resumed run or a reproduction settles.
   const key = report.reviews.map((r) => `${r.runId ?? "-"}:${r.state}`).join("|");
   // One place per review asked for: null where its snapshot did not come.
@@ -340,29 +407,55 @@ function usePhaseTotals(report: FinalReport): Array<{ mascot: string; state: str
   }, [key]);
   // Undefined while the snapshots are on their way: the report holds the room of the cards, so nothing below jumps.
   if (snapshots === null) return undefined;
+  // A series counts its slices: a slice whose reviews never ran still counts, and never as done.
+  if (report.series) return seriesPhaseTotals(sliceRows(report), (review) => (ran.includes(review) ? (snapshots[ran.indexOf(review)] ?? null) : undefined));
   if (snapshots.length === 0) return null;
   return phaseTotals(snapshots);
 }
 
 /**
+ * The six phases over the slices of a series: each slice counts its own reviews that ran (`snapshotOf` gives undefined
+ * for a review that did not run, null for one whose snapshot did not come), and the core (slicePhaseCounts) counts the
+ * slices, a slice that did not finish never done. Null when no slice applies.
+ */
+export function seriesPhaseTotals(rows: ReportSliceRow[], snapshotOf: (review: ReportSliceRow["reviews"][number]) => SemanticMascotSnapshot | null | undefined): Array<{ mascot: string; state: string; applies: boolean; line: string }> | null {
+  if (rows.length === 0) return null;
+  const counts = slicePhaseCounts(
+    rows.map((row) => {
+      const snapshots = row.reviews.map(snapshotOf).filter((s): s is SemanticMascotSnapshot | null => s !== undefined);
+      return { state: row.state, phases: countSemanticPhases(snapshots) };
+    }),
+  );
+  return counts.map(({ mascot, state, applies, done, total, missing }) => ({
+    mascot,
+    state,
+    applies,
+    line: !applies ? t("semrun_mascot_not_applicable") : missing > 0 ? t("semfin_series_slices_unknown", { done, total, missing }) : t("semfin_series_slices", { done, total }),
+  }));
+}
+
+/**
  * The six phases over the reviews asked for (`null`: a review whose snapshot did not come). A phase is done only when
  * every review answered and completed it; when it is not done in the reviews that answered it is incomplete; when it
- * is done in all of them but some did not answer, it is unknown.
+ * is done in all of them but some did not answer, it is unknown. A phase is counted only over the reviews where it
+ * applies (a general review has no independent verification): a review whose method does not have the phase neither
+ * lowers nor raises its count, and a phase no review has reads "not part of this method". The counting is the core's
+ * (countSemanticPhases); this words it.
  */
-export function phaseTotals(snapshots: Array<SemanticMascotSnapshot | null>): Array<{ mascot: string; state: string; line: string }> {
-  const total = snapshots.length;
-  const answered = snapshots.filter((s): s is SemanticMascotSnapshot => s !== null);
-  const missing = total - answered.length;
-  return PHASES.map((mascot) => {
-    const done = answered.filter((s) => s.mascots.some((m) => (resolveSemanticMascot(m.mascot) ?? m.mascot) === mascot && m.state === "done")).length;
-    const state = done === total ? "done" : done < answered.length ? "incomplete" : "unknown";
-    return { mascot, state, line: missing > 0 ? t("semres_phase_reviews_unknown", { done, total, missing }) : t("semres_phase_reviews", { done, total }) };
-  });
+export function phaseTotals(snapshots: Array<SemanticMascotSnapshot | null>): Array<{ mascot: string; state: string; applies: boolean; line: string }> {
+  return countSemanticPhases(snapshots).map(({ mascot, state, applies, done, total, missing }) => ({
+    mascot,
+    state,
+    applies,
+    line: !applies ? t("semrun_mascot_not_applicable") : missing > 0 ? t("semres_phase_reviews_unknown", { done, total, missing }) : t("semres_phase_reviews", { done, total }),
+  }));
 }
 
 export function FinalReportView({ report, onOpenRun }: { report: FinalReport; onOpenRun?: (runId: string) => void }) {
   const verdict = verdictOf(report);
-  const handover = useHandOver(() => Promise.resolve(report));
+  // The evidence of the same review (a queue adds up its reviews): the cards count it and open it, the copy carries it.
+  const evidence = useEvidence(report.kind, report.live ? null : report.id, report.reviews.map((r) => `${r.runId ?? "-"}:${r.state}`).join("|"));
+  const handover = useHandOver(() => Promise.resolve(report), evidence);
   const phases = usePhaseTotals(report);
   // What the server runs now (another review): the reproduction actions of the findings wait for it.
   const active = useActiveWork();
@@ -370,7 +463,8 @@ export function FinalReportView({ report, onOpenRun }: { report: FinalReport; on
     <div className="stack semfin" data-testid="semfin-report" data-verdict={verdict.tone}>
       <Verdict className="semfin-verdict" tone={verdict.tone} title={verdict.text} rest={verdictRest(report, verdict)} actions={handover.actions} titleTestId="semfin-verdict" />
       {handover.details}
-      {phases === undefined ? <div className="phase-cards-reserved" aria-hidden="true" /> : phases ? <PhaseCards phases={phases} testId="semfin-phases" /> : null}
+      {!report.live ? <UnderVerdictSections evidence={evidence} /> : null}
+      {phases === undefined ? <div className="phase-cards-reserved" aria-hidden="true" /> : phases ? <PhaseCards phases={phases} testId="semfin-phases" facts={phaseFacts(evidence)} onOpen={(mascot) => openPhase(mascot, evidence)} /> : null}
       <dl className="semfin-tiles">
         {TILES.map((tile) => (
           <div key={tile.id} data-testid={`semfin-tile-${tile.id}`} data-tile={tile.id}>
@@ -389,7 +483,9 @@ export function FinalReportView({ report, onOpenRun }: { report: FinalReport; on
           <dt>{t("semfin_tile_findings", { confirmed: verdict.confirmed })}</dt>
         </div>
       </dl>
-      <Findings report={report} onOpenRun={onOpenRun} active={active} />
+      <SeriesSlices report={report} onOpenRun={onOpenRun} />
+      <Findings report={report} onOpenRun={onOpenRun} active={active} evidence={evidence} />
+      {!report.live ? <EvidenceSections evidence={evidence} /> : null}
       <NotConcluded report={report} onOpenRun={onOpenRun} />
       <p className="muted small">{t("semfin_usage", { calls: report.usage.calls, minutes: Math.max(1, Math.round(report.usage.durationMs / 60000)) })}</p>
     </div>

@@ -1,0 +1,22 @@
+{
+  "pkc_title": "Revisões como contribuidor",
+  "pkc_lead": "O provedor, o modelo e os limites que uma revisão de contribuidor usa num repositório sem configuração própria de revisão com IA (o projeto de outra pessoa). Nada é gravado nesse repositório; um projeto com configuração própria continua usando a dele.",
+  "pkc_state_none": "Não definido: uma revisão de contribuidor num repositório sem configuração de revisão com IA é recusada até você escolher um provedor aqui.",
+  "pkc_state_set": "Revisões de contribuidor usam {provider}, modelo {model}.",
+  "pkc_blocked": "As preferências do usuário não são usadas neste modo, então uma revisão de contribuidor num repositório sem configuração de revisão com IA é recusada.",
+  "pkc_default_model": "o padrão do provedor",
+  "pkc_default_limit": "o padrão da revisão",
+  "pkc_provider": "Provedor ou conexão",
+  "pkc_provider_choose": "Escolha um provedor",
+  "pkc_model": "Modelo",
+  "pkc_max_calls": "Máximo de chamadas ao provedor numa revisão",
+  "pkc_timeout": "Limite de cada chamada, em segundos",
+  "pkc_needs_provider": "Escolha um provedor para gravar.",
+  "pkc_bad_limit": "Um limite é um número inteiro de 1 a 999999, ou vazio para o padrão da revisão.",
+  "pkc_locked": "Estas configurações não podem ser alteradas neste modo (uso governado ou política de CI em edição).",
+  "pkc_save": "Gravar as configurações de contribuidor",
+  "pkc_remove": "Remover as configurações de contribuidor",
+  "pkc_saved": "Configurações de contribuidor gravadas.",
+  "pkc_removed": "Configurações de contribuidor removidas.",
+  "pkc_cli": "No terminal: jgates providers contributor --provider <id> [--model <modelo>] [--max-calls <n>] [--timeout-seconds <n>], ou --clear."
+}

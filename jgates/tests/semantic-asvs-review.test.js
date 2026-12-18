@@ -37,8 +37,8 @@ test("registration: asvs-review is a module of the catalog that only an explicit
   for (const ids of Object.values(PURPOSE_METHODS)) assert.equal(ids.includes("asvs-review"), false);
   const module = modules.asvsReview.asvsReviewModule();
   assert.deepEqual(module.stages.map((s) => [s.id, s.contexts]), [["requirement-review", "per-unit"], ["requirement-validation", "per-candidate"]]);
-  assert.equal(mascotForStage({ id: "asvs-review/requirement-review", role: "explore" }), "trace");
-  assert.equal(mascotForStage({ id: "asvs-review/requirement-validation", role: "validate" }), "verdict");
+  assert.equal(mascotForStage("asvs-review/requirement-review"), "trace");
+  assert.equal(mascotForStage("asvs-review/requirement-validation"), "verdict");
 });
 
 test("plan: without a Quality run asvs-review is refused with the reason, in English and in Portuguese", (t) => {
@@ -128,9 +128,9 @@ test("run: one context per chapter, a schema-valid ledger, an answer with a miss
   assert.ok(requests.some((r) => r.label === "requirement-validation:C1"), "a fresh context validated the candidate");
 
   // The stages show under the six mascots.
-  const view = projectSemanticMascots({ stages: investigation.stages.map((s) => ({ id: s.id, state: s.state, role: s.role })), running: false });
-  assert.deepEqual(view.mascots.find((m) => m.mascot === "trace").stages.map((s) => s.id), ["requirement-review"]);
-  assert.deepEqual(view.mascots.find((m) => m.mascot === "verdict").stages.map((s) => s.id), ["requirement-validation"]);
+  const view = projectSemanticMascots({ stages: investigation.stages.map((s) => ({ id: `${investigation.module.id}/${s.id}`, state: s.state })), running: false });
+  assert.deepEqual(view.mascots.find((m) => m.mascot === "trace").stages.map((s) => s.id), ["asvs-review/requirement-review"]);
+  assert.deepEqual(view.mascots.find((m) => m.mascot === "verdict").stages.map((s) => s.id), ["asvs-review/requirement-validation"]);
 });
 
 test("map: an examined answer counts as AI review of the source, apart, only where a reviewed entry names the unit; deterministic-only leaves it out", async (t) => {

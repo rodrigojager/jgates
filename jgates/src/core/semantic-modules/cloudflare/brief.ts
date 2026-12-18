@@ -4,9 +4,11 @@
 // carried exclusions; the critic the ledger after the wave; a validator only its candidate, the linked unit checks,
 // the architecture facts and the relevant companion validation blocks, never another validator's conclusion.
 import type { ModuleBriefInput } from "../../semantic-executor/index.js";
-import { recordOf, planOf, STAGE, type HuntValue } from "./checks.js";
+import { recordOf, planOf, STAGE, takenBlocks, type HuntValue, type PlanValue } from "./checks.js";
 import type { LedgerUnit } from "./ledger.js";
+import { frameworkBrief, frameworkScan } from "./frameworks.js";
 import { analyzePrior } from "./prior.js";
+import { signalsOf, type SignalMatch } from "./signals.js";
 import { companionCompanions, type VendoredMaterial } from "./source.js";
 import { buildLedger } from "./state.js";
 
@@ -18,14 +20,48 @@ const PROFILE: Record<string, string> = {
 
 const json = (v: unknown): string => JSON.stringify(v, null, 1);
 
-function blockCatalog(material: VendoredMaterial): string {
-  const ordinary = [...material.blocks.values()].filter((b) => b.kind === "ordinary").map((b) => b.ref);
-  const lines = ["Block references you may use (exact):", `  ordinary: ${ordinary.join(" | ")}`];
+const pathsOf = (paths: readonly string[] | undefined): string => (paths && paths.length > 0 ? ` [${paths.join(", ")}]` : "");
+
+/**
+ * The block references the planner and the critic may use. With a signal match, a `*` marks a companion file or a block
+ * whose routing terms matched the scope, followed by the matching paths: a hint, not a selection.
+ */
+export function blockCatalog(material: VendoredMaterial, signals: SignalMatch | null = null): string {
+  const blockPaths = new Map((signals?.blocks ?? []).map((b) => [b.ref, b.paths]));
+  const filePaths = new Map((signals?.files ?? []).map((f) => [f.file, f.paths]));
+  const mark = (ref: string, label: string): string => (blockPaths.has(ref) ? `*${label}${pathsOf(blockPaths.get(ref))}` : label);
+  const ordinary = [...material.blocks.values()].filter((b) => b.kind === "ordinary").map((b) => mark(b.ref, b.ref));
+  const lines = ["Block references you may use (exact; a leading * is not part of a reference):"];
+  if (signals) {
+    lines.push(
+      "A * marks a companion file or a block whose routing signals match the resolved scope, with the paths that matched (a host hint, at most 20 paths each). You may select an unmarked block or leave a marked one out: give each such block its source-backed reason in unmarked_selected or marked_omitted.",
+    );
+    if (signals.skipped.length > 0) lines.push(`${signals.skipped.length} routing term(s) could not be proved safe to run and were not used: a block they route to may be relevant without a *.`);
+    if (signals.bound) lines.push(`The signal scan stopped at a bound (${signals.bound}): an unmarked block may still be relevant.`);
+  }
+  lines.push(`  ordinary: ${ordinary.join(" | ")}`);
   for (const c of material.companions) {
-    const refs = [...material.blocks.values()].filter((b) => b.file === c.file).map((b) => `${b.kind === "section" ? "[section] " : ""}${b.name}`);
-    lines.push(`  ${c.file}#: ${refs.join(" | ")}`);
+    const refs = [...material.blocks.values()].filter((b) => b.file === c.file).map((b) => mark(b.ref, `${b.kind === "section" ? "[section] " : ""}${b.name}`));
+    const head = filePaths.has(c.file) ? `*${c.file}#${pathsOf(filePaths.get(c.file))}` : `${c.file}#`;
+    lines.push(`  ${head}: ${refs.join(" | ")}`);
   }
   return lines.join("\n");
+}
+
+/** The marked blocks no unit of the ledger takes, with the plan's reason when it gave one. */
+function markedNotTaken(signals: SignalMatch | null, ledger: readonly LedgerUnit[], plan: PlanValue): string {
+  if (!signals) return "Marked blocks no unit took: no signal match was computed for this run.";
+  const taken = takenBlocks(ledger);
+  const reasons = new Map((plan.marked_omitted ?? []).map((m) => [m.block, m.reason]));
+  const left = signals.blocks.filter((b) => !taken.has(b.ref)).map((b) => ({ block: b.ref, matched_paths: b.paths, plan_reason: reasons.get(b.ref) ?? null }));
+  return `Marked blocks no unit took (routing signals matched the scope; check that each omission holds):\n${json(left)}`;
+}
+
+/** The rule of the deployment controls for the planner, with the ids it must use. */
+function deploymentControlLine(recon: unknown): string {
+  const controls = ((recon as { deployment_controls?: Array<{ id: string; control: string }> } | undefined)?.deployment_controls ?? []).map((c) => `${c.id} (${c.control})`);
+  if (controls.length === 0) return "Deployment controls: the reconnaissance returned none.";
+  return `Deployment controls: each one is its own coverage unit, never prose only. Name its id in the deployment_controls of the unit that covers it (planned, or not_applicable, out_of_scope or unsupported with the reason); a plan that leaves one without a unit is refused. ${controls.join("; ")}`;
 }
 
 function companionGuide(material: VendoredMaterial): string {
@@ -46,6 +82,26 @@ const unitBrief = (u: LedgerUnit): Record<string, unknown> => ({
   prior_status: u.prior_status,
 });
 
+/** Whether a workspace-relative path lies at or under a unit's starting path. */
+function under(path: string, start: string): boolean {
+  const s = start.replace(/\/+$/, "");
+  return s === "" || s === "." || path === s || path.startsWith(`${s}/`);
+}
+
+/**
+ * The framework-defaults sections for the hunting context (CF6): the sections whose configuration in scope lies under a
+ * starting path of an assigned unit, each with the units it serves.
+ */
+function huntingFrameworks(material: VendoredMaterial, input: ModuleBriefInput, assigned: readonly LedgerUnit[]): string {
+  const scan = frameworkScan(material, input.scope, input.readFile);
+  const matches = scan.matches
+    .map((m) => ({ id: m.id, paths: m.paths.filter((p) => assigned.some((u) => u.starting_paths.some((s) => under(p, s)))) }))
+    .filter((m) => m.paths.length > 0);
+  const units = matches.map((m) => `${m.id}: ${assigned.filter((u) => u.starting_paths.some((s) => m.paths.some((p) => under(p, s)))).map((u) => u.coverage_id).join(", ")}`);
+  const brief = frameworkBrief(material, { matches, bound: scan.bound });
+  return matches.length === 0 ? brief : `${brief}\nUnits whose starting paths hold that configuration: ${units.join("; ")}`;
+}
+
 export function moduleBrief(material: VendoredMaterial, input: ModuleBriefInput): string | null {
   const plan = planOf(input.accepted);
   const res = input.scope.resolution;
@@ -63,8 +119,9 @@ export function moduleBrief(material: VendoredMaterial, input: ModuleBriefInput)
         scopeLine,
         profile,
         `Reconnaissance facts (host-validated; verify any fact you rely on):\n${json(input.accepted[STAGE.recon] ?? { note: "reconnaissance produced no accepted result" })}`,
+        deploymentControlLine(input.accepted[STAGE.recon]),
         companionGuide(material),
-        blockCatalog(material),
+        blockCatalog(material, signalsOf(input.inputs)),
         priorLines.join("\n"),
       ].join("\n\n");
     }
@@ -88,6 +145,7 @@ export function moduleBrief(material: VendoredMaterial, input: ModuleBriefInput)
         `Excluded blocks (do not duplicate this work):\n${json([...new Map(assigned.flatMap((u) => u.excluded_blocks).map((e) => [e.block, e])).values()])}`,
         `Carried and unchanged prior exclusions (do not re-report these roots):\n${json(plan.exclusions)}`,
         `Units owned elsewhere (do not duplicate): ${plan.units.filter((u) => u.carried).map((u) => u.coverage_id).join(", ") || "none"}`,
+        huntingFrameworks(material, input, assigned),
       ].join("\n\n");
     }
     case STAGE.critic: {
@@ -102,7 +160,9 @@ export function moduleBrief(material: VendoredMaterial, input: ModuleBriefInput)
         `Current candidates: ${json(input.candidates.map((c) => ({ fingerprint: recordOf(c)?.fingerprint ?? null, title: c.title, state: c.status })))}`,
         `Uncovered boundaries the hunter returned: ${json(hunt?.uncovered ?? [])}`,
         `Prior-ledger gap summary: ${plan.prior.message}; units seeded from it: ${plan.units.filter((u) => u.added_by === "prior-run").map((u) => `${u.coverage_id} (${u.prior_status})`).join(", ") || "none"}`,
-        blockCatalog(material),
+        `Deployment controls of the reconnaissance and the units that cover them (each needs its own unit; check that each unit really covers its control):\n${json(plan.deployment_controls ?? [])}`,
+        markedNotTaken(signalsOf(input.inputs), ledger, plan),
+        blockCatalog(material, signalsOf(input.inputs)),
       ].join("\n\n");
     }
     case STAGE.coverage: {

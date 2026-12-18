@@ -14,6 +14,7 @@ import { buildPlan, planStops } from "../plan/index.js";
 import type { Plan, PlanScopeKind } from "../plan/types.js";
 import { legacyPlan } from "../run/legacy-plan.js";
 import { buildSemanticPlan, type SemanticPlan } from "../semantic/plan.js";
+import { runOptionsIdentity } from "../semantic/run-options.js";
 import type { ScopeRequest, SemanticPurpose, SemanticRigor, SemanticScopeResolution } from "../semantic-scope/index.js";
 import type { GateKind } from "../gates/types.js";
 import { translator } from "../../i18n/index.js";
@@ -39,6 +40,8 @@ export interface SemanticPlanChoices {
   budget?: { maxCalls?: number; maxTokens?: number } | null;
   /** The Semantic scope; derived from the Quality scope when absent (paths: selected, changed: incremental, full). */
   scope?: ScopeRequest | null;
+  /** The run options the person chose (overrides only; an absent option inherits). */
+  options?: Record<string, string> | null;
 }
 
 export interface GatePlanRequest {
@@ -82,7 +85,7 @@ export interface GatePlan {
   /** Hash of what decides the Semantic run apart from the attached Quality report (settings, methods, scope...). */
   semanticSettingsHash: string | null;
   /** The Semantic scope request the plan was built with (the run uses the same). */
-  semanticRequest: { purpose: SemanticPurpose | null; rigor: SemanticRigor | null; budget: { maxCalls?: number; maxTokens?: number } | null; scope: ScopeRequest | null } | null;
+  semanticRequest: { purpose: SemanticPurpose | null; rigor: SemanticRigor | null; budget: { maxCalls?: number; maxTokens?: number } | null; scope: ScopeRequest | null; options: Record<string, string> } | null;
   advancement: { condition: "quality-approved" | "none"; qualityCoverage: QualityCoveragePolicy };
   ready: boolean;
   blockers: GatePlanBlocker[];
@@ -119,7 +122,9 @@ export function semanticScopeShapeOf(resolution: SemanticScopeResolution): Seman
 
 /** What decides a Semantic run apart from the attached Quality report: equal before and after Quality when nothing changed. */
 export function semanticSettingsHash(plan: SemanticPlan): string {
-  return contentHash({ v: 1, settings: plan.settings, methods: plan.methods.map((m) => m.id), rigor: plan.rigor, budget: plan.budget, scopeHash: plan.scope?.resolution?.scopeHash ?? null });
+  // The effective run options are bound too (only when this build has any: other plans keep their hash).
+  const options = plan.effectiveOptions ?? [];
+  return contentHash({ v: 1, settings: plan.settings, methods: plan.methods.map((m) => m.id), rigor: plan.rigor, budget: plan.budget, scopeHash: plan.scope?.resolution?.scopeHash ?? null, ...(options.length > 0 ? { options: runOptionsIdentity(options) } : {}) });
 }
 
 /** The Quality plan of the request: the received one, the one built from the configuration, or the option-driven one. */
@@ -206,7 +211,7 @@ export function buildGatePlan(request: GatePlanRequest): GatePlan {
   if (target && selection.gates.includes("semantic")) {
     const choices = request.semantic ?? {};
     const scope = choices.scope !== undefined ? choices.scope : semanticScopeOfTarget(target);
-    semanticRequest = { purpose: choices.purpose ?? null, rigor: choices.rigor ?? null, budget: choices.budget ?? null, scope };
+    semanticRequest = { purpose: choices.purpose ?? null, rigor: choices.rigor ?? null, budget: choices.budget ?? null, scope, options: { ...(choices.options ?? {}) } };
     semantic = buildSemanticPlan({
       workspacePath: dir,
       home,
@@ -217,6 +222,7 @@ export function buildGatePlan(request: GatePlanRequest): GatePlan {
       ...(choices.purpose ? { purpose: choices.purpose } : {}),
       ...(choices.rigor ? { rigor: choices.rigor } : {}),
       ...(choices.budget ? { budget: choices.budget } : {}),
+      ...(choices.options ? { options: choices.options } : {}),
       scope,
     });
     for (const b of semantic.blockers) blockers.push({ gate: "semantic", code: b.code, message: b.message });

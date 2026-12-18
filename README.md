@@ -106,7 +106,7 @@ git clone https://github.com/rodrigojager/jgates.git
 cd jgates
 npm install
 npm pack
-npm install --global ./jgates-0.5.3.tgz
+npm install --global ./jgates-0.6.0.tgz
 jgates setup
 ```
 
@@ -179,6 +179,13 @@ jgates semantic methods
 jgates semantic plan --method general-review
 jgates semantic run --method general-review
 ~~~
+
+A review's evidence is read where you already look: each of the six phase cards of the result says what its phase produced and opens it (the plan, the paths traced, what was not covered, the basis of each finding, the copy for a coding agent). The same evidence is in `jgates semantic report` and in the exports.
+
+- **Tests a review proposes.** A method may propose a test that would have caught a finding. A proposal is never applied by itself: `jgates regressions list|show` inspects it, `validate` runs it in a container against the reviewed code, `copy` gives it to the next agent, `export-patch` turns it into a patch for your own test suite, and `incorporate <id> --approve` adds it to the checks of the Quality gate. How much validation a review runs is the `--validation` option (`off`, `generate`, `validate`, `compare`). See [generated regressions](docs/jgates/gates.en.md#generated-regressions) and [review options](docs/jgates/semantic-gate.en.md#review-options).
+- **Comparing reviews.** After a repair, `jgates semantic compare <earlier> <later>` accounts for every earlier finding and says which corrections were verified. See [comparing two reviews](docs/jgates/semantic-gate.en.md#comparing-two-reviews).
+- **Contributing to someone else's project.** `--assessment contributor` assesses your change against its base, with what the repository expects of it and where each expectation comes from, and `--series` reviews dependent changes step by step. See [contributor reviews](docs/jgates/gates.en.md#contributor-reviews) and [reviewing a series of changes](docs/jgates/semantic-gate.en.md#reviewing-a-series-of-changes).
+- **Git on a repository you did not write.** JGates starts git only through a guarded helper, so no program the repository names (hooks, filters, diff drivers, a file monitor) runs. See [git on your repository](docs/jgates/security.en.md#git-on-your-repository).
 
 The [method documentation](docs/jgates/semantic-methods.en.md) explains the stages of each review. A project can replace or extend what each method tells the model with files under `.jgates/ai-review/`; `jgates semantic prompts` lists every part and says which ones the project changed. See [customizing what the AI checks](docs/jgates/semantic-methods.en.md#customizing-what-the-ai-checks), [provider setup](docs/jgates/semantic-gate.en.md) and [how the two gates work together](docs/jgates/gates.en.md).
 
@@ -342,7 +349,7 @@ git clone https://github.com/rodrigojager/jgates.git
 cd jgates
 npm install
 npm pack
-npm install --global ./jgates-0.5.3.tgz
+npm install --global ./jgates-0.6.0.tgz
 jgates setup
 ```
 
@@ -416,6 +423,13 @@ jgates semantic methods
 jgates semantic plan --method general-review
 jgates semantic run --method general-review
 ~~~
+
+A evidência de uma revisão está onde você já olha: cada um dos seis cartões de fase do resultado diz o que a sua fase produziu e o abre (o plano, os caminhos rastreados, o que não foi coberto, a base de cada achado, a cópia para um agente de código). A mesma evidência está no `jgates semantic report` e nas exportações.
+
+- **Testes que uma revisão propõe.** Um método pode propor um teste que teria pegado um achado. Uma proposta nunca é aplicada sozinha: `jgates regressions list|show` a inspeciona, `validate` a roda num contêiner contra o código revisado, `copy` a entrega ao próximo agente, `export-patch` a transforma num patch para a sua própria suíte de testes e `incorporate <id> --approve` a acrescenta às verificações do Quality gate. Quanta validação uma revisão roda é a opção `--validation` (`off`, `generate`, `validate`, `compare`). Veja [regressões geradas](docs/jgates/gates.pt-BR.md#regressões-geradas) e [opções da revisão](docs/jgates/semantic-gate.pt-BR.md#opções-da-revisão).
+- **Comparar revisões.** Depois de uma correção, `jgates semantic compare <anterior> <posterior>` presta contas de cada achado anterior e diz quais correções foram verificadas. Veja [comparar duas revisões](docs/jgates/semantic-gate.pt-BR.md#comparar-duas-revisões).
+- **Contribuir com o projeto de outra pessoa.** `--assessment contributor` avalia a sua mudança contra a base, com o que o repositório espera dela e de onde vem cada expectativa, e `--series` revisa mudanças dependentes passo a passo. Veja [revisões de contribuidor](docs/jgates/gates.pt-BR.md#revisões-de-contribuidor) e [revisar uma série de mudanças](docs/jgates/semantic-gate.pt-BR.md#revisar-uma-série-de-mudanças).
+- **Git num repositório que você não escreveu.** O JGates inicia o git só por um helper protegido, então nenhum programa que o repositório nomeia (ganchos, filtros, drivers de diff, um monitor de arquivos) roda. Veja [git no seu repositório](docs/jgates/security.pt-BR.md#git-no-seu-repositório).
 
 A [documentação dos métodos](docs/jgates/semantic-methods.pt-BR.md) explica as etapas de cada revisão. Um projeto pode substituir ou estender o que cada método diz ao modelo com arquivos em `.jgates/ai-review/`; o `jgates semantic prompts` lista cada parte e diz quais o projeto mudou. Veja [personalizar o que a IA verifica](docs/jgates/semantic-methods.pt-BR.md#personalizar-o-que-a-ia-verifica), [a configuração do provedor](docs/jgates/semantic-gate.pt-BR.md) e [como os dois gates trabalham juntos](docs/jgates/gates.pt-BR.md).
 

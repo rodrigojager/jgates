@@ -1,16 +1,16 @@
 // Which project files `jgates pii check` and `jgates pii fix` cover, and how their content is read. Read-only on the
-// repository: Git is only queried (status, ls-files, cat-file), never asked to change the index here.
+// repository: Git is only queried (status, ls-files, cat-file, check-attr); stageFixed alone writes the index, for
+// `pii fix --staged`.
 //   default   what goes into the next commit: changed tracked files (staged or not) and untracked files
 //   staged    only what is in the index; for `fix`, a file with changes outside the index is refused (the part in the
 //             index cannot be fixed alone without risk); `check` reads the content of the index
 //   changed   changed tracked files only
 //   all       every file Git would put in the project (tracked plus untracked, not ignored), or every file without Git
 //   paths     the files named (a folder covers the files under it)
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { matchesPathOrParent } from "../discovery/glob.js";
-import { gitContext, gitFiles, runGit, workingTreeStatus, type GitContext } from "../snapshot/git.js";
+import { gitContext, gitFiles, runGit, runGitBytes, workingTreeStatus, type GitContext } from "../snapshot/git.js";
 
 export type ScopeKind = "default" | "staged" | "changed" | "all" | "paths";
 
@@ -142,8 +142,6 @@ export function resolveScope(projectDir: string, request: ScopeRequest, env: Nod
   return { ok: true, kind: request.kind, entries, refused, git };
 }
 
-const GIT_REDIRECTS = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE"];
-
 /** The bytes of a scope entry: the file on disk, or its blob in the index. Null when it cannot be read. */
 export function readEntry(projectDir: string, git: GitContext, entry: ScopeEntry, env: NodeJS.ProcessEnv = process.env): Buffer | null {
   if (entry.source === "worktree") {
@@ -154,21 +152,52 @@ export function readEntry(projectDir: string, git: GitContext, entry: ScopeEntry
     }
   }
   if (!git.repository) return null;
-  const clean: NodeJS.ProcessEnv = { ...env };
-  for (const name of GIT_REDIRECTS) delete clean[name];
   // ":<path>" names the blob of stage 0 in the index; the path is relative to the root of the work tree.
-  const r = spawnSync(git.git, ["cat-file", "blob", `:${git.prefix}${entry.path}`], {
-    cwd: projectDir,
-    env: { ...clean, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" },
-    maxBuffer: 512 * 1024 * 1024,
-    windowsHide: true,
-  });
-  return r.error || r.status !== 0 ? null : r.stdout;
+  const r = runGitBytes(git.git, ["cat-file", "blob", `:${git.prefix}${entry.path}`], projectDir, env);
+  return r.status !== 0 ? null : r.stdout;
 }
 
-/** `git add` of exactly these files (the ones `pii fix --staged` changed). */
-export function stageFiles(projectDir: string, git: GitContext, files: readonly string[], env: NodeJS.ProcessEnv = process.env): string | null {
-  if (!git.repository || files.length === 0) return null;
-  const r = runGit(git.git, ["--literal-pathspecs", "add", "--", ...files], projectDir, env);
-  return r.status === 0 ? null : r.stderr.trim().split("\n")[0] || `git add exited with ${r.status}`;
+/** A file `pii fix --staged` changed but did not stage: its attributes name a content filter. */
+export interface UnstagedFiltered {
+  path: string;
+  /** The value of its `filter` attribute. */
+  filter: string;
+}
+
+/** What stageFixed did: the files staged, the ones refused, and why `git add` or the attribute read failed (else null). */
+export interface StageOutcome {
+  staged: string[];
+  refused: UnstagedFiltered[];
+  error: string | null;
+}
+
+/** Values of the `filter` attribute that name no driver. */
+const NO_FILTER = new Set(["unspecified", "unset"]);
+
+/**
+ * `git add` of exactly these files (the ones `pii fix --staged` changed, or `--undo` restored), except a file whose
+ * attributes name a content filter: staging it with the filters off would store other bytes than the file holds, and
+ * with them on would run the repository's program. Such a file is refused and left for the person to stage. When the
+ * attributes cannot be read, nothing is staged.
+ */
+export function stageFixed(projectDir: string, git: GitContext, files: readonly string[], env: NodeJS.ProcessEnv = process.env): StageOutcome {
+  if (!git.repository || files.length === 0) return { staged: [], refused: [], error: null };
+  const attrs = runGit(git.git, ["--literal-pathspecs", "check-attr", "-z", "filter", "--", ...files], projectDir, env);
+  if (attrs.status !== 0) return { staged: [], refused: [], error: attrs.stderr.trim().split("\n")[0] || `git check-attr exited with ${attrs.status}` };
+  // -z: "<path> NUL filter NUL <value> NUL" for each path.
+  const parts = attrs.stdout.split("\0");
+  const filterOf = new Map<string, string>();
+  for (let i = 0; i + 2 < parts.length; i += 3) filterOf.set(parts[i]!, parts[i + 2]!);
+  const refused: UnstagedFiltered[] = [];
+  const clean: string[] = [];
+  for (const file of files) {
+    const filter = filterOf.get(file);
+    if (filter === undefined) return { staged: [], refused: [], error: `git check-attr did not answer for ${file}` };
+    if (NO_FILTER.has(filter)) clean.push(file);
+    else refused.push({ path: file, filter });
+  }
+  if (clean.length === 0) return { staged: [], refused, error: null };
+  const r = runGit(git.git, ["--literal-pathspecs", "add", "--", ...clean], projectDir, env);
+  if (r.status !== 0) return { staged: [], refused, error: r.stderr.trim().split("\n")[0] || `git add exited with ${r.status}` };
+  return { staged: clean, refused, error: null };
 }

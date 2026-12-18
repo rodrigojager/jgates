@@ -2,6 +2,7 @@
 // every purpose (general review, security) by construction: the purpose is accepted only to say so, and neither it nor
 // rigor or budget is an input of a resolution.
 import { CONTEXT_POLICIES, DEFAULT_CONTEXT_LIMITS, SEMANTIC_PURPOSES, SEMANTIC_RIGORS, type ScopeRequest, type SemanticPurpose } from "./types.js";
+import { runOptionArgs } from "../semantic/run-options.js";
 
 export interface ScopeControls {
   schemaVersion: 1;
@@ -29,6 +30,10 @@ export function semanticChoiceArgs(choices: {
   rigor?: string;
   budget?: { maxCalls?: number; maxTokens?: number };
   scope?: ScopeRequest | null;
+  /** The run options the person chose (overrides only), each as its own flag. */
+  options?: Record<string, string> | null;
+  /** The hash of the plan the caller built: the child refuses to start when its own plan differs (--expect-plan). */
+  expectPlan?: string | null;
 }): string[] {
   // Always --name=value: a value that starts with a dash is never read as another flag.
   const args: string[] = [];
@@ -38,12 +43,15 @@ export function semanticChoiceArgs(choices: {
   if (choices.rigor) flag("rigor", choices.rigor);
   if (choices.budget?.maxCalls !== undefined) flag("budget-calls", choices.budget.maxCalls);
   if (choices.budget?.maxTokens !== undefined) flag("budget-tokens", choices.budget.maxTokens);
+  args.push(...runOptionArgs(choices.options));
+  if (choices.expectPlan) flag("expect-plan", choices.expectPlan);
   if (!s) return args;
   flag("scope", s.mode ?? "full");
   for (const subject of s.subjects ?? []) flag(subject.kind === "subsystem" ? "subsystem" : "path", subject.value);
   for (const e of s.exclusions ?? []) flag("exclude", e);
   if (s.base) flag("base", s.base);
   if (s.target) flag("target", s.target);
+  for (const ref of s.series ?? []) flag("series", ref);
   if (s.dirty !== undefined) for (const d of Array.isArray(s.dirty) ? s.dirty : [s.dirty]) flag("dirty", d);
   if (s.baseline) flag("baseline", s.baseline);
   if (s.context?.policy) flag("context-policy", s.context.policy);

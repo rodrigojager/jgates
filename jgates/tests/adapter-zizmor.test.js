@@ -239,7 +239,7 @@ test("zizmor prerequisites: a tool the tools image lacks is unavailable with the
     assert.equal(assessment.recipes.has("tool:zizmor"), false);
     assert.equal(tool.fix, "jgates setup");
     const report = prerequisites.listPrerequisites(ws.dir, { env, assessment });
-    assert.ok(report.items.every((i) => ["docker-install", "docker-start", "image-pull", "git-trust", "data-prepare", "manual"].includes(i.kind)), JSON.stringify(report.items));
+    assert.ok(report.items.every((i) => ["docker-install", "docker-start", "image-pull", "git-trust", "git-refused", "data-prepare", "manual"].includes(i.kind)), JSON.stringify(report.items));
     assert.equal(report.items.find((i) => i.names.includes(tool.instance))?.kind, "manual");
   } finally {
     ws.cleanup();

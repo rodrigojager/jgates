@@ -287,27 +287,29 @@ test("122: LFS pointer committed", async (t) => {
   assert.deepEqual([decision, complete, exitCode], ["incomplete", false, 2]);
 });
 
-test("122: same commit with the real file", (t) => {
+test("122: a smudge filter the repository configures never runs; the snapshot keeps the pointer and withholds approval", (t) => {
   const workspace = lfsWorkspace(t);
   const missing = workspace.prepare({ head: workspace.commit });
   assert.equal(fs.readFileSync(path.join(missing.path, "stock.py"), "utf8"), pointer);
   verifyInputs(missing);
-  // The local smudge command stands in for Git LFS retrieving this one known object.
+  // A working smudge command stands in for Git LFS retrieving this one known object; it leaves a marker when it runs.
+  // A snapshot is made with content filters off (the guarded Git helper), so the repository's program never runs.
   const object = workspace.write(".git/b4-object", realSource);
-  const filter = workspace.write(".git/b4-smudge.cjs", 'require("node:fs").readFileSync(0); process.stdout.write(require("node:fs").readFileSync(process.argv[2]));');
+  const marker = path.join(path.dirname(object), "b4-smudge-ran");
+  const filter = workspace.write(".git/b4-smudge.cjs", 'const fs = require("node:fs"); fs.readFileSync(0); fs.writeFileSync(process.argv[3], "ran"); process.stdout.write(fs.readFileSync(process.argv[2]));');
   const quote = (file) => '"' + file.replaceAll("\\", "/") + '"';
-  workspace.git("config", "--local", "filter.b4-lfs.smudge", [process.execPath, filter, object].map(quote).join(" "));
+  workspace.git("config", "--local", "filter.b4-lfs.smudge", [process.execPath, filter, object, marker].map(quote).join(" "));
   workspace.git("config", "--local", "filter.b4-lfs.required", "true");
 
   const prepared = workspace.prepare({ head: workspace.commit });
-  assert.equal(fs.readFileSync(path.join(prepared.path, "stock.py"), "utf8"), realSource);
+  assert.equal(fs.existsSync(marker), false, "the repository's smudge program never ran");
+  assert.equal(fs.readFileSync(path.join(prepared.path, "stock.py"), "utf8"), pointer);
   const analyzed = analyze(prepared);
   assert.equal(analyzed.approval.commit, workspace.commit);
-  assert.equal(analyzed.approval.code, "COMMIT_APPROVED");
-  assert.equal(analyzed.approval.approved, true);
-  assert.ok(analyzed.approval.message.includes(workspace.commit));
-  assert.deepEqual(analyzed.inputs.lfsPointers, []);
-  assert.deepEqual(analyzed.snapshot.notMaterialized, []);
+  assert.equal(analyzed.approval.code, "INPUTS_NOT_MATERIALIZED");
+  assert.equal(analyzed.approval.approved, false);
+  assert.deepEqual(analyzed.inputs.lfsPointers, ["stock.py"]);
+  assert.deepEqual(analyzed.snapshot.notMaterialized, [{ path: "stock.py", kind: "lfs-pointer" }]);
 });
 
 test("122: excluded LFS asset", (t) => {

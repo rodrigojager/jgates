@@ -6,10 +6,10 @@
 // and with --export writes the methods' own texts as the files a project copies and edits.
 import fs from "node:fs";
 import path from "node:path";
-import type { CommandContext, CommandModule } from "../command.js";
+import type { CommandContext, CommandModule, OptionSpec } from "../command.js";
 import { EXIT_USAGE, reportError, writeJson } from "../output.js";
 import { finalOutcome } from "./semantic-outcome.js";
-import { getLocale, loadCatalog, translator } from "../../i18n/index.js";
+import { getLocale, listAreas, loadCatalog, translator } from "../../i18n/index.js";
 import { resolveHome } from "../../core/home/index.js";
 import { workspaceId } from "../../core/ids/index.js";
 import { newGateRunId } from "../../core/gates/ids.js";
@@ -34,6 +34,8 @@ import {
   withReproduction,
   openSelection,
   writeSelection,
+  queuePlanOf,
+  cellScope,
   exportSemanticInstructions,
   instructionMethods,
   semanticInstructions,
@@ -45,7 +47,14 @@ import {
   type SemanticPlanRequest,
 } from "../../core/semantic/index.js";
 import { REPRODUCTION_METHOD } from "../../core/semantic-modules/reproduction/index.js";
-import { createReportText } from "../../core/semantic/report-text.js";
+import { effectiveOptionLines, runOptionFlagName, runOptionFlags, runOptionOverridesOf, RUN_OPTIONS } from "../../core/semantic/run-options.js";
+import { createReportText, escapeData } from "../../core/semantic/report-text.js";
+import { loadReviewComparison, parseReviewName } from "../../core/semantic-evidence/compare.js";
+import { comparisonWords } from "../../core/semantic-evidence/sections/comparison.js";
+import { EXPECTATIONS_SECTION } from "../../core/semantic-evidence/sections/expectations.js";
+import { reviewEvidence } from "../../core/semantic-evidence/build.js";
+import { EVIDENCE_SECTIONS } from "../../core/semantic-evidence/registry.js";
+import type { EvidenceDetail } from "../../core/semantic-evidence/types.js";
 import type { RunResult } from "../../core/run/types.js";
 import { CONTEXT_POLICIES, SEMANTIC_PURPOSES, SEMANTIC_RIGORS, type ScopeRequest, type SemanticPurpose, type SemanticRigor } from "../../core/semantic-scope/index.js";
 import { INSTRUCTIONS_FOLDER, instructionProblemMessage, type InstructionMethodView, type InstructionPartView, type InstructionsOverview } from "../../core/semantic-instructions/index.js";
@@ -53,14 +62,33 @@ import { INSTRUCTIONS_FOLDER, instructionProblemMessage, type InstructionMethodV
 const t = translator("semantic");
 const ts = translator("semantic-scope");
 const ti = translator("semantic-instructions");
-const SUBCOMMANDS = ["plan", "run", "status", "cancel", "history", "methods", "report", "prompts"] as const;
+const to = translator("run-options");
+const SUBCOMMANDS = ["plan", "run", "status", "cancel", "history", "methods", "report", "prompts", "compare"] as const;
+const tc = translator("evidence-comparison");
 const REPORT_FORMATS = ["text", "markdown", "json"] as const;
 
-/** The words of a final report in the language of this call: the same module and catalog the interface uses. */
+const REPORT_DETAILS: readonly EvidenceDetail[] = ["concise", "detailed"];
+const te = translator("evidence-phases");
+const tx = translator("evidence-expectations");
+
+/**
+ * The words of a final report in the language of this call: the same module and catalogs the interface uses (the
+ * report, the run options and every evidence area, src/i18n/{semantic-report,run-options,evidence-*}), and the same
+ * evidence sections.
+ */
 function reportWords() {
-  const catalog = loadCatalog("semantic-report", getLocale());
-  const tr = translator("semantic-report");
-  return createReportText({ t: (key, params) => tr(key, params), tOr: (key, fallback) => (key in catalog ? tr(key) : fallback) });
+  const locale = getLocale();
+  const areas = ["semantic-report", ...listAreas(locale).filter((a) => a === "run-options" || a.startsWith("evidence-"))];
+  const owners = areas.map((area) => ({ catalog: loadCatalog(area, locale), tr: translator(area) }));
+  const ownerOf = (key: string) => owners.find((o) => key in o.catalog) ?? null;
+  return createReportText({
+    t: (key, params) => (ownerOf(key) ?? owners[0]!).tr(key, params),
+    tOr: (key, fallback) => {
+      const owner = ownerOf(key);
+      return owner ? owner.tr(key) : fallback;
+    },
+    sections: EVIDENCE_SECTIONS,
+  });
 }
 const METHOD_ID = new RegExp(METHOD_ID_PATTERN);
 
@@ -81,7 +109,7 @@ const SCOPE_MODES = ["full", "selected", "incremental"] as const;
 const str = (ctx: CommandContext, name: string): string | undefined => (typeof ctx.options[name] === "string" ? (ctx.options[name] as string) : undefined);
 const list = (ctx: CommandContext, name: string): string[] => ctx.lists[name] ?? (typeof ctx.options[name] === "string" ? [ctx.options[name] as string] : []);
 
-type ScopeFlags = Pick<SemanticPlanRequest, "purpose" | "rigor" | "budget" | "scope">;
+type ScopeFlags = Pick<SemanticPlanRequest, "purpose" | "rigor" | "budget" | "scope" | "options">;
 
 /** The scope, purpose, rigor and budget flags as a plan request, or the usage problem they have. */
 export function scopeFlags(ctx: CommandContext): { ok: true; value: ScopeFlags } | { ok: false; code: string; key: string; params: Record<string, string> } {
@@ -123,6 +151,7 @@ export function scopeFlags(ctx: CommandContext): { ok: true; value: ScopeFlags }
     ...(list(ctx, "exclude").length > 0 ? { exclusions: list(ctx, "exclude") } : {}),
     ...(str(ctx, "base") !== undefined ? { base: str(ctx, "base") as string } : {}),
     ...(str(ctx, "target") !== undefined ? { target: str(ctx, "target") as string } : {}),
+    ...(list(ctx, "series").length > 0 ? { series: list(ctx, "series") } : {}),
     ...(dirty !== undefined ? { dirty } : {}),
     ...(str(ctx, "baseline") !== undefined ? { baseline: str(ctx, "baseline") as string } : {}),
     ...(Object.keys(context).length > 0 ? { context } : {}),
@@ -131,6 +160,8 @@ export function scopeFlags(ctx: CommandContext): { ok: true; value: ScopeFlags }
     ...(numbers["budget-calls"] !== undefined ? { maxCalls: numbers["budget-calls"] } : {}),
     ...(numbers["budget-tokens"] !== undefined ? { maxTokens: numbers["budget-tokens"] } : {}),
   };
+  // The run options given as flags (overrides only); a value the option does not have is refused by the plan.
+  const options = runOptionOverridesOf((name) => str(ctx, name));
   return {
     ok: true,
     value: {
@@ -138,6 +169,7 @@ export function scopeFlags(ctx: CommandContext): { ok: true; value: ScopeFlags }
       ...(purpose !== undefined ? { purpose: purpose as SemanticPurpose } : {}),
       ...(rigor !== undefined ? { rigor: rigor as SemanticRigor } : {}),
       ...(Object.keys(budget).length > 0 ? { budget } : {}),
+      ...(Object.keys(options).length > 0 ? { options } : {}),
     },
   };
 }
@@ -182,6 +214,15 @@ function asvsReviewPlanText(ctx: CommandContext, plan: SemanticPlan): void {
   ctx.stdout(`${t("semantic_text_asvs_review_plan", { count: a.count, version: a.asvsVersion ?? "-", level: a.level ?? "-", qualityRun: a.qualityRun ?? "-", units: a.units.length, calls: a.budget.maxCalls })}\n`);
   for (const u of a.units) ctx.stdout(`${t("semantic_text_asvs_review_unit", { unit: u.id, requirements: u.requirements.join(", ") })}\n`);
   ctx.stdout(`${t("semantic_asvs_review_apart")}\n`);
+}
+
+/** A Contributor review's repository summary, before it starts: the same words the result's Atlas section uses. */
+function repositorySummaryPlanText(ctx: CommandContext, plan: SemanticPlan): void {
+  const summary = plan.contributor?.summary;
+  if (!summary || !EXPECTATIONS_SECTION.words) return;
+  const text = { t: (key: string, params?: Record<string, string | number>) => tx(key, params), tOr: (key: string, fallback: string) => (tx(key) === key ? fallback : tx(key)), data: escapeData };
+  ctx.stdout(`  ${tx("semev_expectations_title")}\n`);
+  for (const line of EXPECTATIONS_SECTION.words({ summary, citedBy: {} }, text, "detailed")) ctx.stdout(`    ${line}\n`);
 }
 
 /** How a finding's reproduction state reads (none, attempted with the reason, confirmed by execution). */
@@ -257,6 +298,17 @@ function promptsJson(overview: InstructionsOverview, methods: readonly Instructi
   };
 }
 
+/** A dependent series, before it starts: every reference with its commit, each slice, and the reviews and calls it may spend. */
+function seriesPlanText(ctx: CommandContext, plan: SemanticPlan): void {
+  const queue = queuePlanOf(plan);
+  const series = plan.scope.resolution.series;
+  if (!series || !queue.share) return;
+  ctx.stdout(`  ${ts("scope_text_series", { base: escapeData(series.baseRef), commit: series.base.slice(0, 12) })}\n`);
+  for (const c of series.commits) ctx.stdout(`    ${escapeData(c.ref)}  ${c.commit.slice(0, 12)}\n`);
+  for (const s of series.slices) ctx.stdout(`    ${ts(s.kind === "whole" ? "scope_text_series_whole" : "scope_text_series_step", { label: escapeData(s.label) })}\n`);
+  ctx.stdout(`  ${ts("scope_text_series_cost", { reviews: queue.cells.length, slices: queue.slices, each: queue.share.maxCalls, total: queue.share.maxCalls * queue.cells.length })}\n`);
+}
+
 function planText(ctx: CommandContext, plan: SemanticPlan): void {
   ctx.stdout(`${t("semantic_text_plan_header", { path: plan.workspace.path })}\n`);
   ctx.stdout(`  ${t("semantic_text_methods", { methods: plan.methods.map((m) => m.id).join(", ") })}\n`);
@@ -284,19 +336,23 @@ function planText(ctx: CommandContext, plan: SemanticPlan): void {
   for (const c of r.context) ctx.stdout(`    ctx   ${c.path}  (${c.reasons.map((x) => x.message).join("; ")})\n`);
   for (const u of r.impact.unknowns.slice(0, 20)) ctx.stdout(`    ?     ${u.message}\n`);
   for (const e of r.impact.recommendedExpansion.slice(0, 20)) ctx.stdout(`    +     ${ts("scope_text_recommended", { path: e.path })}\n`);
+  seriesPlanText(ctx, plan);
+  for (const line of effectiveOptionLines(plan.effectiveOptions)) ctx.stdout(`  ${line}\n`);
   for (const b of plan.blockers) ctx.stdout(`  -- ${b.code}: ${b.message}\n`);
   for (const w of r.warnings) ctx.stdout(`  !  ${w.message}\n`);
   reproductionPlanText(ctx, plan);
   asvsReviewPlanText(ctx, plan);
+  repositorySummaryPlanText(ctx, plan);
   ctx.stdout(`${plan.ready ? t("semantic_text_ready") : t("semantic_text_not_ready")}\n`);
 }
 
 export const command: CommandModule = {
   name: "semantic",
   subcommands: SUBCOMMANDS,
-  subcommandArgs: { status: "<run-id>", cancel: "<run-id>", report: "<run-id>" },
+  subcommandArgs: { status: "<run-id>", cancel: "<run-id>", report: "<run-id>", compare: "<earlier> <later>" },
   get description() { return t("semantic_description"); },
-  options: [
+  // A getter: the run options are read from their registry each time the command line is parsed.
+  get options(): OptionSpec[] { return [
     { name: "cwd", type: "string", get description() { return t("semantic_option_cwd"); } },
     { name: "quality", type: "string", get description() { return t("semantic_option_quality"); } },
     { name: "events-jsonl", type: "string", get description() { return t("semantic_option_events_jsonl"); } },
@@ -309,6 +365,7 @@ export const command: CommandModule = {
     { name: "exclude", type: "string", get description() { return ts("scope_option_exclude"); } },
     { name: "base", type: "string", get description() { return ts("scope_option_base"); } },
     { name: "target", type: "string", get description() { return ts("scope_option_target"); } },
+    { name: "series", type: "string", get description() { return ts("scope_option_series"); } },
     { name: "dirty", type: "string", get description() { return ts("scope_option_dirty"); } },
     { name: "baseline", type: "string", get description() { return ts("scope_option_baseline"); } },
     { name: "context-policy", type: "string", get description() { return ts("scope_option_context_policy"); } },
@@ -326,10 +383,15 @@ export const command: CommandModule = {
     { name: "resume", type: "string", get description() { return t("semantic_option_resume"); } },
     { name: "format", type: "string", get description() { return t("semantic_option_format"); } },
     { name: "agent-context", type: "boolean", get description() { return t("semantic_option_agent_context"); } },
+    { name: "detail", type: "string", get description() { return te("semev_option_detail"); } },
+    { name: "compare", type: "string", get description() { return tc("semev_comparison_option_compare"); } },
     { name: "single", type: "boolean", get description() { return t("semantic_option_single"); } },
     { name: "export", type: "string", get description() { return ti("instructions_option_export"); } },
     { name: "force", type: "boolean", get description() { return ti("instructions_option_force"); } },
-  ],
+    { name: "expect-plan", type: "string", get description() { return to("semopt_option_expect_plan"); } },
+    // The run options, one flag each (core/semantic/run-options.ts).
+    ...runOptionFlags()];
+  },
   async run(ctx) {
     const usage = (code: string, key: string, params: Record<string, string> = {}): number => reportError(ctx, ctx.json, code, t(key, params), t(`${key}_fix`, params), EXIT_USAGE);
     const sub = ctx.args[0];
@@ -407,7 +469,9 @@ export const command: CommandModule = {
     if (sub === "plan") {
       if (ctx.args[1] !== undefined) return usage("UNEXPECTED_ARGUMENT", "semantic_unexpected_argument", { name: ctx.args[1] });
       const plan = buildSemanticPlan({ workspacePath, home, quality: str(ctx, "quality") ?? null, ...scoped.value, methods, reproduction });
-      if (ctx.json) writeJson(ctx, { ...base, plan });
+      // A series: the cells it would run and the budget of each, as the preview of the screen shows them.
+      const queue = queuePlanOf(plan);
+      if (ctx.json) writeJson(ctx, { ...base, plan, ...(queue.series ? { queue } : {}) });
       else planText(ctx, plan);
       return 0;
     }
@@ -450,15 +514,51 @@ export const command: CommandModule = {
       const selection = ctx.options.single === true ? null : findSelection(home, wsId, id);
       // A queue that another process still runs: its methods that have not started are waiting, not abandoned.
       const working = selection !== null && selection.finishedAt === undefined && selectionView(home, wsId, selection, false).current !== null;
+      // --detail: how much of the review's evidence the text includes, as the screen's choice of copy.
+      const detail = str(ctx, "detail") ?? "concise";
+      if (!(REPORT_DETAILS as readonly string[]).includes(detail)) return reportError(ctx, ctx.json, "BAD_DETAIL", te("semev_bad_detail", { value: detail.slice(0, 40) }), te("semev_bad_detail_fix"), EXIT_USAGE);
       const report = selection ? selectionFinalReport(home, wsId, selection, working) : runFinalReport(home, wsId, id);
       if (!report) return usage("RUN_NOT_FOUND", "semantic_run_not_found", { runId: id });
+      // --compare: an earlier review to compare this one with (the comparison section of the evidence and of the copy).
+      const compareName = str(ctx, "compare");
+      const compareWith = compareName !== undefined ? parseReviewName(home, wsId, compareName) : null;
+      if (compareName !== undefined && !compareWith) return reportError(ctx, ctx.json, "BAD_REVIEW", tc("semev_comparison_bad_review", { value: compareName.slice(0, 90) }), tc("semev_comparison_bad_review_fix"), EXIT_USAGE);
+      // The evidence of the same review, from the same projection the screen reads.
+      const evidence = reviewEvidence(home, wsId, { kind: report.kind, id: report.id }, compareWith);
       const words = reportWords();
+      const level = detail as EvidenceDetail;
       if (ctx.json || format === "json") {
-        writeJson(ctx, agentContext ? { ...base, format: "agent-context", agentContext: { schemaVersion: 1, id: report.id, kind: report.kind, text: words.agentText(report) } } : { ...base, report });
+        writeJson(ctx, agentContext ? { ...base, format: "agent-context", agentContext: { schemaVersion: 1, id: report.id, kind: report.kind, text: words.agentText(report, evidence, level) } } : { ...base, report, evidence });
         return 0;
       }
       if (report.live) ctx.stderr(`${t("semantic_report_live")}\n`);
-      ctx.stdout(agentContext ? words.agentText(report) : format === "markdown" ? words.markdownText(report) : words.plainText(report));
+      ctx.stdout(agentContext ? words.agentText(report, evidence, level) : format === "markdown" ? words.markdownText(report, evidence, level) : words.plainText(report, evidence, level));
+      return 0;
+    }
+
+    if (sub === "compare") {
+      // Two reviews of this workspace, the earlier one first: what became of each earlier finding and where each new one
+      // comes from. Read-only; the same comparison the screen and GET /api/semantic/compare give.
+      const refuse = (code: string, key: string, params: Record<string, string> = {}, fix = `${key}_fix`): number => reportError(ctx, ctx.json, code, tc(key, params), tc(fix, params), EXIT_USAGE);
+      const [earlierName, laterName, extra] = ctx.args.slice(1);
+      if (earlierName === undefined || laterName === undefined) return refuse("MISSING_REVIEW", "semev_comparison_missing_reviews");
+      if (extra !== undefined) return usage("UNEXPECTED_ARGUMENT", "semantic_unexpected_argument", { name: extra });
+      const earlier = parseReviewName(home, wsId, earlierName);
+      if (!earlier) return refuse("BAD_REVIEW", "semev_comparison_bad_review", { value: earlierName.slice(0, 90) });
+      const later = parseReviewName(home, wsId, laterName);
+      if (!later) return refuse("BAD_REVIEW", "semev_comparison_bad_review", { value: laterName.slice(0, 90) });
+      const detail = str(ctx, "detail") ?? "concise";
+      if (!(REPORT_DETAILS as readonly string[]).includes(detail)) return reportError(ctx, ctx.json, "BAD_DETAIL", te("semev_bad_detail", { value: detail.slice(0, 40) }), te("semev_bad_detail_fix"), EXIT_USAGE);
+      const loaded = loadReviewComparison({ home, workspaceId: wsId, workspacePath, earlier, later });
+      if (!loaded.ok) {
+        return refuse(loaded.code, loaded.code === "EARLIER_NOT_FOUND" ? "semev_comparison_earlier_missing" : "semev_comparison_later_missing", { id: loaded.id }, "semev_comparison_missing_fix");
+      }
+      if (ctx.json || str(ctx, "format") === "json") {
+        writeJson(ctx, { ...base, comparison: loaded.comparison });
+        return 0;
+      }
+      const text = { t: (key: string, params?: Record<string, string | number>) => tc(key, params), tOr: (key: string, fallback: string) => (tc(key) === key ? fallback : tc(key)), data: escapeData };
+      ctx.stdout(`${comparisonWords(loaded.comparison, text, detail as EvidenceDetail).join("\n")}\n`);
       return 0;
     }
 
@@ -503,7 +603,7 @@ export const command: CommandModule = {
     let resumed: SemanticRunRequest | null = null;
     if (resume !== undefined) {
       if (!isSemanticRunId(resume)) return usage("BAD_RUN_ID", "semantic_bad_run_id", { runId: resume });
-      const given = ["method", "quality", "scope", "path", "subsystem", "exclude", "base", "target", "dirty", "baseline", "purpose", "rigor", "budget-calls", "budget-tokens", "from", "finding"].find((name) => ctx.options[name] !== undefined || ctx.lists[name] !== undefined);
+      const given = ["method", "quality", "scope", "path", "subsystem", "exclude", "base", "target", "series", "dirty", "baseline", "purpose", "rigor", "budget-calls", "budget-tokens", "from", "finding", "expect-plan", ...RUN_OPTIONS.map(runOptionFlagName)].find((name) => ctx.options[name] !== undefined || ctx.lists[name] !== undefined);
       if (given) return usage("RESUME_WITH_CHOICES", "semantic_api_resume_with_choices", { option: `--${given}` });
       const availability = resumeAvailability(home, wsId, resume);
       if (!availability.available) return usage(availability.code, `semantic_api_${availability.code.toLowerCase()}`, { runId: resume });
@@ -511,29 +611,47 @@ export const command: CommandModule = {
       if (!ctx.json) ctx.stderr(`${t("semantic_text_resuming", { runId: resume, stages: availability.completed.join(", ") })}\n`);
     }
     const choices = resumed
-      ? { quality: resumed.quality, ...(resumed.purpose ? { purpose: resumed.purpose } : {}), ...(resumed.rigor ? { rigor: resumed.rigor } : {}), ...(resumed.budget ? { budget: resumed.budget } : {}), scope: resumed.scope, methods: [resumed.method], reproduction: null }
+      ? { quality: resumed.quality, ...(resumed.purpose ? { purpose: resumed.purpose } : {}), ...(resumed.rigor ? { rigor: resumed.rigor } : {}), ...(resumed.budget ? { budget: resumed.budget } : {}), ...(resumed.options ? { options: resumed.options } : {}), scope: resumed.scope, methods: [resumed.method], reproduction: null }
       : { quality: str(ctx, "quality") ?? null, ...scoped.value, methods, reproduction };
-    /** The choices of one run, kept in its folder so it can be resumed with the same ones. */
-    const requestOf = (p: SemanticPlan): SemanticRunRequest => ({
+    /**
+     * The choices of one run, kept in its folder so it can be resumed with the same ones. A cell of a series keeps its
+     * own scope (the slice's two commits) and its share of the budget, so a rerun reviews the same commits.
+     */
+    const requestOf = (p: SemanticPlan, unit: { scope: ScopeRequest | null; budget: SemanticRunRequest["budget"] | undefined }): SemanticRunRequest => ({
       schemaVersion: 1,
       method: p.methods[0]?.id ?? "",
       quality: choices.quality,
       ...(choices.purpose ? { purpose: choices.purpose } : {}),
       ...(choices.rigor ? { rigor: choices.rigor } : {}),
-      ...(choices.budget ? { budget: choices.budget } : {}),
-      scope: choices.scope ?? null,
+      ...(unit.budget ? { budget: unit.budget } : {}),
+      scope: unit.scope,
+      ...(choices.options && Object.keys(choices.options).length > 0 ? { options: choices.options } : {}),
     });
     const plan = buildSemanticPlan({ workspacePath, home, ...choices });
+    // --expect-plan: the plan the caller showed (the local server answers a start with it). This process resolved the
+    // same choices again under the policy in force now; a different plan (the policy, the settings or the files changed
+    // meanwhile) is not started, so what runs is always what was shown.
+    const expected = str(ctx, "expect-plan");
+    if (expected !== undefined && expected !== plan.planHash) {
+      return reportError(ctx, ctx.json, "SEMANTIC_PLAN_CHANGED", to("semopt_plan_changed", { expected, current: plan.planHash }), to("semopt_plan_changed_fix"), EXIT_USAGE);
+    }
     if (!plan.ready) {
       const code = plan.blockers[0]?.code ?? "SEMANTIC_NOT_READY";
       return reportError(ctx, ctx.json, code, plan.blockers.map((b) => b.message).join(" "), t("semantic_not_ready_fix"), EXIT_USAGE);
     }
-    // One Semantic run per method, in order: each has its own sem_ ID, folder, plan (narrowed to its method) and result.
-    // A single method keeps the plan as built; --run-id names the first run (the local server answers with it).
+    // One Semantic run per cell, in order: each has its own sem_ ID, folder, plan (narrowed to its method, and for a
+    // series to its slice's two commits with its share of the budget) and result. A single cell keeps the plan as
+    // built; --run-id names the first run (the local server answers with it).
+    const queue = queuePlanOf(plan);
+    const units = queue.cells.map((cell) => ({
+      cell,
+      scope: cellScope(choices.scope, cell.slice),
+      budget: queue.share ? { maxCalls: queue.share.maxCalls, ...(queue.share.maxTokens !== null ? { maxTokens: queue.share.maxTokens } : {}) } : (choices.budget ?? undefined),
+    }));
     const plans =
-      plan.methods.length <= 1
+      units.length <= 1 && !queue.series
         ? [plan]
-        : plan.methods.map((m) => buildSemanticPlan({ workspacePath, home, ...choices, methods: [m.id], reproduction: m.id === REPRODUCTION_METHOD ? reproduction : null }));
+        : units.map((u) => buildSemanticPlan({ workspacePath, home, ...choices, scope: u.scope, ...(u.budget ? { budget: u.budget } : {}), methods: [u.cell.method], reproduction: u.cell.method === REPRODUCTION_METHOD ? reproduction : null }));
     const notReady = plans.find((p) => !p.ready);
     if (notReady) {
       const code = notReady.blockers[0]?.code ?? "SEMANTIC_NOT_READY";
@@ -558,7 +676,8 @@ export const command: CommandModule = {
     // Every run of the selection gets its ID now, and the selection (which methods, in which order, under which run
     // IDs) is written before the first one starts: a screen shows the whole queue from the first second.
     // The local server writes the selection itself before it answers a start; this process then works on that one.
-    const selection: SemanticSelection | null = plans.length > 1 ? openSelection(home, wsId, plans.map((p) => p.methods[0]?.id ?? ""), runId) : null;
+    // A series records its commits and every cell its slice, so a branch that moves later changes nothing of it.
+    const selection: SemanticSelection | null = plans.length > 1 ? openSelection(home, wsId, units.map((u) => u.cell), runId, queue.series) : null;
     const runIds = selection ? selection.methods.map((m) => m.runId) : [runId ?? newGateRunId("semantic")];
     if (selection) writeSelection(home, wsId, selection);
     const results: RunResult[] = [];
@@ -581,7 +700,7 @@ export const command: CommandModule = {
             runId: runIds[index] as string,
             ...(progress ? { onEvent: progress } : {}),
             // A run that starts from an earlier run's findings (reproduction) is not resumable: its choices are not kept.
-            ...(p.reproduction ? {} : { request: requestOf(p) }),
+            ...(p.reproduction ? {} : { request: requestOf(p, units[index] ?? { scope: choices.scope ?? null, budget: choices.budget ?? undefined }) }),
             ...(resume !== undefined ? { resume } : {}),
           });
           results.push(result);
@@ -615,7 +734,7 @@ export const command: CommandModule = {
     // Several methods: every run's result, and the worst exit code (a run that did not pass is never hidden).
     const notStarted = plans.slice(results.length).map((p) => p.methods[0]?.id ?? "-");
     const { exitCode } = finalOutcome(results, notStarted, stopped);
-    if (ctx.json) writeJson(ctx, { ...base, methods: plans.map((p) => p.methods[0]?.id), runs: results, notStarted, ...(stopped ? { stopped } : {}), ...(reproductionPlan ? { reproduction: reproductionPlan } : {}), ...(asvsReviewPlan ? { asvsReview: asvsReviewPlan } : {}), exitCode });
+    if (ctx.json) writeJson(ctx, { ...base, methods: plans.map((p) => p.methods[0]?.id), ...(queue.series ? { series: queue.series, cells: selection?.cells ?? [] } : {}), runs: results, notStarted, ...(stopped ? { stopped } : {}), ...(reproductionPlan ? { reproduction: reproductionPlan } : {}), ...(asvsReviewPlan ? { asvsReview: asvsReviewPlan } : {}), exitCode });
     else {
       for (const r of results) printed(r);
       if (notStarted.length > 0) ctx.stdout(`${t("semantic_text_sequence_stopped", { reason: `${stopped ?? "-"} (${notStarted.join(", ")})` })}\n`);

@@ -13,7 +13,8 @@
 // is written with forward slashes). If that file is gone, the hook blocks the commit and says how to reinstall or remove it.
 import fs from "node:fs";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import os from "node:os";
+import { readRepositoryConfig, resolveGit, runGit } from "../../core/snapshot/git.js";
 import type { CommandContext, CommandModule } from "../command.js";
 import { EXIT_USAGE, reportError, writeJson } from "../output.js";
 import { translator } from "../../i18n/index.js";
@@ -27,10 +28,24 @@ const HOOK_NAME = "pre-commit";
 const SUBCOMMANDS = ["install", "uninstall"] as const;
 type Mode = "block" | "fix" | "off";
 
-function git(cwd: string, args: string[]): { code: number; out: string } {
-  const r = spawnSync("git", args, { cwd, encoding: "utf8" });
-  if (r.error) return { code: 127, out: "" };
-  return { code: r.status ?? 1, out: (r.stdout ?? "").trim() };
+/** A guarded git question (snapshot/git.ts): 127 when git cannot be found or started, or the guard refused the call. */
+function git(executable: string | null, cwd: string, args: string[]): { code: number; out: string } {
+  if (!executable) return { code: 127, out: "" };
+  const r = runGit(executable, args, cwd, process.env);
+  return { code: r.status ?? 127, out: r.stdout.trim() };
+}
+
+/**
+ * The hooks folder git itself would use: the configured core.hooksPath (read without the guard's own value, a leading
+ * `~/` expanded as git does, relative to the work tree root), or `hooks` in the common git folder.
+ */
+function hooksDirOf(executable: string, projectDir: string, configured: string | null): string {
+  if (configured !== null) {
+    const expanded = configured === "~" || configured.startsWith("~/") ? path.join(os.homedir(), configured.slice(1)) : configured;
+    return path.resolve(projectDir, expanded);
+  }
+  const common = git(executable, projectDir, ["rev-parse", "--git-common-dir"]).out;
+  return path.resolve(projectDir, common || ".git", "hooks");
 }
 
 /** Single-quotes a value for sh. */
@@ -105,11 +120,13 @@ export const command: CommandModule = {
     if (hook !== HOOK_NAME) return fail("UNKNOWN_HOOK", "hooks_cmd_unknown_hook", { name: hook ?? "" });
 
     const cwd = path.resolve(typeof ctx.options.cwd === "string" ? ctx.options.cwd : process.cwd());
-    const top = git(cwd, ["rev-parse", "--show-toplevel"]);
-    if (top.code !== 0 || top.out === "") return fail("NOT_A_GIT_REPOSITORY", "hooks_cmd_not_git", { path: cwd }, "hooks_cmd_not_git_fix");
+    const executable = resolveGit(process.env);
+    const top = git(executable, cwd, ["rev-parse", "--show-toplevel"]);
+    if (!executable || top.code !== 0 || top.out === "") return fail("NOT_A_GIT_REPOSITORY", "hooks_cmd_not_git", { path: cwd }, "hooks_cmd_not_git_fix");
     const projectDir = path.resolve(top.out);
-    const hooksPath = git(projectDir, ["config", "--get", "core.hooksPath"]);
-    const hooksDir = path.resolve(projectDir, git(projectDir, ["rev-parse", "--git-path", "hooks"]).out || path.join(".git", "hooks"));
+    // The guard sets its own core.hooksPath on every call; the person's setting is read without it.
+    const hooksPath = readRepositoryConfig(executable, projectDir, process.env, "core.hooksPath");
+    const hooksDir = hooksDirOf(executable, projectDir, hooksPath === "" ? null : hooksPath);
     const file = path.join(hooksDir, HOOK_NAME);
     const header = { schemaVersion: 1, tool: "jgates", version: ctx.version, command: `hooks ${action}`, hook: HOOK_NAME };
     const done = (status: string, key: string, params: Record<string, string> = {}, extra: Record<string, unknown> = {}): number => {
@@ -134,7 +151,7 @@ export const command: CommandModule = {
     const main = fs.realpathSync(process.argv[1] ?? "");
     const q = (s: string): string => `"${toPosix(s)}"`;
     const line = `${q(node)} ${q(main)} pii ${mode === "fix" ? "fix --staged --yes" : "check --staged"} || exit 1`;
-    if (hooksPath.code === 0 && hooksPath.out !== "") return done("MANUAL", "hooks_cmd_hooks_path", { path: hooksPath.out, line }, { reason: "core.hooksPath", line });
+    if (hooksPath !== null && hooksPath !== "") return done("MANUAL", "hooks_cmd_hooks_path", { path: hooksPath, line }, { reason: "core.hooksPath", line });
     const existing = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
     if (existing !== null && !existing.includes(HOOK_MARK)) return done("MANUAL", "hooks_cmd_existing", { path: file, line }, { reason: "existing-hook", path: file, line });
     fs.mkdirSync(hooksDir, { recursive: true });

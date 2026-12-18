@@ -1,0 +1,19 @@
+{
+  "semev_controls_title": "Controls of each finding",
+  "semev_controls_preserved": "{count} of {of, plural, one {# finding} other {# findings}} with a valid neighbour that holds",
+  "semev_controls_summary": "{preserved} of {total, plural, one {# finding} other {# findings}} with a valid neighbour that holds; {missing, plural, =0 {none without one} one {# without one} other {# without one}}. A fix that refuses everything passes the failing case and breaks the valid neighbour.",
+  "semev_controls_failing": "{title} ({ref}): when {trigger}, expected {expected}; actual: {actual} ({kind}).",
+  "semev_controls_kind_observed": "observed in the code read",
+  "semev_controls_kind_inferred": "inferred",
+  "semev_controls_case_valid_neighbour": "Valid neighbour",
+  "semev_controls_case_boundary": "Boundary",
+  "semev_controls_case_unaffected": "Unaffected operation",
+  "semev_controls_case_recovery": "Recovery",
+  "semev_controls_holds": "holds",
+  "semev_controls_breaks": "does not hold",
+  "semev_controls_recoverable": "recovery possible",
+  "semev_controls_not_recoverable": "no recovery",
+  "semev_controls_missing": "Missing evidence: {missing}",
+  "semev_controls_no_neighbour": "no valid neighbour was shown",
+  "semev_controls_weaker": "The finding stands, but its proof is weaker: nothing shows that a fix keeps the valid case working."
+}

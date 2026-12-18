@@ -132,6 +132,7 @@
   "prq_git_title": "O Git não aceita ler esta pasta",
   "prq_git_text": "A pasta {folder} pertence a outro usuário (por exemplo, ao grupo Administradores), e o Git só lê pastas que você marcou como seguras.",
   "prq_git_button": "Liberar pasta",
+  "prq_git_refused_title": "O JGates não roda o git neste repositório",
   "prq_image_title": "As ferramentas do JGates não foram baixadas",
   "prq_image_text": "Toda verificação roda na imagem de ferramentas desta versão do JGates; ela é baixada uma vez.",
   "prq_image_button": "Baixar as ferramentas",

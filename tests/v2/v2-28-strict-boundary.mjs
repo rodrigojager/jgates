@@ -38,7 +38,8 @@ const script = ({ tightBudget = false } = {}) =>
       {
         toolCalls: [
           { name: "report_candidate", arguments: { title: "Quantity limit comes from an unread configuration", path: ORDERS, line: 7, severity: "important", category: "reliability", rationale: "The cap depends on config/limits.json." } },
-          { name: "report_candidate", arguments: { title: "Price taken from the request body", path: ORDERS, line: 8, severity: "blocking", category: "security", rationale: "The client sets the price." } },
+          // Less severe than C1, so it is judged second (the most severe first) and the tight budget never reaches it.
+          { name: "report_candidate", arguments: { title: "Total trusts the price in the request body", path: ORDERS, line: 8, severity: "suggestion", category: "reliability", rationale: "The client sets the price used in the informational total." } },
           { name: "request_context", arguments: { path: "config/other.json", reason: "other limits may apply" } },
         ],
         usage: usage(tightBudget ? 4100 : 700, 100),

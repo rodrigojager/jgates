@@ -1,18 +1,31 @@
 // Read-only views of the files of one scope end: the working tree as it is (tracked plus untracked files that are not
 // ignored), a commit (git ls-tree / cat-file, nothing checked out), a commit with selected dirty inputs laid over it,
 // or a plain folder without Git. Paths are workspace-relative with forward slashes. Nothing here writes in the
-// repository: Git runs with optional locks off and without the variables that would redirect it.
-import { spawnSync } from "node:child_process";
+// repository: every git call goes through the guarded helper (snapshot/git.ts). Files on disk are read through the safe
+// read (safe-read.ts): a link is never read, whether its target is inside or outside the workspace; it is listed in
+// `unread` with its target text, like a submodule of a commit.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { gitFiles, runGit, workingTreeStatus, type GitContext } from "../snapshot/index.js";
+import { gitFiles, runGit, runGitBytes, workingTreeStatus, type GitContext } from "../snapshot/index.js";
+import { SafeWorkspaceReader, safeWalk } from "./safe-read.js";
 
 export type RepoContext = Extract<GitContext, { repository: true }>;
 
-const GIT_REDIRECTS = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE"];
 const SKIP_DIRS = new Set([".git", "node_modules", ".venv", "__pycache__"]);
 const MAX_DIRECTORY_FILES = 50_000;
+/** The largest file a view reads from disk; a git object of a commit view has no such bound. */
+const MAX_VIEW_FILE_BYTES = 1024 * 1024 * 1024;
+/** The longest link text a commit view keeps. */
+const MAX_LINK_TARGET = 4096;
+
+/** An entry of a view that is never read as a file: a link (with its target text) or a submodule of a commit. */
+export interface UnreadEntry {
+  path: string;
+  kind: "link" | "submodule";
+  /** The link's target text as written (masked like any content wherever it is shown); null for a submodule. */
+  target: string | null;
+}
 
 export const posix = (p: string): string => p.split(path.sep).join("/").replace(/\\/g, "/");
 export const sha256 = (buf: Buffer): string => crypto.createHash("sha256").update(buf).digest("hex");
@@ -24,6 +37,8 @@ export interface FileView {
   files: string[];
   /** true when the listing stopped at a limit. */
   truncated: boolean;
+  /** Links and submodules at this end, sorted by path: listed, never read, never in `files`. */
+  unread: UnreadEntry[];
   has(p: string): boolean;
   size(p: string): number | null;
   /** Reads several files at once (one Git call for a commit); cached. */
@@ -40,12 +55,18 @@ abstract class BaseView implements FileView {
   abstract commit: string | null;
   files: string[] = [];
   truncated = false;
+  unread: UnreadEntry[] = [];
   protected index = new Map<string, string>();
   protected cache = new Map<string, Buffer | null>();
   protected shas = new Map<string, string | null>();
   protected setFiles(files: string[]): void {
     this.files = [...new Set(files)].sort();
     this.index = new Map(this.files.map((f) => [pathKey(f), f]));
+  }
+  protected setUnread(entries: Iterable<UnreadEntry>): void {
+    const byPath = new Map<string, UnreadEntry>();
+    for (const e of entries) if (!byPath.has(pathKey(e.path))) byPath.set(pathKey(e.path), e);
+    this.unread = [...byPath.values()].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
   }
   has(p: string): boolean {
     return this.index.has(pathKey(p));
@@ -72,53 +93,65 @@ abstract class BaseView implements FileView {
   }
 }
 
-/** Files read from disk under a root. */
+/**
+ * Splits listed paths into the regular files under the root and the links on their way (a path under a linked folder
+ * is listed once, as its link). Anything else (a folder, a missing path, a path that leaves the root) is dropped.
+ */
+function classifyOnDisk(reader: SafeWorkspaceReader, paths: Iterable<string>): { files: string[]; links: UnreadEntry[] } {
+  const files: string[] = [];
+  const links: UnreadEntry[] = [];
+  for (const p of paths) {
+    const kind = reader.stat(p).kind;
+    if (kind === "file") files.push(p);
+    else if (kind === "link") {
+      const link = reader.linkOf(p);
+      if (link) links.push({ path: link.path, kind: "link", target: link.target });
+    }
+  }
+  return { files, links };
+}
+
+/** The bytes of a file read safely, or null (a link, a path outside the root, not a file, missing). */
+function readOnDisk(reader: SafeWorkspaceReader, p: string): Buffer | null {
+  const r = reader.read(p, MAX_VIEW_FILE_BYTES);
+  return r.ok ? r.content : null;
+}
+
+/** The size of a regular file read safely, or null. */
+function sizeOnDisk(reader: SafeWorkspaceReader, p: string): number | null {
+  const st = reader.stat(p);
+  return st.kind === "file" ? st.size : null;
+}
+
+/** Files read from disk under a root, through the safe read. */
 class DiskView extends BaseView {
+  private reader: SafeWorkspaceReader;
   constructor(
     readonly kind: "working-tree" | "directory",
     readonly commit: string | null,
-    private root: string,
+    root: string,
     files: string[],
     truncated: boolean,
+    links: readonly UnreadEntry[] = [],
   ) {
     super();
-    this.setFiles(files.filter((f) => isFile(path.join(root, f))));
+    this.reader = new SafeWorkspaceReader(root);
+    const found = classifyOnDisk(this.reader, files);
+    this.setFiles(found.files);
+    this.setUnread([...links, ...found.links]);
     this.truncated = truncated;
   }
   size(p: string): number | null {
     const c = this.canonical(p);
-    if (c === null) return null;
-    try {
-      return fs.statSync(path.join(this.root, c)).size;
-    } catch {
-      return null;
-    }
+    return c === null ? null : sizeOnDisk(this.reader, c);
   }
   preload(paths: readonly string[]): void {
     for (const p of paths) {
       const c = this.canonical(p);
       if (c === null || this.cache.has(c)) continue;
-      try {
-        this.cache.set(c, fs.readFileSync(path.join(this.root, c)));
-      } catch {
-        this.cache.set(c, null);
-      }
+      this.cache.set(c, readOnDisk(this.reader, c));
     }
   }
-}
-
-function isFile(abs: string): boolean {
-  try {
-    return fs.statSync(abs).isFile();
-  } catch {
-    return false;
-  }
-}
-
-function cleanEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  const clean: NodeJS.ProcessEnv = { ...env, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0" };
-  for (const name of GIT_REDIRECTS) delete clean[name];
-  return clean;
 }
 
 /** A commit's tree, read through git cat-file in batches. */
@@ -136,24 +169,36 @@ class CommitView extends BaseView {
     const r = runGit(git.git, ["ls-tree", "-r", "-z", "--long", "--full-tree", commit], dir, env);
     if (regularFilesOnly && r.status !== 0) throw new Error("Cannot read the reviewed commit tree");
     const files: string[] = [];
+    const links: Array<{ path: string; object: string }> = [];
+    const submodules: UnreadEntry[] = [];
     if (r.status === 0) {
       for (const entry of r.stdout.split("\0")) {
         // <mode> SP <type> SP <object> SP+ <size> TAB <path>
         const tab = entry.indexOf("\t");
         if (tab < 0) continue;
         const meta = entry.slice(0, tab).trim().split(/\s+/);
-        if (meta[1] !== "blob") continue;
-        if (regularFilesOnly && meta[0] !== "100644" && meta[0] !== "100755") continue;
         const full = entry.slice(tab + 1);
         if (git.prefix !== "" && !full.startsWith(git.prefix)) continue;
         const rel = full.slice(git.prefix.length);
         if (rel === "") continue;
+        // A link (mode 120000) and a submodule (mode 160000) are listed, never read as files.
+        if (meta[0] === "120000") {
+          links.push({ path: rel, object: meta[2] ?? "" });
+          continue;
+        }
+        if (meta[0] === "160000") {
+          submodules.push({ path: rel, kind: "submodule", target: null });
+          continue;
+        }
+        if (meta[1] !== "blob") continue;
+        if (regularFilesOnly && meta[0] !== "100644" && meta[0] !== "100755") continue;
         files.push(rel);
         const size = Number(meta[3]);
         if (Number.isFinite(size)) this.sizes.set(rel, size);
       }
     }
     this.setFiles(files);
+    this.setUnread([...linkTargets(git.git, dir, env, links), ...submodules]);
   }
   size(p: string): number | null {
     const c = this.canonical(p);
@@ -165,8 +210,8 @@ class CommitView extends BaseView {
     for (let i = 0; i < wanted.length; i += 500) {
       const batch = wanted.slice(i, i + 500);
       const input = batch.map((p) => `${this.commit}:${this.git.prefix}${p}`).join("\n") + "\n";
-      const r = spawnSync(this.git.git, ["cat-file", "--batch"], { cwd: this.dir, env: cleanEnv(this.env), input, maxBuffer: 1024 * 1024 * 1024, windowsHide: true });
-      const out: Buffer = r.status === 0 && Buffer.isBuffer(r.stdout) ? r.stdout : Buffer.alloc(0);
+      const r = runGitBytes(this.git.git, ["cat-file", "--batch"], this.dir, this.env, input);
+      const out: Buffer = r.status === 0 ? r.stdout : Buffer.alloc(0);
       let offset = 0;
       for (const p of batch) {
         const nl = out.indexOf(0x0a, offset);
@@ -188,23 +233,56 @@ class CommitView extends BaseView {
   }
 }
 
+/**
+ * The target text of the links of a commit: the link object holds only that text, which is what a checkout would write
+ * as the link (nothing is followed). One cat-file call for all of them; a text that cannot be read stays null.
+ */
+function linkTargets(git: string, dir: string, env: NodeJS.ProcessEnv, links: ReadonlyArray<{ path: string; object: string }>): UnreadEntry[] {
+  const out: UnreadEntry[] = links.map((l) => ({ path: l.path, kind: "link", target: null }));
+  const wanted = links.map((l, i) => ({ i, object: l.object })).filter((l) => /^[0-9a-f]{40,64}$/.test(l.object));
+  if (wanted.length === 0) return out;
+  const r = runGitBytes(git, ["cat-file", "--batch"], dir, env, wanted.map((l) => l.object).join("\n") + "\n");
+  if (r.status !== 0) return out;
+  let offset = 0;
+  for (const l of wanted) {
+    const nl = r.stdout.indexOf(0x0a, offset);
+    if (nl < 0) break;
+    const header = r.stdout.subarray(offset, nl).toString("utf8").split(" ");
+    offset = nl + 1;
+    if (header[1] === "missing" || header.length < 3) continue;
+    const size = Number(header[2]);
+    if (header[1] === "blob") (out[l.i] as UnreadEntry).target = r.stdout.subarray(offset, offset + Math.min(size, MAX_LINK_TARGET)).toString("utf8");
+    offset += size + 1;
+  }
+  return out;
+}
+
 /** A commit with dirty inputs laid over it: present paths read from disk, removed ones absent. */
 class OverlayView extends BaseView {
   readonly kind = "commit" as const;
   readonly commit: string;
+  private reader: SafeWorkspaceReader;
   constructor(
     private base: CommitView,
-    private root: string,
+    root: string,
     private overlay: Map<string, boolean>,
   ) {
     super();
     this.commit = base.commit;
+    this.reader = new SafeWorkspaceReader(root);
     const files = new Set(base.files);
+    const unread = new Map(base.unread.map((e) => [pathKey(e.path), e]));
     for (const [p, present] of overlay) {
-      if (present) files.add(p);
-      else files.delete(p);
+      files.delete(p);
+      unread.delete(pathKey(p));
+      if (!present) continue;
+      // A dirty path laid over the commit is what the disk holds; a link there is listed and not read.
+      const link = this.reader.linkOf(p);
+      if (link) unread.set(pathKey(link.path), { path: link.path, kind: "link", target: link.target });
+      else files.add(p);
     }
     this.setFiles([...files]);
+    this.setUnread(unread.values());
   }
   private onDisk(c: string): boolean {
     return this.overlay.get(c) === true;
@@ -213,52 +291,19 @@ class OverlayView extends BaseView {
     const c = this.canonical(p);
     if (c === null) return null;
     if (!this.onDisk(c)) return this.base.size(c);
-    try {
-      return fs.statSync(path.join(this.root, c)).size;
-    } catch {
-      return null;
-    }
+    return sizeOnDisk(this.reader, c);
   }
   preload(paths: readonly string[]): void {
     const fromBase: string[] = [];
     for (const p of paths) {
       const c = this.canonical(p);
       if (c === null || this.cache.has(c)) continue;
-      if (this.onDisk(c)) {
-        try {
-          this.cache.set(c, fs.readFileSync(path.join(this.root, c)));
-        } catch {
-          this.cache.set(c, null);
-        }
-      } else fromBase.push(c);
+      if (this.onDisk(c)) this.cache.set(c, readOnDisk(this.reader, c));
+      else fromBase.push(c);
     }
     this.base.preload(fromBase);
     for (const c of fromBase) this.cache.set(c, this.base.read(c));
   }
-}
-
-function walkDirectory(root: string): { files: string[]; truncated: boolean } {
-  const files: string[] = [];
-  const stack = [""];
-  while (stack.length > 0) {
-    const rel = stack.pop() as string;
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(path.join(root, rel), { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const e of entries) {
-      const child = rel === "" ? e.name : `${rel}/${e.name}`;
-      if (e.isDirectory()) {
-        if (!SKIP_DIRS.has(e.name)) stack.push(child);
-      } else if (e.isFile()) {
-        if (files.length >= MAX_DIRECTORY_FILES) return { files, truncated: true };
-        files.push(child);
-      }
-    }
-  }
-  return { files, truncated: false };
 }
 
 /** The working tree as it is: tracked and untracked files that are not ignored (or every file without Git). */
@@ -267,8 +312,10 @@ export function workingTreeView(workspacePath: string, git: GitContext, env: Nod
     const listed = gitFiles(git, workspacePath, env);
     if (listed) return new DiskView("working-tree", git.head, workspacePath, listed.map(posix), false);
   }
-  const walked = walkDirectory(workspacePath);
-  return new DiskView("directory", null, workspacePath, walked.files, walked.truncated);
+  // The walk never enters a link: each one it meets is listed in `unread`.
+  const walked = safeWalk(workspacePath, { skip: SKIP_DIRS, maxFiles: MAX_DIRECTORY_FILES });
+  const links: UnreadEntry[] = walked.links.map((l) => ({ path: l.path, kind: "link", target: l.target }));
+  return new DiskView("directory", null, workspacePath, walked.files, walked.truncated, links);
 }
 
 export function commitView(workspacePath: string, git: RepoContext, commit: string, env: NodeJS.ProcessEnv, options: { regularFilesOnly?: boolean } = {}): FileView {

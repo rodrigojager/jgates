@@ -22,5 +22,12 @@
   "semhist_separate_title": "Um gate separado.",
   "semhist_separate_body": "Revisões semânticas nunca alteram um resultado de Qualidade, e o histórico de Qualidade nunca as lista. A decisão delas é consultiva.",
   "semhist_reproduces": "Tentou reproduzir achados de",
-  "semhist_reproduction_counts": "Reprodução: {confirmed} confirmados por execução, {attempted} tentados"
+  "semhist_reproduction_counts": "Reprodução: {confirmed} confirmados por execução, {attempted} tentados",
+  "semhist_compare_with": "Comparar com uma revisão anterior",
+  "semhist_compare_choose": "Escolha a revisão anterior para comparar com a revisão de {when}: pressione \"Usar como revisão anterior\" na linha dela. Só aparecem revisões que começaram antes; carregue revisões mais antigas se a que você quer não estiver na lista.",
+  "semhist_compare_cancel": "Cancelar a comparação",
+  "semhist_compare_pick": "Usar como revisão anterior",
+  "semhist_compare_title": "Comparação de duas revisões",
+  "semhist_compare_pair": "Anterior: {earlier} · Posterior: {later}",
+  "semhist_compare_close": "Fechar a comparação"
 }

@@ -81,7 +81,8 @@ function settledResult(methods: string[], investigation: Record<string, unknown>
 function writeEarlierRun(fixture: GateFixture, workspace: string): void {
   const dir = path.join(fixture.home, "workspaces", workspace, "semantic-runs", EARLIER);
   fs.mkdirSync(dir, { recursive: true });
-  const findings = CANDIDATES.map((c) => ({ severity: c.severity, confirmation: c.status === "confirmed" ? "confirmed" : "needs-validation", category: c.category, message: c.title, path: c.path, line: c.line }));
+  // Each finding names the candidate it concludes, as the executor writes it: that ID links it to its reproduction.
+  const findings = CANDIDATES.map((c) => ({ candidateId: c.id, severity: c.severity, confirmation: c.status === "confirmed" ? "confirmed" : "needs-validation", category: c.category, message: c.title, path: c.path, line: c.line }));
   fs.writeFileSync(path.join(dir, "result.json"), JSON.stringify(settledResult(["security-audit"], { module: { id: "security-audit" }, candidates: CANDIDATES, stages: [], coverage: null }, findings)));
 }
 

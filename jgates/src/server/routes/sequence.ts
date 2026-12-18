@@ -16,6 +16,7 @@ import { fileURLToPath } from "node:url";
 import { newSequenceId } from "../../core/gates/ids.js";
 import { PLAN_SCOPES, type PlanScopeKind } from "../../core/plan/types.js";
 import { requestFlags } from "../../core/plan/request-args.js";
+import { runOptionSchemas } from "../../core/semantic/run-options.js";
 import { semanticChoiceArgs, SEMANTIC_PURPOSES, SEMANTIC_RIGORS, type SemanticPurpose, type SemanticRigor } from "../../core/semantic-scope/index.js";
 import { SEQUENCE_ID_PATTERN, buildGatePlan, listSequences, readSequence, requestSequenceCancel, settleCancelledSequence, type GatePlan, type SequenceView } from "../../core/sequence/index.js";
 import type { GateKind } from "../../core/gates/types.js";
@@ -52,6 +53,8 @@ const selectionProperties = {
   purpose: { enum: [...SEMANTIC_PURPOSES] },
   rigor: { enum: [...SEMANTIC_RIGORS] },
   quality: { type: "string", pattern: "^(latest|run_[0-9]{8}T[0-9]{6}Z_[0-9a-f]{8})$" },
+  // The AI review's run options the person chose (overrides only; an absent option inherits).
+  ...runOptionSchemas(),
 };
 
 /** The format shared by Quality plan hashes and AI review settings hashes. */
@@ -70,6 +73,7 @@ interface SelectionBody {
   purpose?: SemanticPurpose;
   rigor?: SemanticRigor;
   quality?: string;
+  options?: Record<string, string>;
   manualAdvance?: boolean;
   reuseQuality?: boolean;
   /** POST /api/sequences only: the hash of the Quality plan the person reviewed (see the start route). */
@@ -102,7 +106,7 @@ export function gatePlanOf(server: ServerContext, body: SelectionBody): GatePlan
       only: body.only ?? [],
       templates: body.templates ?? [],
     },
-    semantic: { ...(body.purpose ? { purpose: body.purpose } : {}), ...(body.rigor ? { rigor: body.rigor } : {}) },
+    semantic: { ...(body.purpose ? { purpose: body.purpose } : {}), ...(body.rigor ? { rigor: body.rigor } : {}), ...(body.options ? { options: body.options } : {}) },
     attachQuality: body.quality ?? null,
   });
 }
@@ -178,7 +182,7 @@ function selectionArgs(body: SelectionBody, planFile?: string): string[] {
       args.push(option.includes("=") ? option : `${option}=${tokens[++i]}`);
     }
   }
-  args.push(...semanticChoiceArgs({ ...(body.purpose ? { purpose: body.purpose } : {}), ...(body.rigor ? { rigor: body.rigor } : {}) }));
+  args.push(...semanticChoiceArgs({ ...(body.purpose ? { purpose: body.purpose } : {}), ...(body.rigor ? { rigor: body.rigor } : {}), ...(body.options ? { options: body.options } : {}) }));
   if (body.manualAdvance === true) args.push("--manual-advance");
   if (body.reuseQuality === true) args.push("--reuse-quality");
   return args;

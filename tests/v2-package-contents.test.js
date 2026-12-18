@@ -45,7 +45,7 @@ test('the Cloudflare and Trail of Bits packs ship with their licenses, notices a
   assert.ok(files.some((f) => f.startsWith('jgates/vendor/trailofbits-skills/') && f.endsWith('method.md')), 'the Trail of Bits methods ship');
 
   const cloudflare = JSON.parse(fs.readFileSync(path.join(root, 'jgates/vendor/cloudflare-security-audit/jgates-pack.json'), 'utf8'));
-  assert.equal(cloudflare.source.revision, 'c1c8a8c1471069fb0e188eeaff69b8e8db6564a8');
+  assert.equal(cloudflare.source.revision, '0f8d276b99c3d6ad50bd37c919d8ee76f92c5ba9');
   assert.equal(cloudflare.spdx, 'MIT');
   const trail = JSON.parse(fs.readFileSync(path.join(root, 'jgates/vendor/trailofbits-skills/jgates-pack.json'), 'utf8'));
   assert.equal(trail.source.revision, 'e4dd0bb5b15535f7c5a0834187dffba6ac37e4ff');

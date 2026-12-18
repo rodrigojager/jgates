@@ -3,7 +3,7 @@ import { artifactShape, parseArtifactText, settleArtifact, validateArtifact } fr
 import type { ContextRunResult, ContextStatus } from "./backends.js";
 import type { ArtifactCheck, ArtifactCheckContext, ArtifactContract } from "./types.js";
 
-type RepairCode = "malformed-output" | "invalid-field" | "not-an-object" | "empty-output";
+type RepairCode = "malformed-output" | "invalid-field" | "not-an-object" | "empty-output" | "duplicate-key";
 type ParsedArtifact = ReturnType<typeof parseArtifactText>;
 
 interface RecoveryInput {

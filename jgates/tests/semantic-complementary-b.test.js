@@ -186,11 +186,11 @@ test("property reasoning: a violated bound invariant is confirmed in a fresh con
     assert.equal(doc.invariants[0].status, "violated");
     assert.equal(doc.invariants[0].test.proposal, "P1");
     assert.equal(doc.evidenceBasis, "source-argument");
-    const proposals = regressions.readRunProposals(result.runDir);
+    const proposals = regressions.readRunProposals(result.runDir).proposals;
     assert.equal(proposals.length, 1);
     assert.equal(proposals[0].file, PROPERTY_TEST_NAME);
     assert.equal(proposals[0].content, PROPERTY_TEST);
-    assert.deepEqual(proposals[0].origin, { runId: result.runId, method: "property-reasoning", stage: "invariants", candidate: c.id, candidateStatus: "confirmed", invariant: "I1" });
+    assert.deepEqual(proposals[0].origin, { runId: result.runId, method: "property-reasoning", stage: "invariants", candidate: c.id, candidateStatus: "confirmed", invariant: "I1", occurrence: `${result.runId}/${c.id}` });
     assert.equal(proposals[0].execution, null, "the method never executed it");
     assert.equal(treeHash(ws.dir), before, "a proposal never enters the project by itself");
 
@@ -199,14 +199,18 @@ test("property reasoning: a violated bound invariant is confirmed in a fresh con
     const validation = await regressions.validateProposal(ws.dir, listed, { workDir: path.join(ws.root, "work"), env: ws.env, home: ws.home });
     assert.equal(validation.run.executed, true, validation.run.reason);
     assert.equal(validation.run.outcome, "failed");
-    assert.equal(validation.detectsDefect, true);
+    // The validation appends one attempt, a person's request with no claim: a failure alone never reproduces a defect.
+    assert.equal(validation.attempt.origin, "request");
+    assert.equal(validation.attempt.claim, null);
+    assert.equal(validation.attempt.proposal, `${result.runId}/P1`);
     assert.equal(validation.runtime.mode, "container");
     assert.equal(validation.runtime.image, H.TOOLS_IMAGE_ID);
     assert.equal(validation.run.container.network, "none");
     assert.equal(validation.run.container.readOnlyTree, true);
-    assert.deepEqual(H.replayedTests(ws).map((r) => r.recording), ["paginate-bound-too-large"]);
-    const [container] = H.testContainers(ws);
-    assert.ok(container.mounts.every((m) => !String(m.src).startsWith(ws.dir)), "the project folder is never mounted");
+    // The run's validation step ran it first (standard rigor validates a proposal linked to an important occurrence).
+    assert.deepEqual(regressions.attemptsOf(result.runDir).map((a) => a.origin), ["review", "request"]);
+    assert.deepEqual(H.replayedTests(ws).map((r) => r.recording), ["paginate-bound-too-large", "paginate-bound-too-large"]);
+    for (const container of H.testContainers(ws)) assert.ok(container.mounts.every((m) => !String(m.src).startsWith(ws.dir)), "the project folder is never mounted");
     assert.equal(treeHash(ws.dir), before);
   } finally {
     ws.cleanup();
@@ -301,7 +305,7 @@ test("post-patch validation: the reproducer fails before and passes after the pa
     assert.match(ex.before.output, /not ok 1/);
     assert.doesNotMatch(ex.before.output, new RegExp(ws.root.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")), "fixture paths are not kept");
     // The reproducer the model wrote, observed failing before and passing after, is a proposal with that evidence.
-    const [p] = regressions.readRunProposals(result.runDir);
+    const [p] = regressions.readRunProposals(result.runDir).proposals;
     assert.equal(p.origin.method, "post-patch-validation");
     assert.deepEqual([p.execution.before.outcome, p.execution.after.outcome], ["failed", "passed"]);
     assert.equal(result.decision, "passed");
@@ -351,7 +355,7 @@ test("post-patch validation never claims a reproduction without execution: a rep
     assert.equal(v.before.outcome, "error");
     assert.equal(v.reproduced, false);
     assert.equal(v.fixed, false);
-    assert.equal(first.investigation.candidates[0].details.kind, "not-reproduced");
+    assert.deepEqual([first.investigation.candidates.length, v.outcome.original, v.outcome.because], [0, "unknown", "no-case-collected"], "no verdict: nothing is claimed, the original stays an open question");
     assert.notEqual(first.result.decision, "passed");
 
     // No container engine: the method does not apply, with the engine's own code; nothing is sent, nothing is claimed.

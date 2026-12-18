@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import { SEMANTIC_MASCOTS, mascotForStage, projectSemanticMascots } from "../dist/core/semantic-mascots/index.js";
 import { MASCOT_DOMAINS } from "../dist/core/mascots/index.js";
 import { SECURITY_AUDIT_STAGES } from "../dist/core/semantic-modules/cloudflare/index.js";
-import { registeredInvestigationModules } from "../dist/core/semantic-modules/index.js";
+import { investigationModuleFor, registeredInvestigationModules } from "../dist/core/semantic-modules/index.js";
 import { SEMANTIC_MASCOT_IDS, SEMANTIC_MASCOT_MODELS, SEMANTIC_MASCOT_STATES } from "../ui/src/mascots/semantic/catalog.js";
 
-const stage = (id, state, extra = {}) => ({ id, state, required: true, ...extra });
+// A run's module stages carry their module id (`security-audit/hunting`).
+const stage = (id, state, extra = {}) => ({ id: `security-audit/${id}`, state, required: true, ...extra });
 
 test("the projection exposes only the six AI mascots, never a Quality domain", () => {
   const ids = Object.values(SECURITY_AUDIT_STAGES);
@@ -18,8 +19,10 @@ test("the projection exposes only the six AI mascots, never a Quality domain", (
   assert.deepEqual(Object.keys(SEMANTIC_MASCOT_MODELS), [...SEMANTIC_MASCOTS]);
   assert.deepEqual([...SEMANTIC_MASCOT_STATES], ["waiting", "working", "done", "incomplete", "failed", "cancelled"]);
   assert.ok(!JSON.stringify(snap).match(new RegExp(`"(${MASCOT_DOMAINS.join("|")})"`)));
-  for (const entry of registeredInvestigationModules()) assert.ok(entry.methodId);
-  for (const s of registeredInvestigationModules().flatMap((e) => e.module?.stages ?? [])) assert.ok(SEMANTIC_MASCOTS.includes(mascotForStage(s)));
+  for (const entry of registeredInvestigationModules()) {
+    assert.ok(entry.methodId);
+    for (const s of investigationModuleFor([entry.methodId]).stages) assert.ok(SEMANTIC_MASCOTS.includes(mascotForStage(`${entry.module}/${s.id}`)), `${entry.module}/${s.id}`);
+  }
 });
 
 test("states are truthful: waiting, working, done, incomplete, failed", () => {
@@ -38,6 +41,17 @@ test("states are truthful: waiting, working, done, incomplete, failed", () => {
   assert.equal(stale.trace, "incomplete"); assert.equal(stale.verdict, "incomplete");
   // no stage reported at all: incomplete, not done, the host phases included
   assert.deepEqual(new Set(Object.values(by([]))), new Set(["incomplete"]));
+});
+
+test("a model phase with no stage of the method does not apply once the run stops; host phases always apply", () => {
+  const S = SECURITY_AUDIT_STAGES;
+  const applies = (stages, opts = {}) => Object.fromEntries(projectSemanticMascots({ stages, ...opts }).mascots.map((m) => [m.mascot, m.applies]));
+  // Settled with no reconnaissance stage: Atlas is not part of what ran, the state rules of the others are unchanged.
+  assert.deepEqual(applies([stage(S.hunt, "completed"), stage(S.refute, "completed")]), { atlas: false, trace: true, verdict: true, fit: true, seal: false, folio: true });
+  // While the run goes, every phase still applies (a stage may yet start).
+  assert.ok(Object.values(applies([stage(S.hunt, "running")], { running: true })).every(Boolean));
+  // No stage at all: nothing to tell a missing phase from one the method lacks, so every phase applies.
+  assert.ok(Object.values(applies([])).every(Boolean));
 });
 
 test("a cancelled run never shows a mascot as done", () => {

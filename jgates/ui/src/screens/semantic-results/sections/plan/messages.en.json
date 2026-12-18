@@ -1,0 +1,18 @@
+{
+  "semev_plan_key": "guarantee {key}",
+  "semev_plan_uncertain_label": "Uncertain",
+  "semev_plan_actor": "Who acts",
+  "semev_plan_trigger": "Trigger",
+  "semev_plan_prior": "State before",
+  "semev_plan_forbidden_label": "Must never happen",
+  "semev_plan_refuted_by": "Refuted by",
+  "semev_plan_classes_label": "Failure classes for this guarantee",
+  "semev_plan_challenges_label": "Challenges of the candidates that name this guarantee",
+  "semev_plan_gap_state_omitted": "Not answered",
+  "semev_plan_gap_state_dropped": "Malformed",
+  "semev_plan_gap_candidate": "candidate {candidate}",
+  "semev_plan_gaps_next": "Run the review again to ask them again.",
+  "semev_plan_run": "Review {run}",
+  "semev_plan_empty": "The planning stated no guarantee for this review. The questions it left unanswered are listed below; run the review again to ask them again.",
+  "semev_plan_finding": "Guarantee it breaks:"
+}

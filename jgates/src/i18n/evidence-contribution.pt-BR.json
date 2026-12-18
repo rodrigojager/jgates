@@ -1,0 +1,18 @@
+{
+  "semev_contribution_title": "Avaliação da contribuição",
+  "semev_contribution_fact": "{count} de {of, plural, one {# achado} other {# achados}} atribuídos à mudança",
+  "semev_contribution_advisory": "Avaliação da contribuição (consultiva): não muda o veredito nem a decisão acima. O que não foi avaliado não está aprovado.",
+  "semev_contribution_ends": "Mudança de {base} ({baseCommit}) até {head}.",
+  "semev_contribution_dirty": "Alterações locais ainda não confirmadas foram aplicadas sobre o head.",
+  "semev_contribution_counts": "{related, plural, one {# achado} other {# achados}} atribuídos à mudança, {unattributed, plural, one {# achado} other {# achados}} não atribuídos a ela (herdados, movidos ou indeterminados), {optional, plural, one {# melhoria opcional} other {# melhorias opcionais}}.",
+  "semev_contribution_related_list": "Atribuídos à mudança: {refs}",
+  "semev_contribution_unattributed_list": "Não atribuídos à mudança: {refs}",
+  "semev_contribution_optional_list": "Opcionais, a mudança não precisa deles: {refs}",
+  "semev_contribution_notrun_line": "Não executado: {what} ({reason}).",
+  "semev_contribution_notrun_project_checks": "os testes, builds e verificações obrigatórias do próprio projeto",
+  "semev_contribution_notrun_quality_checks": "as verificações de Qualidade do JGates",
+  "semev_contribution_notrun_recommended_context": "os arquivos relacionados que os limites de contexto deixaram de fora",
+  "semev_contribution_reason_standalone": "uma avaliação de contribuidor executa só a revisão com IA; execute-os como o projeto pede antes de entregar a mudança",
+  "semev_contribution_reason_no_quality_run": "nenhuma execução de Qualidade foi anexada a esta revisão",
+  "semev_contribution_reason_outside_limits": "aumente os limites de contexto do escopo para incluí-los"
+}

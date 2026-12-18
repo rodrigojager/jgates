@@ -12,6 +12,7 @@ import { projectSemanticMascots, type SemanticMascotSnapshot, type SemanticStage
 import { EXECUTION_FILE, INELIGIBLE_SEED_METHODS, REPRODUCTION_METHOD, runnerForSource } from "../../core/semantic-modules/reproduction/index.js";
 import { DEPENDENCY_DEPLOYMENT_METHOD, DEPENDENCY_DEPLOYMENT_REPORT } from "../../core/semantic-modules/dependency-deployment/index.js";
 import { headlineOf } from "../../core/semantic/final-report.js";
+import { RUN_OPTIONS } from "../../core/semantic/run-options.js";
 import { FINDING_ID_PATTERN, SEMANTIC_RUN_ID_PATTERN, buildSemanticPlan, explanationOf, findSelection, resolvedFindings, readSemanticRun, reproductionOf, resolveQualityRun, resumeAvailability, semanticMethodCatalog, type RunReproduction, type SemanticRunView } from "../../core/semantic/index.js";
 import { SCOPE_LEDGER_FILE, SCOPE_RECORD_FILE, SEMANTIC_PURPOSES, SEMANTIC_RIGORS, type SemanticPurpose } from "../../core/semantic-scope/index.js";
 import { SEQUENCE_ID_PATTERN, readSequence } from "../../core/sequence/index.js";
@@ -73,8 +74,6 @@ export function semanticStagesOf(view: SemanticRunView): SemanticStageInput[] {
       id: moduleId && !String(s.id).includes("/") ? `${moduleId}/${String(s.id)}` : String(s.id),
       state: String(s.state),
       ...(typeof s.required === "boolean" ? { required: s.required } : {}),
-      ...(typeof s.role === "string" ? { role: s.role } : {}),
-      ...(s.verify === true || s.mode === "verify" ? { verify: true } : {}),
     }));
   const out: SemanticStageInput[] = [];
   for (const step of steps) {
@@ -209,7 +208,7 @@ export function semanticReportOf(view: SemanticRunView, reproduction: RunReprodu
   }
   // Each finding with its candidate ID and its confirmation resolved against the reproduction runs: the same
   // resolution the final report and its exports use (core/semantic resolvedFindings).
-  const findings = resolvedFindings(view, reproduction).map(({ finding: f, candidateId, recorded, confirmation, link }) => {
+  const findings = resolvedFindings(view, reproduction).map(({ finding: f, candidateId, ref, recorded, confirmation, link }) => {
     const file = typeof f.path === "string" ? f.path : null;
     // Whether a test runner of the container recipes runs the file (host-only: a name check, no engine call).
     const runner = file ? runnerForSource(file) : null;
@@ -225,6 +224,8 @@ export function semanticReportOf(view: SemanticRunView, reproduction: RunReprodu
       path: typeof f.path === "string" ? f.path : null,
       line: typeof f.line === "number" ? f.line : null,
       candidateId,
+      // The occurrence the evidence of the review shows for this finding (null: the conclusion linked no candidate).
+      ref,
       reproduction: link ? { state: link.state, reason: link.reason, detail: link.detail, reproductionRunId: link.reproductionRunId, record: link.record, proposal: link.proposal } : { state: "none", reason: null, detail: null, reproductionRunId: null, record: null, proposal: null },
     };
   });
@@ -267,6 +268,9 @@ export function semanticReportOf(view: SemanticRunView, reproduction: RunReprodu
     purpose: typeof plan?.purpose === "string" ? plan.purpose : null,
     rigor: typeof plan?.rigor === "string" ? plan.rigor : null,
     methods: result?.semanticRun?.methods ?? [],
+    // The run options the run used, with their origin and what of the policy was not applied: as its result recorded
+    // them, or as its plan resolved them while it runs.
+    effectiveOptions: list(result?.semanticRun?.effectiveOptions ?? plan?.effectiveOptions).filter(isRec).map((o) => ({ id: String(o.id ?? ""), value: String(o.value ?? ""), origin: String(o.origin ?? "default"), locked: typeof o.locked === "string" ? o.locked : null, notApplied: typeof o.notApplied === "string" ? o.notApplied : null })),
     provider: view.provider,
     model: view.model,
     mode: typeof planScope?.mode === "string" ? planScope.mode : null,
@@ -368,6 +372,12 @@ export const routes: RouteDefinition[] = [
           ready: plan.ready,
           blockers: plan.blockers,
           latestQualityRun: latest?.runId ?? null,
+          // Every run option with what a request inherits in this workspace: the value, its origin (policy, project or
+          // default), why the policy fixes it, and the values a request may choose.
+          runOptions: RUN_OPTIONS.map((spec) => {
+            const effective = plan.effectiveOptions.find((o) => o.id === spec.id);
+            return { ...spec, value: effective?.value ?? spec.defaults[plan.rigor], origin: effective?.origin ?? "default", locked: effective?.locked ?? null, allowed: effective?.allowed ?? [...spec.values] };
+          }),
         },
       };
     },

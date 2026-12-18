@@ -10,15 +10,38 @@ Quality, cada mascote tem como título o que faz (a sua fase), com o seu status 
 
 | Mascote | Fase | Etapas que mostra |
 |---|---|---|
-| Atlas (bússola) | Reconhecimento: mapear o código, suas superfícies e fronteiras de confiança, e planejar a cobertura | `reconnaissance`, `coverage-planning`, `evidence-planning`, `semantic-context` |
-| Trace (lupa-serpente) | Caça guiada pela cobertura: caçar candidatos e achar as lacunas de cobertura | `hunting`, `coverage-critic`, `coverage-pass`, `hunt`, `semantic-review` |
-| Verdict (martelo de juiz) | Validação dos candidatos: tentar refutar cada candidato pelo código-fonte | `refutation`, `challenge`, `validate` |
-| Fit (caixa de encaixe) | Saída estruturada: registros no formato do esquema e a conferência do registro de cobertura | `structured-output`, ou nenhuma (feita pelo JGates) |
-| Seal (carimbo) | Verificação independente: reconferir os registros finais em contexto novo | `verification` |
-| Folio (prancheta de relatório) | Relatório neutro quanto ao alvo: o relatório legível a partir dos registros verificados | `reporting`, `report`, ou nenhuma (feita pelo JGates) |
+| Atlas (bússola) | Reconhecimento: mapear o código, suas superfícies e fronteiras de confiança, e planejar a cobertura | `semantic-context`; a etapa de um método que mapeia ou faz a triagem antes da caça (veja a tabela abaixo) |
+| Trace (lupa-serpente) | Caça guiada pela cobertura: caçar candidatos e achar as lacunas de cobertura | as etapas de caça, `coverage-pass`; `semantic-review` quando a execução não registrou nenhuma etapa própria |
+| Verdict (martelo de juiz) | Validação dos candidatos: tentar refutar cada candidato pelo código-fonte | as etapas que julgam cada candidato em contexto novo |
+| Fit (caixa de encaixe) | Saída estruturada: registros no formato do esquema e a conferência do registro de cobertura | nenhuma (feita pelo JGates) |
+| Seal (carimbo) | Verificação independente: reconferir os registros finais em contexto novo | as etapas de verificação |
+| Folio (prancheta de relatório) | Relatório neutro quanto ao alvo: o relatório legível a partir dos registros verificados | nenhuma (feita pelo JGates) |
 
-Cada etapa pertence a exatamente um mascote. O id da etapa é lido sem o prefixo do módulo (`security-audit/hunting`
-vira `hunting`).
+Cada etapa pertence a exatamente um mascote, listada pelo id completo, `<módulo>/<etapa>` (`SEMANTIC_STAGE_MASCOTS` em
+`jgates/src/core/semantic-mascots/index.ts`). Dois métodos podem dar o mesmo id a trabalhos diferentes: a `triage` da
+revisão diferencial explora a mudança (Atlas), a `triage` da análise de variantes julga cada variante (Verdict). O
+prefixo do módulo as distingue, e nenhum id de etapa é renomeado.
+
+| Método (módulo) | Atlas | Trace | Verdict | Seal |
+|---|---|---|---|---|
+| Auditoria de segurança (`security-audit`) | `reconnaissance`, `coverage-planning` | `hunting`, `coverage-critic`, `coverage-pass` | `refutation` | `verification` |
+| Revisão geral (`general-review`) | `evidence-planning` | `hunting`, `coverage-pass` | `challenge` | |
+| Revisão diferencial (`differential-review`) | `triage` | `analysis`, `coverage-pass` | `challenge` | |
+| Entre componentes (`cross-component`) | `boundary-map` | `chain-hunt` | `chain-challenge` | |
+| Análise de variantes (`variant-analysis`) | `root-cause` | `sweep` | `triage` | |
+| Raciocínio por propriedades (`property-reasoning`) | | `invariants` | `falsify` | |
+| Confirmação por reprodução (`confirm-by-reproduction`), validação pós-correção (`post-patch-validation`) | | `reproducer` | `assessment` | |
+| Padrões inseguros (`insecure-defaults`) | `recon` | `sweep`, `coverage-pass` | | `verify` |
+| Avaliação da cadeia de suprimentos (`supply-chain-assessment`) | | `interpret` | | `verify` |
+| Revisão ASVS (`asvs-review`) | | `requirement-review` | `requirement-validation` | |
+| Contexto de implantação das dependências (`dependency-deployment`) | | `deployment-trace` | | `deployment-verification` |
+| Investigação limitada do executor (`investigation`) | | `hunt` | `validate` | |
+
+Toda etapa listada tem nome em inglês e em português (`semrun_stage_<módulo>_<etapa>`, senão `semrun_stage_<etapa>`, em
+`jgates/src/i18n/semantic-report.*.json`), o mesmo nas telas e no terminal: a faixa, os cartões de fase e o relatório do
+terminal nunca mostram o id cru de uma etapa de um método embutido. Uma etapa nova de um módulo é listada em
+`SEMANTIC_STAGE_MASCOTS`, recebe nome nos dois catálogos e entra neste documento nas duas línguas na mesma mudança;
+`jgates/tests/semantic-stage-listing.test.js` falha com uma etapa sem mascote ou sem nome.
 
 ## De onde vem o agrupamento
 
@@ -26,22 +49,25 @@ vira `hunting`).
   mascotes são as suas seis fases. O reconhecimento e o plano de cobertura (a síntese da fase 1) são o Atlas; a onda de
   caça e o seu crítico de cobertura são a fase 2, o Trace; a refutação por candidato é a fase 3, o Verdict; a verificação
   reconfere cada registro mantido em contexto novo, fase 5, o Seal. As fases 4 (saída estruturada) e 6 (relatório) são
-  código do JGates (ele valida e grava os registros e depois gera os relatórios), então o Fit e o Folio em geral não têm
-  etapa de modelo.
-- **Revisão geral** (as três etapas do módulo dela, `jgates/src/core/semantic-modules/general-review`):
+  código do JGates (ele valida e grava os registros e depois gera os relatórios), então o Fit e o Folio não têm etapa de
+  modelo.
+- **Revisão geral** (as etapas do módulo dela, `jgates/src/core/semantic-modules/general-review`):
   `evidence-planning` lê os assuntos e planeja o que cada dimensão precisa examinar (Atlas), `hunting` testa as
-  hipóteses planejadas contra o código e reporta candidatos (Trace), e `challenge` julga cada candidato em contexto
-  novo (Verdict). Ela não tem verificação independente.
+  hipóteses planejadas contra o código e reporta candidatos e `coverage-pass` lê o que ficou sem ler (Trace), e
+  `challenge` julga cada candidato em contexto novo (Verdict). Ela não tem verificação independente.
+- **Os outros métodos** seguem a mesma divisão: a etapa que mapeia ou faz a triagem antes da caça é o Atlas, a etapa que
+  caça, varre, interpreta ou escreve o teste de reprodução é o Trace, a etapa que contesta, tenta refutar ou avalia cada
+  candidato em contexto novo é o Verdict, e uma etapa que reconfere os registros decididos em contexto novo é o Seal.
 - **Toda execução** começa pela etapa que prepara o escopo, `semantic-context` (Atlas). As etapas do método ocupam o
   lugar da etapa de revisão, `semantic-review`, que vai para o Trace quando a execução não registrou nenhuma etapa
-  própria. `hunt` (Trace) e `validate` (Verdict) são as duas etapas do módulo de investigação genérico do executor, que
-  nenhum dos métodos listados usa.
-- Um id de etapa que não está na lista também recebe um mascote, o da fase mais próxima: etapa em modo de verificação ou id
-  de verificação vai para o Seal, id de relatório/resumo para o Folio, id de saída/formato/esquema/registro para o Fit,
-  etapa `validate` ou id de refutação/crítica para o Verdict, id sobre reconhecimento/plano/contexto/escopo para o Atlas, o
-  resto para o Trace. Um módulo novo aparece sem mudança de código.
+  própria.
+- Nenhum mascote é deduzido do nome de uma etapa. Um id de etapa que não está na lista não pertence a nenhum mascote:
+  não aparece sob nenhum, e o Fit e o Folio não ficam como concluídos enquanto a execução tiver um. Nenhuma etapa
+  embutida tem um id assim.
 - Execuções guardadas com os quatro primeiros mascotes (`scout`, `tracker`, `challenger`, `verifier`) continuam legíveis:
   esses ids viram Atlas, Trace, Verdict e Seal.
+- O resumo de uma revisão inacabada lê o mascote da etapa em que o orçamento acabou, com o seu módulo: orçamento gasto
+  numa etapa do Verdict ou do Seal deixa trabalho de confirmação inacabado.
 
 ## Estados
 
@@ -52,9 +78,13 @@ nem o movimento são o único sinal.
 
 - `concluído` exige todas as etapas do mascote completas. Etapa ausente, orçamento esgotado ou etapa não executada mostram
   `incompleto`; etapa inválida, com tempo esgotado ou com erro mostra `falhou`.
-- Uma fase sem etapa própria aguarda enquanto a execução roda. Quando a execução para, uma fase de modelo sem etapa fica
-  `incompleto` (não aconteceu, como a verificação numa revisão geral), enquanto o Fit e o Folio, feitos pelo JGates
-  depois das etapas de modelo, ficam `concluído` quando todas as etapas da execução terminaram e `incompleto` se não.
+- Uma fase sem etapa própria aguarda enquanto a execução roda. Quando a execução para, uma fase de modelo sem etapa não
+  faz parte deste método (como a verificação numa revisão geral): o cartão dela continua, diz "Não faz parte deste
+  método" no tom neutro, e a fase fica fora da contagem "N de M revisões" do relatório final em vez de baixá-la. O Fit e
+  o Folio, feitos pelo JGates depois das etapas de modelo, ficam `concluído` quando todas as etapas da execução
+  terminaram e `incompleto` se não.
+- Uma execução cancelada ou não executada mantém o seu estado em todos os mascotes, inclusive numa fase que o método não
+  tem.
 - Uma execução que não está mais rodando nunca deixa um mascote aguardando ou trabalhando.
 - Uma execução cancelada nunca mostra um mascote como concluído: etapas que terminaram antes do cancelamento mostram
   `incompleto` (a evidência é mantida, a execução não está completa) e as demais mostram `cancelado`.

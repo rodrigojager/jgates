@@ -73,7 +73,7 @@ test("the root package declares the runtime dependencies of jgates, for an insta
   };
   if (BUILT) walk(path.join(ROOT, "jgates", "dist"));
   const used = new Set();
-  for (const text of source) for (const m of text.matchAll(/from "((?:@[^/"]+\/)?[^./"][^/"]*)(?:\/[^"]*)?"/g)) if (!m[1].startsWith("node:")) used.add(m[1]);
+  for (const text of source) for (const m of text.matchAll(/^\s*(?:import|export)\b[^;"]*?\bfrom\s*"((?:@[^/"]+\/)?[^./"][^/"]*)(?:\/[^"]*)?"/gm)) if (!m[1].startsWith("node:")) used.add(m[1]);
   for (const name of used) assert.ok(root.dependencies?.[name], `${name} is imported by jgates/dist but missing in the root dependencies`);
   for (const [name, range] of Object.entries(root.dependencies ?? {})) assert.equal(jgates.dependencies[name], range, `${name} range differs from jgates/package.json`);
 });

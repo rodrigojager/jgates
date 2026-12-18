@@ -14,19 +14,30 @@
 // dimension, a candidate or the evidence of a verdict; the files a plan says a dimension needs are not read files. The
 // same module runs in every scope mode (full-recommended, selected, incremental): the scope decides the subjects,
 // never the dimensions.
+//
+// Behavioral questions (questions/, one file per question) ride on the planning, hunting and challenge artifacts under
+// one key, `behavior`: the brief of each context asks the questions of its stage, and each answer is recorded as
+// answered, omitted or dropped. A missing or malformed answer never makes an artifact invalid; the dimensions alone
+// decide whether the review is complete. finalize gathers every answer in BEHAVIOR_FILE.
 import fs from "node:fs";
 import path from "node:path";
 import { normalizeScopePath } from "../../semantic-scope/index.js";
-import type { ArtifactCheck, ArtifactCheckContext, ArtifactCandidate, FindingSeverity, InvestigationModule, ModuleBriefInput, ModuleFinalizeInput, ModuleFinalizeOutput } from "../../semantic-executor/index.js";
+import type { ArtifactCheck, ArtifactCheckContext, ArtifactCandidate, FindingSeverity, InvestigationModule, ModuleBriefInput, ModuleFinalizeInput, ModuleFinalizeOutput, ModuleRunFacts } from "../../semantic-executor/index.js";
 import type { ModuleApplicability, ModuleApplicabilityInput } from "../../semantic-executor/index.js";
-import { FINDING_SEVERITIES, SEVERITY_SHAPE } from "../../semantic-executor/index.js";
+import { FINDING_SEVERITIES, SEVERITY_SHAPE, VERDICT_SHAPE } from "../../semantic-executor/index.js";
 import { coveragePassRecord, coveragePassStage } from "../complementary/coverage-pass.js";
+import { checkVerdict, isObj } from "../complementary/shared.js";
 import { candidateChangeBrief, changesBrief, changesOf, reviewChanges } from "./changes.js";
+import { plannedGuarantees } from "./questions/guarantee.js";
+import { REVIEW_QUESTIONS, STAGE_IDS, type BehaviorRecord, type QuestionContext, type QuestionStage } from "./questions/index.js";
+import { linkVariants, settleVariants } from "./questions/variants.js";
 
 export const GENERAL_REVIEW_METHOD = "general-review";
 export const GENERAL_REVIEW_MODULE_ID = "general-review";
 export const COVERAGE_FILE = "evidence/general-review/dimension-coverage.json";
-export const STAGES = { plan: "evidence-planning", hunt: "hunting", challenge: "challenge" } as const;
+/** Every answer of the behavioral questions, by stage (the challenge by candidate). */
+export const BEHAVIOR_FILE = "evidence/general-review/behavior.json";
+export const STAGES = STAGE_IDS;
 
 export interface Dimension {
   id: string;
@@ -113,11 +124,69 @@ export function checkCriteria(text: string): string[] {
   return [`it does not name the dimension id${missing.length > 1 ? "s" : ""} ${missing.join(", ")}; the six ids are fixed, because the answers of the review are checked against them (${DIMENSIONS.map((d) => d.id).join(", ")})`];
 }
 
-const PLAN_SHAPE = `{"summary": "what the subjects are and how you will review them", "files_read": ["every file you read in this stage, and only those"], "dimensions": [{"id": "${DIMENSIONS.map((d) => d.id).join("|")}", "files": ["workspace-relative paths to read for this dimension"], "hypotheses": ["a focused, falsifiable suspicion to test in this dimension"], "not_applicable": "optional: why the dimension needs no examination here"}]}`;
-const HUNT_SHAPE = `{"summary": "...", "dimensions": [{"id": "<dimension id>", "state": "examined|pending", "reviewed_paths": ["files you actually read for it"], "checks": ["what you verified and what you found"], "reason": "required when pending: what stopped you"}], "candidates": [{"title": "...", "path": "...", "line": 12, "severity": "${SEVERITY_SHAPE}", "category": "<dimension id>", "rationale": "...", "hypothesis": "the planned hypothesis it tests"}], "gaps": [{"path": "optional", "reason": "..."}]}`;
+/** A stage's artifact shape with its `behavior` key: the shape of every question that has a part in the stage. */
+function withBehavior(shape: string, stage: QuestionStage): string {
+  const parts = REVIEW_QUESTIONS.flatMap((q) => (q[stage] ? [`"${q.id}": ${q[stage]!.shape}`] : []));
+  return parts.length === 0 ? shape : `${shape.slice(0, -1)}, "behavior": {${parts.join(", ")}}}`;
+}
+
+const PLAN_BASE_SHAPE = `{"summary": "what the subjects are and how you will review them", "files_read": ["every file you read in this stage, and only those"], "dimensions": [{"id": "${DIMENSIONS.map((d) => d.id).join("|")}", "files": ["workspace-relative paths to read for this dimension"], "hypotheses": ["a focused, falsifiable suspicion to test in this dimension"], "not_applicable": "optional: why the dimension needs no examination here"}]}`;
+const HUNT_BASE_SHAPE = `{"summary": "...", "dimensions": [{"id": "<dimension id>", "state": "examined|pending", "reviewed_paths": ["files you actually read for it"], "checks": ["what you verified and what you found"], "reason": "required when pending: what stopped you"}], "candidates": [{"title": "...", "path": "...", "line": 12, "severity": "${SEVERITY_SHAPE}", "category": "<dimension id>", "rationale": "...", "hypothesis": "the planned hypothesis it tests", "guarantee_key": "optional: the key of the planned guarantee it breaks"}], "gaps": [{"path": "optional", "reason": "..."}]}`;
+const PLAN_SHAPE = withBehavior(PLAN_BASE_SHAPE, "plan");
+const HUNT_SHAPE = withBehavior(HUNT_BASE_SHAPE, "hunt");
+const CHALLENGE_SHAPE = withBehavior(VERDICT_SHAPE, "challenge");
 const COVERAGE_CANDIDATE_SHAPE = `{"title": "...", "path": "...", "line": 12, "severity": "${SEVERITY_SHAPE}", "category": "<dimension id>", "rationale": "..."}`;
 
 const str = (v: unknown, max: number): string => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
+
+/** What the questions vary on in this run (a direct validation call, which has no run, gets the defaults). */
+function questionContext(run: Pick<ModuleRunFacts, "rigor" | "scope" | "inputs"> | undefined): QuestionContext {
+  const assessment = str(run?.inputs?.assessment, 40);
+  return { rigor: run?.rigor ?? "standard", incremental: run?.scope.resolution.mode === "incremental", assessment: assessment === "" ? "ordinary" : assessment };
+}
+
+/** The questions a stage asks in this run, worded for its brief (null when it asks none). */
+function behaviorBrief(stage: QuestionStage, q: QuestionContext): string | null {
+  const asked = REVIEW_QUESTIONS.flatMap((question) => {
+    const text = question[stage]?.instructions(q) ?? null;
+    return text === null ? [] : [`- ${question.id}: ${text}`];
+  });
+  if (asked.length === 0) return null;
+  return [`Behavior questions of this stage. Answer each one under behavior.<id> of your artifact, in the shape it gives; leave out a question this list does not ask. These answers never replace the dimensions.`, ...asked].join("\n");
+}
+
+/**
+ * The `behavior` key of a stage artifact: each question the stage asked, answered (with what its check kept), omitted
+ * or dropped (with the problem). The problems are also pushed to the artifact's own, which stays valid whatever they
+ * are. A question reads the answers of the questions before it in the same artifact through ctx.accepted[stage].
+ */
+function checkBehavior(stage: QuestionStage, value: Record<string, unknown>, ctx: ArtifactCheckContext, problems: string[]): BehaviorRecord {
+  const q = questionContext(ctx.run);
+  if (value.behavior !== undefined && value.behavior !== null && !isObj(value.behavior)) problems.push("behavior must be an object; its questions are recorded as omitted");
+  const raw = isObj(value.behavior) ? value.behavior : {};
+  const records: BehaviorRecord = {};
+  for (const question of REVIEW_QUESTIONS) {
+    const part = question[stage];
+    if (!part || part.instructions(q) === null) continue;
+    const answer = raw[question.id];
+    if (answer === undefined || answer === null) {
+      records[question.id] = { state: "omitted" };
+      continue;
+    }
+    const own: string[] = [];
+    let kept: Record<string, unknown> | null = null;
+    try {
+      kept = part.check(answer, { ...ctx, accepted: { ...(ctx.accepted ?? {}), [STAGE_IDS[stage]]: { behavior: records } } }, own);
+    } catch (error) {
+      own.push(`its check failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    problems.push(...own.map((p) => `behavior.${question.id}: ${p}`));
+    records[question.id] = kept
+      ? { state: "answered", value: kept, ...(own.length > 0 ? { problems: own.slice(0, 20) } : {}) }
+      : { state: "dropped", problem: own.join("; ").slice(0, 1000) || "the answer is malformed" };
+  }
+  return records;
+}
 
 interface PlanEntry {
   id: string;
@@ -130,6 +199,7 @@ interface PlanValue {
   /** The files the planning context says it read (each one checked against what that context could read). */
   filesRead: string[];
   dimensions: PlanEntry[];
+  behavior: BehaviorRecord;
 }
 interface HuntEntry {
   id: string;
@@ -141,6 +211,7 @@ interface HuntEntry {
 interface HuntValue {
   summary: string;
   dimensions: HuntEntry[];
+  behavior: BehaviorRecord;
 }
 
 function checkPlan(value: Record<string, unknown>, ctx: ArtifactCheckContext): ArtifactCheck {
@@ -180,7 +251,7 @@ function checkPlan(value: Record<string, unknown>, ctx: ArtifactCheckContext): A
     if (p && ctx.seen.has(p)) filesRead.push(p);
     else problems.push(`read file ${JSON.stringify(String(f).slice(0, 100))} is dropped: this context never read it`);
   }
-  const accepted: PlanValue = { summary, filesRead: [...new Set(filesRead)], dimensions };
+  const accepted: PlanValue = { summary, filesRead: [...new Set(filesRead)], dimensions, behavior: checkBehavior("plan", value, ctx, problems) };
   return { ok: true, problems, value: accepted as unknown as Record<string, unknown>, examined: accepted.filesRead };
 }
 
@@ -217,6 +288,7 @@ function checkHunt(value: Record<string, unknown>, ctx: ArtifactCheckContext): A
     entries.set(id, { id, state, reviewedPaths: [...new Set(reviewed)], checks, reason: state === "pending" ? reason : null });
   }
   const candidates: ArtifactCandidate[] = [];
+  const guaranteeKeys = new Set(plannedGuarantees(ctx.accepted).map((g) => g.key));
   for (const raw of Array.isArray(value.candidates) ? value.candidates : []) {
     const c = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
     if (!c) {
@@ -243,15 +315,33 @@ function checkHunt(value: Record<string, unknown>, ctx: ArtifactCheckContext): A
     }
     // A finding in a dimension counts as work in it only when the dimension itself was examined.
     if (entries.get(dimension)?.state !== "examined") problems.push(`the candidate at ${p} belongs to ${dimension}, which this context did not report examined; it is kept and its validation decides`);
-    candidates.push({ title, path: p, line, severity, category: dimension, rationale, details: { dimension, hypothesis: str(c.hypothesis, 300) } });
+    // A candidate may name the planned guarantee it breaks; a key the plan did not state is left out, never the candidate.
+    const named = str(c.guarantee_key, 60).toLowerCase();
+    if (named !== "" && !guaranteeKeys.has(named)) problems.push(`the candidate at ${p} names ${JSON.stringify(named)}, which is not a guarantee of the plan; it is kept without it`);
+    const guarantee = named !== "" && guaranteeKeys.has(named) ? { guarantee_key: named } : {};
+    candidates.push({ title, path: p, line, severity, category: dimension, rationale, details: { dimension, hypothesis: str(c.hypothesis, 300), ...guarantee } });
   }
   for (const g of Array.isArray(value.gaps) ? value.gaps : []) {
     const reason = str((g as Record<string, unknown> | null)?.reason, 400);
     if (reason !== "") gaps.push({ reason });
   }
-  const accepted: HuntValue = { summary, dimensions: DIMENSIONS.map((d) => entries.get(d.id)).filter((e): e is HuntEntry => !!e) };
+  const accepted: HuntValue = { summary, dimensions: DIMENSIONS.map((d) => entries.get(d.id)).filter((e): e is HuntEntry => !!e), behavior: checkBehavior("hunt", value, ctx, problems) };
   const examined = [...new Set([...entries.values()].filter((e) => e.state === "examined").flatMap((e) => e.reviewedPaths))];
-  return { ok: true, problems, value: accepted as unknown as Record<string, unknown>, candidates, examined, gaps };
+  // The variants answer names candidates by position: it is linked to them, and an affected sibling becomes its own candidate.
+  const linked = linkVariants(value.candidates, candidates, accepted.behavior, problems);
+  return { ok: true, problems, value: accepted as unknown as Record<string, unknown>, candidates: linked, examined, gaps };
+}
+
+/**
+ * The challenge verdict: the shared verdict check (the challenge does not correct severity), with the stage's behavior
+ * answers as its extra fields (kept with the candidate under details.verdict). A malformed answer is recorded, never a
+ * reason to refuse the verdict.
+ */
+function checkChallenge(value: Record<string, unknown>, ctx: ArtifactCheckContext): ArtifactCheck {
+  const asked: string[] = [];
+  const behavior = checkBehavior("challenge", value, ctx, asked);
+  const check = checkVerdict({ ...value, severity: undefined }, ctx, () => ({ behavior }));
+  return check.ok ? { ...check, problems: asked } : check;
 }
 
 /**
@@ -265,28 +355,73 @@ function applicability(input: ModuleApplicabilityInput): ModuleApplicability {
   return {
     applicable: true,
     inputs: { reviewChanges: changes },
-    record: { reviewChanges: { baseline: changes.baseline, changed: changes.changes.map((c) => c.path), removedFiles: changes.removedFiles, skipped: changes.skipped } },
+    record: {
+      reviewChanges: {
+        baseline: changes.baseline,
+        changed: changes.changes.map((c) => c.path),
+        removedFiles: changes.removedFiles,
+        skipped: changes.skipped,
+        // The line facts the attribution of a finding is checked against (core/semantic-contributor/attribution.ts); no removed text.
+        subjects: changes.changes.map(({ path, change, previous_path, added_lines, changed_functions, callers }) => ({ path, change, ...(previous_path ? { previous_path } : {}), added_lines, changed_functions, callers })),
+      },
+    },
   };
 }
 
-/** Host facts only: the scope mode, the accepted plan and what changed. The criteria are the module's, not the brief's. */
+/** The answers a plan gave, for the hunting brief: only the answered ones, as the host kept them. */
+function answeredBehavior(behavior: BehaviorRecord | undefined): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(behavior ?? {}).flatMap(([id, r]) => (r.state === "answered" ? [[id, r.value]] : [])));
+}
+
+/**
+ * Host facts (the scope mode, the accepted plan and what changed) and the behavior questions of the stage. The criteria
+ * are the module's, not the brief's; the questions ride in the brief so that a project's own criteria never remove them.
+ */
 function brief(input: ModuleBriefInput): string | null {
   const changes = changesOf(input.inputs);
+  const q = questionContext({ rigor: input.rigor, scope: input.scope, inputs: input.inputs });
+  const join = (parts: Array<string | null>): string | null => {
+    const kept = parts.filter((p): p is string => p !== null && p !== "");
+    return kept.length === 0 ? null : kept.join("\n\n");
+  };
   if (input.stage.id === STAGES.plan) {
-    return [
+    return join([
       `Scope mode: ${input.scope.resolution.mode}. The dimensions are the same in every scope mode; the scope only decides which files are subjects.`,
-      ...(changes ? ["", changesBrief(changes)] : []),
-    ].join("\n");
+      changes ? changesBrief(changes) : null,
+      behaviorBrief("plan", q),
+    ]);
   }
   if (input.stage.id === STAGES.hunt) {
     const plan = input.accepted[STAGES.plan] as unknown as PlanValue | undefined;
-    return [
+    const behavior = answeredBehavior(plan?.behavior);
+    return join([
       plan ? `Evidence plan from the planning stage (host-validated):\n${JSON.stringify(plan.dimensions, null, 1)}` : "There is no accepted evidence plan; decide the hypotheses yourself and say so in the summary.",
-      ...(changes ? ["", changesBrief(changes)] : []),
-    ].join("\n");
+      Object.keys(behavior).length > 0 ? `Behavior the plan stated (host-validated):\n${JSON.stringify(behavior, null, 1)}` : null,
+      changes ? changesBrief(changes) : null,
+      behaviorBrief("hunt", q),
+    ]);
   }
-  if (input.stage.id === STAGES.challenge && input.candidate && changes) return candidateChangeBrief(changes, input.candidate.path);
+  if (input.stage.id === STAGES.challenge && input.candidate) {
+    const key = input.candidate.details?.guarantee_key;
+    const guarantee = typeof key === "string" ? plannedGuarantees(input.accepted).find((g) => g.key === key) : undefined;
+    return join([
+      changes ? candidateChangeBrief(changes, input.candidate.path) : null,
+      guarantee ? `The guarantee the candidate is said to break (from the plan, host-validated):\n${JSON.stringify(guarantee, null, 1)}` : null,
+      behaviorBrief("challenge", q),
+    ]);
+  }
   return null;
+}
+
+/** Every behavior answer of the review: the plan's, the hunt's and the challenge's of each candidate. */
+export function behaviorRecord(input: Pick<ModuleFinalizeInput, "accepted" | "stages">): { plan: BehaviorRecord | null; hunt: BehaviorRecord | null; challenge: Record<string, BehaviorRecord> } {
+  const of = (v: Record<string, unknown> | undefined): BehaviorRecord | null => (v && isObj(v.behavior) ? (v.behavior as BehaviorRecord) : null);
+  const challenge: Record<string, BehaviorRecord> = {};
+  for (const c of input.stages.find((s) => s.id === STAGES.challenge)?.contexts ?? []) {
+    const b = c.candidate ? of(c.accepted) : null;
+    if (c.candidate && b) challenge[c.candidate] = b;
+  }
+  return { plan: of(input.accepted[STAGES.plan]), hunt: of(input.accepted[STAGES.hunt]), challenge };
 }
 
 /** The coverage per dimension, derived only from host-validated artifacts and candidate decisions. */
@@ -340,8 +475,13 @@ function finalize(input: ModuleFinalizeInput): ModuleFinalizeOutput {
     coveragePass: coveragePassRecord(input),
   };
   const examined = dimensions.filter((d) => d.state === "examined").length;
+  const answers = behaviorRecord(input);
+  const behavior = { schemaVersion: 1, kind: "semantic-general-review-behavior", ...answers, hunt: settleVariants(answers.hunt, input.candidates) };
   return {
-    files: [{ path: COVERAGE_FILE, content: `${JSON.stringify(doc, null, 2)}\n` }],
+    files: [
+      { path: COVERAGE_FILE, content: `${JSON.stringify(doc, null, 2)}\n` },
+      { path: BEHAVIOR_FILE, content: `${JSON.stringify(behavior, null, 2)}\n` },
+    ],
     gaps: pending.map((d) => ({ code: "DIMENSION_PENDING", reason: `${String(d.label)} was not examined: ${String(d.reason)}` })),
     report: { dimensions: dimensions.map((d) => ({ id: d.id, state: d.state, ...(d.reason ? { reason: d.reason } : {}) })), examined, pending: pending.length, notApplicable: dimensions.length - examined - pending.length, scopeMode: input.scope.resolution.mode },
     // A review that left a dimension unexamined is not a whole review, whatever the files it read: it never ends approved.
@@ -354,7 +494,7 @@ function finalize(input: ModuleFinalizeInput): ModuleFinalizeOutput {
 export function generalReviewModule(): InvestigationModule {
   return {
     id: GENERAL_REVIEW_MODULE_ID,
-    version: "4",
+    version: "5",
     title: "General review with evidence discipline",
     objective: OBJECTIVE,
     criteria: CRITERIA,
@@ -408,7 +548,7 @@ export function generalReviewModule(): InvestigationModule {
         contexts: "per-candidate",
         instructions:
           "You challenge one candidate that another context reported; you did not produce it and you are free to reject it. Read the code it points to and what decides it (callers, guards, tests). Confirm it only when the code you read shows the problem; reject it when the code you read shows it cannot happen (cite the guard); answer needs-validation when the files you could read do not settle it. Every confirmed or rejected verdict cites evidence you read in this context.",
-        artifact: { kind: "verdict" },
+        artifact: { kind: "custom", shape: CHALLENGE_SHAPE, validate: checkChallenge },
       },
     ],
     brief,

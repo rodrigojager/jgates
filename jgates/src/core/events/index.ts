@@ -18,6 +18,9 @@ export const EVENT_TYPES = [
   "phase-started",
   "phase-finished",
   "cancel-requested",
+  "validation-started",
+  "validation-observed",
+  "validation-ended",
   "run-finished",
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];

@@ -1,0 +1,12 @@
+{
+  "semev_controls_untitled": "Finding without a title",
+  "semev_controls_candidate": "Candidate {candidate} of review {run}",
+  "semev_controls_finding": "Controls:",
+  "semev_controls_list": "Cases a correct fix must keep",
+  "semev_controls_trigger_label": "Trigger",
+  "semev_controls_expected_label": "Expected",
+  "semev_controls_actual_label": "Actual",
+  "semev_controls_missing_label": "Evidence the challenge could not establish",
+  "semev_controls_weaker_label": "Weaker proof: no valid neighbour",
+  "semev_controls_weaker_next": "Reproduce this finding to test it beside a valid case, or check one by hand."
+}

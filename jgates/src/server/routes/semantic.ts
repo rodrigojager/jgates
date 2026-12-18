@@ -12,6 +12,7 @@ import path from "node:path";
 import Ajv2020Module from "ajv/dist/2020.js";
 import { parseDocument } from "yaml";
 import { MODEL_OPTION, REASONING_PROVIDERS, readSemanticState } from "../../adapters/semantic-gate/index.js";
+import { savedRunOptions, type RunOptionSpec } from "../../core/semantic/run-options.js";
 import { readRevision, type YamlEdit } from "../../core/codecs/yaml/index.js";
 import { ROOT_FILE } from "../../core/config/load/index.js";
 import { baseUrlProblem, knownProvider, listProviders, PROVIDERS, publicResolution, resolveProviderSettings } from "../../core/providers/index.js";
@@ -20,8 +21,10 @@ import { HttpError } from "../http.js";
 import { modeOf } from "../policy-mode.js";
 import type { RouteDefinition, ServerContext } from "../types.js";
 import { assertWritable, patchConfigFile } from "./templates.js";
+import { contributorSettings } from "../../core/semantic-contributor/settings.js";
 
 const t = translator("server");
+const tOptions = translator("run-options");
 
 type Rec = Record<string, unknown>;
 type AjvValidator = ((data: unknown) => boolean) & { errors?: Array<{ instancePath: string; message?: string }> | null };
@@ -37,6 +40,37 @@ interface FieldSpec {
   id: string;
   widget: "boolean" | "provider" | "text" | "select" | "number";
   schema: Rec;
+  /** Where the field sits in the block (its ID when absent). */
+  path?: string[];
+  /** The values of a saved run option: checked here, against the option the card offers. */
+  values?: readonly string[];
+}
+
+/** A saved run option as a field of the card: its project default, extensions.semantic-gate.defaults.<id>. */
+const runOptionField = (o: RunOptionSpec): FieldSpec => ({ id: `defaults.${o.id}`, widget: "select", schema: { type: "string", enum: [...o.values] }, path: ["defaults", o.id], values: o.values });
+
+/** The fields of the card: the essential ones and one per saved run option. */
+function cardFields(): FieldSpec[] {
+  return [...FIELDS, ...savedRunOptions().map(runOptionField)];
+}
+
+const pathOf = (spec: FieldSpec): string[] => spec.path ?? [spec.id];
+
+/** The value of a field in the block, and whether it is there. */
+function valueAt(block: Rec, spec: FieldSpec): { present: boolean; value: unknown } {
+  let at: unknown = block;
+  for (const key of pathOf(spec)) {
+    if (!isRec(at) || !Object.prototype.hasOwnProperty.call(at, key)) return { present: false, value: undefined };
+    at = at[key];
+  }
+  return at === null ? { present: false, value: undefined } : { present: true, value: at };
+}
+
+/** Whether a key of the block is entirely edited by the card (the defaults of the saved run options). */
+function editedByCard(block: Rec, key: string): boolean {
+  if (FIELDS.some((f) => f.id === key)) return true;
+  const value = block[key];
+  return key === "defaults" && isRec(value) && Object.keys(value).every((id) => savedRunOptions().some((o) => o.id === id));
 }
 
 export const FIELDS: FieldSpec[] = [
@@ -55,6 +89,7 @@ const validators = new Map([...FIELDS, ...modelOptionFields].map((f) => [f.id, a
 
 /** Problems of a value against the field (the schema, and the base URL rule). Never includes the value itself. */
 function problemsOf(spec: FieldSpec, value: unknown, block: Rec): string[] {
+  if (spec.values) return typeof value === "string" && spec.values.includes(value) ? [] : [tOptions("semopt_saved_value_invalid", { values: spec.values.join(", ") })];
   const v = validators.get(spec.id) as AjvValidator;
   if (!v(value)) return (v.errors ?? []).slice(0, 5).map((e) => `${e.instancePath || "/"} ${e.message ?? "invalid"}`.trim());
   if (spec.id === "baseUrl") {
@@ -104,14 +139,13 @@ function providerChoices(current: unknown): Array<{ name: string; kind: "http" |
 
 function formView(l: Loaded): Rec {
   const governed = modeOf().mode === "governed";
-  const fields = FIELDS.map((spec) => {
-    const present = Object.prototype.hasOwnProperty.call(l.block, spec.id) && l.block[spec.id] !== null;
-    const value = present ? l.block[spec.id] : undefined;
+  const fields = cardFields().map((spec) => {
+    const { present, value } = valueAt(l.block, spec);
     const problems = present ? problemsOf(spec, value, l.block) : [];
     return {
       id: spec.id,
-      path: [spec.id],
-      documentPath: [...SECTION, spec.id].join("."),
+      path: pathOf(spec),
+      documentPath: [...SECTION, ...pathOf(spec)].join("."),
       widget: spec.widget,
       schema: spec.schema,
       state: !present ? "inherited" : problems.length > 0 ? "unrecognized" : "set",
@@ -130,7 +164,7 @@ function formView(l: Loaded): Rec {
     locked: governed ? { reason: "governed", policy: modeOf().governed?.policy ?? "" } : null,
     fields,
     providers: providerChoices(l.block.provider),
-    advanced: Object.keys(l.block).filter((k) => !FIELDS.some((f) => f.id === k)),
+    advanced: Object.keys(l.block).filter((k) => !editedByCard(l.block, k)),
     docs: { pt: "docs/jgates/semantic-gate.pt-BR.md", en: "docs/jgates/semantic-gate.en.md" },
   };
 }
@@ -159,13 +193,15 @@ function semanticView(server: ServerContext): Rec {
     configFile: ROOT_FILE,
     configKey: SECTION.join("."),
     form: formView(loaded),
+    // Without project settings, a Contributor review can still start from the person's own (core/semantic-contributor).
+    contributor: state.state === "off" && !state.disabled ? contributorSettings(process.env).state === "configured" : false,
   };
 }
 
 type Intent = { field: string; op: "set"; value: unknown } | { field: string; op: "inherit" };
 
 /** The patch of the intents over the block on disk; refuses an unknown field, an unrecognized one and an invalid value. */
-function editsFor(l: Loaded, intents: readonly Intent[], fields = FIELDS): { edits: YamlEdit[]; changes: string[] } {
+function editsFor(l: Loaded, intents: readonly Intent[], fields = cardFields()): { edits: YamlEdit[]; changes: string[] } {
   if (l.unavailable) throw new HttpError(422, "FORM_UNAVAILABLE", l.unavailable.message, t("server_semantic_unavailable_fix"), { reason: l.unavailable.code });
   const last = new Map<string, Intent>();
   for (const intent of intents) last.set(intent.field, intent);
@@ -174,9 +210,9 @@ function editsFor(l: Loaded, intents: readonly Intent[], fields = FIELDS): { edi
   for (const [id, intent] of last) {
     const spec = fields.find((f) => f.id === id);
     if (!spec) throw new HttpError(400, "FORM_FIELD_UNKNOWN", t("server_semantic_field_unknown", { field: id }), null, { field: id });
-    const present = Object.prototype.hasOwnProperty.call(l.block, id) && l.block[id] !== null;
-    const target = [...SECTION, id];
-    if (present && problemsOf(spec, l.block[id], l.block).length > 0) {
+    const { present, value: current } = valueAt(l.block, spec);
+    const target = [...SECTION, ...pathOf(spec)];
+    if (present && problemsOf(spec, current, l.block).length > 0) {
       throw new HttpError(409, "FORM_FIELD_UNRECOGNIZED", t("server_semantic_field_unrecognized", { field: target.join(".") }), t("server_semantic_field_unrecognized_fix"), { field: id });
     }
     if (intent.op === "inherit") {
@@ -187,7 +223,7 @@ function editsFor(l: Loaded, intents: readonly Intent[], fields = FIELDS): { edi
     }
     const problems = problemsOf(spec, intent.value, l.block);
     if (problems.length > 0) throw new HttpError(422, "FORM_VALUE_INVALID", t("server_semantic_value_invalid", { field: target.join("."), problems: problems.join("; ") }), null, { field: id, problems });
-    if (present && same(l.block[id], intent.value)) continue;
+    if (present && same(current, intent.value)) continue;
     edits.push({ op: "set", path: target, value: intent.value });
     changes.push(id);
   }

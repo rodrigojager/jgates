@@ -17,6 +17,7 @@ import { investigationBackendOf, publicResolution, userPreferencesBlocked, type 
 import { normalizeLocale, translator } from "../../i18n/index.js";
 import { vaultBlocked } from "../secrets/index.js";
 import { normalizeScopePath, toRepositoryPath, type ScopeRunPreparation, type SemanticRigor } from "../semantic-scope/index.js";
+import { leavesUnfinished } from "../semantic-scope/absent.js";
 import type { ResultSemantic } from "../run/types.js";
 import { decideApplicability, type UnmetPrerequisite } from "./applicability.js";
 import type { ExplorationArtifact, VerdictArtifact } from "./artifacts.js";
@@ -31,6 +32,7 @@ import { resolveInstructions } from "../semantic-instructions/resolve.js";
 import type { ArtifactCandidate, ArtifactCheck, ArtifactVerdict, BudgetDimension, Candidate, Confirmation, InvestigationModule, InvestigationStageSpec, Limitation, ReviewUnit } from "./types.js";
 import { credits } from "./types.js";
 import { renameWithRetry } from "../fs-retry/index.js";
+import { repositorySummaryBrief, type RepositorySummary } from "../semantic-contributor/repository-summary.js";
 
 export const INVESTIGATION_RECORD = "evidence/investigation.json";
 export const CONTEXTS_DIR = "evidence/contexts";
@@ -97,6 +99,10 @@ export interface InvestigationOptions {
   agentCli?: { command?: string; prefixArgs?: string[] };
   /** false: the user's provider preferences are not read (jgates ci). */
   preferences?: boolean;
+  /** The assessment of the run (core/semantic-contributor): Contributor reads the person's settings where the project has none. */
+  assessment?: string;
+  /** A Contributor review's repository summary (plan.contributor.summary): every stage gets it as one quoted data block. */
+  repositorySummary?: RepositorySummary;
   /**
    * An earlier run of the same method to continue: its completed stages stand here when the method, the backend, the
    * rigor and the files in scope are the same, and only the stages after them run. Anything else is refused.
@@ -287,7 +293,7 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
   const preferences = options.preferences !== false && !userPreferencesBlocked();
   // The folder the review's configuration is read from: the workspace, or a CI policy apart from it (governed use).
   const configDir = options.configDir ?? options.workspacePath;
-  const state = readSemanticState(options.workspacePath, { env, preferences, ...(options.configDir ? { configDir: options.configDir } : {}) });
+  const state = readSemanticState(options.workspacePath, { env, preferences, ...(options.assessment ? { assessment: options.assessment } : {}), ...(options.configDir ? { configDir: options.configDir } : {}) });
   const s = state.settings;
   // The instructions in effect: the method's own, or with the replacements and additions of that folder's
   // .jgates/ai-review. Everything below uses this module, so the text sent, its hash and the record agree.
@@ -334,6 +340,8 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
   const reserve = reserveFor(limits, options.rigor, validates);
   const meter = new BudgetMeter(limits, reserve);
   const counts: MaskCounts = emptyCounts(s.masking);
+  // A Contributor review's repository summary goes to every stage masked by the project's own rules, like every read.
+  const summaryBrief = options.repositorySummary ? maskText(repositorySummaryBrief(options.repositorySummary), counts, s.masking) : null;
   const candidates: Candidate[] = [];
   const contextsSeen: Array<Set<string>> = [];
   const contextsObserved: Array<Set<string>> = [];
@@ -347,7 +355,8 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
   let coveragePass: CoveragePass | null = null;
   const passReasons = new Map<string, string>();
   let moduleReport: Record<string, unknown> | null = null;
-  const moduleFiles: string[] = [];
+  // Every evidence file the module wrote, with its digest: a file that no longer matches is reported as changed.
+  const moduleFiles: Array<{ path: string; sha256: string }> = [];
   // Host-only reads for a module (hashes, line checks, prior records); never sent to a model.
   const hostRead = (p: string): string | null => {
     try {
@@ -391,6 +400,20 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
   };
   const decision = decideApplicability(module, applicabilityInput, backendKind);
   const inFocus = new Set(decision.subjectsInFocus ?? []);
+  // Code in scope the checkout does not hold (semantic-scope/absent.ts): a gap of every method, and work left undone
+  // only for a method whose focus holds it (no focus: the whole scope; a focus rule: what the rule keeps by its path),
+  // and never for a link, which is not followed by rule.
+  const absentInScope = (prep.resolution.absent ?? []).map((entry) => {
+    let held = !module.focus;
+    if (module.focus && module.inFocus) {
+      try {
+        held = module.inFocus({ path: entry.path, readFile: () => null }) !== false;
+      } catch {
+        held = true;
+      }
+    }
+    return { ...entry, inFocus: held, leavesIncomplete: held && leavesUnfinished(entry.kind) };
+  });
   const removed = new Set(module.examinesRemoved ? prep.removed : []);
   const subjects = [...prep.toExamine, ...removed];
 
@@ -469,10 +492,15 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
       ...stages.filter((st) => st.state !== "completed").map((st) => ({ code: "STAGE_INCOMPLETE", stage: st.id, state: st.state, reason: st.reason ?? st.state })),
       ...declaredGaps.map((g) => ({ code: "DECLARED_BY_MODEL", ...(g.path ? { path: g.path } : {}), stage: g.stage, reason: g.reason })),
       ...moduleGaps.map((g) => ({ ...g, source: "module" })),
+      // Code the checkout does not hold: named, with what it is and whether this method's focus holds it.
+      ...absentInScope.map((e) => ({ code: "NOT_HELD_BY_CHECKOUT", path: e.path, kind: e.kind, inFocus: e.inFocus, leavesIncomplete: e.leavesIncomplete, reason: e.detail })),
     ];
     return {
       basis: (backend?.kind ?? backendKind) === "agent-cli" ? "agent-cli-validated-claims" : "host-observed-reads",
       subjects: subjects.length,
+      // The subjects this method had to read, and how many of them were read: files, counted apart from any unit.
+      due: mustRead.size,
+      dueRead: [...mustRead].filter((p) => read.has(p)).length,
       examined: evidence.observed + evidence.declared,
       notExamined: notExamined.length,
       withheld: withheld.length,
@@ -863,7 +891,7 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
           break;
         }
       }
-      const briefText = buildBrief(module, spec, prep, tools, ctx, candidate, meter, policy, backend.stagedFiles, extra, pass ?? null);
+      const briefText = buildBrief(module, spec, prep, tools, ctx, candidate, meter, policy, backend.stagedFiles, extra, pass ?? null, summaryBrief);
       const onCall = (context: string): ContextRunSpec["onCall"] => ({ turn, usage }) => {
         calls++;
         progress("review", "call", { call: calls, stage: spec.id, context, turn, inputTokens: usage.inputTokens, outputTokens: usage.outputTokens, usageReported: usage.reported });
@@ -1162,7 +1190,7 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
         const rel = normalizeScopePath(f.path);
         if (!rel || !rel.startsWith("evidence/") || rel.split("/").includes("..")) throw new Error(`the module may only write under evidence/ (${String(f.path).slice(0, 120)})`);
         writeAtomic(path.join(options.runDir, rel), f.content);
-        moduleFiles.push(rel);
+        moduleFiles.push({ path: rel, sha256: sha256(f.content) });
       }
       for (const g of out.gaps ?? []) moduleGaps.push(g);
       if (out.report) moduleReport = out.report;
@@ -1211,17 +1239,22 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
   const some =(paths: string[]): string => `${paths.slice(0, 5).join(", ")}${paths.length > 5 ? ", ..." : ""}`;
   const nothingExamined = subjects.length > 0 && ![...evidenceOf(subjects).values()].some(credits);
   const nothingExaminedReason = nothingExamined ? t("semantic_incomplete_nothing_examined") : null;
-  const complete = outcomeState === "completed" && unread.length === 0 && !methodIncomplete && !nothingExamined;
+  // Code the checkout does not hold, inside what this method examines, leaves it not whole; outside its focus it is
+  // a named gap and nothing more.
+  const notHeld = absentInScope.filter((e) => e.leavesIncomplete).map((e) => e.path);
+  const notHeldReason = notHeld.length > 0 ? recordText("semantic_incomplete_not_held", { count: notHeld.length, files: some(notHeld) }) : null;
+  const notHeldWords = notHeld.length > 0 ? translator("semantic")("semantic_incomplete_not_held", { count: notHeld.length, files: some(notHeld) }) : null;
+  const complete = outcomeState === "completed" && unread.length === 0 && !methodIncomplete && !nothingExamined && notHeld.length === 0;
   const unreadList = some(unread);
   // A coverage pass that the budget stopped: the result names what it did not get to read.
   if (outcomeState === "budget-exhausted" && (coveragePass as CoveragePass | null)?.stopped === "budget" && unread.length > 0) {
     reason = `${reason ?? ""} ${unread.length} subject(s) the method examines were not read (${unreadList}).`.trim();
   }
   const unreadReason = unread.length > 0 ? `${unread.length} subject(s) to examine were not declared as read by any artifact (${unreadList})` : null;
-  const incomplete = outcomeState === "completed" ? [methodIncomplete, unreadReason, nothingExaminedReason].filter(Boolean).join(" ") : null;
+  const incomplete = outcomeState === "completed" ? [methodIncomplete, unreadReason, nothingExaminedReason, notHeldReason].filter(Boolean).join(" ") : null;
   // The same for the person who reads the result, in their language: a review that ended without being whole says why.
   if (outcomeState === "completed" && !complete) {
-    reason = [methodIncomplete, nothingExaminedReason, unread.length > 0 ? translator("semantic")("semantic_incomplete_unread", { count: unread.length, files: unreadList }) : null].filter(Boolean).join(" ");
+    reason = [methodIncomplete, nothingExaminedReason, unread.length > 0 ? translator("semantic")("semantic_incomplete_unread", { count: unread.length, files: unreadList }) : null, notHeldWords].filter(Boolean).join(" ");
   }
   const live = candidates.filter((c) => c.status !== "rejected");
   const confirmed = candidates.filter((c) => c.status === "confirmed");
@@ -1236,7 +1269,9 @@ export async function runInvestigation(options: InvestigationOptions): Promise<R
           : confirmed.some((c) => c.severity === "important") || pendingSerious.length > 0
             ? "NEEDS_CHANGES"
             : "APPROVED";
+  // Each finding names its candidate: the report and the evidence link a finding by this id, never by its position.
   const findings = live.map((c) => ({
+    candidateId: c.id,
     severity: c.severity,
     category: c.category,
     path: toRepositoryPath(c.path, prep.prefix),
@@ -1291,6 +1326,7 @@ function buildBrief(
   stagedFiles: ReadonlySet<string> | undefined,
   extra: string | null = null,
   pass: { n: number; files: string[]; waiting: number } | null = null,
+  summaryBrief: string | null = null,
 ): string {
   const list = (items: string[], max: number): string => (items.length === 0 ? "  (none)" : [...items.slice(0, max).map((p) => `  - ${p}`), ...(items.length > max ? [`  ... and ${items.length - max} more (use list_files)`] : [])].join("\n"));
   const readable = stagedFiles ?? new Set(tools.readableFiles());
@@ -1343,5 +1379,7 @@ function buildBrief(
     }
   }
   if (extra) lines.push(extra);
+  // A Contributor review: what the repository expects of the change, as one quoted block of escaped data.
+  if (summaryBrief) lines.push(summaryBrief);
   return lines.join("\n");
 }

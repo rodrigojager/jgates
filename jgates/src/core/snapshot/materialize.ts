@@ -2,7 +2,8 @@
 // folder (JGATES_HOME/workspaces/<id>/snapshots/), never by checkout or reset in the user's work tree. The commit is
 // read into a private index file next to the snapshot (GIT_INDEX_FILE) and checked out from it with
 // `checkout-index --prefix`: the repository's own index, HEAD and work tree are not touched, and Git applies the
-// commit's line-ending attributes and checkout filters (including LFS smudge when installed).
+// commit's line-ending attributes. Content filters are off (the guard of git-guard.ts runs no program the repository
+// names), so a file kept by Git LFS is written as its pointer.
 import fs from "node:fs";
 import path from "node:path";
 import { runGit, type GitContext } from "./git.js";
@@ -63,8 +64,8 @@ export function materializeCommit(context: GitContext, commit: string, dest: str
   const indexFile = `${dest}.index`;
   // Keep uncommitted attributes out of checkout's fallback to the work tree.
   const withIndex = { GIT_INDEX_FILE: path.resolve(indexFile), GIT_WORK_TREE: path.resolve(dest), GIT_ATTR_NOSYSTEM: "1" };
-  const snapshotEnv = { ...env };
-  delete snapshotEnv.GIT_ATTR_SOURCE;
+  // The guard also removes an inherited GIT_ATTR_SOURCE.
+  const snapshotEnv = env;
   const config = ["-c", "core.autocrlf=false", "-c", "core.eol=lf", "-c", `core.attributesFile=${path.resolve(dest)}.noattributes`];
   try {
     const read = runGit(context.git, [...config, "read-tree", tree], top, snapshotEnv, withIndex);

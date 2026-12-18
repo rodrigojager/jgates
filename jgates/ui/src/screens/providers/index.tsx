@@ -10,6 +10,7 @@ import type { ScreenMeta } from "../../registry";
 import { fieldErrors, ModelList, ProviderCard } from "./card";
 import { CliProviders } from "./cli-card";
 import { KeyControl } from "./key";
+import { ContributorSettings } from "./contributor/card";
 import { CONNECTION_NAME, insecureHttp, KEY_NAME, parseHeaders, secretPath, type ModelsAnswer, type ProvidersData, type SecretsData, type SecretView } from "./model";
 import "./providers.css";
 
@@ -343,6 +344,14 @@ export default function ProvidersScreen() {
           />
         ) : null}
         {connections.length > 0 ? <div className="pk-grid">{connections.map(card)}</div> : <p className="small muted" data-testid="no-connections">{t("pk_connections_empty")}</p>}
+      </section>
+
+      <section className="stack" aria-labelledby="pk-contributor" id="contributor">
+        <div>
+          <h2 id="pk-contributor">{t("pkc_title")}</h2>
+          <p className="small muted">{t("pkc_lead")}</p>
+        </div>
+        <ContributorSettings providers={p.providers.map((e) => e.name)} tick={tick} />
       </section>
 
       <section className="stack" aria-labelledby="pk-other">

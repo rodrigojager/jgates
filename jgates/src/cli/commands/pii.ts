@@ -129,7 +129,7 @@ async function runFix(ctx: CommandContext, projectDir: string, scope: PiiScopeIn
   }
 
   const applied = applyFix(prep);
-  const exitCode = applied.skipped.length > 0 || prep.refused.length > 0 || applied.stageError ? 1 : 0;
+  const exitCode = applied.skipped.length > 0 || prep.refused.length > 0 || applied.stageError || applied.notStaged.length > 0 ? 1 : 0;
   if (ctx.json) {
     writeJson(ctx, {
       ...base,
@@ -142,27 +142,30 @@ async function runFix(ctx: CommandContext, projectDir: string, scope: PiiScopeIn
       expiresAt: applied.expiresAt,
       staged: prep.scope === "staged",
       ...(applied.stageError ? { stageError: applied.stageError } : {}),
+      ...(applied.notStaged.length > 0 ? { notStaged: applied.notStaged } : {}),
     });
     return exitCode;
   }
   if (yes) textSummary();
   if (applied.fixId) ctx.stdout(t("pii_cmd_text_applied", { count: applied.applied.length, expires: applied.expiresAt ?? "-", id: applied.fixId }) + "\n");
   for (const s of applied.skipped) ctx.stdout(t("pii_cmd_text_not_applied", { path: s.path, reason: s.reason }) + "\n");
-  if (prep.scope === "staged" && applied.applied.length > 0) ctx.stdout(t(applied.stageError ? "pii_cmd_text_stage_failed" : "pii_cmd_text_staged_again", { detail: applied.stageError ?? "" }) + "\n");
+  if (prep.scope === "staged" && applied.applied.length > applied.notStaged.length) ctx.stdout(t(applied.stageError ? "pii_cmd_text_stage_failed" : "pii_cmd_text_staged_again", { detail: applied.stageError ?? "" }) + "\n");
+  for (const n of applied.notStaged) ctx.stdout(t("pii_cmd_text_not_staged", { path: n.path, filter: n.filter }) + "\n");
   if (applied.applied.length > 0) ctx.stdout(t("pii_cmd_text_history") + "\n");
   return exitCode;
 }
 
 function runUndo(ctx: CommandContext, projectDir: string, fixId: string | undefined): number {
   const r = undoFix({ projectDir, ...(fixId ? { fixId } : {}) });
-  const exitCode = r.skipped.length > 0 || r.stageError ? 1 : 0;
+  const exitCode = r.skipped.length > 0 || r.stageError || r.notStaged.length > 0 ? 1 : 0;
   if (ctx.json) {
-    writeJson(ctx, { ...header(ctx, "fix --undo"), status: exitCode === 0 ? "RESTORED" : "PARTIAL", exitCode, fixId: r.fixId, restored: r.restored, skipped: r.skipped, originalsDeleted: r.removed, ...(r.stageError ? { stageError: r.stageError } : {}) });
+    writeJson(ctx, { ...header(ctx, "fix --undo"), status: exitCode === 0 ? "RESTORED" : "PARTIAL", exitCode, fixId: r.fixId, restored: r.restored, skipped: r.skipped, originalsDeleted: r.removed, ...(r.stageError ? { stageError: r.stageError } : {}), ...(r.notStaged.length > 0 ? { notStaged: r.notStaged } : {}) });
     return exitCode;
   }
   ctx.stdout(t("pii_cmd_text_undo_done", { count: r.restored.length, id: r.fixId }) + "\n");
   for (const s of r.skipped) ctx.stdout(t("pii_cmd_text_not_restored", { path: s.path, reason: s.reason }) + "\n");
   if (r.stageError) ctx.stdout(t("pii_cmd_text_stage_failed", { detail: r.stageError }) + "\n");
+  for (const n of r.notStaged) ctx.stdout(t("pii_cmd_text_not_staged", { path: n.path, filter: n.filter }) + "\n");
   return exitCode;
 }
 

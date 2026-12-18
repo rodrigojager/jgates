@@ -60,6 +60,9 @@ const INVARIANT = {
   severity: "important",
   counterexample: { input: "items = [0..22], page = 1, size = 5", expected: "[0, 1, 2, 3, 4] (5 items)", observed_by_reading: "end = start + size + 1, so slice returns 6 items and page 2 repeats item 5" },
   test: { name: PROPERTY_TEST_NAME, content: PROPERTY_TEST },
+  // The asserting case and the text its failure carries while the bound is wrong; the file has no control case, so the
+  // test can become executable evidence but never a proven regression.
+  expected: { failure: "of size 1 has 2 items", assertion: "every page holds at most size items and the pages cover the list exactly once", controls: [] },
 };
 const FALSIFY = { candidateId: "C1", confirmation: "confirmed", reason: "end adds one past start + size and nothing caps the slice, so every page returns size + 1 items.", evidence: [{ path: "src/paginate.js", line: BOUND_LINE, note: "end = start + size + 1" }], counterexample_holds: true };
 
@@ -114,8 +117,20 @@ export const FORMAT_TEST = [
   "",
 ].join("\n");
 
+/** The name of the control case of the post-patch reproducer: a valid request that passes with and without the defect. */
+export const PATCH_CONTROL = "a page past the end of the list is empty";
+/** The post-patch reproducer: the property test with its control case (a repair closes only on a control that holds). */
+export const PATCH_REPRODUCER = [
+  PROPERTY_TEST.trimEnd(),
+  "",
+  `test(${JSON.stringify(PATCH_CONTROL)}, () => {`,
+  "  assert.deepEqual(pageItems([1, 2, 3], 5, 2), []);",
+  "});",
+  "",
+].join("\n");
+
 /** The post-patch analyst: reads the patch and the nearby test, proposes the reproducer; the assessment confirms what the host observed. */
-export function postPatchAnalyst({ reproducer = PROPERTY_TEST } = {}) {
+export function postPatchAnalyst({ reproducer = PATCH_REPRODUCER } = {}) {
   return recorder((stage, request, turn, brief) => {
     if (stage === "reproducer") {
       if (turn === 0) return read(["src/paginate.js", "src/format.js", "test/format.test.mjs"]);
@@ -125,6 +140,9 @@ export function postPatchAnalyst({ reproducer = PROPERTY_TEST } = {}) {
         defect: "pageItems returns size + 1 items per page",
         target: { path: "src/paginate.js", line: Math.max(1, lineOf(lines, /const end/)) },
         reproducer: { source: "proposed", name: PROPERTY_TEST_NAME, content: reproducer },
+        // The asserting case of the reproducer, the text its failure carries while the defect exists, and its control.
+        expected: { failure: INVARIANT.expected.failure, assertion: INVARIANT.expected.assertion },
+        controls: { valid_path: { name: PATCH_CONTROL } },
         neighbours: ["test/format.test.mjs"],
       });
     }

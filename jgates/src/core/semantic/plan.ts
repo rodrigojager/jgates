@@ -19,14 +19,21 @@ import { REPRODUCTION_METHOD, confirmByReproductionModule } from "../semantic-mo
 import { ASVS_REVIEW_METHOD, ASVS_REVIEW_REFUSALS } from "../semantic-modules/asvs-review/index.js";
 import { decideApplicability, DEFAULT_CALLS, settingsRefusalOf, type InvestigationModule, type UnmetPrerequisite } from "../semantic-executor/index.js";
 import { TEST_RECIPES } from "../regressions/runner.js";
-import { prepareScopeRun, resolveSemanticScope, scopeControls, type ScopeControls, type ScopeRequest, type SemanticPurpose, type SemanticRigor, type SemanticScopeResolution } from "../semantic-scope/index.js";
+import { matchesPath, prepareScopeRun, resolveWithWorkspace, scopeControls, type ScopeControls, type ScopeRequest, type SemanticPurpose, type SemanticRigor, type SemanticScopeResolution } from "../semantic-scope/index.js";
 import { semanticRunsDir } from "./store.js";
 import { qualityInputFreshness, type QualityInputFreshness } from "./quality.js";
 import { checkInstructions, instructionProblemMessage, type CustomizedPart, type InstructionSource } from "../semantic-instructions/index.js";
 import { instructionLocation, instructionMethods } from "./instructions.js";
+import { resolveRunOptions, runOptionsIdentity, type EffectiveRunOption } from "./run-options.js";
+import { semanticPolicyFor } from "../policy/semantic.js";
+import { validationForecast, type ValidationForecast } from "../regressions/validation-plan.js";
+import { CONTRIBUTOR_NEEDS_PROVIDER, assessmentOf, requestedAssessment } from "../semantic-contributor/mode.js";
+import { repositorySummary, type RepositorySummary } from "../semantic-contributor/repository-summary.js";
+import { isExcluded } from "../../adapters/semantic-gate/mask.js";
 
 const t = translator("semantic");
 const ts = translator("semantic-scope");
+const tOptions = translator("run-options");
 
 /** The general review: the method of the general-review purpose. */
 export const GENERAL_REVIEW = "general-review";
@@ -189,6 +196,13 @@ export interface SemanticPlan {
   rigor: SemanticRigor;
   /** Consumption limits asked for this run (null: the settings' limits apply); independent of the scope. */
   budget: SemanticBudget;
+  /** The value of every run option this run uses, with where it came from (policy, request, project or default). */
+  effectiveOptions: EffectiveRunOption[];
+  /**
+   * What the validation option will run, forecast before any proposal exists: its mode, at most how many proposals and
+   * with which runners. What was selected and what ran is in the result.
+   */
+  validation: ValidationForecast;
   /** The resolved scope (subjects, context, impact, reuse, inherited coverage) and the controls that produced it. */
   scope: { controls: ScopeControls; resolution: SemanticScopeResolution };
   /** The methods to run, in order; with more than one, each one runs as its own Semantic run (one sem_ ID each). */
@@ -212,6 +226,11 @@ export interface SemanticPlan {
   reproduction?: ReproductionPlan | null;
   /** Only when asvs-review is planned: which requirements it reviews and what it may cost (absent in older plans). */
   asvsReview?: AsvsReviewPlan | null;
+  /**
+   * Only for a Contributor review whose scope resolved: what the repository expects of the change, read from the base
+   * (core/semantic-contributor/repository-summary.ts). Shown in the preview and given to every stage as quoted data.
+   */
+  contributor?: { summary: RepositorySummary } | null;
 }
 
 export interface SemanticPlanRequest {
@@ -235,6 +254,8 @@ export interface SemanticPlanRequest {
   methods?: readonly string[] | null;
   /** The earlier run (and findings) confirm-by-reproduction starts from; only with that method. */
   reproduction?: Partial<ReproductionSelection> | null;
+  /** The run options the person chose, by option ID (only overrides: an absent option inherits). */
+  options?: Record<string, string> | null;
 }
 
 /** The module of a planned method: confirm-by-reproduction with the plan's selection, else the registered module. */
@@ -352,7 +373,10 @@ export function buildSemanticPlan(request: SemanticPlanRequest): SemanticPlan {
   const wsId = workspaceId(workspacePath);
   // The folder the review's configuration is read from: the workspace, or a CI policy apart from it (governed use).
   const location = instructionLocation(workspacePath, request.configDir);
-  const state = readSemanticState(workspacePath, { env, ...(location.governed ? { configDir: location.configDir } : {}) });
+  // Contributor (an assessment, never saved) is known before the settings: in a workspace without AI-review settings it
+  // takes them from the person's preferences (core/semantic-contributor).
+  const assessment = requestedAssessment({ overrides: request.options ?? undefined, policy: semanticPolicyFor(workspacePath, location.configDir, env), rigor: request.rigor ?? "standard" });
+  const state = readSemanticState(workspacePath, { env, assessment, ...(location.governed ? { configDir: location.configDir } : {}) });
   const s = state.settings;
   const settings: SemanticPlan["settings"] = {
     state: state.state,
@@ -365,6 +389,7 @@ export function buildSemanticPlan(request: SemanticPlanRequest): SemanticPlan {
   const blockers: SemanticPlan["blockers"] = [];
   const keyName = state.effective?.apiKeyEnv.value;
   if (state.disabled) blockers.push({ code: "SEMANTIC_DISABLED", message: t("semantic_blocker_disabled") });
+  else if (state.state === "off" && state.source === "contributor-preferences") blockers.push({ code: CONTRIBUTOR_NEEDS_PROVIDER, message: tOptions("semopt_assessment_needs_provider") });
   else if (state.state === "off") blockers.push({ code: "SEMANTIC_NOT_CONFIGURED", message: t("semantic_blocker_not_configured") });
   else if (state.state === "invalid") blockers.push({ code: "SEMANTIC_SETTINGS_INVALID", message: t("semantic_blocker_invalid", { problems: state.problems.join("; ") }) });
   else if (keyName && !resolveSecret(keyName, { env })) blockers.push({ code: "SEMANTIC_CREDENTIAL_MISSING", message: t("semantic_blocker_credential_missing", { name: keyName }) });
@@ -408,9 +433,34 @@ export function buildSemanticPlan(request: SemanticPlanRequest): SemanticPlan {
   };
   const backend = investigationBackendOf(state.provider, state.effective?.kind === "connection");
   // The scope is resolved from the scope request alone: purpose, rigor and budget never enter it.
-  const resolution = resolveSemanticScope({ workspacePath, request: request.scope ?? null, home, env, methods: methodIds });
+  const resolved = resolveWithWorkspace({ workspacePath, request: request.scope ?? null, home, env, methods: methodIds });
+  const resolution = resolved.resolution;
   for (const b of resolution.blockers) blockers.push(b);
-  if (resolution.blockers.length === 0 && !resolution.workingTreeMatchesTarget && methodIds.some((id) => WORKING_TREE_METHODS.has(id))) {
+  // Every run option, resolved once: the policy of the review's configuration, the request, the project's defaults
+  // (the settings read above), then the option's default at this rigor.
+  const options = resolveRunOptions({
+    overrides: request.options ?? {},
+    project: s?.defaults ?? {},
+    policy: semanticPolicyFor(workspacePath, location.configDir, env),
+    rigor,
+    scope: request.scope ?? null,
+  });
+  for (const b of options.blockers) blockers.push(b);
+  // A Contributor review reads what the repository expects of the change from the two ends its scope resolved, through
+  // the same exclusions and settings that decide what the review may read; nothing is run or written.
+  let contributor: SemanticPlan["contributor"] = null;
+  if (assessmentOf(options.effective) === "contributor" && resolved.workspace) {
+    const changed = resolution.impact.changes.flatMap((c) => [c.path, ...(c.previousPath ? [c.previousPath] : [])]);
+    const excluded = new Set(resolution.exclusions.excluded.map((e) => e.path));
+    const readable = (p: string): boolean => !excluded.has(p) && !resolution.exclusions.patterns.some((g) => matchesPath(p, g) || isExcluded(p, [g])) && settingsRefusalOf(p, s ?? { excludes: [], include: [] }) === null;
+    contributor = { summary: repositorySummary(resolved.workspace.base, resolved.workspace.target, { changed, readable }) };
+  }
+  // A request that names its target commit and selects no uncommitted file (an explicit comparison, a cell of a series)
+  // is read from that commit alone, so what is checked out does not matter; without a named target the person expects
+  // what is on disk, and a working tree that is not the target is refused.
+  const namesTarget = (typeof request.scope?.target === "string" && request.scope.target !== "") || (request.scope?.series?.length ?? 0) > 0;
+  const namedCommittedTarget = namesTarget && resolution.target.kind === "commit" && resolution.target.overlay.length === 0;
+  if (resolution.blockers.length === 0 && !resolution.workingTreeMatchesTarget && !namedCommittedTarget && methodIds.some((id) => WORKING_TREE_METHODS.has(id))) {
     blockers.push({ code: "SCOPE_TARGET_NOT_CHECKED_OUT", message: ts("scope_plan_target_not_checked_out") });
   }
   // confirm-by-reproduction starts from an earlier run only when asked for: the selection never turns the method on.
@@ -483,7 +533,9 @@ export function buildSemanticPlan(request: SemanticPlanRequest): SemanticPlan {
   // The hash covers what decides the run: the method IDs, never the applicability preview (the run checks it again).
   // The purpose is only a shortcut for a method list, so it never enters the hash: `--purpose security` and `--method security-audit` plan the same run.
   // The earlier run a reproduction starts from decides that run too (only then: other plans keep their hash).
-  const planHash = contentHash({ v: 2, gate: "semantic", workspace: workspacePath, methods: methodIds.map((id) => ({ id })), settings, quality: attached, rigor, budget, scopeHash: resolution.scopeHash, ...(selection && (selection.from || selection.findings.length > 0) ? { reproduction: selection } : {}), ...(customized.length > 0 ? { instructions: customized } : {}) });
+  // The effective run options decide the run too (only when this build has any: other plans keep their hash).
+  // A Contributor review's repository summary is given to every stage, so it decides the run too (only then).
+  const planHash = contentHash({ v: 2, gate: "semantic", workspace: workspacePath, methods: methodIds.map((id) => ({ id })), settings, quality: attached, rigor, budget, scopeHash: resolution.scopeHash, ...(selection && (selection.from || selection.findings.length > 0) ? { reproduction: selection } : {}), ...(customized.length > 0 ? { instructions: customized } : {}), ...(options.effective.length > 0 ? { options: runOptionsIdentity(options.effective) } : {}), ...(contributor ? { repositorySummary: contentHash(contributor.summary) } : {}) });
   return {
     schemaVersion: 1,
     gate: "semantic",
@@ -493,6 +545,8 @@ export function buildSemanticPlan(request: SemanticPlanRequest): SemanticPlan {
     purpose: methodSelection === "explicit" || !request.purpose ? null : purpose,
     rigor,
     budget,
+    effectiveOptions: options.effective,
+    validation: validationForecast({ rigor, effectiveOptions: options.effective, methods, reproduction }),
     scope,
     methods,
     methodSelection,
@@ -503,5 +557,6 @@ export function buildSemanticPlan(request: SemanticPlanRequest): SemanticPlan {
     blockers,
     ...(reproduction ? { reproduction } : {}),
     ...(asvsReview ? { asvsReview } : {}),
+    ...(contributor ? { contributor } : {}),
   };
 }

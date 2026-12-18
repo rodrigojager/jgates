@@ -54,6 +54,26 @@
         }
       }
     },
+    "semantic": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What the policy fixes of an AI review.",
+      "properties": {
+        "options": {
+          "type": "object",
+          "description": "The run options of an AI review, by option ID: `require` fixes one value, `forbid` refuses some. A policy that forbids an option's default must name the required value.",
+          "propertyNames": { "pattern": "^[a-z][a-z0-9-]{0,63}$" },
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "require": { "type": "string", "minLength": 1 },
+              "forbid": { "type": "array", "items": { "type": "string", "minLength": 1 }, "uniqueItems": true }
+            }
+          }
+        }
+      }
+    },
     "requiredEvidence": {
       "type": "array",
       "items": {

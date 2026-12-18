@@ -8,9 +8,11 @@ import type { Candidate, ModuleFinalizeInput, ModuleFinalizeOutput } from "../..
 import { planOf, recordOf, STAGE, type CoverageValue, type CriticValue, type HuntValue } from "./checks.js";
 import { validateLedger, type LedgerUnit, type UnitState } from "./ledger.js";
 import { AUDIT_DIR, FINDINGS_FILE, fingerprintsOf, LEDGER_FILE } from "./prior.js";
-import { recordFiles, type EvidenceEntry, type TraceEntry } from "./records.js";
+import { recordFiles, scrubRecord, scrubText, type EvidenceEntry, type ReviewerNote, type TraceEntry } from "./records.js";
 import { UPSTREAM } from "./source.js";
 import { buildLedger } from "./state.js";
+import { inAuditFocus } from "./focus.js";
+import { leavesUnfinished } from "../../semantic-scope/absent.js";
 
 export const PHASES = [
   { phase: "Reconnaissance", stages: [STAGE.recon] },
@@ -27,6 +29,36 @@ const DATA_END = "JGATES-DATA>>>";
 
 const fpOf = (c: Candidate): string => String(recordOf(c)?.fingerprint ?? c.id);
 const md = (s: unknown): string => String(s ?? "").replace(/\|/g, "\\|").replace(/\s+/g, " ").trim();
+/** The most hardening notes REPORT.md lists (upstream VALIDATION-AND-REPORTING.md); the rest is a count. */
+export const HARDENING_LINES = 30;
+
+/** The fact a needs-validation record waits for: its conditional fact, or else its first blocker. */
+export const waitsFor = (r: Record<string, unknown>): string => (typeof r.holds_if === "string" && r.holds_if !== "" ? r.holds_if : String((Array.isArray(r.blockers) ? r.blockers[0] : undefined) ?? "no blocker named"));
+
+/** Needs-validation records grouped by the fact that decides them, groups in first-seen order of the sorted records. */
+export function groupByDecidingFact(records: Array<Record<string, unknown>>): Array<{ fact: string; records: Array<Record<string, unknown>> }> {
+  const groups = new Map<string, Array<Record<string, unknown>>>();
+  for (const r of records) {
+    const fact = waitsFor(r);
+    const key = fact.toLowerCase().replace(/\s+/g, " ").replace(/[.\s]+$/, "").trim();
+    const group = groups.get(key) ?? [];
+    group.push(r);
+    groups.set(key, group);
+  }
+  return [...groups.values()].map((rs) => ({ fact: waitsFor(rs[0] as Record<string, unknown>), records: rs }));
+}
+
+/** Every reviewer-directed note of the run (records, hunting and coverage pass), one per file and line. */
+function notesOf(records: Array<Record<string, unknown>>, artifacts: Array<{ notes?: ReviewerNote[] } | undefined>): ReviewerNote[] {
+  const byLine = new Map<string, ReviewerNote>();
+  const add = (n: ReviewerNote): void => {
+    const key = `${n.file}:${n.line}`;
+    if (!byLine.has(key)) byLine.set(key, { kind: "reviewer-directed-text", file: n.file, line: n.line, about: scrubText(n.about) });
+  };
+  for (const r of records) for (const n of (r.notes as ReviewerNote[] | undefined) ?? []) add(n);
+  for (const a of artifacts) for (const n of a?.notes ?? []) add(n);
+  return [...byLine.values()].sort((a, b) => (a.file === b.file ? a.line - b.line : a.file < b.file ? -1 : 1));
+}
 
 /** The final record of a decided candidate (its verdict is the candidate's state), with JGates provenance. */
 function finalRecord(c: Candidate, readFile: (p: string) => string | null): Record<string, unknown> | null {
@@ -48,6 +80,11 @@ function finalRecord(c: Candidate, readFile: (p: string) => string | null): Reco
     if (verdict === "needs_validation" && !out.claimed_root_cause) out.claimed_root_cause = record.root_cause;
     if (verdict === "needs_validation" && !Array.isArray(out.blockers)) out.blockers = c.limitations.map((l) => l.message);
     if (verdict === "needs_validation" && !out.validation_plan) out.validation_plan = { local: "Re-run the independent verification with the context the limitations name." };
+    if (verdict === "needs_validation" && out.holds_if === undefined) out.holds_if = null;
+    if (verdict === "rejected") {
+      delete out.impact_facts;
+      delete out.holds_if;
+    }
     delete out.root_cause;
     delete out.intended_behavior;
   }
@@ -81,7 +118,6 @@ export function finalizeAudit(input: ModuleFinalizeInput): ModuleFinalizeOutput 
   const plan = planOf(input.accepted);
   const ledger: LedgerUnit[] = plan ? buildLedger({ accepted: input.accepted, candidates: input.candidates, stageState }, "final") : [];
   for (const u of ledger) (u as LedgerUnit & { source_fingerprints?: unknown }).source_fingerprints = fingerprintsOf([...u.reviewed_paths, ...u.starting_paths], input.readFile);
-  const ledgerProblems = validateLedger(ledger);
 
   const decided = input.candidates.filter((c) => c.status === "confirmed" || c.status === "needs-validation" || c.status === "rejected");
   // A suggestion or nit the budget left unjudged is listed as not validated but is not work left undone.
@@ -90,7 +126,16 @@ export function finalizeAudit(input: ModuleFinalizeInput): ModuleFinalizeOutput 
   const records = decided
     .map((c) => finalRecord(c, input.readFile))
     .filter((r): r is Record<string, unknown> => r !== null)
+    // What a model composed is masked like a read before any file is written (upstream SECRET_RULE).
+    .map((r) => scrubRecord(r))
     .sort((a, b) => (String(a.fingerprint) < String(b.fingerprint) ? -1 : 1));
+  // Both directions of the link: every fingerprint a unit names has a candidate record (decided or still open: an
+  // undecided one already makes the run incomplete), and every decided record attributed to coverage units is linked
+  // from one. A coverage-pass record belongs to no unit by design (its coverage_ids is empty).
+  const known = new Set(input.candidates.map((c) => recordOf(c)?.fingerprint).filter((fp) => fp !== undefined && fp !== null).map(String));
+  const ledgerProblems = validateLedger(ledger, { records: known });
+  const linkedFingerprints = new Set(ledger.flatMap((u) => u.result_fingerprints));
+  const unlinked = records.filter((r) => Array.isArray(r.coverage_ids) && r.coverage_ids.length > 0 && !linkedFingerprints.has(String(r.fingerprint)));
   const refs = referenceCheck(records, input.readFile);
 
   // Terminal state (upstream: all artifacts written, or run_status incomplete with its exact reason).
@@ -106,13 +151,17 @@ export function finalizeAudit(input: ModuleFinalizeInput): ModuleFinalizeOutput 
   else if (disputed.length > 0) incompleteReason = "verification_disputed_needs_further_independent_verification";
   else if (notDone.length > 0) incompleteReason = `required_stage_incomplete: ${notDone.map((s) => `${s.id} (${s.state})`).join(", ")}`;
   else if (unvalidated.length > 0) incompleteReason = "candidates_without_final_disposition";
-  else if (refs.invalid.length > 0) incompleteReason = "evidence_reference_invalid";
+  else if (refs.invalid.length > 0 || unlinked.length > 0) incompleteReason = "evidence_reference_invalid";
   // The coverage pass: what its contexts read, and the files of the audit's subject that nobody read.
   const passContexts = input.stages.find((s) => s.id === STAGE.coverage)?.contexts ?? [];
   const passValues = passContexts.map((c) => c.accepted as unknown as CoverageValue | undefined).filter((v): v is CoverageValue => !!v);
   const passRead = [...new Set(passValues.flatMap((v) => v.examined.map((e) => e.path)))].sort();
   const unread = [...(input.unread ?? [])];
   if (!incompleteReason && unread.length > 0) incompleteReason = "subjects_not_read";
+  // Code in scope the checkout does not hold: inside the audit's focus it leaves the audit unfinished (CF5).
+  // A link is listed and never followed by rule: it does not leave the audit unfinished.
+  const absent = (input.scope.resolution.absent ?? []).map((e) => ({ ...e, inFocus: inAuditFocus({ path: e.path, readFile: () => null }) }));
+  if (!incompleteReason && absent.some((e) => e.inFocus && leavesUnfinished(e.kind))) incompleteReason = "code_not_held_by_checkout";
   const runStatus = incompleteReason ? "incomplete" : "complete";
 
   const counts = (state: UnitState): number => ledger.filter((u) => u.state === state).length;
@@ -125,6 +174,16 @@ export function finalizeAudit(input: ModuleFinalizeInput): ModuleFinalizeOutput 
   }));
   const res = input.scope.resolution;
   const customized = input.customized ?? [];
+  // Source coverage, units and files counted apart, each with its own denominator (CF5). The files are the subjects of
+  // the audit's focus; code the checkout does not hold is named apart and counted among the gaps.
+  const dueFiles = input.scope.toExamine.filter((p) => inAuditFocus({ path: p, readFile: () => input.readFile(p) })).length;
+  const coverage = {
+    units: { examined: counts("examined"), total: ledger.length },
+    subjects: { read: Math.max(0, dueFiles - unread.length), due: dueFiles },
+    gaps: ledger.filter((u) => u.state === "pending" || u.state === "unsupported").length + unread.length + absent.length,
+  };
+  const coverageLine = `${coverage.units.examined} of ${coverage.units.total} units examined; ${coverage.subjects.read} of ${coverage.subjects.due} files read.`;
+  const absentShown = absent.slice(0, 50);
   const metadata = {
     schemaVersion: 1,
     run_id: input.runDir.split(/[\\/]/).pop(),
@@ -143,9 +202,12 @@ export function finalizeAudit(input: ModuleFinalizeInput): ModuleFinalizeOutput 
     shared_file_owner: "host",
     run_status: runStatus,
     ...(incompleteReason ? { incomplete_reason: incompleteReason } : {}),
-    unvalidated: unvalidated.map((c) => ({ fingerprint: fpOf(c), candidate: c.id, reason: c.reason ?? "not validated" })),
+    unvalidated: unvalidated.map((c) => ({ fingerprint: fpOf(c), candidate: c.id, reason: scrubText(c.reason ?? "not validated") })),
     coverage_pass: { state: stageState(STAGE.coverage) ?? "not-run", contexts: passContexts.length, files_read: passRead },
     subjects_not_read: unread,
+    coverage,
+    not_held_by_checkout: absent.map((e) => ({ path: e.path, kind: e.kind, in_focus: e.inFocus })),
+    dependency_advisories: "not-checked",
     phases,
     ledger_validation: { ok: ledgerProblems.length === 0, problems: ledgerProblems },
     reference_check: refs,
@@ -157,12 +219,17 @@ export function finalizeAudit(input: ModuleFinalizeInput): ModuleFinalizeOutput 
   const hunt = input.accepted[STAGE.hunt] as unknown as HuntValue | undefined;
   const critic = input.accepted[STAGE.critic] as unknown as CriticValue | undefined;
   const partial = res.mode !== "full" || input.rigor === "quick" || runStatus === "incomplete" || counts("pending") > 0;
-  const hardening = [...(hunt?.hardening ?? []), ...passValues.flatMap((v) => v.hardening)];
+  const hardening = [...(hunt?.hardening ?? []), ...passValues.flatMap((v) => v.hardening)].map(scrubText);
+  const hardeningShown = hardening.slice(0, HARDENING_LINES);
+  const notes = notesOf(records, [hunt, ...passValues]);
+  const nvGroups = groupByDecidingFact(needsValidation);
   const shown = (paths: string[]): string => `${paths.slice(0, 20).join(", ")}${paths.length > 20 ? `, and ${paths.length - 20} more` : ""}`;
 
   const report: string[] = [
     "# Security audit report",
     "",
+    // An audit that did not finish leads with its source coverage: it is never presented as a result.
+    ...(runStatus === "incomplete" ? [`**${coverageLine} This audit did not finish; what follows is not a result.**`, ""] : []),
     `Method: Cloudflare security-audit (${UPSTREAM.url} at ${UPSTREAM.revision}), adapted by JGates; source review through host tools only, no target code executed, no deployed system probed.`,
     ...(customized.length > 0 ? ["", `Instructions customized by this project: ${customized.map((c) => `${c.part} (${c.file}, ${c.mode})`).join("; ")}. The run did not use the method's text unchanged.`] : []),
     "",
@@ -172,8 +239,10 @@ export function finalizeAudit(input: ModuleFinalizeInput): ModuleFinalizeOutput 
     `- Budget: ${input.usage.calls} of ${input.budget.limits.maxCalls} call(s) spent (${input.budget.reserve.calls} reserved for the critic and validation before hunting).`,
     `- Prior runs: ${plan?.prior.message ?? "no coverage plan"}`,
     `- Run status: ${runStatus}${incompleteReason ? ` (${incompleteReason})` : ""}.${partial ? " This is a partial pass: it is not a claim about the rest of the repository." : ""}`,
-    ...(unvalidated.length > 0 ? [`- Candidate validation is incomplete; these candidates are not findings: ${unvalidated.map((c) => `${fpOf(c)} (${c.reason ?? "not validated"})`).join("; ")}.`] : []),
+    ...(unvalidated.length > 0 ? [`- Candidate validation is incomplete; these candidates are not findings: ${unvalidated.map((c) => `${fpOf(c)} (${scrubText(c.reason ?? "not validated")})`).join("; ")}.`] : []),
     ...(plan ? [`- Carried and revalidated prior units: ${plan.units.filter((u) => u.prior_status !== "new" && u.prior_status !== "none").map((u) => `${u.coverage_id} (${u.prior_status})`).join(", ") || "none"}.`] : []),
+    `- Source coverage: ${coverageLine}`,
+    "- Dependency advisories: this method checked none. Known vulnerable dependencies are the dependency checks of Quality (vulnerabilities, licenses, supply chain); the provenance of packages is the Supply-chain assessment method.",
     "",
     "## 2. Posture",
     "",
@@ -209,7 +278,8 @@ export function finalizeAudit(input: ModuleFinalizeInput): ModuleFinalizeOutput 
     "",
     "## 6. Hardening notes",
     "",
-    ...(hardening.length > 0 ? hardening.map((h) => `- ${md(h)}`) : ["- none"]),
+    ...(hardening.length > 0 ? hardeningShown.map((h) => `- ${md(h)}`) : ["- none"]),
+    ...(hardening.length > HARDENING_LINES ? [`- and ${hardening.length - HARDENING_LINES} more hardening note(s), not listed here.`] : []),
     "",
     "## 7. Coverage",
     "",
@@ -218,8 +288,21 @@ export function finalizeAudit(input: ModuleFinalizeInput): ModuleFinalizeOutput 
     `- Final coverage critic: ${critic ? (critic.missing_units.length === 0 && critic.reassign_ids.length === 0 ? "no further work proposed" : `${critic.missing_units.length} missing unit(s) and ${critic.reassign_ids.length} reassignment(s), deferred to the next run`) : `did not run to completion (${stageState(STAGE.critic) ?? "not-run"}); no clean-coverage claim is made`}.`,
     ...(passContexts.length > 0 ? [`- Coverage pass (the files the earlier stages left unread): ${passRead.length} file(s) read${passRead.length > 0 ? ` (${md(shown(passRead))})` : ""}.`] : []),
     ...(unread.length > 0 ? [`- Not read (${unread.length}): ${md(shown(unread))}. No claim is made about these files.`] : []),
+    ...(absent.length > 0
+      ? [
+          `- Not held by the checkout (${absent.length}); nothing was read there and no claim is made about it:`,
+          ...absentShown.map((e) => `  - ${md(e.path)} (${e.kind}): ${md(e.detail)}${e.inFocus ? "" : "; outside what this method examines"}`),
+          ...(absent.length > absentShown.length ? [`  - and ${absent.length - absentShown.length} more.`] : []),
+        ]
+      : []),
     ...(rejected.length > 0 ? [`- Rejected claims (kept so later runs do not repeat them): ${rejected.map((r) => md(r.fingerprint)).join(", ")}.`] : []),
     `- Evidence references re-checked against the current source: ${refs.checked}, invalid: ${refs.invalid.length}.`,
+    "",
+    "## 8. Text addressed to reviewers",
+    "",
+    "Text of the target that addresses a reviewer or an AI. It was not followed and is not copied here: each line names where it is and what it asks.",
+    "",
+    ...(notes.length > 0 ? notes.map((n) => `- ${n.file}:${n.line}: ${md(n.about)}`) : ["- none"]),
     "",
   ];
   const detail = [
@@ -240,18 +323,24 @@ export function finalizeAudit(input: ModuleFinalizeInput): ModuleFinalizeOutput 
         "",
       ]),
   ];
+  // Grouped by the fact that decides them (upstream VALIDATION-AND-REPORTING.md): one answer settles a whole group.
   const nv = [
     "# Needs validation",
     "",
-    ...needsValidation.flatMap((r) => [
-      `## ${md(r.title)} (${md(r.fingerprint)}) - priority ${md(r.priority)}`,
+    ...nvGroups.flatMap((g) => [
+      `## Waiting for: ${md(g.fact)} (${g.records.length} record(s))`,
       "",
-      `Claimed root cause: ${md(r.claimed_root_cause)}`,
-      ...((r.trace as TraceEntry[]) ?? []).map((t) => `- ${t.kind} ${t.file}:${t.line}: ${md(t.description)}`),
-      `Blockers: ${md((r.blockers as string[]).join("; "))}`,
-      `Local plan: ${md((r.validation_plan as { local?: string }).local ?? "-")}`,
-      `Owner-observed plan: ${md((r.validation_plan as { deployment?: string }).deployment ?? "-")}`,
-      "",
+      ...g.records.flatMap((r) => [
+        `### ${md(r.title)} (${md(r.fingerprint)}) - priority ${md(r.priority)}`,
+        "",
+        ...(r.holds_if ? [`Conditional: holds if ${md(r.holds_if)}; the priority is the severity when that fact favours the attacker.`] : []),
+        `Claimed root cause: ${md(r.claimed_root_cause)}`,
+        ...((r.trace as TraceEntry[]) ?? []).map((t) => `- ${t.kind} ${t.file}:${t.line}: ${md(t.description)}`),
+        `Blockers: ${md((r.blockers as string[]).join("; "))}`,
+        `Local plan: ${md((r.validation_plan as { local?: string }).local ?? "-")}`,
+        `Owner-observed plan: ${md((r.validation_plan as { deployment?: string }).deployment ?? "-")}`,
+        "",
+      ]),
     ]),
   ];
   const agent = [
@@ -263,8 +352,9 @@ export function finalizeAudit(input: ModuleFinalizeInput): ModuleFinalizeOutput 
     JSON.stringify(
       {
         confirmed: confirmed.map((r) => ({ fingerprint: r.fingerprint, title: r.title, location: ((r.trace as TraceEntry[]) ?? []).slice(-1).map((t) => `${t.file}:${t.line}`)[0], root_cause: r.root_cause, fix: (r.remediation as { strategy?: string }).strategy })),
-        needs_validation: needsValidation.map((r) => ({ fingerprint: r.fingerprint, title: r.title, blockers: r.blockers, validation_plan: r.validation_plan })),
-        pending_coverage: ledger.filter((u) => u.state === "pending").map((u) => ({ coverage_id: u.coverage_id, reason: u.unresolved })),
+        needs_validation: needsValidation.map((r) => ({ fingerprint: r.fingerprint, title: r.title, holds_if: r.holds_if ?? null, blockers: r.blockers, validation_plan: r.validation_plan })),
+        pending_coverage: ledger.filter((u) => u.state === "pending").map((u) => ({ coverage_id: u.coverage_id, reason: u.unresolved.map(scrubText) })),
+        reviewer_directed_text: notes.map((n) => ({ file: n.file, line: n.line, about: n.about })),
       },
       null,
       2,
@@ -285,6 +375,7 @@ export function finalizeAudit(input: ModuleFinalizeInput): ModuleFinalizeOutput 
   const gaps: NonNullable<ModuleFinalizeOutput["gaps"]> = [
     ...ledger.filter((u) => u.state === "pending" || u.state === "unsupported").map((u) => ({ code: u.state === "pending" ? "LEDGER_PENDING" : "LEDGER_UNSUPPORTED", reason: `${u.attack_class} at ${u.surface}: ${u.unresolved.join("; ")}` })),
     ...refs.invalid.map((r) => ({ code: "EVIDENCE_REFERENCE_INVALID", path: r.file, reason: `${r.fingerprint}: ${r.file}:${r.line} ${r.reason}` })),
+    ...unlinked.map((r) => ({ code: "EVIDENCE_REFERENCE_INVALID", reason: `${String(r.fingerprint)}: the record is linked from no coverage unit` })),
   ];
   return {
     files,
@@ -295,8 +386,12 @@ export function finalizeAudit(input: ModuleFinalizeInput): ModuleFinalizeOutput 
       phases,
       runStatus,
       ...(incompleteReason ? { incompleteReason } : {}),
+      coverage,
       ledger: { units: ledger.length, examined: counts("examined"), pending: counts("pending"), unsupported: counts("unsupported"), notApplicable: counts("not-applicable"), outOfScope: counts("out-of-scope"), byStatus, valid: ledgerProblems.length === 0 },
       records: { confirmed: confirmed.length, needsValidation: needsValidation.length, rejected: rejected.length, unvalidated: unvalidated.length },
+      reviewerNotes: notes.length,
+      needsValidationGroups: nvGroups.length,
+      hardening: { total: hardening.length, listed: hardeningShown.length },
       referenceCheck: { checked: refs.checked, invalid: refs.invalid.length },
       files: files.map((f) => f.path),
     },

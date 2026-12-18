@@ -1,0 +1,23 @@
+{
+  "semev_brief_title": "Repair brief of each finding",
+  "semev_brief_known": "{count} of {of, plural, one {# finding} other {# findings}} with the broken guarantee named",
+  "semev_brief_summary": "{total, plural, one {# finding} other {# findings}} to repair; {known} with the broken guarantee named. A field the review did not record reads unknown: establish it before relying on it.",
+  "semev_brief_unknown": "unknown",
+  "semev_brief_head": "{ref} (ID {id}): {impact}, found by {method} at {location}",
+  "semev_brief_guarantee": "Broken guarantee: {value}",
+  "semev_brief_failure": "Fails when: {value}",
+  "semev_brief_expected": "Expected: {value}",
+  "semev_brief_observed": "Observed: {value}",
+  "semev_brief_inferred": "Inferred (not observed): {value}",
+  "semev_brief_basis": "Evidence level: {value}",
+  "semev_brief_next": "Next verification: {value}",
+  "semev_brief_evidence": "Evidence: {value}",
+  "semev_brief_cause_stated": "Likely cause, stated by the review: {value}",
+  "semev_brief_cause_uncertain": "Likely cause, uncertain: {value}",
+  "semev_brief_variants": "Nearby variants: {value}",
+  "semev_brief_tests": "Linked tests: {value}",
+  "semev_brief_preserve": "Behavior to preserve: {value}",
+  "semev_brief_controls": "Negative controls: {value}",
+  "semev_brief_recovery": "Recovery: {value}",
+  "semev_brief_acceptance": "Acceptance criteria: {value}"
+}

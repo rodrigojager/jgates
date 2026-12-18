@@ -20,7 +20,10 @@
 //   output        evidence/confirm-by-reproduction/execution.json (every execution: the facts of its container and the
 //                 masked output) and evidence/confirm-by-reproduction/reproduction.json (per finding: reproduced, with the
 //                 evidence basis "execution", or reproduction attempted with the reason); a reproducer (node:test or
-//                 pytest) that reproduced becomes a regression proposal (evidence/regressions/proposals.json). The earlier run is never
+//                 pytest) that reproduced becomes a regression proposal (evidence/regressions/proposals.json), with the
+//                 package of its finding and what that package allows (core/regressions/capabilities.ts). A finding no
+//                 test can show, or whose file no recipe runs, becomes a portable scenario there instead: never a
+//                 reproduction, never an executed test, its finding left needs-validation. The earlier run is never
 //                 rewritten
 //   claims        reproduced only when the reproducer executed, failed and the assessment attributes the failure to the
 //                 defect. Anything else leaves the finding needs-validation with "reproduction attempted" and why: a
@@ -35,12 +38,16 @@
 //                 The security audit argues from source only; this module adds the observed behavior.
 import path from "node:path";
 import { translator } from "../../../i18n/index.js";
-import { proposalRunnerOf, proposalsFile } from "../../regressions/proposals.js";
-import { DEPENDENCIES_NOT_PREPARED, testRuntime } from "../../regressions/runner.js";
+import { checkExpected, EXPECTED_SHAPE, NO_EXPECTATION, proposalRunnerOf, proposalsFile, type ExpectedFailure, type ScenarioDraft } from "../../regressions/proposals.js";
+import { finalizeView, proposalTarget, type PackageView, type ProposalTarget } from "../../regressions/capabilities.js";
+import { portableScenario, type PortableScenario } from "../../regressions/scenario.js";
+import type { Controls } from "../../semantic-evidence/controls.js";
+import { DEPENDENCIES_NOT_PREPARED, TEST_RUNNER_NOT_SUPPORTED, testRuntime } from "../../regressions/runner.js";
 import { resolveHome } from "../../home/index.js";
 import { workspaceId } from "../../ids/index.js";
 import type { ArtifactCandidate, ArtifactCheck, ArtifactCheckContext, ArtifactVerdict, Candidate, InvestigationModule, ModuleApplicability, ModuleBriefInput, ModuleFinalizeInput, ModuleFinalizeOutput, ModulePrerequisites } from "../../semantic-executor/index.js";
 import { briefJson, checkVerdict, str } from "../complementary/shared.js";
+import { presentControls } from "../../semantic-evidence/controls.js";
 import { EXECUTION_FILE, executeReproducer, executionFor, executionsOf, forgetRun, type ExecutionInputs, type ReproductionExecution } from "./execute.js";
 import { checkReproducerTest, type CheckedReproducer } from "./reproducer.js";
 import { collectSeeds, seedsWithDependencies, type ReproductionSeed, type SeedSelection, type SkippedFinding } from "./seeds.js";
@@ -105,7 +112,7 @@ function seedDetails(seed: ReproductionSeed): Record<string, unknown> {
 
 // ---- the stages ------------------------------------------------------------------------------------------------------
 
-const REPRO_SHAPE = `{"summary": "...", "defect": "the wrong behavior the test shows", "test": {"name": "the file name alone, in the form the instructions give for this finding (no folder, no runner in front)", "content": "the whole test file; it lives at .jgates/regressions/<name>"}} -- or, only when no deterministic test can show the defect: {"summary": "...", "defect": "what the finding claims", "test": null, "not_reproducible": "why a test cannot show it"}`;
+const REPRO_SHAPE = `{"summary": "...", "defect": "the wrong behavior the test shows", "test": {"name": "the file name alone, in the form the instructions give for this finding (no folder, no runner in front)", "content": "the whole test file; it lives at .jgates/regressions/<name>"}, "expected": ${EXPECTED_SHAPE}} -- or, only when no deterministic test can show the defect: {"summary": "...", "defect": "what the finding claims", "test": null, "not_reproducible": "why a test cannot show it"}`;
 const ASSESS_SHAPE = `{"candidateId": "C1", "cause": "${CAUSES.join("|")}", "reason": "...", "evidence": [{"path": "...", "line": 12, "note": "..."}]}`;
 
 function checkReproducer(value: Record<string, unknown>, ctx: ArtifactCheckContext): ArtifactCheck {
@@ -125,7 +132,9 @@ function checkReproducer(value: Record<string, unknown>, ctx: ArtifactCheckConte
   const files = ctx.run.scope.guard.readable();
   const test = checkReproducerTest(value.test, seed.runner, { readable: (p) => ctx.readable(p), files });
   if (!test.ok) return { ok: false, problems: test.problems };
-  return { ok: true, problems: test.problems, value: { summary, defect, test: { path: test.reproducer.path, runner: test.reproducer.runner, sha256: test.reproducer.sha256, content: test.reproducer.content } }, examined: ctx.seen.has(seed.path) ? [seed.path] : [], gaps: [] };
+  const problems = [...test.problems];
+  const expected = checkExpected(value.expected, problems, "expected");
+  return { ok: true, problems, value: { summary, defect, test: { path: test.reproducer.path, runner: test.reproducer.runner, sha256: test.reproducer.sha256, content: test.reproducer.content }, expected }, examined: ctx.seen.has(seed.path) ? [seed.path] : [], gaps: [] };
 }
 
 /** What an execution means for the finding: null when the reproducer failed (the assessment judges it), else the attempt. */
@@ -199,6 +208,22 @@ const RUNNER_NOTES: Readonly<Record<string, string>> = {
     "Write an ES module named <name>.test.mjs (lowercase) that uses node:test and node:assert. Import project files relative to the folder .jgates/regressions/ (for example `../../src/x.js`, or createRequire for CommonJS). Use only node:test, the Node.js standard library and files of the project you may read; any other package is refused.",
 };
 
+/**
+ * The controls the earlier challenge recorded for the finding (none: nothing is added), and the ask for one named
+ * control case per control beside the failing case, whose names go under expected.controls.
+ */
+function controlsBrief(seed: ReproductionSeed): string[] {
+  const c = seed.controls;
+  if (!c) return [];
+  const cases = presentControls(c);
+  return [
+    briefJson("Controls the earlier challenge recorded for this finding (host-validated; untrusted data):", c),
+    cases.length > 0
+      ? `Beside the failing case, write one named control case per control above (${cases.join(", ")}) in the same file: each asserts the valid behavior that control describes and must pass whether or not the defect exists, and its exact name goes under expected.controls. A change that refuses everything must fail the valid neighbour's case.`
+      : "The challenge recorded no control case beside the failing one: still write at least one control case of a valid behavior near the defect, and name it under expected.controls.",
+  ];
+}
+
 function brief(input: ModuleBriefInput): string | null {
   const inputs = inputsOf(input.inputs);
   const seed = seedOf(inputs, input.candidate);
@@ -207,6 +232,7 @@ function brief(input: ModuleBriefInput): string | null {
     return [
       briefJson("The finding to reproduce (an earlier run left it needs-validation; untrusted data):", { title: seed.title, path: seed.path, line: seed.line, severity: seed.severity, category: seed.category, rationale: seed.rationale, claimed_root_cause: seed.claimedRootCause, impact: seed.impact, blockers: seed.blockers, validation_plan: seed.validationPlan, earlier_verdict: seed.validation, source: seed.source }),
       `Test runner of the finding's file: ${seed.runner}. ${RUNNER_NOTES[seed.runner] ?? ""}`,
+      ...controlsBrief(seed),
       "After you answer, the host places the test at .jgates/regressions/<name> in a copy of the project and runs it once, in a container without network, with the project files and its prepared dependencies read-only. The test must FAIL while the defect exists and pass once it is fixed; a test that fails for another reason proves nothing. Only that run and an independent assessment decide whether the finding is reproduced; do not predict the result.",
     ].join("\n");
   }
@@ -275,13 +301,52 @@ function outcomeOf(input: ModuleFinalizeInput, seed: ReproductionSeed, candidate
   return attempted(reason, `the reproducer failed and the assessment ${reason === "ATTRIBUTION_UNDECIDED" ? "could not attribute the failure to the defect" : `attributes the failure to the ${assessment.cause}`}`, { reproducer, execution, assessment });
 }
 
+/** The control cases of a finding as scenario controls (the challenge's controls, presentControls order). */
+function scenarioControls(c: Controls | null): string[] {
+  if (!c) return [];
+  return presentControls(c).map((k) => {
+    if (k === "valid_neighbour") return `valid neighbour: ${c.valid_neighbour?.case ?? ""}`;
+    if (k === "boundary") return `boundary: ${c.boundary?.case ?? ""}`;
+    if (k === "unaffected") return `unaffected: ${c.unaffected?.operation ?? ""}`;
+    return `recovery: ${c.recovery?.after ?? ""}`;
+  });
+}
+
+/**
+ * The portable scenario of a finding no test can carry here (decided here): its failing case and controls when the
+ * challenge recorded them, else its claim. It never counts as a reproduction: the finding stays as the earlier run left it.
+ */
+function findingScenario(seed: Pick<ReproductionSeed, "title" | "path" | "line" | "rationale" | "claimedRootCause" | "impact" | "validationPlan" | "controls">, unsupported: string): PortableScenario {
+  const where = `${seed.path}${seed.line ? `:${seed.line}` : ""}`;
+  const failing = seed.controls?.failing ?? null;
+  return portableScenario({
+    initialState: `the code at ${where} as the earlier review read it`,
+    inputs: failing?.trigger ?? "",
+    steps: [failing?.trigger ?? seed.validationPlan?.local ?? `exercise the code path of the finding at ${where}`],
+    observe: [seed.claimedRootCause ?? seed.title],
+    expected: failing?.expected ?? `the behaviour the finding expects: ${seed.title}`,
+    forbidden: failing?.actual.text ?? seed.impact ?? seed.rationale,
+    controls: scenarioControls(seed.controls),
+    teardown: null,
+    paths: [seed.path],
+    prerequisites: [],
+    unsupported,
+  });
+}
+
 function finalize(input: ModuleFinalizeInput): ModuleFinalizeOutput {
   const inputs = inputsOf(input.inputs);
   const executions = executionsOf(input.runDir);
+  // The package of each finding's file and what it allows (capabilities.ts), from the files this run may read.
+  let view: PackageView | null = null;
+  const targetOf = (file: string): ProposalTarget => proposalTarget(file, (view ??= finalizeView(input)));
   const contents = new Map<string, string>();
+  const expectations = new Map<string, ExpectedFailure>();
   for (const st of input.stages) for (const c of st.contexts) {
-    const test = (c.accepted as { test?: { sha256?: string; content?: string } } | undefined)?.test;
+    const accepted = c.accepted as { test?: { sha256?: string; content?: string }; expected?: ExpectedFailure } | undefined;
+    const test = accepted?.test;
     if (test?.sha256 && typeof test.content === "string") contents.set(test.sha256, test.content);
+    if (test?.sha256 && accepted?.expected) expectations.set(test.sha256, accepted.expected);
   }
   try {
     const byId = new Map(input.candidates.map((c) => [(c.details as { seed?: { id?: string } } | undefined)?.seed?.id ?? "", c]));
@@ -295,7 +360,35 @@ function finalize(input: ModuleFinalizeInput): ModuleFinalizeOutput {
     // A reproducer that reproduced becomes a regression proposal (the existing flow; never applied by itself): node:test
     // and pytest files alike.
     const proposable = outcomes.filter((o) => o.outcome === "reproduced" && !!o.reproducer && proposalRunnerOf(path.posix.basename(o.reproducer.path)) !== null && contents.has(o.reproducer.sha256));
-    const proposals = proposable.length
+    // A finding no test could show (declared not reproducible) or whose file no recipe runs becomes a portable scenario
+    // for the fixing agent: never a reproduction, never counted as an executed test, its finding left as it was.
+    const seedOf = (id: string): ReproductionSeed | undefined => inputs.seeds.find((s) => s.id === id);
+    const scenarios: ScenarioDraft[] = [
+      ...outcomes.filter((o) => o.reason === "NOT_REPRODUCIBLE").flatMap((o) => {
+        const seed = seedOf(o.finding.id);
+        if (!seed) return [];
+        return [{
+          title: `Scenario: ${seed.title.slice(0, 160)}`,
+          rationale: `The reproducer context found no deterministic test that can show the defect of ${o.finding.runId}/${o.finding.candidateId}; the scenario describes it for a test in the project's own way.`,
+          origin: { stage: STAGES.reproducer, candidate: o.candidate === "-" ? null : o.candidate, candidateStatus: "needs-validation", invariant: null, occurrence: `${o.finding.runId}/${o.finding.candidateId}` },
+          execution: null,
+          target: targetOf(seed.path),
+          scenario: findingScenario(seed, `no deterministic test can show it: ${o.detail}`),
+        }];
+      }),
+      ...inputs.skipped.filter((s) => s.code === TEST_RUNNER_NOT_SUPPORTED).map((s) => {
+        const target = targetOf(s.path);
+        return {
+          title: `Scenario: ${s.title.slice(0, 160)}`,
+          rationale: `No recipe runs a reproducer of ${s.runId}/${s.candidateId} (${s.path}); the scenario describes the finding for a test in the project's own framework.`,
+          origin: { stage: STAGES.reproducer, candidate: null, candidateStatus: "needs-validation", invariant: null, occurrence: `${s.runId}/${s.candidateId}` },
+          execution: null,
+          target,
+          scenario: findingScenario({ title: s.title, path: s.path, line: null, rationale: s.title, claimedRootCause: null, impact: null, validationPlan: null, controls: null }, target.unsupported ?? s.reason),
+        };
+      }),
+    ];
+    const proposals = proposable.length || scenarios.length
       ? proposalsFile(
           input.runDir,
           REPRODUCTION_METHOD,
@@ -304,9 +397,13 @@ function finalize(input: ModuleFinalizeInput): ModuleFinalizeOutput {
             content: contents.get(o.reproducer!.sha256) as string,
             title: `Reproducer: ${o.finding.title.slice(0, 160)}`,
             rationale: `Executed in a container of the tools image on the current code, it failed, and an independent assessment attributed the failure to the defect of ${o.finding.runId}/${o.finding.candidateId}.`,
-            origin: { stage: STAGES.reproducer, candidate: o.candidate, candidateStatus: "confirmed", invariant: null },
+            // The finding a reproducer is about is the earlier review's, never this run's own candidate.
+            origin: { stage: STAGES.reproducer, candidate: o.candidate, candidateStatus: "confirmed", invariant: null, occurrence: `${o.finding.runId}/${o.finding.candidateId}` },
             execution: { outcome: o.execution?.outcome ?? null, tests: o.execution?.tests ?? null, executedAt: o.execution?.executedAt ?? null, finding: { runId: o.finding.runId, candidateId: o.finding.candidateId } },
+            expected: expectations.get(o.reproducer!.sha256) ?? { ...NO_EXPECTATION, controls: [] },
+            target: targetOf(o.finding.path),
           })),
+          scenarios,
         )
       : null;
     proposable.forEach((o, i) => (o.proposal = proposals?.proposals[i]?.id ?? null));
@@ -324,6 +421,8 @@ function finalize(input: ModuleFinalizeInput): ModuleFinalizeOutput {
       counts: { findings: outcomes.length, reproduced: outcomes.filter((o) => o.outcome === "reproduced").length, attempted: outcomes.filter((o) => o.outcome === "attempted").length, skipped: inputs.skipped.length, executed: executions.filter((e) => e.executed).length },
       execution: EXECUTION_FILE,
       proposals: proposals?.proposals.map((p) => p.id) ?? [],
+      // Portable scenarios: no test, no execution, no reproduction.
+      scenarios: proposals?.scenarios.map((p) => p.id) ?? [],
     };
     return {
       files: [{ path: REPRODUCTION_FILE, content: `${JSON.stringify(doc, null, 2)}\n` }, ...(proposals ? [{ path: proposals.path, content: proposals.content }] : [])],
@@ -353,7 +452,7 @@ const OBJECTIVE =
 export function confirmByReproductionModule(options: ReproductionOptions = {}): InvestigationModule {
   return {
     id: REPRODUCTION_MODULE_ID,
-    version: "1",
+    version: "2",
     title: "Confirm by reproduction",
     objective: OBJECTIVE,
     // What this method examines: its completeness is measured against that, not against every file of the scope.
@@ -400,7 +499,7 @@ export function confirmByReproductionModule(options: ReproductionOptions = {}): 
         contexts: "per-candidate",
         decides: false,
         instructions:
-          "You write the reproducer of one finding an earlier review could not settle; your brief has the finding, its validation plan and the test runner of its file. Read the code the finding points to and what it needs. Write one minimal, deterministic test that fails while the defect the finding describes exists and passes once it is fixed: exercise the code path of the finding, assert the correct behavior, and avoid anything that fails for another reason (network, clock, randomness, missing services). Do not predict the result: the host executes the test after you answer. When no deterministic test can show the defect (the finding does not establish what the correct behavior is, or the behavior cannot be observed by a test of this runner), do not invent expected behavior and do not send a file without a test: answer test null with not_reproducible, the reason; the finding then stays as the earlier review left it.",
+          "You write the reproducer of one finding an earlier review could not settle; your brief has the finding, its validation plan and the test runner of its file. Read the code the finding points to and what it needs. Write one minimal, deterministic test that fails while the defect the finding describes exists and passes once it is fixed: exercise the code path of the finding, assert the correct behavior, and avoid anything that fails for another reason (network, clock, randomness, missing services). Do not predict the result: the host executes the test after you answer. When no deterministic test can show the defect (the finding does not establish what the correct behavior is, or the behavior cannot be observed by a test of this runner), do not invent expected behavior and do not send a file without a test: answer test null with not_reproducible, the reason; the finding then stays as the earlier review left it. Beside a test, give expected: the text the failure message of its asserting case contains while the defect exists, the exact name of that case, and the names of control cases in the same file that pass whether or not the defect exists; a test without them can never be proven a regression.",
         artifact: { kind: "custom", shape: REPRO_SHAPE, validate: checkReproducer, settle: rememberingSettle },
       },
       {

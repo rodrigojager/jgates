@@ -1,0 +1,8 @@
+{
+  "semev_basis_untitled": "Finding without a title",
+  "semev_basis_candidate": "Candidate {candidate} of review {run}",
+  "semev_basis_severity_status": "Severity {severity}; recorded as {status}",
+  "semev_basis_by": "by {by}",
+  "semev_basis_list": "What supports this finding",
+  "semev_basis_finding": "Evidence basis:"
+}

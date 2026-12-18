@@ -1,0 +1,16 @@
+{
+  "semev_evidence_title": "Evidence of the review",
+  "semev_evidence_lead": "What each phase produced, from the records of the review. Each phase card above opens its part.",
+  "semev_section_unavailable": "Not available for this review: {reason}",
+  "semev_section_unavailable_next": "The rest of the report is complete. Open the review again later, or run it again if the records were removed.",
+  "semev_evidence_failed": "The evidence of this review could not be read. The verdict and the findings above are complete; reload the page to try again.",
+  "semev_unlinked": "Not linked to a candidate of the review: this finding has no evidence of its own.",
+  "semev_card_open": "Open what this phase produced",
+  "semev_detail_label": "What the copy includes",
+  "semev_detail_concise": "Concise copy",
+  "semev_detail_detailed": "Detailed copy",
+  "semev_detail_hint": "The concise copy counts the evidence of each phase; the detailed copy lists every record.",
+  "semev_option_detail": "How much of the review's evidence the report includes: concise (the default) or detailed.",
+  "semev_bad_detail": "Unknown detail \"{value}\".",
+  "semev_bad_detail_fix": "Use --detail concise or --detail detailed."
+}

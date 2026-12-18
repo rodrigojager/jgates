@@ -10,6 +10,9 @@ import { pathToFileURL, fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
 import { parseInclude, parseMasking, type MaskingSettings } from "./masking.js";
 import { baseUrlProblem, knownProvider, resolveProviderSettings, type ProviderResolution } from "../../core/providers/index.js";
+import { savedRunOptions } from "../../core/semantic/run-options.js";
+import { contributorSettings } from "../../core/semantic-contributor/settings.js";
+import { modeOf } from "../../core/policy/mode.js";
 
 export const EXTENSION_KEY = "semantic-gate";
 export const ROOT_CONFIG = "jgates.yml";
@@ -36,6 +39,8 @@ export interface SemanticSettings {
   command: string | null;
   /** Cost per call when the project knows it (currency units); null when not informed. */
   costPerCall: number | null;
+  /** The project's defaults of the saved run options (defaults.<id>), by option ID; only valid values. */
+  defaults: Record<string, string>;
 }
 
 export interface SemanticState {
@@ -52,13 +57,35 @@ export interface SemanticState {
    */
   effective: ProviderResolution | null;
   problems: string[];
+  /** Set when the settings come from the person's preferences of a Contributor review, not from the project. */
+  source?: "contributor-preferences";
 }
 
 const isRec = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === "object" && !Array.isArray(v);
 const strings = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
 export const MODEL_OPTION = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 export const REASONING_PROVIDERS = new Set(["codex-cli", "claude-code", "anthropic", "openai", "openai-compatible", "openrouter"]);
-const KNOWN = new Set(["enabled", "provider", "model", "reasoningEffort", "variant", "excludes", "include", "masking", "timeoutSeconds", "maxCalls", "baseUrl", "allowInsecureHttp", "apiKeyEnv", "command", "costPerCall"]);
+const KNOWN = new Set(["enabled", "provider", "model", "reasoningEffort", "variant", "excludes", "include", "masking", "timeoutSeconds", "maxCalls", "baseUrl", "allowInsecureHttp", "apiKeyEnv", "command", "costPerCall", "defaults"]);
+
+/**
+ * The project's defaults of the saved run options (`defaults.<id>`, core/semantic/run-options.ts): an option that is not
+ * saved, an unknown option or a value the option does not have is a problem of the block, never ignored.
+ */
+function parseRunDefaults(raw: unknown, prefix: string, problems: string[]): Record<string, string> {
+  if (raw === undefined || raw === null) return {};
+  if (!isRec(raw)) {
+    problems.push(`${prefix}.defaults must be a mapping`);
+    return {};
+  }
+  const out: Record<string, string> = {};
+  for (const [id, value] of Object.entries(raw)) {
+    const spec = savedRunOptions().find((o) => o.id === id);
+    if (!spec) problems.push(`${prefix}.defaults.${id} is not a run option a project keeps a default of`);
+    else if (typeof value !== "string" || !spec.values.includes(value)) problems.push(`${prefix}.defaults.${id} must be one of ${spec.values.join(", ")}`);
+    else out[id] = value;
+  }
+  return out;
+}
 
 /**
  * Reads the block of the workspace. Missing file, missing block or no provider means off. `configDir` is where
@@ -66,7 +93,10 @@ const KNOWN = new Set(["enabled", "provider", "model", "reasoningEffort", "varia
  * The provider fields the project leaves out come from the user's preferences (core/providers), unless
  * `preferences` is false or the process blocked them (jgates ci), then from the provider's default.
  */
-export function readSemanticState(workspacePath: string, options: { configDir?: string; env?: NodeJS.ProcessEnv; preferences?: boolean } = {}): SemanticState {
+export function readSemanticState(
+  workspacePath: string,
+  options: { configDir?: string; env?: NodeJS.ProcessEnv; preferences?: boolean; assessment?: string } = {},
+): SemanticState {
   const configDir = options.configDir ?? workspacePath;
   const off: SemanticState = { state: "off", disabled: false, provider: null, model: null, settings: null, effective: null, problems: [] };
   let block: unknown;
@@ -74,24 +104,42 @@ export function readSemanticState(workspacePath: string, options: { configDir?: 
     const doc = parseYaml(fs.readFileSync(path.join(configDir, ROOT_CONFIG), "utf8")) as unknown;
     block = isRec(doc) && isRec(doc.extensions) ? doc.extensions[EXTENSION_KEY] : undefined;
   } catch {
+    block = undefined;
+  }
+  if (block === undefined || block === null) {
+    // A Contributor review of a workspace without AI-review settings takes them from the person's own preferences. A
+    // governed use (a policy folder apart from the workspace, or JGATES_POLICY_DIR in the environment) keeps its policy:
+    // the preferences never stand in for it.
+    const env = options.env ?? process.env;
+    const governed = path.resolve(configDir) !== path.resolve(workspacePath) || modeOf(env).mode === "governed";
+    if (options.assessment === "contributor" && !governed) return contributorSettings(env, { preferences: options.preferences !== false });
     return off;
   }
-  if (block === undefined || block === null) return off;
-  if (!isRec(block)) return { ...off, state: "invalid", problems: [`extensions.${EXTENSION_KEY} must be a mapping`] };
+  return semanticStateOfBlock(block, { configDir, env: options.env ?? process.env, preferences: options.preferences !== false, prefix: `extensions.${EXTENSION_KEY}` });
+}
+
+/**
+ * The state of one AI-review block: the project's (extensions.semantic-gate) or one built from the person's
+ * preferences (core/semantic-contributor/settings.ts). Every check is the same, and each problem names `prefix`.
+ */
+export function semanticStateOfBlock(block: unknown, options: { configDir: string; env: NodeJS.ProcessEnv; preferences: boolean; prefix: string }): SemanticState {
+  const { configDir, prefix } = options;
+  const off: SemanticState = { state: "off", disabled: false, provider: null, model: null, settings: null, effective: null, problems: [] };
+  if (!isRec(block)) return { ...off, state: "invalid", problems: [`${prefix} must be a mapping`] };
   const problems: string[] = [];
-  for (const key of Object.keys(block)) if (!KNOWN.has(key)) problems.push(`extensions.${EXTENSION_KEY}.${key} is not a known option`);
+  for (const key of Object.keys(block)) if (!KNOWN.has(key)) problems.push(`${prefix}.${key} is not a known option`);
   const num = (key: string, fallback: number, min: number): number => {
     const v = block[key];
     if (v === undefined) return fallback;
     if (typeof v !== "number" || !Number.isFinite(v) || v < min) {
-      problems.push(`extensions.${EXTENSION_KEY}.${key} must be a number >= ${min}`);
+      problems.push(`${prefix}.${key} must be a number >= ${min}`);
       return fallback;
     }
     return v;
   };
-  const prefix = `extensions.${EXTENSION_KEY}`;
   const include = parseInclude(block.include, prefix, problems);
   const masking = parseMasking(block.masking, prefix, configDir, problems);
+  const defaults = parseRunDefaults(block.defaults, prefix, problems);
   const provider = typeof block.provider === "string" && block.provider.trim() !== "" ? block.provider.trim() : null;
   const disabled = block.enabled === false;
   if (disabled || provider === null) return { ...off, disabled, problems, state: problems.length > 0 ? "invalid" : "off" };
@@ -118,6 +166,7 @@ export function readSemanticState(workspacePath: string, options: { configDir?: 
     apiKeyEnv: typeof block.apiKeyEnv === "string" ? block.apiKeyEnv : null,
     command: typeof block.command === "string" ? block.command : null,
     costPerCall: typeof cost === "number" && Number.isFinite(cost) && cost >= 0 ? cost : null,
+    defaults,
   };
   if (settings.baseUrl !== null) {
     const problem = baseUrlProblem(settings.baseUrl, settings.allowInsecureHttp);
@@ -126,7 +175,7 @@ export function readSemanticState(workspacePath: string, options: { configDir?: 
   const effective = resolveProviderSettings(
     provider,
     { baseUrl: settings.baseUrl, model: settings.model, apiKeyEnv: settings.apiKeyEnv },
-    { env: options.env ?? process.env, ...(options.preferences === false ? { preferences: false } : {}) },
+    { env: options.env, ...(options.preferences === false ? { preferences: false } : {}) },
   );
   if (effective.kind === "unknown") {
     problems.push(

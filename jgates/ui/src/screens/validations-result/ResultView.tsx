@@ -4,7 +4,8 @@ import { NewChecks } from "../../components/NewChecks";
 import { formatDateTime } from "../../components/format";
 import type { MascotDomain, MascotSnapshot } from "../../../../src/core/mascots/index";
 import type { AgainstBaseResult, RunResult } from "../../../../src/core/run/types";
-import { useId, useMemo, useState, type ReactNode } from "react";
+import type { AdoptedRegressions, AdoptedRegressionView } from "../../../../src/core/regressions/adopt";
+import { useEffect, useId, useMemo, useState, type ReactNode } from "react";
 import { formatLocale } from "../../i18n/locale";
 import { api } from "../../api";
 import { ErrorNotice, Pill } from "../../components/common";
@@ -215,9 +216,43 @@ export function toolOf(stage: { id: string; adapter?: string }): string {
   return stage.adapter && stage.adapter !== "" ? stage.adapter : stage.id.split("#")[0] ?? stage.id;
 }
 
+/** The checks of a result adopted from AI review proposals (GET /api/regressions/manifest), by stage id; empty when there are none. */
+function useAdoptedChecks(stageIds: string[]): Map<string, AdoptedRegressionView> {
+  const wanted = stageIds.some((id) => id.startsWith("regression-"));
+  const [adopted, setAdopted] = useState<AdoptedRegressionView[]>([]);
+  useEffect(() => {
+    if (!wanted) return;
+    let live = true;
+    api<{ manifest: AdoptedRegressions }>("GET", "/api/regressions/manifest").then(
+      (r) => live && setAdopted(r.manifest.regressions),
+      // Without the manifest the cards show no origin: the check itself is unaffected.
+      () => live && setAdopted([]),
+    );
+    return () => {
+      live = false;
+    };
+  }, [wanted]);
+  return useMemo(() => new Map(adopted.map((a) => [`${a.tool}#unit`, a])), [adopted]);
+}
+
+/** Where an adopted regression check came from: the review and its proposal, linked only when that review is in the store. */
+function RegressionOrigin({ adopted }: { adopted: AdoptedRegressionView }) {
+  return (
+    <p className="small" data-testid="check-regression-origin" data-ref={adopted.ref}>
+      {t("vres_regression_adopted")}{" "}
+      {adopted.reviewAvailable ? (
+        <a href={`#/semantic/results/${encodeURIComponent(adopted.runId)}?proposal=${encodeURIComponent(adopted.ref)}`} data-testid="check-regression-review">
+          {t("vres_regression_open_proposal")}
+        </a>
+      ) : null}
+    </p>
+  );
+}
+
 function Stages({ result, domainFilter }: { result: any; domainFilter: DomainFilter | null }) {
   const findings: any[] = result.findings ?? [];
   const stages: any[] = (result.stages ?? []).filter((s: any) => !domainFilter || domainFilter.ids.includes(s.id));
+  const adoptedChecks = useAdoptedChecks((result.stages ?? []).map((s: any) => String(s.id)));
   if ((result.stages ?? []).length === 0) return null;
   return (
     <section className="stack" aria-labelledby="vres-stages">
@@ -252,6 +287,7 @@ function Stages({ result, domainFilter }: { result: any; domainFilter: DomainFil
                   <dd data-testid="check-findings">{t("vres_card_findings", { count })}</dd>
                 </div>
               </dl>
+              {adoptedChecks.has(s.id) ? <RegressionOrigin adopted={adoptedChecks.get(s.id) as AdoptedRegressionView} /> : null}
               {notRun ? <p className="small">{tOr(`vres_cause_${notRun.cause}`, notRun.cause)}</p> : null}
               {s.reason ? <p className="small">{s.reason}</p> : null}
               {reused ? (

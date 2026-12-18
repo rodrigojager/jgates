@@ -4,38 +4,16 @@
 //  - Policy editing (`jgates ui --policy <folder>`): the server edits the policy folder itself, with the same editors as
 //    a project. Nothing here is "governed": the folder is the working area. The screens that validate a project are
 //    unavailable, because the folder is not a project.
-// This file imports nothing from the server, so the server entry and the route modules can both use it.
-import path from "node:path";
+// This file imports nothing from the server but http.ts, so the server entry and the route modules can both use it.
+// The mode itself lives in core/policy/mode.ts, which the core reads too.
 import { HttpError } from "./http.js";
 import { translator } from "../i18n/index.js";
+import { modeOf, policyEditingDir } from "../core/policy/mode.js";
+
+export { modeOf, policyEditingDir, POLICY_DIR_ENV, POLICY_SHA_ENV, setPolicyEditing } from "../core/policy/mode.js";
+export type { ModeInfo } from "../core/policy/mode.js";
 
 const t = translator("policy");
-
-export const POLICY_DIR_ENV = "JGATES_POLICY_DIR";
-export const POLICY_SHA_ENV = "JGATES_POLICY_SHA256";
-
-// One server edits the policy per process (`jgates ui --policy` serves nothing else), so a module flag is enough.
-let editing: string | null = null;
-
-/** Marks this process as the editor of the policy folder `dir` (null clears it). */
-export function setPolicyEditing(dir: string | null): void {
-  editing = dir;
-}
-
-/** The policy folder this process edits, or null. */
-export function policyEditingDir(): string | null {
-  return editing;
-}
-
-export type ModeInfo = { mode: "local" | "governed"; governed: { policy: string; shaPinned: boolean } | null };
-
-export function modeOf(env: NodeJS.ProcessEnv = process.env): ModeInfo {
-  if (editing !== null) return { mode: "local", governed: null };
-  const dir = env[POLICY_DIR_ENV];
-  if (dir === undefined || dir.trim() === "") return { mode: "local", governed: null };
-  // Only the folder name goes to the browser: the full path is not needed to explain the lock.
-  return { mode: "governed", governed: { policy: path.basename(path.resolve(dir.trim())), shaPinned: (env[POLICY_SHA_ENV] ?? "").trim() !== "" } };
-}
 
 /**
  * What a mutating route writes. Only "project-config" is locked in governed mode; the other kinds say, for the person who
@@ -154,7 +132,16 @@ export const MUTATING_ROUTES: Readonly<Record<string, MutationKind>> = {
   "POST /api/runs/:id/cancel": "data-folder",
   "POST /api/semantic/runs": "data-folder",
   "POST /api/semantic/runs/:id/cancel": "data-folder",
+  "POST /api/semantic/proposals/:run/:id/validate": "data-folder",
+  // A patch check runs one proposal on two trees and appends its attempts to the review's folder; the project is only read.
+  "POST /api/semantic/proposals/:run/:id/check-patch": "data-folder",
+  // The adoption preview of a proposal (native or Quality): computes the change set and the patch, writes nothing.
+  "POST /api/semantic/proposals/:run/:id/adoption": "preview",
+  // The approval of a Quality adoption writes .jgates/regressions/**, the template and jgates.yml.
+  "POST /api/semantic/proposals/:run/:id/adoption/approve": "project-config",
   "POST /api/semantic/scope/preview": "preview",
+  // The reader's separations of the cause groups of a review: the data folder only, never a record of a run.
+  "PUT /api/semantic/reports/:kind/:id/groups": "data-folder",
   "POST /api/sequence/plan": "preview",
   "POST /api/sequences": "data-folder",
   "POST /api/sequences/:id/cancel": "data-folder",
@@ -167,6 +154,7 @@ export const MUTATING_ROUTES: Readonly<Record<string, MutationKind>> = {
 
   // The user's settings and keys.
   "PUT /api/preferences": "user-settings",
+  "PUT /api/contributor/settings": "user-settings",
   "POST /api/providers": "user-settings",
   "PUT /api/providers/:name": "user-settings",
   "DELETE /api/providers/:name": "user-settings",
@@ -212,7 +200,7 @@ export function isProjectOnly(method: string, routePath: string): boolean {
 
 /** The refusal for a route the current mode does not allow, or null when the route may run. */
 export function modeRefusal(method: string, routePath: string): HttpError | null {
-  if (editing !== null) {
+  if (policyEditingDir() !== null) {
     if (isProjectOnly(method, routePath)) return new HttpError(409, "POLICY_MODE_UNAVAILABLE", t("policy_mode_unavailable"), t("policy_mode_unavailable_fix"));
     return null;
   }

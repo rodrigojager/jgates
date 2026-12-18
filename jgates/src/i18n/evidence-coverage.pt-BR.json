@@ -1,0 +1,22 @@
+{
+  "semev_coverage_title": "O que a revisão não cobriu",
+  "semev_coverage_units": "{count} de {of} unidades examinadas",
+  "semev_coverage_files": "{count} de {of} arquivos lidos",
+  "semev_coverage_gaps": "{count, plural, =0 {Nenhuma lacuna de cobertura} one {# lacuna de cobertura} other {# lacunas de cobertura}}",
+  "semev_coverage_line_units": "{examined} de {total} unidades examinadas; {read} de {due} arquivos lidos.",
+  "semev_coverage_line_files": "{read} de {due} arquivos lidos.",
+  "semev_coverage_stopped": "O orçamento parou esta revisão antes do fim: o que ela encontrou não é um resultado.",
+  "semev_coverage_unfinished": "Esta revisão não terminou: o que ela encontrou não é um resultado.",
+  "semev_coverage_gaps_line": "{count, plural, =0 {Nenhuma lacuna de cobertura.} one {# lacuna de cobertura.} other {# lacunas de cobertura.}}",
+  "semev_coverage_absent_line": "{count, plural, one {# caminho do escopo não está} other {# caminhos do escopo não estão}} no checkout; nada foi lido ali.",
+  "semev_coverage_absent_unfinished": "deixou sem terminar: {methods}",
+  "semev_coverage_absent_outside": "fora do que {methods} examina",
+  "semev_coverage_absent_more": "e mais {count}",
+  "semev_coverage_kind_lfs_pointer": "ponteiro do Git LFS",
+  "semev_coverage_kind_submodule": "submódulo",
+  "semev_coverage_kind_sparse": "deixado de fora pelo checkout esparso",
+  "semev_coverage_kind_link": "link, não seguido",
+  "semev_coverage_not_run_line": "{count, plural, one {# achado pede} other {# achados pedem}} uma busca de variantes que não rodou:",
+  "semev_coverage_not_run_not_selected": "busca de variantes não rodou: o método de análise de variantes não foi selecionado",
+  "semev_coverage_not_run_over_budget": "busca de variantes não rodou: o orçamento da análise de variantes acabou antes"
+}

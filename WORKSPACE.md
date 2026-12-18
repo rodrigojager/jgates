@@ -76,6 +76,7 @@ One row per folder (and relevant subfolder) of this repository. Keep it portable
 - `jgates/vendor/cloudflare-security-audit/attack-classes/RESOURCE-EXHAUSTION-AND-AVAILABILITY.md`
 - `jgates/vendor/cloudflare-security-audit/attack-classes/SUPPLY-CHAIN-AND-RELEASE.md`
 - `jgates/vendor/cloudflare-security-audit/attack-classes/WEB-PROTOCOL-AND-AUTH.md`
+- `jgates/vendor/cloudflare-security-audit/framework-defaults/FRAMEWORK-DEFAULTS.md`
 - `jgates/vendor/cloudflare-security-audit/NOTICE.md`
 - `jgates/vendor/cloudflare-security-audit/prompts/core.md`
 - `jgates/vendor/cloudflare-security-audit/prompts/coverage-critic.md`

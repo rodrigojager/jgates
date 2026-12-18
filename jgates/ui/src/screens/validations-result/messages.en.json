@@ -324,5 +324,7 @@
   "vres_basis_mean_per_iteration": "mean per iteration",
   "vres_metric_scope_workspace": "workspace",
   "vres_metric_scope_component": "component",
-  "vres_metric_scope_instance": "instance"
+  "vres_metric_scope_instance": "instance",
+  "vres_regression_adopted": "Regression adopted from an AI review proposal.",
+  "vres_regression_open_proposal": "Open the review and its proposal"
 }

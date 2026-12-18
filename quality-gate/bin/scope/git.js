@@ -2,6 +2,7 @@
 
 const { spawnSync } = require("node:child_process");
 const messages = require("./messages.en.json");
+const { guardedGitSync } = require("./git-guard.js");
 
 const LARGE_OUTPUT_LIMIT = 64 * 1024 * 1024;
 
@@ -28,11 +29,24 @@ function scopeError(code, message, details) {
   });
 }
 
+/** The guard's refusals a person can act on (git-guard.js): each is a scope error with its own reason and next step. */
+const GUARD_REFUSALS = new Set(["GIT_FOREIGN_WORKTREE", "GIT_TOO_OLD", "GIT_GUARD_UNREADABLE"]);
+
+function guardRefusalError(refusal, command, context) {
+  const message = context.message ?? ((key, values = {}) => messages[key].replace(/\{(\w+)\}/g, (_, name) => String(values[name])));
+  const values = { ...refusal.values };
+  let key = refusal.code;
+  if (key === "GIT_TOO_OLD" && !values.version) key = "GIT_TOO_OLD_UNKNOWN";
+  if (key === "GIT_GUARD_UNREADABLE" && !values.detail) values.detail = message("GIT_GUARD_CONFIG_CUT");
+  return scopeError(refusal.code, message(key, values), { ...context, command, commandExitCode: null, stderr: refusal.message });
+}
+
 function assertGitCommandSucceeded(result, args, purpose, context = {}, options = {}) {
   if (!result.error && result.status === 0) return;
   if (options.allowBufferLimit && result.error?.code === "ENOBUFS") return;
   const message = context.message ?? ((key) => messages[key]);
   const { command, exitCode, stderr } = recordCommand("git", args, result);
+  if (GUARD_REFUSALS.has(result.error?.code)) throw guardRefusalError(result.error, command, context);
   const values = {
     purpose: message(purpose), command, exitCode: exitCode ?? message("GIT_SCOPE_NO_STATUS"),
     stderr: stderr || message("GIT_SCOPE_COMMAND_FAILED")
@@ -42,12 +56,16 @@ function assertGitCommandSucceeded(result, args, purpose, context = {}, options 
   throw scopeError("GIT_SCOPE_RESOLUTION_FAILED", diagnostic, { ...context, command, commandExitCode: exitCode, stderr });
 }
 
-function runCapturedLarge(command, args, cwd, encoding = "utf8", input) {
-  return spawnSync(command, args, { cwd, encoding, input, timeout: 60000, maxBuffer: LARGE_OUTPUT_LIMIT });
+// Every git call goes through the guard (git-guard.js): a repository's own settings can start no program. The command
+// line recorded for the manifest stays the one the caller asked for.
+function runCapturedLarge(command, args, cwd, encoding = "utf8", input, env = process.env) {
+  const options = { encoding, input, timeout: 60000, maxBuffer: LARGE_OUTPUT_LIMIT };
+  if (command === "git") return guardedGitSync(args, cwd, options, env);
+  return spawnSync(command, args, { ...options, cwd, env });
 }
 
 function gitChecked(cwd, args, purpose, context = {}, options = {}) {
-  const result = runCapturedLarge("git", args, cwd, options.encoding, options.input);
+  const result = runCapturedLarge("git", args, cwd, options.encoding, options.input, options.env ?? process.env);
   context.commands?.push(recordCommand("git", args, result));
   assertGitCommandSucceeded(result, args, purpose, context, options);
   return result.stdout;

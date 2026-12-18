@@ -1,0 +1,14 @@
+{
+  "semev_attribution_counts": "Attributions by kind",
+  "semev_attribution_list": "Attribution of each finding",
+  "semev_attribution_serious_title": "Serious findings inherited from the base ({count})",
+  "semev_attribution_untitled": "Finding without a title",
+  "semev_attribution_at": "{path}:{line} · {ref}",
+  "semev_attribution_where_lines": "In a changed line:",
+  "semev_attribution_where_file": "In a changed file:",
+  "semev_attribution_where_renamed": "In a renamed file:",
+  "semev_attribution_where_callers": "Changed code that reaches it:",
+  "semev_attribution_facts_title": "What supports it ({count})",
+  "semev_attribution_quality_title": "Quality comparison against the base",
+  "semev_attribution_finding": "What the change did:"
+}

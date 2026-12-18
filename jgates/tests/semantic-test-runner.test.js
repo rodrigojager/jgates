@@ -102,6 +102,14 @@ test("pytest: a file placed in the workspace copy runs in a container without ne
     assert.equal(bad.outcome, "failed", `${bad.reason}\n${bad.output}`);
     assert.deepEqual([bad.tests.pass, bad.tests.fail], [1, 1]);
     assert.equal(bad.reason, "failing: tests/test_fails.py::test_total_ignores_the_discount");
+    // The failure of the failing case comes whole from pytest's FAILURES section (the summary line is cut short).
+    assert.deepEqual(bad.cases.find((c) => c.status === "failed"), {
+      name: "tests/test_fails.py::test_total_ignores_the_discount",
+      status: "failed",
+      failure: { message: "AssertionError: assert 27.0 == 30.0\n +  where 27.0 = total([{'price': 10, 'quantity': 3}], discount=10)", kind: "assertion" },
+    });
+    assert.equal(bad.cases.find((c) => c.status === "passed").failure, null);
+    assert.deepEqual([bad.collected, bad.missingPackage], [2, null]);
     assert.match(bad.output, /FAILED tests\/test_fails\.py::test_total_ignores_the_discount/);
     assert.doesNotMatch(bad.output, /\/workspace\//, "container paths are masked");
     assert.deepEqual(copyBefore, listing(s.volume));
@@ -185,6 +193,9 @@ test("labels name the item", () => assert.equal(${value}, 3));
     const bad = await s.run(".jgates/regressions/label.test.mjs", inCopy("4"));
     assert.equal(bad.outcome, "failed", bad.output);
     assert.deepEqual([bad.tests.pass, bad.tests.fail], [0, 1]);
+    // The failure of the failing case comes from the YAML block node:test writes after it.
+    assert.deepEqual(bad.cases, [{ name: "labels name the item", status: "failed", failure: { message: "Expected values to be strictly equal:\n\n4 !== 3", kind: "assertion" } }]);
+    assert.deepEqual([bad.collected, bad.missingPackage, good.collected], [1, null, 1]);
     assert.deepEqual(listing(s.volume), copyBefore);
   } finally {
     s.ws.cleanup();
@@ -242,4 +253,98 @@ test("the summaries of pytest and node:test are read the way the recipes need", 
   assert.equal(summary("Traceback (most recent call last):\n"), null);
   assert.deepEqual(regressions.pytestFailures("FAILED t/a.py::test_x - assert 1 == 2\nFAILED t/a.py::test_y\nERROR t/b.py\n"), ["t/a.py::test_x", "t/a.py::test_y"]);
   assert.equal(regressions.tapSummary("# tests 2\n# pass 2\n# fail 0\n# cancelled 0\n")?.total, 2);
+});
+
+test("the failure message of a failing case is read from each runner's own report: an assertion or another thrown error", () => {
+  // node:test: the YAML block after each result line (a block scalar or a quoted one), nested subtests included.
+  const tap = [
+    "TAP version 13",
+    "# Subtest: adds",
+    "not ok 1 - adds",
+    "  ---",
+    "  duration_ms: 3.9",
+    "  failureType: 'testCodeFailure'",
+    "  error: |-",
+    "    sum is wrong",
+    "    ",
+    "    2 !== 3",
+    "    ",
+    "  code: 'ERR_ASSERTION'",
+    "  name: 'AssertionError'",
+    "  stack: |-",
+    "    TestContext.<anonymous> (file:///workspace/x.test.mjs:3:29)",
+    "  ...",
+    "# Subtest: throws",
+    "not ok 2 - throws",
+    "  ---",
+    "  failureType: 'testCodeFailure'",
+    "  error: \"Cannot read properties of null (reading 'x')\"",
+    "  code: 'ERR_TEST_FAILURE'",
+    "  name: 'TypeError'",
+    "  ...",
+    "# Subtest: ok one",
+    "ok 3 - ok one",
+    "  ---",
+    "  duration_ms: 0.4",
+    "  ...",
+    "# Subtest: group",
+    "    # Subtest: inner fail",
+    "    not ok 1 - inner fail",
+    "      ---",
+    "      error: 'the total ''must'' be 3'",
+    "      code: 'ERR_ASSERTION'",
+    "      name: 'AssertionError'",
+    "      ...",
+    "    1..1",
+    "not ok 4 - group",
+    "  ---",
+    "  failureType: 'subtestsFailed'",
+    "  error: '1 subtest failed'",
+    "  code: 'ERR_TEST_FAILURE'",
+    "  ...",
+    "1..4",
+    "# tests 5",
+    "# pass 1",
+    "# fail 4",
+    "",
+  ].join("\n");
+  assert.deepEqual(regressions.tapCases(tap), [
+    { name: "adds", status: "failed", failure: { message: "sum is wrong\n\n2 !== 3", kind: "assertion" } },
+    { name: "throws", status: "failed", failure: { message: "Cannot read properties of null (reading 'x')", kind: "error" } },
+    { name: "ok one", status: "passed", failure: null },
+    { name: "group > inner fail", status: "failed", failure: { message: "the total 'must' be 3", kind: "assertion" } },
+  ]);
+
+  // pytest: the E lines of the FAILURES section, by the node ID's test name; the summary message when the section is absent.
+  const py = [
+    "FFF.                                                                     [100%]",
+    "================================== FAILURES ===================================",
+    "__________________________________ test_add ___________________________________",
+    "test_p.py:3: in test_add",
+    "    assert 1 + 2 == 4",
+    "E   assert (1 + 2) == 4",
+    "__________________________________ test_val ___________________________________",
+    "test_p.py:5: in test_val",
+    "    raise ValueError(\"bad value\")",
+    "E   ValueError: bad value",
+    "_____________________________ TestCart.test_msg ______________________________",
+    "test_p.py:7: in test_msg",
+    "E   AssertionError: the total must be 3",
+    "E   assert False",
+    "=========================== short test summary info ===========================",
+    "PASSED test_p.py::test_ok",
+    "FAILED test_p.py::test_add - assert (1 + 2) == 4",
+    "FAILED test_p.py::test_val - ValueError: bad value",
+    "FAILED test_p.py::TestCart::test_msg - AssertionError: the total must...",
+    "FAILED test_p.py::test_gone - Failed: DID NOT RAISE <class 'ValueError'>",
+    "4 failed, 1 passed in 0.47s",
+    "",
+  ].join("\n");
+  assert.deepEqual(regressions.pytestCases(py), [
+    { name: "test_p.py::test_ok", status: "passed", failure: null },
+    { name: "test_p.py::test_add", status: "failed", failure: { message: "assert (1 + 2) == 4", kind: "assertion" } },
+    { name: "test_p.py::test_val", status: "failed", failure: { message: "ValueError: bad value", kind: "error" } },
+    { name: "test_p.py::TestCart::test_msg", status: "failed", failure: { message: "AssertionError: the total must be 3\nassert False", kind: "assertion" } },
+    { name: "test_p.py::test_gone", status: "failed", failure: { message: "Failed: DID NOT RAISE <class 'ValueError'>", kind: "assertion" } },
+  ]);
 });

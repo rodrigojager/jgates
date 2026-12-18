@@ -57,6 +57,8 @@ export interface SemanticInfo {
   effective: { kind: string; model: { value: string | null; origin: Origin } } | null;
   configFile: string;
   configKey: string;
+  /** The project has no AI-review settings and the person's contributor settings can review it (core/semantic-contributor). */
+  contributor?: boolean;
   form: {
     revision: string | null;
     editable: boolean;

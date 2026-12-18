@@ -1,0 +1,23 @@
+{
+  "semev_basis_title": "Evidence basis of each finding",
+  "semev_basis_challenged": "{count} of {of, plural, one {# finding} other {# findings}} supported beyond a suspicion",
+  "semev_basis_summary": "{supported} of {total, plural, one {# finding} other {# findings}} supported beyond a suspicion. Severity and status are the review's own; the basis says only what supports each claim.",
+  "semev_basis_line": "{title} ({ref}): {severity}, recorded as {status}. Basis: {basis}.",
+  "semev_basis_unproven": "Not proven: nothing checked the code or ran a test for it.",
+  "semev_basis_label_suspicion": "Suspicion",
+  "semev_basis_label_traced_code": "Traced in the code",
+  "semev_basis_label_independent_confirmation": "Confirmed independently",
+  "semev_basis_label_runtime_reproduction": "Reproduced at run time",
+  "semev_basis_label_regression_proven": "Regression proven",
+  "semev_basis_label_deterministic_verification": "Verified deterministically (only what the test exercised)",
+  "semev_basis_label_inconclusive": "Inconclusive investigation",
+  "semev_basis_status_open": "open",
+  "semev_basis_status_confirmed": "confirmed",
+  "semev_basis_status_rejected": "rejected",
+  "semev_basis_status_needs_validation": "needs validation",
+  "semev_basis_status_unresolved": "unresolved",
+  "semev_basis_severity_blocking": "blocking",
+  "semev_basis_severity_important": "important",
+  "semev_basis_severity_suggestion": "suggestion",
+  "semev_basis_severity_nit": "nit"
+}

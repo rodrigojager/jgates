@@ -95,7 +95,7 @@ test("V2-81: post-patch validation and jgates regressions run their tests in con
         ["after", "test/format.test.mjs"],
       ]);
       assert.ok(containers.every((c) => path.dirname(c.mounts[0].src) === work), "the fixtures live in the run folder");
-      assert.deepEqual(H.replayedTests(ws).map((r) => r.recording), ["paginate-bound-too-large", "paginate-bound-correct", "format-label-item", "format-label-item"]);
+      assert.deepEqual(H.replayedTests(ws).map((r) => r.recording), ["paginate-control-bound-too-large", "paginate-control-bound-correct", "format-label-item", "format-label-item"]);
 
       // execution.json keeps its shape and lists the facts of the container where it listed the permission flags.
       const ex = readJson(path.join(result.runDir, modules.postPatch.EXECUTION_FILE));
@@ -111,7 +111,7 @@ test("V2-81: post-patch validation and jgates regressions run their tests in con
       assert.equal(treeHash(ws.dir), projectBefore, "the project is untouched");
 
       // jgates regressions validate and incorporate: the proposal runs as a container against a copy of the tree.
-      const [proposal] = regressions.readRunProposals(result.runDir);
+      const [proposal] = regressions.readRunProposals(result.runDir).proposals;
       const ref = `${result.runId}/${proposal.id}`;
       const listed = regressions.findProposal(ws.home, workspaceId(ws.dir), ref);
       const validated = await H.withoutHostTests(H.REPLAY_ENGINE, () => regressions.validateProposal(ws.dir, listed, { workDir: path.join(ws.root, "regressions-work"), env: ws.env, home: ws.home }));
@@ -159,7 +159,7 @@ test("V2-81: post-patch validation and jgates regressions run their tests in con
       const v = readJson(path.join(result.runDir, modules.postPatch.VALIDATION_FILE));
       assert.deepEqual([v.reproduced, v.fixed, v.regressions], [true, false, ["test/format.test.mjs"]]);
       assert.equal(result.decision, "failed");
-      assert.deepEqual(H.replayedTests(ws).map((r) => r.recording), ["paginate-bound-too-large", "paginate-bound-too-large", "format-label-item", "format-label-hash"]);
+      assert.deepEqual(H.replayedTests(ws).map((r) => r.recording), ["paginate-control-bound-too-large", "paginate-control-bound-too-large", "format-label-item", "format-label-hash"]);
       assertContract(ws, H.testContainers(ws), result.runId);
     } finally {
       ws.cleanup();
@@ -204,7 +204,7 @@ test("V2-81: post-patch validation and jgates regressions run their tests in con
       assert.equal(v.dependencies.missingForTests, true);
       assert.equal(v.dependencies.code, "DEPENDENCIES_NOT_PREPARED");
       assert.match(v.dependencies.reason, /dependencies are not prepared/);
-      assert.equal(investigation.candidates[0].details.kind, "not-reproduced");
+      assert.deepEqual([investigation.candidates.length, v.outcome.original, v.outcome.because], [0, "unknown", "missing-package"], "no verdict: nothing is claimed, the original stays an open question");
       assert.ok(H.testContainers(ws).every((c) => c.mounts.length === 1), "no dependency volume is mounted when none is prepared");
       assert.notEqual(result.decision, "passed");
     } finally {

@@ -41,5 +41,9 @@
   "semsel_title_report": "Final report of the AI review",
   "semsel_title_running": "AI review running",
   "semsel_queued": "{total, plural, one {# method} other {# methods}} in a queue",
-  "semsel_back_to_report": "Back to the final report"
+  "semsel_back_to_report": "Back to the final report",
+  "semsel_slices_label": "Slices of the series",
+  "semsel_slice": "{label} ({kind})",
+  "semsel_slice_step": "step",
+  "semsel_slice_whole": "whole series"
 }

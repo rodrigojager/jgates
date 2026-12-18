@@ -90,13 +90,17 @@ test("registration: the general review is an investigation module with the six d
   assert.ok(modules.registeredInvestigationModules().some((m) => m.methodId === "general-review" && m.module === "general-review"));
   assert.deepEqual(gr.DIMENSIONS.map((d) => d.id), DIMENSIONS);
   assert.deepEqual(gr.generalReviewModule().stages.map((s) => s.id), ["evidence-planning", "hunting", "coverage-pass", "challenge"]);
+  // The challenge is a custom artifact built on the shared verdict check, so it can carry the behavior answers.
+  const challenge = gr.generalReviewModule().stages.find((s) => s.id === "challenge");
+  assert.equal(challenge.artifact.kind, "custom");
+  assert.match(challenge.artifact.shape, /"candidateId"/);
 });
 
 test("purpose general-review reports each of the six dimensions as examined or pending with a scripted model", async () => {
   const ws = setupWorkspace("gr-full", FILES);
   try {
     const requests = [];
-    const { outcome, investigation, coverage } = await run(ws, { script: fakeReviewer({ requests }) });
+    const { result, outcome, investigation, coverage } = await run(ws, { script: fakeReviewer({ requests }) });
     assert.equal(coverage.dimensions.length, 6);
     assert.deepEqual(coverage.dimensions.map((d) => d.id), DIMENSIONS);
     for (const d of coverage.dimensions) assert.ok(d.state === "examined" || d.state === "pending", d.id);
@@ -116,6 +120,16 @@ test("purpose general-review reports each of the six dimensions as examined or p
     assert.match(outcome.reason, /1 of the 6 review dimensions was not examined \(Performance and reliability\)\./);
     assert.ok(requests.some((r) => r.label.startsWith("challenge")), "a fresh context challenged the candidate");
     assert.match(requests.find((r) => r.label.startsWith("evidence-planning")).brief, /Scope mode: full/);
+    // The challenge verdict, now a custom artifact, still decides the candidate and keeps its dimension; a reviewer that
+    // answers no behavior question leaves them omitted, which never changes what the dimensions decide.
+    const [candidate] = investigation.candidates;
+    assert.equal(candidate.status, "confirmed");
+    assert.equal(candidate.details.dimension, "functional-correctness");
+    assert.equal(candidate.details.verdict.behavior.guarantee.state, "omitted");
+    const behavior = readJson(path.join(result.runDir, "evidence", "general-review", "behavior.json"));
+    assert.equal(behavior.plan.guarantee.state, "omitted");
+    assert.equal(behavior.plan.classes.state, "omitted");
+    assert.equal(behavior.challenge.C1.guarantee.state, "omitted");
   } finally {
     ws.cleanup();
   }

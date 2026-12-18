@@ -31,10 +31,10 @@ import {
 } from "./backups.js";
 import { readPiiSettings, type PiiSettings } from "./config.js";
 import { runBuiltinDetector } from "./detect.js";
-import { readEntry, resolveScope, stageFiles, type LeftOut, type ScopeKind, type ScopeRequest } from "./scope.js";
+import { readEntry, resolveScope, stageFixed, type LeftOut, type ScopeKind, type ScopeRequest, type UnstagedFiltered } from "./scope.js";
 
 export { readPiiSettings, DEFAULT_BACKUP_RETENTION_DAYS, type PiiSettings } from "./config.js";
-export { resolveScope, type ScopeKind, type ScopeRequest, type LeftOut } from "./scope.js";
+export { resolveScope, type ScopeKind, type ScopeRequest, type LeftOut, type UnstagedFiltered } from "./scope.js";
 export { planPiiFixRetention, applyPiiFixRetention, listFixes, FIX_ID, type ExpiredBackup, type FixManifest } from "./backups.js";
 
 /** Files larger than this are left out (reason "too-large"). */
@@ -315,6 +315,8 @@ export interface FixApplied {
   skipped: LeftOut[];
   /** Set when `git add` of the changed files failed (--staged). */
   stageError: string | null;
+  /** Changed files left out of the index because their attributes name a content filter (--staged). */
+  notStaged: UnstagedFiltered[];
 }
 
 class ChangedSinceCopy extends Error {}
@@ -337,7 +339,7 @@ function readIfFile(abs: string): { bytes: Buffer; mode: number } | null {
 export function applyFix(prep: FixPreparation, options: { now?: Date } = {}): FixApplied {
   if (prep.failure) throw new Error("a failed preparation cannot be applied");
   const now = options.now ?? new Date();
-  const out: FixApplied = { fixId: null, expiresAt: null, applied: [], skipped: [], stageError: null };
+  const out: FixApplied = { fixId: null, expiresAt: null, applied: [], skipped: [], stageError: null, notStaged: [] };
   const ready: Array<FixChange & { mode: number }> = [];
   for (const change of prep.changes) {
     const current = readIfFile(path.join(prep.projectDir, ...change.path.split("/")));
@@ -390,7 +392,11 @@ export function applyFix(prep: FixPreparation, options: { now?: Date } = {}): Fi
   writeFixManifest(prep.home, prep.workspaceId, manifest);
   out.fixId = fixId;
   out.expiresAt = manifest.expiresAt;
-  if (manifest.staged) out.stageError = stageFiles(prep.projectDir, prep.git, out.applied, prep.env);
+  if (manifest.staged) {
+    const staged = stageFixed(prep.projectDir, prep.git, out.applied, prep.env);
+    out.stageError = staged.error;
+    out.notStaged = staged.refused;
+  }
   return out;
 }
 
@@ -403,6 +409,8 @@ export interface UndoOutcome {
   /** The originals were deleted (everything restored). */
   removed: boolean;
   stageError: string | null;
+  /** Restored files left out of the index because their attributes name a content filter (a --staged fix). */
+  notStaged: UnstagedFiltered[];
 }
 
 /** Restores the originals of a fix (the newest one when no id is given). Throws PiiCommandError NOTHING_TO_UNDO. */
@@ -413,7 +421,7 @@ export function undoFix(options: { projectDir: string; fixId?: string; home?: st
   const workspaceId = registerWorkspace(projectDir, { home }).id;
   const manifest = options.fixId ? readFix(home, workspaceId, options.fixId) : (listFixes(home, workspaceId)[0] ?? null);
   if (!manifest) throw new PiiCommandError("NOTHING_TO_UNDO", 3, options.fixId ?? "");
-  const out: UndoOutcome = { fixId: manifest.fixId, restored: [], skipped: [], removed: false, stageError: null };
+  const out: UndoOutcome = { fixId: manifest.fixId, restored: [], skipped: [], removed: false, stageError: null, notStaged: [] };
   for (const file of manifest.files) {
     const abs = path.join(projectDir, ...file.path.split("/"));
     const current = readIfFile(abs);
@@ -444,7 +452,9 @@ export function undoFix(options: { projectDir: string; fixId?: string; home?: st
     }
   }
   if (manifest.staged && out.restored.length > 0) {
-    out.stageError = stageFiles(projectDir, gitContext(projectDir, env), out.restored, env);
+    const staged = stageFixed(projectDir, gitContext(projectDir, env), out.restored, env);
+    out.stageError = staged.error;
+    out.notStaged = staged.refused;
   }
   if (out.skipped.length === 0) {
     removeFix(home, workspaceId, manifest.fixId);

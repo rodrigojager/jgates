@@ -8,7 +8,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 //   - the stage-to-mascot mapping gives one mascot per phase of the Cloudflare method (reconnaissance Atlas, coverage-led
 //     hunting Trace, candidate validation Verdict, structured output Fit, independent verification Seal, target-neutral
 //     reporting Folio), with the real module's stages;
-//   - stages of the other methods (general review, a module nobody listed) land on the closest phase;
+//   - every stage of the other built-in methods is listed by its full id (SEMANTIC_STAGE_MASCOTS), and an id nobody
+//     listed belongs to no mascot; a model phase the method lacks does not apply once the run stops;
 //   - the four old role ids of stored runs (scout, tracker, challenger, verifier) resolve to a phase mascot, in the core
 //     and in the UI catalog, and the core and the UI agree on the six ids;
 //   - the mascot source is in the product (no build dependency on the study folder), with only the shortlisted models,
@@ -25,34 +26,25 @@ const catalog = await import(pathToFileURL(path.join(uiMascots, "catalog.js")).h
 
 const SIX = ["atlas", "trace", "verdict", "fit", "seal", "folio"];
 
-test("V2-76: one mascot per Cloudflare phase, other methods on the closest phase, old role ids resolve", () => {
+test("V2-76: one mascot per Cloudflare phase, other methods by their listed ids, old role ids resolve", () => {
   assert.deepEqual([...core.SEMANTIC_MASCOTS], SIX);
   assert.deepEqual([...catalog.SEMANTIC_MASCOT_IDS], SIX, "the UI catalog and the core agree");
   assert.deepEqual(SIX.map((m) => core.SEMANTIC_MASCOT_GROUPS[m].phase), ["reconnaissance", "coverage-led-hunting", "candidate-validation", "structured-output", "independent-verification", "reporting"]);
 
-  // The six phases, by their stage ids (the two host phases have their own ids when a module names them).
-  const phase = { reconnaissance: "atlas", hunting: "trace", refutation: "verdict", "structured-output": "fit", verification: "seal", reporting: "folio" };
-  for (const [id, mascot] of Object.entries(phase)) assert.equal(core.mascotForStage({ id: `security-audit/${id}` }), mascot, id);
   // The real Cloudflare module: planning belongs to reconnaissance, and the coverage critic and the coverage pass
   // (which reads what the wave left unread) to the hunting wave.
   const S = cloudflare.SECURITY_AUDIT_STAGES;
   const expected = { [S.recon]: "atlas", [S.plan]: "atlas", [S.hunt]: "trace", [S.critic]: "trace", [S.coverage]: "trace", [S.refute]: "verdict", [S.verify]: "seal" };
-  for (const s of cloudflare.securityAuditModule().stages) assert.equal(core.mascotForStage({ id: `security-audit/${s.id}`, role: s.role, verify: s.verify }), expected[s.id], s.id);
+  for (const s of cloudflare.securityAuditModule().stages) assert.equal(core.mascotForStage(`security-audit/${s.id}`), expected[s.id], s.id);
 
-  // General review and the context/review steps: the same rules as the four roles had.
-  assert.deepEqual(executor.INVESTIGATION_MODULE.stages.map((s) => core.mascotForStage(s)), ["trace", "verdict"]);
-  assert.equal(core.mascotForStage({ id: "semantic-context" }), "atlas");
-  assert.equal(core.mascotForStage({ id: "semantic-review" }), "trace");
-  // Stage ids nobody listed: by role and by the closest phase.
-  const closest = {
-    "scope-mapping": "atlas", "threat-analysis": "atlas", "deep-dive": "trace", "x-explore": "trace",
-    "adversarial-pass": "verdict", "candidate-triage": "verdict", "schema-shaping": "fit", "format-records": "fit",
-    "fresh-verify": "seal", "final-summary": "folio", "write-report": "folio",
-  };
-  for (const [id, mascot] of Object.entries(closest)) assert.equal(core.mascotForStage({ id: `other/${id}` }), mascot, id);
-  assert.equal(core.mascotForStage({ id: "x-1", role: "validate" }), "verdict");
-  assert.equal(core.mascotForStage({ id: "x-2", role: "explore" }), "trace");
-  assert.equal(core.mascotForStage({ id: "x-3", role: "validate", verify: true }), "seal");
+  // The executor's bounded investigation and the context/review steps.
+  assert.deepEqual(executor.INVESTIGATION_MODULE.stages.map((s) => core.mascotForStage(`${executor.INVESTIGATION_MODULE.id}/${s.id}`)), ["trace", "verdict"]);
+  assert.equal(core.mascotForStage("semantic-context"), "atlas");
+  assert.equal(core.mascotForStage("semantic-review"), "trace");
+  // Stage ids nobody listed belong to no mascot, whatever their name says.
+  for (const id of ["other/scope-mapping", "other/candidate-triage", "other/format-records", "other/fresh-verify", "other/final-summary", "security-audit/reporting", "hunting"]) {
+    assert.equal(core.mascotForStage(id), null, id);
+  }
 
   // Old role ids of stored runs.
   const legacy = { scout: "atlas", tracker: "trace", challenger: "verdict", verifier: "seal" };
@@ -78,9 +70,14 @@ test("V2-76: a full Cloudflare run shows the six phases done; the host phases fo
   // Settled with a stage short: the records and the report are incomplete, never done.
   const short = core.projectSemanticMascots({ stages: [stage(S.recon, "completed"), stage(S.plan, "completed"), stage(S.hunt, "completed"), stage(S.critic, "completed"), stage(S.refute, "budget-exhausted"), stage(S.verify, "not-run")] });
   assert.deepEqual(by(short), { atlas: "done", trace: "done", verdict: "incomplete", fit: "incomplete", seal: "incomplete", folio: "incomplete" });
-  // A general review has no verification: Seal is incomplete, the host phases are done.
-  const general = core.projectSemanticMascots({ stages: [{ id: "semantic-context", state: "completed" }, { id: "bounded-investigation/hunt", state: "completed", role: "explore" }, { id: "bounded-investigation/validate", state: "completed", role: "validate" }] });
+  // A general review has no verification: Seal is not part of the method (incomplete, and it does not apply), the host
+  // phases are done.
+  const general = core.projectSemanticMascots({ stages: [{ id: "semantic-context", state: "completed" }, { id: "general-review/evidence-planning", state: "completed", role: "explore" }, { id: "general-review/hunting", state: "completed", role: "explore" }, { id: "general-review/challenge", state: "completed", role: "validate" }] });
   assert.deepEqual(by(general), { atlas: "done", trace: "done", verdict: "done", fit: "done", seal: "incomplete", folio: "done" });
+  assert.deepEqual(Object.fromEntries(general.mascots.map((m) => [m.mascot, m.applies])), { atlas: true, trace: true, verdict: true, fit: true, seal: false, folio: true });
+  // The differential review: its change triage explores (Atlas) and its analysis hunts (Trace), so all three are done.
+  const differential = core.projectSemanticMascots({ stages: ["triage", "analysis", "coverage-pass", "challenge"].map((id) => ({ id: `differential-review/${id}`, state: "completed" })) });
+  assert.deepEqual(by(differential), { atlas: "done", trace: "done", verdict: "done", fit: "done", seal: "incomplete", folio: "done" });
   // Cancelled: nothing done, nothing waiting.
   const cancelled = core.projectSemanticMascots({ cancelled: true, running: true, stages: [stage(S.recon, "completed"), stage(S.hunt, "running")] });
   assert.deepEqual(by(cancelled), { atlas: "incomplete", trace: "cancelled", verdict: "cancelled", fit: "cancelled", seal: "cancelled", folio: "cancelled" });

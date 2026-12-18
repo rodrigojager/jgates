@@ -1,0 +1,23 @@
+{
+  "semev_brief_title": "Resumo de reparo de cada achado",
+  "semev_brief_known": "{count} de {of, plural, one {# achado} other {# achados}} com a garantia quebrada identificada",
+  "semev_brief_summary": "{total, plural, one {# achado} other {# achados}} a reparar; {known} com a garantia quebrada identificada. Um campo que a revisão não registrou aparece como desconhecido: estabeleça-o antes de confiar nele.",
+  "semev_brief_unknown": "desconhecido",
+  "semev_brief_head": "{ref} (ID {id}): {impact}, encontrado por {method} em {location}",
+  "semev_brief_guarantee": "Garantia quebrada: {value}",
+  "semev_brief_failure": "Falha quando: {value}",
+  "semev_brief_expected": "Esperado: {value}",
+  "semev_brief_observed": "Observado: {value}",
+  "semev_brief_inferred": "Inferido (não observado): {value}",
+  "semev_brief_basis": "Nível de evidência: {value}",
+  "semev_brief_next": "Próxima verificação: {value}",
+  "semev_brief_evidence": "Evidências: {value}",
+  "semev_brief_cause_stated": "Causa provável, afirmada pela revisão: {value}",
+  "semev_brief_cause_uncertain": "Causa provável, incerta: {value}",
+  "semev_brief_variants": "Variantes próximas: {value}",
+  "semev_brief_tests": "Testes vinculados: {value}",
+  "semev_brief_preserve": "Comportamento a preservar: {value}",
+  "semev_brief_controls": "Controles negativos: {value}",
+  "semev_brief_recovery": "Recuperação: {value}",
+  "semev_brief_acceptance": "Critérios de aceitação: {value}"
+}

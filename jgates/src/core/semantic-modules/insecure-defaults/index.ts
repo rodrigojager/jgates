@@ -8,7 +8,9 @@
 //                 running deployment
 //   method        recon   (explore, one context): stack, config wrappers that can return defaults, manifests, derived
 //                         patterns per category
-//                 sweep   (explore, one context): one sweep per category, configurable vs unconditional candidates
+//                 sweep   (explore, one context): one sweep per category, configurable vs unconditional candidates,
+//                         with the framework-defaults sections of the Cloudflare pack whose configuration is in
+//                         scope (cloudflare/frameworks.ts), pasted as method material
 //                 coverage (explore, a fresh context per batch, only while a subject in focus is unread): reads it and
 //                         says what it holds for the method (complementary/coverage-pass.ts)
 //                 verify  (validate, a fresh context per candidate, with its category's corpus): the five-step ladder
@@ -26,6 +28,8 @@ import { SEVERITY_SHAPE, type ArtifactCheck, type ArtifactCheckContext, type Inv
 import { briefJson, checkCandidates, checkVerdict, isCodePath, isObj, isTestPath, list, maskBrief, seenPaths, seenRef, str, strings } from "../complementary/shared.js";
 import { coveragePassRecord, coveragePassStage } from "../complementary/coverage-pass.js";
 import { loadInsecureCategories, loadTobMethod, tobProvenance, type InsecureCategory, type TobMethodMaterial } from "../complementary/vendor.js";
+import { frameworkBrief, frameworkScan, frameworkSections, type FrameworkScan } from "../cloudflare/frameworks.js";
+import { FRAMEWORK_DEFAULTS_FILE, loadFrameworkDefaults, UPSTREAM as CLOUDFLARE_UPSTREAM, type FrameworkSection } from "../cloudflare/source.js";
 
 export const INSECURE_DEFAULTS_METHOD = "insecure-defaults";
 export const INSECURE_DEFAULTS_MODULE_ID = "insecure-defaults";
@@ -164,7 +168,32 @@ function checkVerify(value: Record<string, unknown>, ctx: ArtifactCheckContext):
   });
 }
 
-function brief(input: ModuleBriefInput, categories: readonly InsecureCategory[]): string | null {
+/** The framework-defaults material this method reads besides its own (CF6). */
+interface FrameworkDefaults {
+  frameworks: FrameworkSection[];
+  sha256: string;
+}
+
+function frameworksOf(inputs: Readonly<Record<string, unknown>> | undefined): FrameworkScan | null {
+  const s = inputs?.frameworks as FrameworkScan | undefined;
+  return s && Array.isArray(s.matches) ? s : null;
+}
+
+/** What the record says about the framework-defaults checklist: its hash, the sections given, and why none was. */
+function frameworkRecord(scan: FrameworkScan | null, defaults: FrameworkDefaults): Record<string, unknown> {
+  const matched = scan?.matches ?? [];
+  const { included, omitted } = frameworkSections(defaults, matched);
+  return {
+    file: `vendor/cloudflare-security-audit/framework-defaults/${FRAMEWORK_DEFAULTS_FILE}`,
+    sha256: defaults.sha256,
+    sections: matched.filter((m) => included.includes(m.id)),
+    omitted,
+    bound: scan?.bound ?? null,
+    note: scan === null ? "the framework scan did not run" : matched.length === 0 ? "no listed framework or server has its configuration in scope: no section was given" : null,
+  };
+}
+
+function brief(input: ModuleBriefInput, categories: readonly InsecureCategory[], defaults: FrameworkDefaults): string | null {
   const facts = factsOf(input.inputs);
   const catList = categories.map((c) => `- ${c.id} (${c.title}). Report when: ${c.reportWhen} Skip when: ${c.skipWhen}`).join("\n");
   if (input.stage.id === STAGES.recon) {
@@ -172,7 +201,8 @@ function brief(input: ModuleBriefInput, categories: readonly InsecureCategory[])
   }
   if (input.stage.id === STAGES.sweep) {
     const recon = input.accepted[STAGES.recon];
-    return [`Categories:\n${catList}`, briefJson("Seed-pattern matches (a floor, not the search):", facts?.seedMatches ?? {}), recon ? briefJson("Reconnaissance (host-validated):", recon) : "There is no accepted reconnaissance: derive the patterns yourself."].join("\n");
+    const frameworks = frameworkBrief(defaults, frameworksOf(input.inputs) ?? { matches: [], bound: null }, (text) => `<corpus trust="method-material">\n${text}\n</corpus>`);
+    return [`Categories:\n${catList}`, briefJson("Seed-pattern matches (a floor, not the search):", facts?.seedMatches ?? {}), recon ? briefJson("Reconnaissance (host-validated):", recon) : "There is no accepted reconnaissance: derive the patterns yourself.", frameworks].join("\n");
   }
   if (input.stage.id === STAGES.verify && input.candidate) {
     const id = (input.candidate.details as { category_id?: string } | undefined)?.category_id;
@@ -182,7 +212,7 @@ function brief(input: ModuleBriefInput, categories: readonly InsecureCategory[])
   return null;
 }
 
-function finalize(input: ModuleFinalizeInput): ModuleFinalizeOutput {
+function finalize(input: ModuleFinalizeInput, defaults: FrameworkDefaults): ModuleFinalizeOutput {
   const sweep = input.accepted[STAGES.sweep] as { categories?: Array<Record<string, unknown>> } | undefined;
   const doc = {
     schemaVersion: 1,
@@ -190,6 +220,7 @@ function finalize(input: ModuleFinalizeInput): ModuleFinalizeOutput {
     method: INSECURE_DEFAULTS_METHOD,
     generatedAt: input.now.toISOString(),
     discovery: factsOf(input.inputs),
+    frameworkDefaults: frameworkRecord(frameworksOf(input.inputs), defaults),
     recon: input.accepted[STAGES.recon] ?? null,
     categories: sweep?.categories ?? [],
     coveragePass: coveragePassRecord(input),
@@ -203,27 +234,48 @@ function finalize(input: ModuleFinalizeInput): ModuleFinalizeOutput {
   };
 }
 
-export function insecureDefaultsModule(options: { material?: TobMethodMaterial } = {}): InvestigationModule {
+export function insecureDefaultsModule(options: { material?: TobMethodMaterial; frameworkDefaults?: FrameworkDefaults } = {}): InvestigationModule {
   const material = options.material ?? loadTobMethod("insecure-defaults", ["recon", "sweep", "verify"]);
   const { categories, sha256 } = loadInsecureCategories();
+  const defaults = options.frameworkDefaults ?? loadFrameworkDefaults();
   const ids = categories.map((c) => c.id);
   const b = material.blocks;
   return {
     id: INSECURE_DEFAULTS_MODULE_ID,
-    version: "2",
+    // 3: the sweep brief carries the framework-defaults sections of the Cloudflare pack (CF6).
+    version: "3",
     title: "Insecure defaults",
     objective: b.objective as string,
     // What this method examines: its completeness is measured against that, not against every file of the scope.
     focus: "the configuration, the initialization code and the deployment manifests",
     inFocus: (subject) => defaultsRole(subject.path, subject.readFile) !== null,
-    provenance: tobProvenance("insecure-defaults", material.sha256, { categories: ids, corporaSha256: sha256, consolidated: ["weak-crypto (Semgrep pack and Cloudflare cryptography class)", "committed credentials (Quality secret scanners)"] }),
+    provenance: tobProvenance("insecure-defaults", material.sha256, {
+      categories: ids,
+      corporaSha256: sha256,
+      consolidated: ["weak-crypto (Semgrep pack and Cloudflare cryptography class)", "committed credentials (Quality secret scanners)"],
+      // It also reads the Cloudflare pack's framework-defaults checklist (MIT), recorded with its own source and hash.
+      frameworkDefaults: { upstream: CLOUDFLARE_UPSTREAM.url, revision: CLOUDFLARE_UPSTREAM.revision, path: `${CLOUDFLARE_UPSTREAM.path}/${FRAMEWORK_DEFAULTS_FILE}`, spdx: CLOUDFLARE_UPSTREAM.spdx },
+      frameworkDefaultsSha256: defaults.sha256,
+    }),
     minimum: { exploreCalls: 2, reserveCalls: 1 },
     applicability: (input): ModuleApplicability => {
       const facts = defaultsFacts(input, categories);
       if (facts.configFiles.length === 0 && facts.initializationFiles.length === 0 && facts.manifests.length === 0) {
         return { applicable: false, code: "INSECURE_DEFAULTS_NO_CONFIGURATION", missing: "configuration files", reason: "insecure-defaults review needs configuration or initialization paths: the readable scope has no application configuration file, no deployment manifest and no code that reads environment or settings (JGates' own settings and build or lint tool configuration do not count)" };
       }
-      return { applicable: true, inputs: { facts }, record: { configFiles: facts.configFiles.length, initializationFiles: facts.initializationFiles.length, manifests: facts.manifests.length, seedMatches: Object.fromEntries(Object.entries(facts.seedMatches).map(([k, v]) => [k, v.length])) } };
+      // The checklist is matched against the readable scope, the same files the host discovery reads.
+      const frameworks = frameworkScan(defaults, { toExamine: input.readableFiles() }, input.readFile);
+      return {
+        applicable: true,
+        inputs: { facts, frameworks },
+        record: {
+          configFiles: facts.configFiles.length,
+          initializationFiles: facts.initializationFiles.length,
+          manifests: facts.manifests.length,
+          seedMatches: Object.fromEntries(Object.entries(facts.seedMatches).map(([k, v]) => [k, v.length])),
+          frameworkDefaults: frameworkRecord(frameworks, defaults),
+        },
+      };
     },
     stages: [
       { id: STAGES.recon, label: "Configuration reconnaissance", role: "explore", required: true, contexts: "once", instructions: `${b.recon as string}\n${RECON_CONFIG_FILES}`, artifact: { kind: "custom", shape: RECON_SHAPE, validate: (v, ctx) => checkRecon(v, ctx, ids) } },
@@ -236,7 +288,7 @@ export function insecureDefaultsModule(options: { material?: TobMethodMaterial }
       }),
       { id: STAGES.verify, label: "Refuting verification", role: "validate", required: true, contexts: "per-candidate", instructions: b.verify as string, artifact: { kind: "custom", shape: VERIFY_SHAPE, validate: checkVerify } },
     ],
-    brief: (input) => brief(input, categories),
-    finalize,
+    brief: (input) => brief(input, categories, defaults),
+    finalize: (input) => finalize(input, defaults),
   };
 }

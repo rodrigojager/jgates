@@ -324,5 +324,7 @@
   "vres_basis_mean_per_iteration": "média por iteração",
   "vres_metric_scope_workspace": "workspace",
   "vres_metric_scope_component": "componente",
-  "vres_metric_scope_instance": "instância"
+  "vres_metric_scope_instance": "instância",
+  "vres_regression_adopted": "Regressão adotada de uma proposta de revisão por IA.",
+  "vres_regression_open_proposal": "Abrir a revisão e sua proposta"
 }

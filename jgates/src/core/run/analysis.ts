@@ -12,6 +12,7 @@ import {
   diffInputs,
   gitContext,
   gitFiles,
+  guardRefusalOf,
   inputsTraceable,
   materializeRevision,
   normalizeOutputPath,
@@ -247,15 +248,18 @@ export function describeAnalysis(prep: PreparedAnalysis, input: DescribeInput): 
   } else if (commit === null) {
     code = "NO_COMMIT";
     const problem = !git.repository && git.available ? git.problem : undefined;
+    const refused = guardRefusalOf(git);
     message = !git.available
       ? t("analysis_approval_no_git")
       : git.repository
         ? t("analysis_approval_unborn")
         : problem?.code === "UNSAFE_REPOSITORY" && problem.fix
           ? t("analysis_approval_unsafe_repository", { detail: problem.message, fix: problem.fix })
-          : problem
-            ? t("analysis_approval_git_error", { detail: problem.message })
-            : t("analysis_approval_not_repository");
+          : refused
+            ? t("analysis_approval_git_refused", { detail: refused.message, fix: refused.fix ?? "" })
+            : problem
+              ? t("analysis_approval_git_error", { detail: problem.message })
+              : t("analysis_approval_not_repository");
   } else if (input.decision !== "passed") {
     code = "DECISION_NOT_PASSED";
     message = t("analysis_approval_not_passed", { decision: input.decision, commit });

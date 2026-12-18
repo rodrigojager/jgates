@@ -80,6 +80,8 @@ async function fakeRun(page: Page, run: FakeRun): Promise<void> {
     if (tail === "/events") return json({ events: [], cursor: 0, live: false, done: true });
     if (tail === "/mascots") return json({ lifecycle: run.lifecycle, mascots: run.snapshot });
     if (tail === "/report") return json({ report: report(run.lifecycle), mascots: run.snapshot });
+    // The fake review has no evidence of its own: no section, no fact.
+    if (tail === "/evidence") return json({ evidence: { schemaVersion: 1, report: { kind: "run", id: RUN }, runs: [RUN], sections: {}, unavailable: [], byOccurrence: {}, phases: Object.fromEntries(IDS.map((id) => [id, []])), occurrences: [] } });
     if (tail === "") return json({ run: { runId: RUN, lifecycle: run.lifecycle, decision: run.lifecycle === "running" ? null : "passed", startedAt: "2026-11-12T12:00:00.000Z" } });
     return route.fulfill({ status: 404, contentType: "application/json", body: JSON.stringify({ code: "RUN_NOT_FOUND" }) });
   });

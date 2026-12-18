@@ -70,7 +70,8 @@ test("two methods started together land on one queue screen that follows each re
     await expect(report.getByTestId("semfin-verdict")).not.toBeEmpty();
     await expect(page.getByTestId("semsel-meta")).toContainText("2 revisões");
     // The verdict has no mascot beside it (an icon says the outcome); the six phases come right under it as cards, each
-    // counted over the two reviews that ran.
+    // counted over the reviews that ran and have that phase: the general review has no independent verification, so Seal
+    // counts only the Security audit.
     const verdict = report.locator(".sem-verdict");
     await expect(verdict.locator(".sem-verdict-icon svg.icon")).toBeVisible();
     await expect(verdict.locator("canvas, img, .sem3d")).toHaveCount(0);
@@ -79,7 +80,8 @@ test("two methods started together land on one queue screen that follows each re
     await expect(phases.locator("li[data-mascot]")).toHaveCount(6);
     expect(await phases.locator("li[data-mascot]").evaluateAll((els) => els.map((e) => e.getAttribute("data-mascot")))).toEqual(["atlas", "trace", "verdict", "fit", "seal", "folio"]);
     for (const card of await phases.locator("li[data-mascot]").all()) {
-      await expect(card).toContainText(/\d de 2 revisões/);
+      await expect(card).toHaveAttribute("data-applies", "true");
+      await expect(card).toContainText((await card.getAttribute("data-mascot")) === "seal" ? /\d de 1 revisão/ : /\d de 2 revisões/);
       await expect(card).toHaveAttribute("data-state", /^(done|incomplete)$/);
       await expect(card.locator("img.phase-card-picture")).toHaveCount(1);
     }

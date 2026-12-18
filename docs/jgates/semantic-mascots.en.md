@@ -9,15 +9,38 @@ each mascot is titled with what it does (its phase), with its status under it.
 
 | Mascot | Phase | Stages it shows |
 |---|---|---|
-| Atlas (compass) | Reconnaissance: map the code, its surfaces and trust boundaries, and plan the coverage | `reconnaissance`, `coverage-planning`, `evidence-planning`, `semantic-context` |
-| Trace (serpent magnifier) | Coverage-led hunting: hunt for candidates and find the coverage gaps | `hunting`, `coverage-critic`, `coverage-pass`, `hunt`, `semantic-review` |
-| Verdict (gavel) | Candidate validation: try to refute each candidate against the source | `refutation`, `challenge`, `validate` |
-| Fit (shape sorter) | Structured output: schema-shaped records and the ledger check | `structured-output`, or none (done by JGates) |
-| Seal (rubber stamp) | Independent verification: re-check the final records in a fresh context | `verification` |
-| Folio (report clipboard) | Target-neutral reporting: the readable report from the verified records | `reporting`, `report`, or none (done by JGates) |
+| Atlas (compass) | Reconnaissance: map the code, its surfaces and trust boundaries, and plan the coverage | `semantic-context`; the stage of a method that maps or triages before it hunts (see the table below) |
+| Trace (serpent magnifier) | Coverage-led hunting: hunt for candidates and find the coverage gaps | the hunting stages, `coverage-pass`; `semantic-review` when a run recorded no stage of its own |
+| Verdict (gavel) | Candidate validation: try to refute each candidate against the source | the stages that judge each candidate in a fresh context |
+| Fit (shape sorter) | Structured output: schema-shaped records and the ledger check | none (done by JGates) |
+| Seal (rubber stamp) | Independent verification: re-check the final records in a fresh context | the verification stages |
+| Folio (report clipboard) | Target-neutral reporting: the readable report from the verified records | none (done by JGates) |
 
-Each stage belongs to exactly one mascot. A stage id is read without its module prefix (`security-audit/hunting` is
-`hunting`).
+Each stage belongs to exactly one mascot, listed by its full id, `<module>/<stage>` (`SEMANTIC_STAGE_MASCOTS` in
+`jgates/src/core/semantic-mascots/index.ts`). Two methods may give one id to different work: the `triage` of the
+differential review explores the change (Atlas), the `triage` of variant analysis judges each variant (Verdict). The
+module prefix tells them apart, and no stage id is renamed.
+
+| Method (module) | Atlas | Trace | Verdict | Seal |
+|---|---|---|---|---|
+| Security audit (`security-audit`) | `reconnaissance`, `coverage-planning` | `hunting`, `coverage-critic`, `coverage-pass` | `refutation` | `verification` |
+| General review (`general-review`) | `evidence-planning` | `hunting`, `coverage-pass` | `challenge` | |
+| Differential review (`differential-review`) | `triage` | `analysis`, `coverage-pass` | `challenge` | |
+| Cross-component (`cross-component`) | `boundary-map` | `chain-hunt` | `chain-challenge` | |
+| Variant analysis (`variant-analysis`) | `root-cause` | `sweep` | `triage` | |
+| Property reasoning (`property-reasoning`) | | `invariants` | `falsify` | |
+| Confirm by reproduction (`confirm-by-reproduction`), post-patch validation (`post-patch-validation`) | | `reproducer` | `assessment` | |
+| Insecure defaults (`insecure-defaults`) | `recon` | `sweep`, `coverage-pass` | | `verify` |
+| Supply-chain assessment (`supply-chain-assessment`) | | `interpret` | | `verify` |
+| ASVS review (`asvs-review`) | | `requirement-review` | `requirement-validation` | |
+| Dependency deployment context (`dependency-deployment`) | | `deployment-trace` | | `deployment-verification` |
+| Bounded investigation of the executor (`investigation`) | | `hunt` | `validate` | |
+
+Every listed stage has a name in English and Portuguese (`semrun_stage_<module>_<stage>`, else `semrun_stage_<stage>`,
+in `jgates/src/i18n/semantic-report.*.json`), shared by the screens and the terminal: the strip, the phase cards and the
+terminal report never show a raw stage id of a built-in method. A stage added to a module is listed in
+`SEMANTIC_STAGE_MASCOTS`, named in both catalogs and added to this document in both languages in the same change;
+`jgates/tests/semantic-stage-listing.test.js` fails on a stage with no mascot or no name.
 
 ## Where the grouping comes from
 
@@ -25,22 +48,23 @@ Each stage belongs to exactly one mascot. A stage id is read without its module 
   are its six phases. Reconnaissance and the coverage plan (the parent's synthesis of phase 1) are Atlas; the hunting
   wave and its coverage critic are phase 2, Trace; the per-candidate refutation is phase 3, Verdict; verification
   re-checks every retained record in a fresh context, phase 5, Seal. Phases 4 (structured output) and 6 (reporting) are
-  host code in JGates (it validates and writes the records, then derives the reports), so Fit and Folio usually own no
-  model stage.
-- **General review** (the three stages of its module, `jgates/src/core/semantic-modules/general-review`):
+  host code in JGates (it validates and writes the records, then derives the reports), so Fit and Folio own no model
+  stage.
+- **General review** (the stages of its module, `jgates/src/core/semantic-modules/general-review`):
   `evidence-planning` reads the subjects and plans what each dimension has to examine (Atlas), `hunting` tests the
-  planned hypotheses against the code and reports candidates (Trace), and `challenge` judges each candidate in a fresh
-  context (Verdict). It has no independent verification.
+  planned hypotheses against the code and reports candidates and `coverage-pass` reads what it left unread (Trace), and
+  `challenge` judges each candidate in a fresh context (Verdict). It has no independent verification.
+- **The other methods** follow the same split: the stage that maps or triages before hunting is Atlas, the stage that
+  hunts, sweeps, interprets or writes the reproducer is Trace, the stage that challenges, falsifies or assesses each
+  candidate in a fresh context is Verdict, and a stage that re-checks the decided records in a fresh context is Seal.
 - **Every run** starts with the step that prepares its scope, `semantic-context` (Atlas). The stages of the method take
-  the place of the review step, `semantic-review`, which goes to Trace when a run recorded no stage of its own. `hunt`
-  (Trace) and `validate` (Verdict) are the two stages of the generic investigation module of the executor, which none of
-  the listed methods uses.
-- A stage id that is not listed still gets one mascot, the closest phase: a verify-mode stage or a verification id goes to
-  Seal, a report/summary id to Folio, an output/format/schema/record id to Fit, a `validate` stage or a
-  refutation/critic id to Verdict, an id about recon/plan/context/scope to Atlas, anything else to Trace. A new module
-  therefore needs no code change to appear.
+  the place of the review step, `semantic-review`, which goes to Trace when a run recorded no stage of its own.
+- No mascot is guessed from a stage's name. A stage id that is not listed belongs to no mascot: it is shown under none,
+  and Fit and Folio do not read done while the run has one. No built-in stage is such an id.
 - Runs stored with the first four mascots (`scout`, `tracker`, `challenger`, `verifier`) still read: those ids resolve to
   Atlas, Trace, Verdict and Seal.
+- The budget headline of an unfinished review reads the mascot of the stage where the budget ran out, with its module:
+  a budget spent in a Verdict or Seal stage leaves confirmation work unfinished.
 
 ## States
 
@@ -50,9 +74,12 @@ alert, in red; incomplete: info; cancelled: stop), so neither color nor movement
 
 - `done` needs every stage of the mascot to be completed. Missing stages, an exhausted budget or a stage that was not run
   show `incomplete`; an invalid, timed-out or failed stage shows `failed`.
-- A phase with no stage of its own waits while the run goes. Once the run stops, a model phase with no stage is
-  `incomplete` (it did not happen, as verification in a general review), while Fit and Folio, done by JGates after the
-  model stages, are `done` when every stage of the run completed and `incomplete` otherwise.
+- A phase with no stage of its own waits while the run goes. Once the run stops, a model phase with no stage is not part
+  of this method (as verification in a general review): its card stays, reads "Not part of this method" with the
+  neutral tone, and the phase is left out of the "N of M reviews" count of a final report instead of lowering it. Fit
+  and Folio, done by JGates after the model stages, are `done` when every stage of the run completed and `incomplete`
+  otherwise.
+- A cancelled or skipped run keeps its state on every mascot, a phase the method lacks included.
 - A run that is no longer running never leaves a mascot waiting or working.
 - A cancelled run never shows a mascot as done: stages that finished before the cancellation show `incomplete` (their
   evidence is kept, the run is not complete), the rest show `cancelled`.

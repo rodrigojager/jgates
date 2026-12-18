@@ -8,6 +8,9 @@ import type { ScreenMeta } from "../../registry";
 import { DECISION_TONE, formatWhen } from "../semantic-results/ResultsView";
 import { methodName } from "../semantic-results/method-name";
 import { ProviderName } from "../../components/brand-icons";
+import { ComparisonView } from "../semantic-results/sections/comparison";
+import { EffectiveRunOptions, type EffectiveRunOption } from "../semantic-config/RunChoicesForm";
+import type { ReviewComparison } from "../../../../src/core/semantic-evidence/compare";
 
 export const screen: ScreenMeta = { id: "semantic-history", path: "/semantic", area: "semantic", navLabel: "semhist_nav", navPath: "/semantic", order: 50, icon: "plan" };
 
@@ -25,6 +28,8 @@ interface SemanticRunRow {
   model: string | null;
   reviewState: string | null;
   methods?: string[];
+  /** The run options the review used, with where each value came from, as its result records them. */
+  options?: EffectiveRunOption[];
   reproduction?: { reproduces: string | null; counts: { confirmed: number; attempted: number; none: number }; runs: string[] };
   /** The queue the review belongs to (its first run's ID), null for a review started on its own. */
   selection?: string | null;
@@ -41,6 +46,33 @@ interface HistoryPage {
 /** Reviews per page: the newest first, older ones on request. */
 const PAGE = 50;
 
+/** How a row names its review for a comparison: its queue when it belongs to one, else the run. */
+const reviewName = (r: SemanticRunRow): string => (r.selection ? `selection:${r.selection}` : `run:${r.runId}`);
+
+/** The comparison of two reviews of the history (GET /api/semantic/compare), with the way back to the list. */
+function HistoryComparison({ earlier, later, onClose }: { earlier: string; later: string; onClose: () => void }) {
+  const loaded = useAsync((signal) => api<{ comparison: ReviewComparison }>("GET", `/api/semantic/compare?earlier=${encodeURIComponent(earlier)}&later=${encodeURIComponent(later)}`, undefined, signal), `semantic-compare:${earlier}:${later}`);
+  return (
+    <section className="card flat stack" aria-labelledby="semhist-compare-title" data-testid="semhist-comparison">
+      <div className="row wrap" style={{ justifyContent: "space-between", gap: 8 }}>
+        <h2 id="semhist-compare-title" tabIndex={-1}>
+          {t("semhist_compare_title")}
+        </h2>
+        <button type="button" className="btn" onClick={onClose} data-testid="semhist-compare-close">
+          <Icon name="x" />
+          {t("semhist_compare_close")}
+        </button>
+      </div>
+      <p className="small muted" style={{ overflowWrap: "anywhere" }}>
+        {t("semhist_compare_pair", { earlier, later })}
+      </p>
+      {loaded.loading && !loaded.data ? <Loading /> : null}
+      {loaded.error ? <ErrorNotice error={loaded.error} onRetry={loaded.reload} /> : null}
+      {loaded.data ? <ComparisonView data={{ ok: true, comparison: loaded.data.comparison }} /> : null}
+    </section>
+  );
+}
+
 /** The Semantic history of the workspace: its own runs, apart from the Quality history. */
 export default function SemanticHistoryScreen() {
   const history = useAsync(() => api<HistoryPage>("GET", `/api/semantic/runs?limit=${PAGE}`), "semantic-history");
@@ -48,6 +80,9 @@ export default function SemanticHistoryScreen() {
   const [older, setOlder] = useState<{ runs: SemanticRunRow[]; nextOffset: number | null } | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
   const [moreError, setMoreError] = useState<unknown>(null);
+  // "Compare with": the later review chosen on its row, then the earlier one chosen from the rows before it.
+  const [comparing, setComparing] = useState<SemanticRunRow | null>(null);
+  const [pair, setPair] = useState<{ earlier: string; later: string } | null>(null);
   if (history.loading && !history.data) return <Loading />;
   if (history.error) return <ErrorNotice error={history.error} onRetry={history.reload} />;
   const first = history.data?.runs ?? [];
@@ -89,6 +124,21 @@ export default function SemanticHistoryScreen() {
         }
       />
 
+      {pair ? <HistoryComparison earlier={pair.earlier} later={pair.later} onClose={() => setPair(null)} /> : null}
+
+      {comparing ? (
+        <div className="notice" role="status" data-testid="semhist-compare-choosing">
+          <Icon name="compare" />
+          <div className="row wrap" style={{ gap: 8, minWidth: 0 }}>
+            <span style={{ overflowWrap: "anywhere" }}>{t("semhist_compare_choose", { when: formatWhen(comparing.startedAt) })}</span>
+            <button type="button" className="btn" onClick={() => setComparing(null)} data-testid="semhist-compare-cancel">
+              <Icon name="x" />
+              {t("semhist_compare_cancel")}
+            </button>
+          </div>
+        </div>
+      ) : null}
+
       {runs.length === 0 ? (
         <div className="notice" role="status">
           <Icon name="info" />
@@ -101,6 +151,7 @@ export default function SemanticHistoryScreen() {
               <tr>
                 <th scope="col">{t("semhist_col_run")}</th>
                 <th scope="col">{t("semhist_col_methods")}</th>
+                <th scope="col">{t("semopt_title")}</th>
                 <th scope="col">{t("semhist_col_result")}</th>
                 <th scope="col">{t("semhist_col_backend")}</th>
                 <th scope="col">{t("semhist_col_actions")}</th>
@@ -121,6 +172,16 @@ export default function SemanticHistoryScreen() {
                     </th>
                     <td className="small" data-testid="semhist-methods">
                       {r.methods && r.methods.length > 0 ? r.methods.map(methodName).join(", ") : "-"}
+                    </td>
+                    {/* One line per option the review ran with, as the preview and the result show it. */}
+                    <td data-testid="semhist-options">
+                      {r.options && r.options.length > 0 ? (
+                        <dl className="kv">
+                          <EffectiveRunOptions options={r.options} testPrefix="semhist-option" />
+                        </dl>
+                      ) : (
+                        <span className="small">-</span>
+                      )}
                     </td>
                     <td>
                       <div className="row wrap" style={{ gap: 6 }}>
@@ -162,6 +223,28 @@ export default function SemanticHistoryScreen() {
                             <Icon name="list" />
                             {t("semhist_open_queue")}
                           </a>
+                        ) : null}
+                        {/* Compare: this review with an earlier one of the list, chosen next on the rows before it. */}
+                        {!running && !comparing ? (
+                          <button type="button" className="btn" onClick={() => setComparing(r)} data-testid="semhist-compare-with" aria-label={`${t("semhist_compare_with")}: ${r.runId}`}>
+                            <Icon name="compare" />
+                            {t("semhist_compare_with")}
+                          </button>
+                        ) : null}
+                        {comparing && !running && reviewName(r) !== reviewName(comparing) && (r.startedAt ?? "") < (comparing.startedAt ?? "") ? (
+                          <button
+                            type="button"
+                            className="btn primary"
+                            onClick={() => {
+                              setPair({ earlier: reviewName(r), later: reviewName(comparing) });
+                              setComparing(null);
+                            }}
+                            data-testid="semhist-compare-pick"
+                            aria-label={`${t("semhist_compare_pick")}: ${r.runId}`}
+                          >
+                            <Icon name="check" />
+                            {t("semhist_compare_pick")}
+                          </button>
                         ) : null}
                       </div>
                     </td>

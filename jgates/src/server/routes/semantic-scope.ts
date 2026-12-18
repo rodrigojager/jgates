@@ -3,7 +3,9 @@
 // recommended expansion, reuse of prior evidence, inherited coverage, completion counts and blockers). It drives the
 // same service as `jgates semantic plan --scope ...` (core/semantic buildSemanticPlan) and never starts a run, calls a
 // provider or writes anything.
-import { MAX_SELECTED_METHODS, METHOD_ID_PATTERN, buildSemanticPlan } from "../../core/semantic/index.js";
+import { MAX_SELECTED_METHODS, METHOD_ID_PATTERN, buildSemanticPlan, queuePlanOf } from "../../core/semantic/index.js";
+import { MAX_SERIES_REFS } from "../../core/semantic-scope/series.js";
+import { runOptionSchemas } from "../../core/semantic/run-options.js";
 import { CONTEXT_POLICIES, SEMANTIC_PURPOSES, SEMANTIC_RIGORS, scopeControls, type ScopeRequest, type SemanticPurpose, type SemanticRigor } from "../../core/semantic-scope/index.js";
 import { translator } from "../../i18n/index.js";
 import { HttpError } from "../http.js";
@@ -30,6 +32,8 @@ export const scopeSchema = {
     exclusions: pathList,
     base: { type: "string", minLength: 1, maxLength: 200, pattern: "^[^\\u0000-\\u001f\\u007f -][^\\u0000-\\u001f\\u007f ]*$" },
     target: { type: "string", minLength: 1, maxLength: 200, pattern: "^[^\\u0000-\\u001f\\u007f -][^\\u0000-\\u001f\\u007f ]*$" },
+    // A dependent series: the ordered references after the base (incremental only; each one a Git reference).
+    series: { type: "array", minItems: 1, maxItems: MAX_SERIES_REFS, items: { type: "string", minLength: 1, maxLength: 200, pattern: "^[^\\u0000-\\u001f\\u007f -][^\\u0000-\\u001f\\u007f ]*$" } },
     dirty: { oneOf: [{ enum: ["none", "all"] }, pathList] },
     baseline: { type: "string", pattern: "^(latest|sem_[0-9]{8}T[0-9]{6}Z_[0-9a-f]{8})$" },
     context: {
@@ -48,6 +52,8 @@ export const choiceProperties = {
   rigor: { enum: [...SEMANTIC_RIGORS] },
   budget: { type: "object", additionalProperties: false, properties: { maxCalls: count, maxTokens: count } },
   scope: scopeSchema,
+  // The run options the person chose (overrides only; an absent option inherits).
+  ...runOptionSchemas(),
 };
 
 // quality: the Quality run the setup will attach (its run ID), so the preview resolves the same evidence the start sends.
@@ -60,6 +66,7 @@ interface PreviewBody {
   rigor?: SemanticRigor;
   budget?: { maxCalls?: number; maxTokens?: number };
   scope?: ScopeRequest;
+  options?: Record<string, string>;
 }
 
 export const routes: RouteDefinition[] = [
@@ -88,8 +95,11 @@ export const routes: RouteDefinition[] = [
         ...(request.rigor ? { rigor: request.rigor } : {}),
         ...(request.budget ? { budget: request.budget } : {}),
         ...(request.methods ? { methods: request.methods } : {}),
+        ...(request.options ? { options: request.options } : {}),
         scope: request.scope ?? null,
       });
+      // A series: every cell it would run (slice and method) and the budget of each, before anything starts.
+      const queue = queuePlanOf(plan);
       return {
         status: 200,
         json: {
@@ -102,6 +112,10 @@ export const routes: RouteDefinition[] = [
           methodSelection: plan.methodSelection,
           rigor: plan.rigor,
           budget: plan.budget,
+          // The value of every run option the run would use, with its origin and, when the policy fixes it, why.
+          effectiveOptions: plan.effectiveOptions,
+          // What the validation option will run, forecast before any proposal exists.
+          validation: plan.validation,
           controls: plan.scope.controls,
           resolution: plan.scope.resolution,
           ready: plan.ready,
@@ -111,6 +125,9 @@ export const routes: RouteDefinition[] = [
           quality: plan.quality.attached,
           // Only with asvs-review planned: how many requirements it will review and what it may cost.
           ...(plan.asvsReview ? { asvsReview: plan.asvsReview } : {}),
+          ...(queue.series ? { queue } : {}),
+          // Only for a Contributor review: what the repository expects of the change, read from its base.
+          ...(plan.contributor ? { contributor: plan.contributor } : {}),
         },
       };
     },

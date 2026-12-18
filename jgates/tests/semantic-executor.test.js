@@ -174,6 +174,29 @@ test("artifacts: one complete object followed only by stray closing characters i
   assert.equal(exec.parseArtifactText('[1]"}').code, "malformed-output", "only an object is looked for");
 });
 
+test("artifacts: an object that repeats a key is refused, compared after its escapes, at any depth up to the bound", () => {
+  // JSON.parse alone keeps the last value: the baseline read these answers with half of them silently dropped.
+  assert.deepEqual(JSON.parse('{"a":1,"\\u0061":2}'), { a: 2 });
+  const escaped = exec.parseArtifactText('{"confirmation":"confirmed","confirm\\u0061tion":"rejected"}');
+  assert.equal(escaped.code, "duplicate-key");
+  assert.match(escaped.problem, /repeats the key "confirmation"/);
+  assert.equal(exec.parseArtifactText('{"a":1,"a":1}').code, "duplicate-key", "also when both values agree");
+  assert.equal(exec.parseArtifactText('{"x":{"y":[{"k":1,"k":2}]}}').code, "duplicate-key", "inside an array of a nested object");
+  assert.equal(exec.parseArtifactText('```json\n{"a":1,"a":2}\n```').code, "duplicate-key", "inside a fence");
+  assert.equal(exec.parseArtifactText('{"a":1,"a":2}"}').code, "duplicate-key", "on the object read after dropping a stray tail");
+  // The same key in different objects, a key as a value, and escaped quotes or colons in strings are not repeats.
+  for (const ok of ['{"a":{"a":1},"b":[{"a":1},{"a":2}]}', '{"a":"a","b":"a"}', '{"a":"x\\":","b":"\\"a\\":1"}', '{"a" : 1, "b" :2}']) {
+    assert.ok("value" in exec.parseArtifactText(ok), ok);
+  }
+  // The bound: 64 levels of objects are checked, a repeat below them is not looked for.
+  const nest = (depth, inner) => `${'{"n":'.repeat(depth - 1)}${inner}${"}".repeat(depth - 1)}`;
+  assert.equal(exec.DUPLICATE_KEY_DEPTH, 64);
+  assert.equal(exec.duplicateKey(nest(64, '{"k":1,"k":2}')), "k");
+  assert.equal(exec.duplicateKey(nest(65, '{"k":1,"k":2}')), null);
+  assert.equal(exec.duplicateKey(REAL_VERDICT), null, "the existing fixtures repeat no key");
+  assert.ok("value" in exec.parseArtifactText(REAL_FIRST_ANSWER));
+});
+
 /** A local fake provider: answers each request with the next scripted body and records what it received. */
 async function fakeServer(answers) {
   const received = [];
@@ -575,6 +598,22 @@ test("a final answer that is not valid JSON gets one repair request; the repaire
     assert.equal(failed.outcome.state, "invalid");
     assert.equal(failed.result.decision, "invalid");
     assert.ok(failed.investigation.stages[0].contexts[0].notes.some((n) => /one repair request did not give valid JSON/.test(n)));
+
+    // A repeated key written with an escape is refused and gets the same one repair turn; the repaired answer counts.
+    const repeated = `{"summary":"Clean.","examined":["src/app.js"],"ex\\u0061mined":["src/app.js","jgates.yml"]}`;
+    const dup = recordingScript({ hunt: [read, { text: repeated, usage: usage(10, 5) }], "hunt:repair": [{ text: valid, usage: usage(10, 5) }] });
+    const dupRun = await runInvestigation(ws, { script: dup.script });
+    assert.equal(dupRun.outcome.state, "completed", JSON.stringify(dupRun.outcome.reason));
+    assert.equal(dupRun.investigation.usage.calls, 3, "one repair call");
+    assert.equal(dupRun.investigation.stages[0].contexts[0].artifact.valid, true);
+    const dupSent = JSON.stringify(dup.requests[dup.requests.length - 1].messages);
+    assert.match(dupSent, /failed validation \(duplicate-key\)/);
+    assert.match(dupSent, /repeats the key .{1,6}examined/);
+    // Repeated again after the repair, the answer stays invalid with its code.
+    const dupAgain = recordingScript({ hunt: [read, { text: repeated, usage: usage(10, 5) }], "hunt:repair": [{ text: repeated, usage: usage(10, 5) }] });
+    const dupFailed = await runInvestigation(ws, { script: dupAgain.script });
+    assert.equal(dupFailed.outcome.state, "invalid");
+    assert.equal(dupFailed.investigation.stages[0].contexts[0].artifact.code, "duplicate-key");
   } finally {
     ws.cleanup();
   }

@@ -7,12 +7,14 @@ import { ActionBar, Fold, HubCard, IconButton, PageHeader } from "../../componen
 import { Stepper } from "../../components/Stepper";
 import { t, tOr } from "../../i18n";
 import type { ScreenMeta } from "../../registry";
-import { MethodApplicabilityDetails, RunChoicesForm, methodLabel, type MethodApplicability, type SemanticOptions } from "../semantic-config/RunChoicesForm";
-import { problemsOf, readChoices, readScope, requestBody, writeScope, type RunChoices, type ScopeChoices, type ScopeMode } from "./choices";
+import { EffectiveRunOptions, MethodApplicabilityDetails, RunChoicesForm, methodLabel, type EffectiveRunOption, type MethodApplicability, type SemanticOptions } from "../semantic-config/RunChoicesForm";
+import { problemsOf, readChoices, readScope, rememberOptions, requestBody, seriesOf, writeScope, type RunChoices, type ScopeChoices, type ScopeMode } from "./choices";
 import { AGENT_LOGIN_BLOCKERS, PROVIDER_BLOCKERS, providerSummary, useSemanticInfo, type SemanticInfo } from "./provider-model";
 import { ProviderPicker } from "./provider-step";
 import "./setup.css";
 import { ProviderName } from "../../components/brand-icons";
+import { RepositorySummaryView } from "../semantic-results/sections/expectations";
+import type { RepositorySummary } from "../../../../src/core/semantic-contributor/repository-summary";
 
 export const screen: ScreenMeta = { id: "semantic-setup", path: "/semantic/setup", area: "semantic", navLabel: "semsetup_nav", navPath: "/semantic/setup", order: 52, icon: "spark" };
 
@@ -24,6 +26,39 @@ interface Reason {
   code: string;
   message: string;
   via?: string;
+}
+
+/** One comparison of a series (core/semantic-scope/types.ts SeriesSlice). */
+interface SeriesSlice {
+  index: number;
+  label: string;
+  base: string;
+  target: string;
+  kind: "step" | "whole";
+}
+
+/** The comparisons of a series before it starts: each slice with its commits, its reviews, and the budget of each review. */
+function SeriesPreview({ series, queue, methods }: { series: NonNullable<Preview["resolution"]["series"]>; queue: NonNullable<Preview["queue"]>; methods: number }) {
+  const each = queue.share?.maxCalls ?? 0;
+  return (
+    <section className="card flat stack" aria-labelledby="semsetup-series-title" data-testid="semsetup-series">
+      <h2 id="semsetup-series-title">{t("semsetup_series_title")}</h2>
+      <p className="small" data-testid="semsetup-series-lead" data-reviews={queue.cells.length} data-each={each}>
+        {t("semsetup_series_lead", { slices: queue.slices, reviews: queue.cells.length, each, total: each * queue.cells.length })}
+      </p>
+      <ol className="small sem-method-list">
+        {series.slices.map((s) => (
+          <li key={s.index} data-kind={s.kind} data-testid="semsetup-series-slice">
+            <strong>{t(`semsetup_series_kind_${s.kind}`)}</strong> {s.label}{" "}
+            <span className="muted">
+              · <code>{`${s.base.slice(0, 12)}..${s.target.slice(0, 12)}`}</code> · {t("semsetup_series_cells", { count: methods })}
+            </span>
+          </li>
+        ))}
+      </ol>
+      <p className="small muted">{t("semsetup_series_commits")}</p>
+    </section>
+  );
 }
 
 /** The screen that shows and edits the instructions of the review methods (screens/semantic-instructions). */
@@ -45,6 +80,10 @@ interface Preview {
   methodSelection?: "purpose" | "explicit";
   rigor: string;
   budget: { maxCalls?: number | null; maxTokens?: number | null } | null;
+  /** The value of every run option the run would use, with its origin (absent from an older server). */
+  effectiveOptions?: EffectiveRunOption[];
+  /** What the validation option will run, forecast before any proposal exists (absent from an older server). */
+  validation?: { mode: "off" | "generate" | "validate" | "compare"; upTo: number; runners: string[] };
   resolution: {
     mode: ScopeMode;
     subjects: Array<{ path: string; change: string; disposition: "examine" | "reused"; reasons: Reason[] }>;
@@ -55,7 +94,11 @@ interface Preview {
     inheritedCoverage: { state: string; message: string };
     completion: { repositoryFiles: number; subjects: number; toExamine: number; reused: number; context: number; excluded: number; claim: string };
     warnings: Array<{ code: string; message: string }>;
+    /** A dependent series: every reference with its commit and the slices that run. */
+    series?: { base: string; baseRef: string; commits: Array<{ ref: string; commit: string }>; slices: SeriesSlice[] } | null;
   };
+  /** A series: every cell (slice and method) it would run and the budget of each. */
+  queue?: { cells: Array<{ slice: SeriesSlice | null; method: string }>; share: { maxCalls: number; maxTokens: number | null } | null; slices: number } | null;
   ready: boolean;
   blockers: Array<{ code: string; message: string }>;
   /** The Quality run attached as evidence, as the server resolved the ID sent (null: none attached or not found). */
@@ -70,6 +113,29 @@ interface Preview {
     units: Array<{ id: string }>;
     budget: { maxCalls: number };
   } | null;
+  /** Only for a Contributor review whose scope resolved: what the repository expects of the change, read from the base. */
+  contributor?: { summary: RepositorySummary } | null;
+}
+
+/**
+ * The cost line of the validation option: the proposals do not exist before the review, so it states the mode and an
+ * upper bound of the test runs (containers, no model call); the result shows what ran.
+ */
+function ValidationForecastLine({ forecast }: { forecast: NonNullable<Preview["validation"]> }) {
+  const runs = forecast.mode === "validate" || forecast.mode === "compare";
+  const text = !runs
+    ? t(forecast.mode === "off" ? "semsetup_est_validation_off" : "semsetup_est_validation_generate")
+    : forecast.upTo === 0
+      ? t("semsetup_est_validation_none")
+      : t(forecast.mode === "compare" ? "semsetup_est_validation_compare" : "semsetup_est_validation_validate", { upTo: forecast.upTo, runners: forecast.runners.join(", ") });
+  return (
+    <>
+      <dt>{t("semsetup_est_validation")}</dt>
+      <dd data-testid="semsetup-validation" data-mode={forecast.mode} data-up-to={forecast.upTo}>
+        {text}
+      </dd>
+    </>
+  );
 }
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
@@ -102,6 +168,7 @@ function ScopeStep({ scope, onChange }: { scope: ScopeChoices; onChange: (next: 
   const set = (patch: Partial<ScopeChoices>) => onChange({ ...scope, ...patch });
   // The rare options start open only when they already hold a choice, so nothing chosen is hidden.
   const [optionsOpen] = useState(() => scope.exclusions.trim() !== "" || scope.baseline);
+  const series = seriesOf(scope).length > 0;
   return (
     <section className="stack" aria-labelledby="semsetup-scope">
       <h2 id="semsetup-scope">{t("semsetup_scope_title")}</h2>
@@ -135,20 +202,30 @@ function ScopeStep({ scope, onChange }: { scope: ScopeChoices; onChange: (next: 
             <Field label={t("semsetup_base")} hint={t("semsetup_base_hint")}>
               <input value={scope.base} onChange={(e) => set({ base: e.target.value })} placeholder="main" />
             </Field>
-            <Field label={t("semsetup_target")} hint={t("semsetup_target_hint")}>
-              <input value={scope.target} onChange={(e) => set({ target: e.target.value })} placeholder="HEAD" />
-            </Field>
+            {series ? null : (
+              <Field label={t("semsetup_target")} hint={t("semsetup_target_hint")}>
+                <input value={scope.target} onChange={(e) => set({ target: e.target.value })} placeholder="HEAD" />
+              </Field>
+            )}
           </div>
-          <fieldset className="stack" style={{ gap: 6, border: 0, padding: 0, margin: 0 }}>
-            <legend>{t("semsetup_dirty")}</legend>
-            {(["none", "all", "paths"] as const).map((d) => (
-              <label key={d} className="row" style={{ gap: 8 }}>
-                <input type="radio" name="semsetup-dirty" value={d} checked={scope.dirty === d} onChange={() => set({ dirty: d })} />
-                <span>{t(`semsetup_dirty_${d}`)}</span>
-              </label>
-            ))}
-            {scope.dirty === "paths" ? <textarea rows={3} aria-label={t("semsetup_dirty_paths")} value={scope.dirtyPaths} onChange={(e) => set({ dirtyPaths: e.target.value })} /> : null}
-          </fieldset>
+          <Field label={t("semsetup_series")} hint={t("semsetup_series_hint")}>
+            <textarea rows={3} value={scope.series} onChange={(e) => set({ series: e.target.value })} placeholder={"feature-a\nfeature-b"} data-testid="semsetup-series-refs" />
+          </Field>
+          {series ? (
+            // A series ends at its last reference and reviews commits only: the target and the uncommitted changes do not apply.
+            <p className="small muted" data-testid="semsetup-series-committed">{t("semsetup_series_committed_only")}</p>
+          ) : (
+            <fieldset className="stack" style={{ gap: 6, border: 0, padding: 0, margin: 0 }}>
+              <legend>{t("semsetup_dirty")}</legend>
+              {(["none", "all", "paths"] as const).map((d) => (
+                <label key={d} className="row" style={{ gap: 8 }}>
+                  <input type="radio" name="semsetup-dirty" value={d} checked={scope.dirty === d} onChange={() => set({ dirty: d })} />
+                  <span>{t(`semsetup_dirty_${d}`)}</span>
+                </label>
+              ))}
+              {scope.dirty === "paths" ? <textarea rows={3} aria-label={t("semsetup_dirty_paths")} value={scope.dirtyPaths} onChange={(e) => set({ dirtyPaths: e.target.value })} /> : null}
+            </fieldset>
+          )}
         </div>
       ) : null}
       <Fold summary={t("semsetup_scope_options")} icon="sliders" open={optionsOpen} testId="semsetup-scope-options">
@@ -173,7 +250,7 @@ function ProviderBar({ semantic, onChange }: { semantic: SemanticInfo; onChange:
     <div className="notice ok semprov-bar" data-testid="semprov-summary">
       <Icon name="check-circle" />
       <p className="grow">
-        <strong>{semantic.provider ? <ProviderName provider={semantic.provider}>{providerSummary(semantic)}</ProviderName> : providerSummary(semantic)}</strong>
+        <strong>{semantic.provider ? <ProviderName provider={semantic.provider}>{providerSummary(semantic)}</ProviderName> : semantic.contributor ? t("semprov_contributor_only") : providerSummary(semantic)}</strong>
       </p>
       <button type="button" className="btn" data-testid="semprov-change" onClick={onChange}>
         <Icon name="edit" />
@@ -215,8 +292,10 @@ function PreviewStep({ preview, options, choices, attachedQuality, onProvider, a
   const rigor = options.rigors.find((x) => x.id === choices.rigor);
   // The ceiling of one review: each selected method runs as its own review with this same budget, so pressing Start
   // can spend it once per method. The figures shown are the total of the selection, with the share of one review.
-  const calls = preview.budget?.maxCalls ?? rigor?.defaultCalls ?? options.settings.limits?.maxCalls ?? 0;
-  const reviews = Math.max(preview.methods?.length ?? 1, 1);
+  // A series: every cell is its own review with its share of the budget (the budget of one review divided by the slices).
+  const cellQueue = preview.queue && preview.queue.share ? preview.queue : null;
+  const calls = cellQueue?.share?.maxCalls ?? preview.budget?.maxCalls ?? rigor?.defaultCalls ?? options.settings.limits?.maxCalls ?? 0;
+  const reviews = cellQueue ? Math.max(cellQueue.cells.length, 1) : Math.max(preview.methods?.length ?? 1, 1);
   const reserved = rigor ? Math.ceil(calls * rigor.reserve) : 0;
   const cost = options.settings.costPerCall !== null ? calls * options.settings.costPerCall : null;
   const perReview = (total: number, each: number): string => (reviews > 1 ? t("semsetup_est_total_value", { total, each, reviews }) : String(each));
@@ -279,11 +358,21 @@ function PreviewStep({ preview, options, choices, attachedQuality, onProvider, a
               <dd data-testid="semsetup-quality">{preview.quality ? <code>{preview.quality}</code> : t("semsetup_est_quality_missing", { runId: attachedQuality })}</dd>
             </>
           ) : null}
+          <EffectiveRunOptions options={preview.effectiveOptions ?? []} testPrefix="semsetup-option" />
+          {preview.validation ? <ValidationForecastLine forecast={preview.validation} /> : null}
         </dl>
-        {reviews > 1 ? <p className="small muted" data-testid="semsetup-budget-each">{t("semsetup_est_each_review", { reviews })}</p> : null}
+        {reviews > 1 ? <p className="small muted" data-testid="semsetup-budget-each">{t(cellQueue ? "semsetup_est_each_cell" : "semsetup_est_each_review", { reviews })}</p> : null}
         {r.completion.claim === "scope-only" ? <p className="small muted">{t("semres_claim_scope_only")}</p> : null}
       </section>
+      {cellQueue && r.series ? <SeriesPreview series={r.series} queue={cellQueue} methods={Math.max(preview.methods?.length ?? 1, 1)} /> : null}
       {preview.asvsReview ? <AsvsReviewConfirm plan={preview.asvsReview} confirmed={asvsConfirmed} onChange={onAsvsConfirmed} /> : null}
+      {preview.contributor?.summary ? (
+        <section className="card flat stack" aria-labelledby="semsetup-expectations" data-testid="semsetup-expectations">
+          <h2 id="semsetup-expectations">{t("semsetup_expectations_title")}</h2>
+          <p className="small muted">{t("semsetup_expectations_lead")}</p>
+          <RepositorySummaryView summary={preview.contributor.summary} headingLevel={3} />
+        </section>
+      ) : null}
       {preview.methods && preview.methods.length > 0 ? (
         <section className="card flat stack" aria-labelledby="semsetup-methods" data-testid="semsetup-methods">
           <h2 id="semsetup-methods">{t("semsetup_pv_methods")}</h2>
@@ -378,7 +467,9 @@ export default function SemanticSetupScreen() {
   const [asked, setAsked] = useState<Step | null>(requestedStep);
   const [step, setStep] = useState<Step | null>(() => (requestedStep() === "provider" ? "provider" : null));
   const sem = semantic.data;
-  const configured = sem !== null && sem.enabled !== false && sem.provider !== null && sem.state !== "off";
+  // A repository without AI-review settings can still be reviewed as a contributor with the person's own settings: the
+  // steps open, and an ordinary review chosen there is refused by the preview with its reason.
+  const configured = sem !== null && ((sem.enabled !== false && sem.provider !== null && sem.state !== "off") || sem.contributor === true);
   // The address can change while the screen is open (a link to another step of the same setup).
   useEffect(() => {
     const onHash = (): void => {
@@ -535,7 +626,17 @@ export default function SemanticSetupScreen() {
             <h2 id="semsetup-choices">{t("semsetup_choices_title")}</h2>
             <Pill tone="blue">{t("semcfg_run_badge")}</Pill>
           </div>
-          <RunChoicesForm options={options.data} choices={choices} onChange={(next) => { setChoices(next); setPreview(null); }} />
+          <RunChoicesForm
+            options={options.data}
+            choices={choices}
+            onChange={(next) => {
+              // A run option chosen here is remembered at once as the default of the next setup (an override; an option
+              // left on "inherit" is not kept).
+              if (next.options !== choices.options) rememberOptions(next.options);
+              setChoices(next);
+              setPreview(null);
+            }}
+          />
           {options.data.latestQualityRun || attachedQuality ? (
             <label className="row" style={{ gap: 8 }}>
               <input

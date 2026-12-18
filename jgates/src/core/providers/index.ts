@@ -373,6 +373,25 @@ export function readPreferences(options: PreferencesOptions = {}): Preferences {
   return parsePreferences(readRaw(preferencesPath(options.env ?? process.env)));
 }
 
+/**
+ * One top-level entry of config.json that another module owns and checks (the contributor settings,
+ * core/semantic-contributor/settings.ts); undefined when absent, and always when the process blocked the preferences.
+ */
+export function readPreferencesEntry(key: string, options: PreferencesOptions = {}): unknown {
+  if (blocked) return undefined;
+  return readRaw(preferencesPath(options.env ?? process.env))[key];
+}
+
+/** Replaces (undefined: removes) one top-level entry of config.json, keeping every other key as it is. */
+export function writePreferencesEntry(key: string, value: unknown, options: PreferencesOptions = {}): void {
+  guard();
+  const file = preferencesPath(options.env ?? process.env);
+  const raw = readRaw(file);
+  if (value === undefined) delete raw[key];
+  else raw[key] = value;
+  writeRaw(file, raw);
+}
+
 // ---- the listing --------------------------------------------------------------------------------------------------------------
 
 export interface FieldValue {

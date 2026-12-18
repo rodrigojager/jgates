@@ -181,7 +181,7 @@ affiliation.
 
 `jgates/vendor/cloudflare-security-audit` adapts the security-audit skill of
 [cloudflare/security-audit-skill](https://github.com/cloudflare/security-audit-skill) at commit
-`c1c8a8c1471069fb0e188eeaff69b8e8db6564a8` (`skills/security-audit`), Copyright (c) 2025-2026 Cloudflare, Inc., under
+`0f8d276b99c3d6ad50bd37c919d8ee76f92c5ba9` (`skills/security-audit`), Copyright (c) 2025-2026 Cloudflare, Inc., under
 the MIT license. Its `LICENSE` (the upstream MIT text), `NOTICE.md` (what was kept verbatim and what was adapted) and
 `jgates-pack.json` (source, revision, SPDX) travel with it. The Semantic `security-audit` method
 (`jgates/src/core/semantic-modules/cloudflare`) is built from that material; the upstream validators and tests are not

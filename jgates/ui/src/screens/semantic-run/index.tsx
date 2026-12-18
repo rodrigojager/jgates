@@ -8,9 +8,11 @@ import { FlowSteps, IconButton, PageHeader } from "../../components/page";
 import "../../components/run-summary.css";
 import { t, tOr } from "../../i18n";
 import type { ScreenMeta } from "../../registry";
+import { openPhase, phaseFacts, useEvidence } from "../semantic-results/EvidenceSections";
 import { SemanticResultsView, type SemanticReport } from "../semantic-results/ResultsView";
 import { ReviewVerdict } from "../semantic-results/Verdict";
 import { SemanticMascotStrip, stageLabel, type SemanticMascotSnapshot } from "./SemanticMascotStrip";
+import { ValidationBlock } from "./ValidationBlock";
 
 export const screen: ScreenMeta = { id: "semantic-run", path: "/semantic/runs/:id", area: "semantic", order: 53 };
 
@@ -199,6 +201,8 @@ export function SemanticRunBody({ id, embedded = false }: { id: string; embedded
 
   // Until the run answers it is taken as running: that is what a run's own address is opened for.
   const ended = run !== null && !running;
+  // The evidence of the review once it settled, as on its result screen: the phase cards count it and open it.
+  const evidence = useEvidence("run", report ? id : null, report ? `${report.lifecycle}:${report.decision ?? ""}` : "");
   return (
     <div className="stack">
       {embedded ? null : (
@@ -261,7 +265,8 @@ export function SemanticRunBody({ id, embedded = false }: { id: string; embedded
       ) : null}
       {/* Settled: the verdict (never with a mascot beside it), then the six phases as cards; running: the animated strip. */}
       {report ? <ReviewVerdict report={report} /> : null}
-      <SemanticMascotStrip snapshot={mascots} variant="cards" />
+      <SemanticMascotStrip snapshot={mascots} variant="cards" {...(report ? { facts: phaseFacts(evidence), onOpen: (mascot: string) => openPhase(mascot, evidence) } : {})} />
+      <ValidationBlock events={events} />
       {run ? (
         <section aria-labelledby="semrun-events" className="stack">
           <h2 id="semrun-events">{t("semrun_events")}</h2>
@@ -285,7 +290,7 @@ export function SemanticRunBody({ id, embedded = false }: { id: string; embedded
           <p>
             <a href={`#/semantic/results/${encodeURIComponent(id)}`}>{t("semrun_open_results")}</a>
           </p>
-          <SemanticResultsView report={report} />
+          <SemanticResultsView report={report} evidence={evidence} />
         </>
       ) : null}
     </div>

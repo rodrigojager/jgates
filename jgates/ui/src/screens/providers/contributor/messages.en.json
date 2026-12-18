@@ -1,0 +1,22 @@
+{
+  "pkc_title": "Reviews as a contributor",
+  "pkc_lead": "The provider, model and limits a contributor review uses in a repository that has no AI-review settings of its own (someone else's project). Nothing is written to that repository; a project with its own settings keeps using them.",
+  "pkc_state_none": "Not set: a contributor review of a repository without AI-review settings is refused until you choose a provider here.",
+  "pkc_state_set": "Contributor reviews use {provider}, model {model}.",
+  "pkc_blocked": "The user's preferences are not used in this mode, so a contributor review of a repository without AI-review settings is refused.",
+  "pkc_default_model": "the provider's default",
+  "pkc_default_limit": "the review's default",
+  "pkc_provider": "Provider or connection",
+  "pkc_provider_choose": "Choose a provider",
+  "pkc_model": "Model",
+  "pkc_max_calls": "Most provider calls of one review",
+  "pkc_timeout": "Limit of each call, in seconds",
+  "pkc_needs_provider": "Choose a provider to save.",
+  "pkc_bad_limit": "A limit is a whole number from 1 to 999999, or empty for the review's default.",
+  "pkc_locked": "These settings cannot be changed in this mode (a governed use or a CI policy being edited).",
+  "pkc_save": "Save the contributor settings",
+  "pkc_remove": "Remove the contributor settings",
+  "pkc_saved": "Contributor settings saved.",
+  "pkc_removed": "Contributor settings removed.",
+  "pkc_cli": "In the terminal: jgates providers contributor --provider <id> [--model <model>] [--max-calls <n>] [--timeout-seconds <n>], or --clear."
+}

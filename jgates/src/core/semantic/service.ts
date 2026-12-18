@@ -9,6 +9,9 @@
 // the same contract as Quality (core/contract): missing, unfinished or invalid model output is never favorable, a
 // verdict other than APPROVED fails, and a model output that does not validate makes the run invalid.
 //
+// After the stages and before the result, the validation step runs the proposals the run's validation option selects
+// (core/regressions/validation-run.ts). It is no stage: its attempts never change a stage or the decision.
+//
 // Cancellation: the caller's AbortSignal, or a cancel request file another process writes (requestSemanticCancel).
 // Only the processes this run owns stop (the descendants of the run's process when it owns its process, as the CLI
 // does); whatever was produced so far stays (outputs/review.json, events, the partial result settled as cancelled).
@@ -30,6 +33,8 @@ import { translator } from "../../i18n/index.js";
 import { finishScopeRun, prepareScopeRun, type ScopeRunPreparation } from "../semantic-scope/index.js";
 import { runInvestigation, type InvestigationDeps, type InvestigationEventType, type InvestigationModule } from "../semantic-executor/index.js";
 import { buildSemanticPlan, moduleForPlan, resolveQualityRun, type SemanticPlan } from "./plan.js";
+import { findSelection } from "./selection.js";
+import { queuedModule } from "../semantic-modules/index.js";
 import { attachQuality, type AttachedQuality } from "./quality.js";
 import { writeRunRequest, type SemanticRunRequest } from "./resume.js";
 import { renameWithRetry } from "../fs-retry/index.js";
@@ -46,6 +51,14 @@ import {
 } from "./store.js";
 import { SEMANTIC_FINDING_TOOL, semanticRuleId } from "./findings.js";
 import { assignFingerprints } from "../results/fingerprint.js";
+import { budgetLimits } from "../semantic-executor/budget.js";
+import { evidenceContext } from "../semantic-evidence/build.js";
+import type { ValidationSeams } from "../regressions/incorporate.js";
+import { validationCandidatesOf, validationModeOf, validationPlan } from "../regressions/validation-plan.js";
+import { runValidation, validationBudgets, validationDeadlineMs, validationRunOf, writeValidationRecord } from "../regressions/validation-run.js";
+import { readSemanticRun } from "./store.js";
+import { assessmentOf } from "../semantic-contributor/mode.js";
+import { REPOSITORY_SUMMARY_FILE } from "../semantic-contributor/repository-summary.js";
 
 const t = translator("semantic");
 
@@ -135,6 +148,8 @@ export interface SemanticRunOptions {
   resume?: string;
   /** How often the cancel request file is looked for (ms). */
   cancelPollMs?: number;
+  /** Seams of the validation step (where tests run, how one runs, a call at each phase), for tests. */
+  validation?: ValidationSeams;
 }
 
 const SEVERITY: Record<string, NormalizedSeverity> = { blocking: "high", important: "medium", suggestion: "low", nit: "info" };
@@ -259,6 +274,8 @@ function findingsOf(outcome: ResultSemantic | null): ResultFinding[] {
       normalizedSeverity: SEVERITY[severity] ?? "unknown",
       message: String(f.message ?? ""),
       ...(typeof f.path === "string" && f.path !== "" ? { location: { path: f.path, ...(typeof f.line === "number" ? { line: f.line } : {}) } } : {}),
+      // The candidate of the investigation this finding concludes: the evidence of the review links it by this id.
+      ...(typeof f.candidateId === "string" && f.candidateId !== "" ? { candidateId: f.candidateId } : {}),
       blocking: severity === "blocking",
       waived: false,
       origin: "model",
@@ -316,7 +333,7 @@ export async function executeSemanticRun(opts: SemanticRunOptions): Promise<RunR
   const outputsDir = path.join(runDir, "outputs");
   mkdirPrivate(outputsDir);
   writeAtomic(path.join(runDir, SEMANTIC_PLAN_FILE), `${JSON.stringify(plan, null, 2)}\n`);
-  if (opts.request) writeRunRequest(runDir, { ...opts.request, ...(opts.resume ? { resumes: opts.resume } : {}) });
+  if (opts.request) writeRunRequest(runDir, { ...opts.request, effectiveOptions: plan.effectiveOptions, ...(opts.resume ? { resumes: opts.resume } : {}) });
   // The run to continue: found before anything starts, so a wrong ID never costs a model call.
   let resumeFrom: { runId: string; dir: string } | null = null;
   if (opts.resume !== undefined) {
@@ -374,10 +391,19 @@ export async function executeSemanticRun(opts: SemanticRunOptions): Promise<RunR
   const reached: Reached = { contextStarted: false, contextFinished: false, reviewStarted: false };
   let scopeFiles: string[] = [];
   let reviewFiles: string[] = [];
+  let validationFiles: string[] = [];
+  // A Contributor review's repository summary, as the plan read it: what every stage was given, kept with the run.
+  const summaryFiles: string[] = [];
+  if (plan.contributor?.summary) {
+    const relative = `evidence/${REPOSITORY_SUMMARY_FILE}`;
+    mkdirPrivate(path.dirname(path.join(runDir, relative)));
+    writeAtomic(path.join(runDir, relative), `${JSON.stringify(plan.contributor.summary, null, 2)}\n`);
+    summaryFiles.push(relative);
+  }
   const artifacts = (outcomeWritten: boolean): RunResult["artifacts"] => ({
     result: SEMANTIC_RESULT_FILE,
     logs: [],
-    outputs: [...(outcomeWritten ? [REVIEW_OUTPUT] : []), ...(attached?.bindingFile ? [attached.bindingFile] : []), ...scopeFiles, ...reviewFiles],
+    outputs: [...(outcomeWritten ? [REVIEW_OUTPUT] : []), ...(attached?.bindingFile ? [attached.bindingFile] : []), ...summaryFiles, ...scopeFiles, ...reviewFiles, ...validationFiles],
     events: SEMANTIC_EVENTS_FILE,
     plan: SEMANTIC_PLAN_FILE,
   });
@@ -445,6 +471,8 @@ export async function executeSemanticRun(opts: SemanticRunOptions): Promise<RunR
         schemaVersion: 1,
         enforcement: "advisory",
         methods: plan.methods.map((m) => m.id),
+        // Every run records the run options it used, also one that cannot be resumed (its request is not kept).
+        effectiveOptions: plan.effectiveOptions,
         outcome,
         source: { id: source.id, basis: source.basis, traceable: source.traceable },
         quality: attached?.evidence ?? null,
@@ -528,10 +556,69 @@ export async function executeSemanticRun(opts: SemanticRunOptions): Promise<RunR
     if (type === "stage") checkpoint();
   };
 
+  // The validation option (core/regressions/validation-run.ts): a step of the service after the model stages and before
+  // the result is written, never a stage. Its attempts never change a stage or the decision, it calls no model, and a
+  // cancellation during it stops it alone. Returns the record of the step (none when the review proposed nothing).
+  async function validationStep(reviewed: ResultSemantic, alreadyCancelled: boolean): Promise<string[]> {
+    try {
+      const stored = readSemanticRun(home, workspace.id, runId);
+      const recorded = stored?.result?.semanticRun;
+      // The occurrences of this review come from what it just concluded: its result is not written yet.
+      const view = stored && stored.result && recorded ? { ...stored, result: { ...stored.result, semanticRun: { ...recorded, outcome: reviewed } } } : stored;
+      const evidence = view ? evidenceContext(home, workspace.id, { kind: "run", id: runId }, [view]) : null;
+      const candidates = validationCandidatesOf(runDir, (ref) => {
+        const o = evidence?.occurrenceOf(ref);
+        return o ? { status: o.status, severity: o.severity } : null;
+      });
+      if (candidates.length === 0) return [];
+      const selection = validationPlan({ mode: validationModeOf(plan.effectiveOptions, plan.rigor), rigor: plan.rigor, candidates });
+      const limits = plan.settings.limits;
+      const runSeconds = limits ? budgetLimits({ rigor: plan.rigor, maxCalls: plan.budget.maxCalls, maxTokens: plan.budget.maxTokens, maxSeconds: opts.investigation?.maxSeconds ?? null, callTimeoutSeconds: limits.timeoutSeconds }).maxSeconds : null;
+      const remaining = runSeconds === null ? null : runSeconds * 1000 - (now().getTime() - startedAt.getTime());
+      const budgets = validationBudgets(workspace.path, opts.configDir);
+      const deadlineMs = validationDeadlineMs(remaining, budgets.totalMs);
+      const stop = new AbortController();
+      const onCaller = (): void => stop.abort("cancel");
+      if (alreadyCancelled || opts.signal?.aborted) stop.abort("cancel");
+      else opts.signal?.addEventListener("abort", onCaller, { once: true });
+      const watch = setInterval(() => {
+        if (fs.existsSync(cancelFile)) stop.abort("cancel requested");
+      }, opts.cancelPollMs ?? 250);
+      watch.unref();
+      try {
+        const attempts = await runValidation(selection, {
+          run: validationRunOf(runDir, workspace.path),
+          home,
+          env,
+          candidates,
+          deadlineMs,
+          ceiling: budgets.ceiling,
+          signal: stop.signal,
+          emit: (type, data) => events.emit(type, data),
+          origin: "review",
+          now,
+          ...(opts.validation ?? {}),
+        });
+        return [writeValidationRecord(runDir, selection, attempts, deadlineMs)];
+      } finally {
+        clearInterval(watch);
+        opts.signal?.removeEventListener("abort", onCaller);
+      }
+    } catch (error) {
+      // An optional step that broke is visible and changes nothing of the review.
+      events.emit("validation-ended", { error: error instanceof Error ? error.message.slice(0, 300) : String(error) });
+      return [];
+    }
+  }
+
   // The tool-enabled investigation of the module the caller names or the one registered for the plan's method; it
   // needs the resolved scope (its guard decides every read).
   // confirm-by-reproduction gets the earlier run (and findings) its plan names.
-  const module = opts.investigation?.module ?? moduleForPlan(plan);
+  // A run of a queue passes the earlier reviews of that queue to a method that starts from them (variant analysis).
+  const queue = findSelection(home, workspace.id, runId);
+  const position = queue ? queue.methods.findIndex((m) => m.runId === runId) : -1;
+  const earlierRuns = queue && position > 0 ? queue.methods.slice(0, position).map((m) => m.runId).reverse() : [];
+  const module = opts.investigation?.module ?? (plan.methods.length === 1 ? queuedModule(plan.methods[0]!.id, earlierRuns) : null) ?? moduleForPlan(plan);
   const investigate: SemanticReviewer | null = module
     ? async (ctx) => {
         if (!ctx.scope) {
@@ -546,6 +633,8 @@ export async function executeSemanticRun(opts: SemanticRunOptions): Promise<RunR
           signal: ctx.signal,
           scope: ctx.scope,
           rigor: ctx.plan.rigor,
+          assessment: assessmentOf(ctx.plan.effectiveOptions),
+          ...(ctx.plan.contributor?.summary ? { repositorySummary: ctx.plan.contributor.summary } : {}),
           budget: { maxCalls: ctx.plan.budget.maxCalls, maxTokens: ctx.plan.budget.maxTokens, maxSeconds: opts.investigation?.maxSeconds ?? null },
           onProgress: ctx.onProgress,
           emit: ctx.emit,
@@ -590,8 +679,8 @@ export async function executeSemanticRun(opts: SemanticRunOptions): Promise<RunR
     reviewFiles = [
       investigationArtifacts.record,
       ...(Array.isArray(investigationArtifacts.contexts) ? investigationArtifacts.contexts : []),
-      // The module's own records (a structured report, a readable result, an agent context).
-      ...(Array.isArray(investigationArtifacts.module) ? investigationArtifacts.module : []),
+      // The module's own records (a structured report, a readable result, an agent context), each with its digest.
+      ...(Array.isArray(investigationArtifacts.module) ? (investigationArtifacts.module as unknown[]).map((f) => (typeof f === "object" && f !== null ? (f as { path?: unknown }).path : null)) : []),
     ].filter((f): f is string => typeof f === "string");
   }
   // A request that arrived while the last answer was being judged still cancels the run.
@@ -621,6 +710,7 @@ export async function executeSemanticRun(opts: SemanticRunOptions): Promise<RunR
       }
     }
   }
+  validationFiles = await validationStep(outcome, cancelled);
   const result = assemble(outcome, false, cancelled, true);
   // The final state of each stage, unless the progress already announced it.
   for (const s of result.stages) {

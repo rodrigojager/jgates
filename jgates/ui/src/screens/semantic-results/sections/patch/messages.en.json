@@ -1,0 +1,18 @@
+{
+  "semev_patch_verified_correction": "Verified correction",
+  "semev_patch_not_closed": "Not shown to close",
+  "semev_patch_untitled": "Proposal without a title",
+  "semev_patch_proposal": "Proposal {proposal} of review {run}, latest of {checks, plural, one {# check} other {# checks}}",
+  "semev_patch_execution": "What ran",
+  "semev_patch_interpretation": "What it shows",
+  "semev_patch_end_before": "Before the repair",
+  "semev_patch_end_after": "After the repair",
+  "semev_patch_end_ids": "{commit} · attempt {attempt}",
+  "semev_patch_ran_passed": "passed",
+  "semev_patch_ran_failed": "failed",
+  "semev_patch_ran_skipped": "skipped",
+  "semev_patch_ran_todo": "to do",
+  "semev_patch_no_cases": "No case was reported ({code}).",
+  "semev_patch_open_title": "Open questions",
+  "semev_patch_finding": "Repair check:"
+}

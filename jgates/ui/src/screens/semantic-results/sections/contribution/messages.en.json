@@ -1,0 +1,15 @@
+{
+  "semev_contribution_group_related": "Introduced, worsened or made reachable by the change ({count})",
+  "semev_contribution_group_unattributed": "Not attributed to the change: inherited, moved or undecided ({count})",
+  "semev_contribution_group_optional": "Optional improvements the change does not need ({count})",
+  "semev_contribution_empty_related": "No finding is attributed to the change.",
+  "semev_contribution_empty_unattributed": "No inherited, moved or undecided finding.",
+  "semev_contribution_empty_optional": "No optional improvement.",
+  "semev_contribution_untitled": "Finding without a title",
+  "semev_contribution_where": "{path}:{line} · {ref}",
+  "semev_contribution_notrun_title": "What this assessment did not run",
+  "semev_contribution_finding": "In the contribution:",
+  "semev_contribution_row_related": "Attributed to the change",
+  "semev_contribution_row_unattributed": "Not attributed to the change",
+  "semev_contribution_row_optional": "Optional"
+}

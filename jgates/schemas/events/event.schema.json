@@ -38,6 +38,9 @@
         "phase-started",
         "phase-finished",
         "cancel-requested",
+        "validation-started",
+        "validation-observed",
+        "validation-ended",
         "run-finished"
       ]
     },

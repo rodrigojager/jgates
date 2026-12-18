@@ -63,13 +63,23 @@ interface RootCauseSeed {
   reason: string | null;
 }
 
-/** The confirmed seeds of earlier runs (and the caller's), deduplicated by root-cause key. */
-export function collectSeeds(input: Pick<ModuleApplicabilityInput, "runDir" | "readable" | "readFile">, given: readonly VariantSeedInput[] = []): { seeds: VariantSeed[]; dropped: Array<{ title: string; path: string; reason: string }> } {
+/** The earlier runs whose confirmed candidates are seeds: the ones named, in that order, or the workspace's newest. */
+function seedSourceRuns(runDir: string, seedRuns: readonly string[] | undefined): ReturnType<typeof priorSemanticRuns> {
+  if (seedRuns === undefined) return priorSemanticRuns(runDir);
+  const named = priorSemanticRuns(runDir, Number.MAX_SAFE_INTEGER).filter((r) => seedRuns.includes(r.runId));
+  return named.sort((a, b) => seedRuns.indexOf(a.runId) - seedRuns.indexOf(b.runId));
+}
+
+/**
+ * The confirmed seeds of earlier runs (and the caller's), deduplicated by root-cause key. `seedRuns` names the runs to
+ * take them from (a queue passes its earlier reviews); absent, the workspace's earlier reviews, newest first.
+ */
+export function collectSeeds(input: Pick<ModuleApplicabilityInput, "runDir" | "readable" | "readFile">, given: readonly VariantSeedInput[] = [], seedRuns?: readonly string[]): { seeds: VariantSeed[]; dropped: Array<{ title: string; path: string; reason: string }> } {
   const raw: Array<Omit<VariantSeed, "id">> = [];
   for (const g of given) {
     raw.push({ key: g.key ?? `${g.path}:${g.line ?? "-"}:${g.title}`, title: g.title, path: g.path, line: g.line ?? null, severity: g.severity ?? "important", category: g.category ?? "security", rootCause: g.rootCause, source: { kind: "caller", runId: g.source?.runId ?? null, candidateId: g.source?.candidateId ?? null, method: g.source?.method ?? null }, validation: null });
   }
-  for (const run of priorSemanticRuns(input.runDir)) {
+  for (const run of seedSourceRuns(input.runDir, seedRuns)) {
     const outcome = (run.result.semanticRun as { outcome?: { investigation?: { module?: { id?: string }; candidates?: unknown } } } | undefined)?.outcome;
     const inv = outcome?.investigation;
     for (const c of list(inv?.candidates)) {
@@ -291,7 +301,11 @@ function finalize(input: ModuleFinalizeInput): ModuleFinalizeOutput {
   };
 }
 
-export function variantAnalysisModule(options: { seeds?: VariantSeedInput[]; material?: TobMethodMaterial } = {}): InvestigationModule {
+/**
+ * `seedRuns`: the run ids whose confirmed candidates are the seeds (a queue passes the ids of its earlier reviews);
+ * absent, the method finds its seeds in the workspace's earlier reviews.
+ */
+export function variantAnalysisModule(options: { seeds?: VariantSeedInput[]; material?: TobMethodMaterial; seedRuns?: readonly string[] } = {}): InvestigationModule {
   const material = options.material ?? loadTobMethod("variant-analysis", ["root-cause", "sweep", "triage"]);
   const b = material.blocks;
   return {
@@ -304,13 +318,13 @@ export function variantAnalysisModule(options: { seeds?: VariantSeedInput[]; mat
     provenance: tobProvenance("variant-analysis", material.sha256, { added: "seeds from validated findings of earlier runs; host-checked axes, calibration and variant records; triage in fresh contexts" }),
     minimum: { exploreCalls: 2, reserveCalls: 1 },
     applicability: (input): ModuleApplicability => {
-      const { seeds, dropped } = collectSeeds(input, options.seeds ?? []);
+      const { seeds, dropped } = collectSeeds(input, options.seeds ?? [], options.seedRuns);
       if (seeds.length === 0) {
         return {
           applicable: false,
           code: "VARIANT_NO_CONFIRMED_ROOT_CAUSE",
           missing: "confirmed root cause",
-          reason: `variant analysis needs a confirmed root cause: no earlier Semantic run of this workspace has a confirmed finding whose file is readable in this scope, and no seed was given${dropped.length > 0 ? ` (${dropped.length} record(s) dropped: ${dropped.map((d) => `${d.path}: ${d.reason}`).join("; ")})` : ""}`,
+          reason: `variant analysis needs a confirmed root cause: no earlier Semantic run of ${options.seedRuns ? "this queue" : "this workspace"} has a confirmed finding whose file is readable in this scope, and no seed was given${dropped.length > 0 ? ` (${dropped.length} record(s) dropped: ${dropped.map((d) => `${d.path}: ${d.reason}`).join("; ")})` : ""}`,
         };
       }
       return { applicable: true, inputs: { seeds, dropped }, record: { seeds: seeds.map((s) => ({ id: s.id, key: s.key, path: s.path, line: s.line, source: s.source })), dropped } };

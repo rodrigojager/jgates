@@ -80,6 +80,7 @@
   "pii_cmd_text_not_applied": "  Não aplicado: {path} ({reason})",
   "pii_cmd_text_staged_again": "Os arquivos mudados voltaram ao índice.",
   "pii_cmd_text_stage_failed": "O git add dos arquivos mudados falhou: {detail}",
+  "pii_cmd_text_not_staged": "  Não preparado no índice: {path} (os atributos dele nomeiam o filtro de conteúdo {filter}; o índice ainda guarda os bytes anteriores: confira o arquivo e faça o stage você mesmo)",
   "pii_cmd_text_history": "A correção não limpa o histórico do Git: um valor já commitado continua nos commits anteriores (veja git filter-repo).",
   "pii_cmd_text_undo_done": "{count, plural, one {# arquivo restaurado} other {# arquivos restaurados}} da correção {id}.",
   "pii_cmd_text_not_restored": "  Não restaurado: {path} ({reason})",

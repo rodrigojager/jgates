@@ -11,6 +11,40 @@ JGates reads and runs tools over code that may not be trusted, and it has a loca
 - A container is not a perfect sandbox: it shares the kernel of your engine. Strong isolation against the code author exists only in the external policy and in [governed mode](#governed-mode).
 - The tools image is pinned by digest in the release record and the engine never pulls during a run (`--pull never`); an image of another version is refused (`IMAGE_VERSION_MISMATCH`).
 
+## Git on your repository
+
+A repository can name programs that git starts by itself, also during commands that only read: a file monitor (`core.fsmonitor`), an external diff, text conversions and diff drivers, content filters (clean, smudge, process), merge drivers, hooks, a transport (`core.sshCommand`, an upload pack, the lazy fetch of a partial clone) and a pager. JGates starts git on your repository only through one guarded helper, which keeps all of them from running:
+
+- Every call carries, in git's environment configuration and never in the repository, overrides that win over the repository's: file monitor off, hooks path set to the null device, no external diff, no transport allowed (`protocol.allow=never`), no pager. It also sets no pager, no terminal prompt, no optional locks, no lazy fetch (`GIT_NO_LAZY_FETCH=1`) and no allowed protocol, and removes inherited variables that would start a program or hide the configuration (`GIT_CONFIG`, every `GIT_CONFIG_*` except the three below, `GIT_EXTERNAL_DIFF`, `GIT_SSH`, `GIT_SSH_COMMAND`, `GIT_ASKPASS`, `GIT_ATTR_SOURCE`).
+- `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM` and `GIT_CONFIG_NOSYSTEM` are kept: they only choose which file git reads as your own or the system's configuration, so a `safe.directory` you or your CI keep in such a file still applies. The helper reads its list with the same variables, so every driver that file names is overridden like the repository's.
+- `diff`, `show` and `log` always run with `--no-ext-diff --no-textconv --no-color`.
+- `status`, `diff`, `diff-files` and `diff-index` always run with `--ignore-submodules=dirty`: git would otherwise start another git inside each submodule to see whether its work tree changed, and that git reads the submodule's own settings, whose drivers the helper never read. A submodule whose recorded commit changed is still reported; changes inside a submodule's work tree are not.
+- Before each command, the helper reads the repository's settings (`git config --list`, includes and the configuration of a linked worktree included) and overrides every content filter, diff driver and merge driver it names with an empty command, which git does not run. The list is read again when a configuration file git reported changes size or time. When that read fails or is cut, the command is refused (`GIT_GUARD_UNREADABLE`); it never runs with an empty list.
+- A repository whose `core.worktree` names another directory is refused (`GIT_FOREIGN_WORKTREE`), with the setting in the reason.
+- There is no setting that turns the guard off, and code of JGates cannot set a guarded key with its own `-c` (`GIT_GUARD_OVERRIDE`).
+- A git older than 2.45 lacks what the guard relies on (configuration through the environment, the switch that stops a lazy fetch) and is refused (`GIT_TOO_OLD`).
+- Content filters are off, so a snapshot of a commit holds a Git LFS pointer where the file is kept by LFS.
+- A refused repository (`GIT_FOREIGN_WORKTREE`, `GIT_TOO_OLD`, `GIT_GUARD_UNREADABLE`) is a blocker with its reason and the next step, in your language: on the panel's start screen, in a Quality plan that compares revisions, in the scope of an AI review, and in the approval line of a run, which then applies to the folder contents, not to a commit. The legacy Quality gate stops with the same code and text (exit code 3).
+
+What the guard covers is a repository received with hostile settings already in it. It does not cover a process that rewrites those settings while JGates runs: such a process already has your rights. Nor does it cover programs a tool runs inside a JGates container on the synchronized copy of the project: those are bounded by the container, not by this guard.
+
+Every place JGates starts git, and how:
+
+| Where | Command | Reads or writes | Route |
+|---|---|---|---|
+| Workspace facts, branch and commit pickers, snapshots, scopes, review file views, regressions fixture, differential review, sync of the source volume | `rev-parse`, `symbolic-ref`, `status`, `ls-files`, `ls-tree`, `cat-file`, `check-ignore`, `rev-list`, `diff`, `log`, `read-tree`, `checkout-index` | reads (a snapshot writes only its private index in the data folder) | the guarded helper |
+| `jgates hooks install` / `uninstall` | `rev-parse`; your `core.hooksPath` read without the guard's own value | reads | the guarded helper |
+| `jgates update`, on a clone of JGates | `rev-parse HEAD`, `status` on the JGates folder | reads | the guarded helper |
+| `jgates pii fix --staged` and its `--undo` | `check-attr filter`, then `add` of the files it changed | writes the index | the guarded helper |
+| `jgates update` | `ls-remote` of the JGates repository | reads the network | named exception: started in the JGates data folder, never in your repository, with every inherited `GIT_*` variable removed and no terminal prompt |
+| Prerequisites screen, at your request | `config --global --add safe.directory <folder>` | writes your own git configuration | named exception: it changes only what you asked for |
+
+A test reads the source and fails when a git process is started anywhere else.
+
+`pii fix --staged`, on apply and on undo, does not stage a file whose attributes name a content filter (`filter=...` in `.gitattributes`): staging it with the filters off would store other bytes than the file holds, and with them on would run the repository's program. The fix lists each such file and ends with exit code 1, because the earlier bytes are still in the index: `pii check --staged` keeps failing until you check the file and stage it yourself.
+
+The review file views and the regressions fixture read your workspace through one safe read that never follows a link and never leaves the workspace. A symbolic link, a Windows junction or another reparse point is never read, whether it points inside or outside the workspace: a view lists it with its target text, and a commit lists a link (mode `120000`) and a submodule (mode `160000`) the same way, without reading either. The fixture never copies a link. When Git is missing, refuses or fails in a repository, the fixture is refused with the reason; it no longer walks the whole folder, which would copy ignored files into a test's tree. A path that changes between the check and the read is outside what this covers.
+
 ## Shared caches and install scripts
 
 - **Install scripts run, in the container.** To run tests and builds JGates installs the project's dependencies into a volume, and the install scripts of the packages (npm `postinstall`, Python build backends) run in that step, with the network on, isolated from your machine and your project. The review shows this effect, and the supply-chain capability still reports install scripts as findings.

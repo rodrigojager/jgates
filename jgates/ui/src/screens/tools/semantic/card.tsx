@@ -6,7 +6,8 @@ import { Icon } from "../../../components/icons";
 import { useToast } from "../../../components/Toast";
 import { FormRenderer } from "../../../forms/FormRenderer";
 import { intentsOf, withPending, type FieldView, type FormView, type Pending } from "../../../forms/model";
-import { t } from "../../../i18n";
+import { t, tOr } from "../../../i18n";
+import { runOptionLabel, runOptionValueLabel } from "../../semantic-config/RunChoicesForm";
 import { PROVIDER_STEP_HREF } from "../../semantic-setup/provider-model";
 import { ProviderName } from "../../../components/brand-icons";
 
@@ -78,6 +79,29 @@ function formViewOf(info: SemanticInfo): FormView {
   const form = info.form;
   const inherited = (v: FieldValue | undefined): string | undefined => (v?.value && v.origin !== "project" ? `${v.value} (${t(`semantic_origin_${v.origin}`)})` : undefined);
   const fields: FieldView[] = form.fields.map((f) => {
+    // A saved run option (defaults.<id>): the project's default of that option, labeled with the option's own words.
+    const option = f.path.length === 2 && f.path[0] === "defaults" ? (f.path[1] as string) : null;
+    if (option !== null) {
+      return {
+        id: f.id,
+        path: f.path,
+        documentPath: f.documentPath,
+        label: runOptionLabel(option),
+        help: tOr(`semopt_${option}_help`, t("semopt_card_help")),
+        group: "common" as const,
+        section: "options",
+        widget: "select" as const,
+        order: 50,
+        unit: null,
+        example: null,
+        ordered: false,
+        schema: f.schema,
+        state: f.state,
+        ...(f.state !== "inherited" ? { value: f.value } : {}),
+        problems: f.problems,
+        position: null,
+      };
+    }
     const layout = LAYOUT[f.id] ?? { group: "advanced" as const, section: "gateway", order: 99 };
     const schema = f.widget === "provider" ? { type: "string", enum: form.providers.map((p) => p.name) } : f.schema;
     const effective = f.id === "model" ? inherited(info.effective?.model) : f.id === "baseUrl" ? inherited(info.effective?.baseUrl) : undefined;
@@ -113,7 +137,10 @@ function formViewOf(info: SemanticInfo): FormView {
     available: form.available,
     unavailable: form.unavailable ? { ...form.unavailable, position: null } : null,
     editable: form.editable,
-    sections: ["provider", "limits", "gateway"].map((id) => ({ id, label: t(`semantic_s_${id}`) })),
+    sections: [
+      ...["provider", "limits", "gateway"].map((id) => ({ id, label: t(`semantic_s_${id}`) })),
+      ...(fields.some((f) => f.section === "options") ? [{ id: "options", label: t("semopt_card_section") }] : []),
+    ],
     fields,
     unsupported: [],
   };
@@ -251,6 +278,18 @@ export function SemanticCard() {
         ) : null}
         <dt>{t("semantic_cost")}</dt>
         <dd>{d.cost.reported ? t("semantic_cost_reported", { value: d.cost.perCall ?? 0 }) : t("semantic_cost_unknown")}</dd>
+        {/* The project's default of each saved run option, as written in jgates.yml (a value the form does not accept too). */}
+        {form.fields.filter((f) => f.path[0] === "defaults" && f.state !== "inherited").map((f) => {
+          const option = String(f.path[1]);
+          return (
+            <div key={f.id} style={{ display: "contents" }}>
+              <dt>{runOptionLabel(option)}</dt>
+              <dd data-testid={`semantic-option-${option}`} data-value={String(f.value)}>
+                {typeof f.value === "string" ? runOptionValueLabel(option, f.value) : String(f.value)} <span className="muted">({t("semopt_origin_project")})</span>
+              </dd>
+            </div>
+          );
+        })}
       </dl>
       {form.locked ? (
         <div className="notice warn" role="status" data-testid="semantic-locked">

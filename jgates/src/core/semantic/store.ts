@@ -11,6 +11,7 @@ import { HEARTBEAT_FILE, readLiveness } from "../run/heartbeat.js";
 import { loadGateRecord } from "../gates/read.js";
 import type { GateRunIdentity } from "../gates/types.js";
 import type { RunResult } from "../run/types.js";
+import type { ReportRunOption } from "./report-text.js";
 
 export const SEMANTIC_RUNS_DIR = "semantic-runs";
 /** Pattern of a Semantic run ID (the server routes validate their parameter with it). */
@@ -69,6 +70,8 @@ export interface SemanticRunInfo {
   reviewState: string | null;
   /** The method IDs the run executed (a stored purpose is never shown). */
   methods: string[];
+  /** The run options the run used, with where each value came from, as its result records them. */
+  options: ReportRunOption[];
   /** Milliseconds since epoch, for ordering: startedAt, else the folder's modification time. */
   time: number;
 }
@@ -117,8 +120,27 @@ function infoOf(workspaceId: string, runId: string, dir: string, mtimeMs: number
     model: typeof outcome?.model === "string" ? outcome.model : null,
     reviewState: typeof outcome?.state === "string" ? outcome.state : null,
     methods: Array.isArray(result?.semanticRun?.methods) ? (result.semanticRun.methods as unknown[]).filter((m): m is string => typeof m === "string") : [],
+    options: recordedRunOptions(result),
     time: Number.isFinite(parsed) ? parsed : mtimeMs,
   };
+}
+
+const RUN_OPTION_ORIGINS = new Set<string>(["policy", "request", "project", "default"]);
+
+/**
+ * The run options a run used, as its result records them (result.semanticRun.effectiveOptions), with what of the
+ * policy was not applied; empty before it does.
+ */
+export function recordedRunOptions(result: Partial<RunResult> | null | undefined): ReportRunOption[] {
+  const recorded: unknown = result?.semanticRun?.effectiveOptions;
+  if (!Array.isArray(recorded)) return [];
+  return recorded.flatMap((o: unknown) => {
+    if (typeof o !== "object" || o === null) return [];
+    const { id, value, origin, notApplied } = o as Record<string, unknown>;
+    return typeof id === "string" && typeof value === "string" && typeof origin === "string" && RUN_OPTION_ORIGINS.has(origin)
+      ? [{ id, value, origin: origin as ReportRunOption["origin"], ...(typeof notApplied === "string" && notApplied !== "" ? { notApplied } : {}) }]
+      : [];
+  });
 }
 
 /** The Semantic runs stored in one workspace folder (no relinked ones), newest first. */

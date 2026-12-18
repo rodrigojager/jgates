@@ -1,0 +1,12 @@
+{
+  "semev_controls_untitled": "Achado sem título",
+  "semev_controls_candidate": "Candidato {candidate} da revisão {run}",
+  "semev_controls_finding": "Controles:",
+  "semev_controls_list": "Casos que uma correção certa precisa manter",
+  "semev_controls_trigger_label": "Gatilho",
+  "semev_controls_expected_label": "Esperado",
+  "semev_controls_actual_label": "Real",
+  "semev_controls_missing_label": "Evidência que o desafio não conseguiu estabelecer",
+  "semev_controls_weaker_label": "Prova mais fraca: sem vizinho válido",
+  "semev_controls_weaker_next": "Reproduza este achado para testá-lo ao lado de um caso válido, ou verifique um à mão."
+}

@@ -54,12 +54,11 @@
   "regressions_text_tampered": "mudou desde o registro",
   "regressions_text_validation": "Validação{where}: {outcome} ({pass}/{total} passaram).",
   "regressions_text_not_executed": "Não executado: {reason}",
-  "regressions_text_detects": "Falha no código atual: mostra o defeito agora.",
-  "regressions_text_passes_now": "Passa no código atual: protege contra a volta do defeito.",
   "regressions_text_incorporated": "{ref} incorporada como a verificação Quality {tool}. Escrito:",
   "regressions_text_next": "Uma execução Quality (jgates run) agora a executa sem chamar nenhum modelo.",
   "regressions_text_where_container": " em um contêiner da imagem de ferramentas ({image}, sem rede, árvore somente leitura, usuário {user})",
   "regressions_text_where_in_image": " dentro da imagem de ferramentas",
   "regressions_text_runtime_missing": "O teste não foi executado: {code}. Testes nunca rodam como processos do host.",
-  "regressions_text_dependencies_not_prepared": "As dependências do workspace não estão preparadas, então um teste que precisa de um pacote não consegue carregá-lo: rode jgates deps prepare (ou use a ação de preparar dependências) e valide de novo."
+  "regressions_text_dependencies_not_prepared": "As dependências do workspace não estão preparadas, então um teste que precisa de um pacote não consegue carregá-lo: rode jgates deps prepare (ou use a ação de preparar dependências) e valide de novo.",
+  "regressions_text_attempt": "Tentativa {attempt} registrada nas observações da revisão."
 }

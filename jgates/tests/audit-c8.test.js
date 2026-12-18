@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import * as H from "../../tests/v2/fixtures/complementary-b/helpers.mjs";
 
-const { postPatchModule, EXECUTION_FILE, VALIDATION_FILE } = await H.load("core/semantic-modules/post-patch/index.js");
+const { postPatchModule, checkClaimCases, EXECUTION_FILE, VALIDATION_FILE } = await H.load("core/semantic-modules/post-patch/index.js");
 const { PROPOSALS_FILE, REGRESSIONS_DIR, readRunProposals, sha256 } = await H.load("core/regressions/proposals.js");
 const runner = await H.load("core/regressions/runner.js");
 const { setLocale } = await H.load("i18n/index.js");
@@ -19,10 +19,15 @@ const python = {
   repaired: "def sum_stock(items):\n    return sum(items)\n",
   deceptive: "def sum_stock(items):\n    if not items:\n        return sum(items)\n    return -sum(items)\n",
 };
+// What each reproducer declares beside its content (post-patch: the asserting case, its failure text and the
+// controls); artifact() sends it with the reproducer.
+const pythonControl = "test_stock_of_nothing";
+const pythonClaim = { expected: { failure: "assert -5 == 5", assertion: "test_stock" }, controls: { valid_path: { name: pythonControl } } };
 const pythonReproducer = {
   source: "proposed",
   name: "test_stock.py",
-  content: "from stock import sum_stock\n\ndef test_stock():\n    assert sum_stock([2, 3]) == 5\n",
+  content: `from stock import sum_stock\n\ndef test_stock():\n    assert sum_stock([2, 3]) == 5\n\ndef ${pythonControl}():\n    assert sum_stock([]) == 0\n`,
+  claim: pythonClaim,
 };
 const sourceOnly = {
   ...pythonReproducer,
@@ -34,6 +39,7 @@ const sourceOnly = {
     '    assert "return sum(items)" in text',
     "",
   ].join("\n"),
+  claim: { expected: { failure: 'assert "return sum(items)" in text', assertion: "test_stock" } },
 };
 const node = {
   runner: "node:test",
@@ -57,14 +63,17 @@ const nodeReproducer = {
     "});",
     "",
   ].join("\n"),
+  // No control case: these cases are about the runner's verdicts, so a repair is shown fixed but never closed.
+  claim: { expected: { failure: "-5 !== 5", assertion: stockCase } },
 };
 
-function artifact(target, reproducer) {
+function artifact(target, { claim, ...reproducer }) {
   return {
     summary: "Verify the stock total through the patch.",
     defect: "Positive stock quantities produce a negative total.",
     target: { path: target, line: 1 },
     reproducer,
+    ...(claim ?? {}),
     neighbours: [],
   };
 }
@@ -90,23 +99,26 @@ function analyst(target, reproducer) {
 }
 
 // Native stdout replay excerpts. The engine matches the recipe, mounted source and reproducer bytes.
-function pytestOutput(file, status, failure) {
+function pytestOutput(file, status, failure, control = null) {
   const failed = status === "FAILED";
+  const passed = (failed ? 0 : 1) + (control ? 1 : 0);
   return [
-    failed ? "F [100%]" : ". [100%]",
+    `${failed ? "F" : "."}${control ? "." : ""} [100%]`,
     "=========================== short test summary info ============================",
+    ...(control ? [`PASSED ${file}::${control}`] : []),
     `${status} ${file}::test_stock${failed ? ` - ${failure}` : ""}`,
-    `1 ${failed ? "failed" : "passed"} in 0.02s`,
+    `${[failed ? "1 failed" : null, passed > 0 ? `${passed} passed` : null].filter(Boolean).join(", ")} in 0.02s`,
     "",
   ].join("\n");
 }
 
 function tapOutput(caseLines, { pass = 0, fail = 0, skipped = 0, todo = 0 }) {
+  const count = caseLines.filter((line) => /^(?:not )?ok \d+ - /.test(line)).length;
   return [
     "TAP version 13",
     ...caseLines,
-    `1..${caseLines.length}`,
-    `# tests ${caseLines.length}`,
+    `1..${count}`,
+    `# tests ${count}`,
     "# suites 0",
     `# pass ${pass}`,
     `# fail ${fail}`,
@@ -117,7 +129,8 @@ function tapOutput(caseLines, { pass = 0, fail = 0, skipped = 0, todo = 0 }) {
   ].join("\n");
 }
 
-const nodeFailed = tapOutput([`not ok 1 - ${stockCase}`], { fail: 1 });
+// A failing case carries node:test's YAML block, where the runner reads the failure of the asserting case.
+const nodeFailed = tapOutput([`not ok 1 - ${stockCase}`, "  ---", "  error: |-", "    Expected values to be strictly equal:", "    ", "    -5 !== 5", "    ", "  code: 'ERR_ASSERTION'", "  name: 'AssertionError'", "  ..."], { fail: 1 });
 const nodePassed = tapOutput([`ok 1 - ${stockCase}`], { pass: 1 });
 const nodeSkipped = tapOutput([`ok 1 - ${stockCase} # SKIP`], { skipped: 1 });
 const nodeTodo = tapOutput([`not ok 1 - ${stockCase} # TODO`], { todo: 1 });
@@ -165,7 +178,7 @@ async function validatePatch(t, project, targetSource, reproducer, output, patch
   if (output.length === 0) {
     assert.equal(H.testContainers(ws).length, 0);
     assert.ok(!fs.existsSync(path.join(result.runDir, VALIDATION_FILE)));
-    assert.deepEqual(readRunProposals(result.runDir), []);
+    assert.deepEqual(readRunProposals(result.runDir).proposals, []);
     return { result, outcome, investigation };
   }
 
@@ -187,22 +200,25 @@ async function validatePatch(t, project, targetSource, reproducer, output, patch
   assert.equal(receipt.baseline.commit, base);
   assert.equal(receipt.target.commit, commit);
   assert.equal(receipt.executed, true);
-  assert.equal(receipt.reproduced, true);
+  // The before end showed the declared failure; reproduced also needs the asserting case to reach a verdict after it.
+  assert.notEqual(receipt.outcome.original, "not-reproduced", JSON.stringify(receipt.outcome));
+  assert.equal(receipt.reproduced, ["fixed", "not-fixed"].includes(receipt.outcome.original));
   assert.equal(receipt.reproducer.sha256, sha256(content));
   assert.deepEqual(execution.reproducer, receipt.reproducer);
   assert.equal(investigation.report.executed, receipt.executed);
   assert.equal(investigation.report.reproduced, receipt.reproduced);
   assert.equal(investigation.report.fixed, receipt.fixed);
   assert.equal(investigation.report.proposal, receipt.proposal !== null);
-  return { ws, result, receipt, execution, proposals: readRunProposals(result.runDir) };
+  return { ws, result, receipt, execution, proposals: readRunProposals(result.runDir).proposals };
 }
 
 function pythonRuns(reproducer, afterStatus) {
   const file = reproducer.path ?? `${REGRESSIONS_DIR}/${reproducer.name}`;
   const failure = reproducer === sourceOnly ? 'assert "return sum(items)" in text' : "assert -5 == 5";
+  const control = reproducer.claim?.controls?.valid_path?.name ?? null;
   return [
-    { stdout: pytestOutput(file, "FAILED", failure), exitCode: 1 },
-    { stdout: pytestOutput(file, afterStatus, failure), exitCode: afterStatus === "FAILED" ? 1 : 0 },
+    { stdout: pytestOutput(file, "FAILED", failure, control), exitCode: 1 },
+    { stdout: pytestOutput(file, afterStatus, failure, control), exitCode: afterStatus === "FAILED" ? 1 : 0 },
   ];
 }
 
@@ -219,7 +235,7 @@ test("118: only the genuine Python repair earns behavioral confirmation and a re
       assert.equal(receipt.before.outcome, "failed");
       assert.equal(receipt.before.tests.fail, 1);
       assert.equal(receipt.after.outcome, fixed ? "passed" : "failed");
-      assert.equal(receipt.after.tests.pass, fixed ? 1 : 0);
+      assert.equal(receipt.after.tests.pass, fixed ? 2 : 1, "the control case passes on both versions");
       assert.equal(receipt.after.tests.fail, fixed ? 0 : 1);
       assert.equal(receipt.fixed, fixed);
       assert.equal(receipt.fixClaim, fixed ? "confirmed" : "not-fixed");
@@ -241,7 +257,7 @@ test("118: only the genuine Python repair earns behavioral confirmation and a re
 });
 
 test("118: pytest can execute a changed Python test as the reproducer at both revisions", async (t) => {
-  const reproducer = { source: "patch-test", path: "tests/test_stock.py" };
+  const reproducer = { source: "patch-test", path: "tests/test_stock.py", claim: pythonClaim };
   const { receipt, proposals } = await validatePatch(
     t, python, python.repaired, reproducer, pythonRuns(reproducer, "PASSED"),
     { [reproducer.path]: pythonReproducer.content },
@@ -294,24 +310,27 @@ test("QA-21: a green pytest source-text assertion produces source-only evidence 
   assert.deepEqual(proposals, []);
 });
 
-test("118: the finalizer cannot use a green source-text assertion to certify the faulty Python variant", () => {
+test("118: the finalizer cannot use a green source-text assertion to certify the faulty Python variant", (t) => {
   const file = `${REGRESSIONS_DIR}/${sourceOnly.name}`;
   const name = `${file}::test_stock`;
   const [before, after] = pythonRuns(sourceOnly, "PASSED");
   const { receipt, finalized } = finalizeValidation(
+    t,
     python.target,
-    { source: "proposed", path: file, content: sourceOnly.content },
+    { source: "proposed", path: file, content: sourceOnly.content, claim: sourceOnly.claim },
     {
-      executed: true, outcome: "failed", exitCode: before.exitCode, reason: null, output: before.stdout,
+      executed: true, outcome: "failed", exitCode: before.exitCode, reason: null, output: before.stdout, missingPackage: null, collected: 1,
       tests: { total: 1, pass: 0, fail: 1, cancelled: 0 },
-      cases: [{ name, status: "failed" }],
+      cases: [{ name, status: "failed", failure: { message: sourceOnly.claim.expected.failure, kind: "assertion" } }],
     },
     {
-      executed: true, outcome: "passed", exitCode: after.exitCode, reason: null, output: after.stdout,
+      executed: true, outcome: "passed", exitCode: after.exitCode, reason: null, output: after.stdout, missingPackage: null, collected: 1,
       tests: { total: 1, pass: 1, fail: 0, cancelled: 0 },
-      cases: [{ name, status: "passed" }],
+      cases: [{ name, status: "passed", failure: null }],
     },
   );
+  // The runs alone would read as fixed; only the source-text evidence keeps the claim from certifying it.
+  assert.equal(receipt.outcome.original, "fixed");
   assert.equal(receipt.fixed, false);
   assert.equal(finalized.report.fixed, false);
   assert.equal(receipt.fixClaim, "source-only");
@@ -335,6 +354,19 @@ test("QA-21: the CLI labels archived source-only proposal evidence in English an
   proposal.sha256 = sha256(proposal.content);
   proposal.execution.evidence = { kind: "source-only", reason: "The test only reads project source text." };
   fs.writeFileSync(file, JSON.stringify(archive));
+  // The archive stands for one the run wrote: its investigation record lists the new file's digest.
+  const digest = sha256(fs.readFileSync(file, "utf8"));
+  const relist = (record) => {
+    for (const entry of record?.artifacts?.module ?? []) if (entry.path === PROPOSALS_FILE) entry.sha256 = digest;
+  };
+  const recordFile = path.join(result.runDir, "evidence", "investigation.json");
+  const record = H.readJson(recordFile);
+  relist(record);
+  fs.writeFileSync(recordFile, JSON.stringify(record));
+  const resultFile = path.join(result.runDir, "result.json");
+  const stored = H.readJson(resultFile);
+  relist(stored?.semanticRun?.outcome?.investigation);
+  fs.writeFileSync(resultFile, JSON.stringify(stored));
   const list = H.cliFor(ws);
   for (const [locale, label] of [["en", "source-only"], ["pt-BR", "só leitura do código"]]) {
     const listed = list(["regressions", "list", "--cwd", ws.dir], { env: { JGATES_LOCALE: locale } });
@@ -419,50 +451,65 @@ test("119: an absent failing case cannot be replaced by another passing case", a
   assert.deepEqual(proposals, []);
 });
 
-function finalizeValidation(target, reproducer, before, after) {
+function finalizeValidation(t, target, reproducer, before, after) {
   const executedAt = "2026-11-28T00:00:00.000Z";
   const baseline = { ref: "base", commit: "1".repeat(40) };
   const head = { ref: "target", commit: "2".repeat(40) };
+  const recipe = target.endsWith(".py") ? "pytest" : "node:test";
+  const trees = { before: { commit: baseline.commit, manifest: "a".repeat(64) }, after: { commit: head.commit, manifest: "b".repeat(64) } };
   const execution = {
     executed: true,
     executedAt,
     reason: null,
+    recipe,
+    trees,
+    skipped: null,
     reproducer: { source: reproducer.source, path: reproducer.path, sha256: sha256(reproducer.content) },
     before,
     after,
     fixtures: { before: { files: 2, dependencies: false }, after: { files: 2, dependencies: false } },
     neighbours: [],
   };
+  // The attempts the reproducer stage records for its two ends (post-patch reproducerAttempts).
+  const attempts = ["before", "after"].map((end) => ({
+    schemaVersion: 1, attemptId: `att_${end}`, at: executedAt, proposal: null, occurrence: null, digest: sha256(reproducer.content), adaptedFrom: null,
+    tree: { role: end, ...trees[end] }, claim: end === "before" ? "defect-present" : "defect-absent", recipe, image: null, placement: "container", dependencies: "none",
+    run: execution[end], origin: "method", skipped: null,
+  }));
+  const runDir = fs.mkdtempSync(path.join(process.env.TEMP ?? process.env.TMPDIR ?? "/tmp", "audit-c8-finalize-"));
+  t.after(() => fs.rmSync(runDir, { recursive: true, force: true }));
   const finalized = postPatchModule().finalize({
-    stages: [], candidates: [], runDir: "audit-c8-finalize", now: new Date(executedAt),
+    stages: [], candidates: [], runDir, now: new Date(executedAt),
     inputs: { facts: { baseline, target: head, changes: [], patchTests: [], nearbyTests: [] } },
-    accepted: { reproducer: { ...artifact(target, reproducer), execution } },
+    accepted: { reproducer: { ...artifact(target, reproducer), ...checkClaimCases(artifact(target, reproducer), []), execution, attempts } },
   });
   const receipt = JSON.parse(finalized.files.find((entry) => entry.path === VALIDATION_FILE).content);
   return { finalized, receipt };
 }
 
-test("119: legacy counts without case identity cannot confirm a fix", () => {
+test("119: counts without case identity cannot confirm a fix", (t) => {
   const file = `${REGRESSIONS_DIR}/${nodeReproducer.name}`;
-  const reproducer = { source: "proposed", path: file, content: nodeReproducer.content };
+  const reproducer = { source: "proposed", path: file, content: nodeReproducer.content, claim: nodeReproducer.claim };
   const afterPassed = {
-    executed: true, outcome: "passed", exitCode: 0, reason: null, output: nodePassed,
+    executed: true, outcome: "passed", exitCode: 0, reason: null, output: nodePassed, missingPackage: null, collected: 1,
     tests: { total: 1, pass: 1, fail: 0, cancelled: 0 },
-    cases: [{ name: stockCase, status: "passed" }],
+    cases: [{ name: stockCase, status: "passed", failure: null }],
   };
   const beforeFailed = {
-    executed: true, outcome: "failed", exitCode: 1, reason: null, output: nodeFailed,
+    executed: true, outcome: "failed", exitCode: 1, reason: null, output: nodeFailed, missingPackage: null, collected: 1,
     tests: { total: 1, pass: 0, fail: 1, cancelled: 0 },
-    cases: [{ name: stockCase, status: "failed" }],
+    cases: [{ name: stockCase, status: "failed", failure: { message: "Expected values to be strictly equal:\n\n-5 !== 5", kind: "assertion" } }],
   };
   for (const missing of ["before", "after"]) {
     const before = missing === "before" ? { ...beforeFailed, cases: null } : beforeFailed;
     const after = missing === "after" ? { ...afterPassed, cases: null } : afterPassed;
-    const { finalized, receipt } = finalizeValidation(node.target, reproducer, before, after);
+    const { finalized, receipt } = finalizeValidation(t, node.target, reproducer, before, after);
     assert.equal(receipt.fixed, false, missing);
     assert.equal(receipt.fixClaim, "unconfirmed", missing);
     assert.equal(receipt.proposal, null, missing);
-    assert.match(JSON.stringify(finalized), /case identity unavailable/i, missing);
+    // The runner's report does not name the asserting case on that end: the original stays an open question.
+    assert.deepEqual([receipt.outcome.original, receipt.outcome.because], ["unknown", "case-not-named"], missing);
+    assert.ok(finalized.gaps.some((g) => g.code === "PATCH_OPEN_CASE_NOT_NAMED"), missing);
   }
 });
 
@@ -475,11 +522,11 @@ test("119: TAP case parsing distinguishes failed, skipped, TODO and passed asser
     `ok 5 - ${unrelatedCase}`,
   ], { pass: 1, fail: 1, skipped: 1, todo: 2 });
   assert.deepEqual(runner.tapCases(output), [
-    { name: stockCase, status: "failed" },
-    { name: "optional stock check", status: "skipped" },
-    { name: "planned stock check", status: "todo" },
-    { name: "passing TODO", status: "todo" },
-    { name: unrelatedCase, status: "passed" },
+    { name: stockCase, status: "failed", failure: null },
+    { name: "optional stock check", status: "skipped", failure: null },
+    { name: "planned stock check", status: "todo", failure: null },
+    { name: "passing TODO", status: "todo", failure: null },
+    { name: unrelatedCase, status: "passed", failure: null },
   ]);
 });
 
@@ -494,8 +541,8 @@ test("119: pytest parses short-summary identities and records a source-location 
   ].join("\n");
   const cases = runner.pytestCases(output);
   assert.deepEqual(cases.filter((item) => item.status !== "skipped"), [
-    { name: "tests/test_stock.py::test_stock[2-3]", status: "passed" },
-    { name: "tests/test_stock.py::test_stock[3-4]", status: "failed" },
+    { name: "tests/test_stock.py::test_stock[2-3]", status: "passed", failure: null },
+    { name: "tests/test_stock.py::test_stock[3-4]", status: "failed", failure: { message: "assert -7 == 7", kind: "assertion" } },
   ]);
   assert.equal(cases.filter((item) => item.status === "skipped").length, 1);
 });

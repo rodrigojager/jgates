@@ -1,13 +1,14 @@
 // Read-only Git queries about the workspace, to record what a run really analyzed. Nothing here
 // writes in the user's repository: no checkout, no reset, no index refresh (GIT_OPTIONAL_LOCKS=0), and the snapshot
 // of another commit is materialized through a private index file in the data folder (see materialize.ts).
+// Every git process started on a user's repository goes through runGit, runGitAsync, runGitInput or runGitBytes, which
+// apply the guard of git-guard.ts on every call: no program the repository names is ever started.
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { translator } from "../../i18n/index.js";
 import { findOnPath } from "../bridge/index.js";
-
-/** Variables that would point Git at another repository, index or work tree than the one asked for. */
-const GIT_REDIRECTS = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE"];
+import { GitGuardError, guardArgs, guardEnv, prepareGuardedCall, prepareGuardedCallSync, readGuardRefusal, type GitRefusal, type GitRefusalCode } from "./git-guard.js";
 
 const MAX_BUFFER = 512 * 1024 * 1024;
 
@@ -22,10 +23,9 @@ export interface GitCall {
   stderr: string;
 }
 
-function gitEnv(env: NodeJS.ProcessEnv, extra: Record<string, string>): NodeJS.ProcessEnv {
-  const clean: NodeJS.ProcessEnv = { ...env };
-  for (const name of GIT_REDIRECTS) delete clean[name];
-  return { ...clean, GIT_OPTIONAL_LOCKS: "0", GIT_TERMINAL_PROMPT: "0", ...extra };
+/** What a refused call answers: no status, and the reason (its code first) as git's own fatal line. */
+function refused(error: GitGuardError): GitCall {
+  return { status: null, stdout: "", stderr: `fatal: ${error.message}\n` };
 }
 
 /**
@@ -53,20 +53,88 @@ function verbOf(args: readonly string[]): string | undefined {
   return args[i];
 }
 
-/** Runs git without a shell, with the redirecting variables removed and optional locks off. */
+/**
+ * Runs git without a shell, guarded (git-guard.ts): the redirecting variables removed, optional locks off, every program
+ * the repository names neutralized. A refused call has no status and the reason in stderr; a caller's `-c` for a guarded
+ * key throws GIT_GUARD_OVERRIDE.
+ */
 export function runGit(git: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, extra: Record<string, string> = {}): GitCall {
+  guardArgs(args);
   if (readCache && Object.keys(extra).length === 0 && READ_VERBS.has(verbOf(args) ?? "")) {
     const served = readCache.readSync(JSON.stringify(["git", git, path.resolve(cwd), ...args]), () => runGitAsync(git, args, cwd, env));
     if (served) return served;
   }
-  const r = spawnSync(git, args, {
+  const call = prepareGuardedCallSync(git, args, cwd, env, extra);
+  if (!call.ok) return refused(call.error);
+  const r = spawnSync(git, call.args, {
     cwd,
-    env: gitEnv(env, extra),
+    env: call.env,
     encoding: "utf8",
     maxBuffer: MAX_BUFFER,
     windowsHide: true,
   });
   return { status: r.error ? null : r.status, stdout: r.stdout ?? "", stderr: r.error ? r.error.message : (r.stderr ?? "") };
+}
+
+/** runGit for a command that reads its standard input (`input`), with the same guard. */
+export function runGitInput(git: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, input: string | Buffer): GitCall {
+  const call = prepareGuardedCallSync(git, args, cwd, env, {});
+  if (!call.ok) return refused(call.error);
+  const r = spawnSync(git, call.args, {
+    cwd,
+    env: call.env,
+    input,
+    encoding: "utf8",
+    maxBuffer: MAX_BUFFER,
+    windowsHide: true,
+  });
+  return { status: r.error ? null : r.status, stdout: r.stdout ?? "", stderr: r.error ? r.error.message : (r.stderr ?? "") };
+}
+
+/** The answer of runGitBytes: the standard output as git wrote it, byte for byte. */
+export interface GitBytesCall {
+  status: number | null;
+  stdout: Buffer;
+  stderr: string;
+}
+
+/**
+ * runGitInput for a command whose answer holds file content (`cat-file blob`, `cat-file --batch`): the standard output
+ * is kept as bytes, never decoded. `input` is optional. The same guard.
+ */
+export function runGitBytes(git: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, input?: string | Buffer): GitBytesCall {
+  const call = prepareGuardedCallSync(git, args, cwd, env, {});
+  if (!call.ok) return { ...refused(call.error), stdout: Buffer.alloc(0) };
+  const r = spawnSync(git, call.args, {
+    cwd,
+    env: call.env,
+    ...(input === undefined ? {} : { input }),
+    maxBuffer: MAX_BUFFER,
+    windowsHide: true,
+  });
+  return { status: r.error ? null : r.status, stdout: Buffer.isBuffer(r.stdout) ? r.stdout : Buffer.alloc(0), stderr: r.error ? r.error.message : (r.stderr?.toString("utf8") ?? "") };
+}
+
+/**
+ * What the repository and the user set for `key` (the value git would use, the last one), leaving out the guard's own
+ * values: for a caller that must know the real setting, such as the hooks path. null when nothing sets it. Throws
+ * GIT_GUARD_UNREADABLE when git cannot read the configuration.
+ */
+export function readRepositoryConfig(git: string, cwd: string, env: NodeJS.ProcessEnv, key: string): string | null {
+  if (key.startsWith("-")) throw new GitGuardError("GIT_GUARD_OVERRIDE", `${key} is not a configuration key`);
+  const r = spawnSync(git, ["config", "--show-scope", "-z", "--get-all", key], { cwd, env: guardEnv(env), encoding: "utf8", maxBuffer: MAX_BUFFER, windowsHide: true, timeout: 30_000 });
+  if (!r.error && r.status === 1 && (r.stdout ?? "") === "") return null;
+  const out = r.stdout ?? "";
+  if (r.error || r.status !== 0 || !out.endsWith("\0")) {
+    throw new GitGuardError("GIT_GUARD_UNREADABLE", `${key} could not be read: ${r.error ? r.error.message : (r.stderr ?? "").trim() || `exit ${r.status}`}`);
+  }
+  const parts = out.slice(0, -1).split("\0");
+  if (parts.length % 2 !== 0) throw new GitGuardError("GIT_GUARD_UNREADABLE", `${key} was read only in part`);
+  let value: string | null = null;
+  for (let i = 0; i < parts.length; i += 2) {
+    if (parts[i] !== "command") value = parts[i + 1]!;
+  }
+  return value;
 }
 
 /** Largest answer runGitAsync keeps (its callers ask small questions). */
@@ -77,6 +145,10 @@ const ASYNC_MAX_BUFFER = 16 * 1024 * 1024;
  * Git is stopped and the answer has no status (as when it could not start).
  */
 export function runGitAsync(git: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, extra: Record<string, string> = {}, timeoutMs = 30_000): Promise<GitCall> {
+  return prepareGuardedCall(git, args, cwd, env, extra, timeoutMs).then((call) => (call.ok ? spawnGuarded(git, call.args, cwd, call.env, args, timeoutMs) : refused(call.error)));
+}
+
+function spawnGuarded(git: string, guardedArgs: string[], cwd: string, guardedEnv: NodeJS.ProcessEnv, args: string[], timeoutMs: number): Promise<GitCall> {
   return new Promise((resolve) => {
     let stdout = "";
     let stderr = "";
@@ -90,7 +162,7 @@ export function runGitAsync(git: string, args: string[], cwd: string, env: NodeJ
     };
     let child: ReturnType<typeof spawn>;
     try {
-      child = spawn(git, args, { cwd, env: gitEnv(env, extra), windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+      child = spawn(git, guardedArgs, { cwd, env: guardedEnv, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     } catch (error) {
       resolve({ status: null, stdout: "", stderr: error instanceof Error ? error.message : String(error) });
       return;
@@ -119,11 +191,13 @@ export function runGitAsync(git: string, args: string[], cwd: string, env: NodeJ
 }
 
 /**
- * Why Git refused a folder that holds a repository: an ownership it does not trust (safe.directory), or another error.
- * `fix` is the command Git itself suggests, when it suggests one.
+ * Why Git refused a folder that holds a repository: an ownership it does not trust (safe.directory), a refusal of the
+ * guard (git-guard.ts: a foreign work tree, a git too old, a configuration it cannot read), or another error.
+ * UNSAFE_REPOSITORY: `fix` is the command Git itself suggests, when it suggests one. A guard refusal: `message` and
+ * `fix` are sentences in the person's language, the reason and the next step.
  */
 export interface GitProblem {
-  code: "UNSAFE_REPOSITORY" | "GIT_ERROR";
+  code: "UNSAFE_REPOSITORY" | "GIT_ERROR" | GitRefusalCode;
   message: string;
   fix: string | null;
 }
@@ -182,7 +256,8 @@ function insideRepository(dir: string): boolean {
 
 /**
  * Tells a folder without a repository from a repository Git refused, whatever the language of Git's messages: the
- * safe.directory hint is a command and is never translated, and a refused folder still has its `.git` entry.
+ * safe.directory hint is a command and is never translated, and a refused folder still has its `.git` entry. A refusal
+ * of the guard becomes a blocker with its reason and its next step in the person's language (refusalProblem).
  */
 export function gitProblem(stderr: string, dir: string): GitProblem | null {
   const lines = stderr.split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== "");
@@ -190,7 +265,39 @@ export function gitProblem(stderr: string, dir: string): GitProblem | null {
   const first = (lines[0] ?? "").replace(/^fatal:\s*/, "");
   if (fix) return { code: "UNSAFE_REPOSITORY", message: first, fix };
   if (!insideRepository(dir)) return null;
+  const refusal = readGuardRefusal(first);
+  if (refusal) return refusalProblem(refusal, dir);
   return first ? { code: "GIT_ERROR", message: first, fix: null } : null;
+}
+
+/** The text of a guard refusal, in the language of the process (i18n/git.<locale>.json). */
+function refusalProblem(refusal: GitRefusal, dir: string): GitProblem {
+  const t = translator("git");
+  switch (refusal.code) {
+    case "GIT_FOREIGN_WORKTREE": {
+      const root = refusal.root ?? dir;
+      return {
+        code: refusal.code,
+        message: t("git_refused_foreign_worktree", { root, worktree: refusal.worktree ?? refusal.reason }),
+        fix: t("git_refused_foreign_worktree_fix", { root }),
+      };
+    }
+    case "GIT_TOO_OLD":
+      return {
+        code: refusal.code,
+        message: refusal.version ? t("git_refused_too_old", { version: refusal.version }) : t("git_refused_too_old_unknown"),
+        fix: t("git_refused_too_old_fix"),
+      };
+    case "GIT_GUARD_UNREADABLE":
+      return { code: refusal.code, message: t("git_refused_unreadable", { detail: refusal.reason }), fix: t("git_refused_unreadable_fix", { dir }) };
+  }
+}
+
+/** The guard's refusal of the folder's repository (gitProblem), or null when git did not refuse it or refused it otherwise. */
+export function guardRefusalOf(context: GitContext): GitProblem | null {
+  if (context.repository || !context.available || !context.problem) return null;
+  const code = context.problem.code;
+  return code === "GIT_FOREIGN_WORKTREE" || code === "GIT_TOO_OLD" || code === "GIT_GUARD_UNREADABLE" ? context.problem : null;
 }
 
 /** Resolves a reference to a full commit id, or null when it names no commit. Never reads an option from the ref. */

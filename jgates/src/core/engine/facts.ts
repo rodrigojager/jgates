@@ -379,7 +379,8 @@ export function invalidateGitFacts(): void {
   dirtyCache.invalidate();
 }
 
-const STATUS_ARGS = ["-c", "core.fsmonitor=false", "status", "--porcelain=v1", "--untracked-files=normal", "--ignore-submodules=dirty", "--", "."];
+// The file system monitor of the repository is off through the guard of runGitAsync (git-guard.ts).
+const STATUS_ARGS = ["status", "--porcelain=v1", "--untracked-files=normal", "--ignore-submodules=dirty", "--", "."];
 
 /**
  * Whether the work tree of `dir` has uncommitted changes (tracked changes or untracked files that are not ignored): the

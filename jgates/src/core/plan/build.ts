@@ -22,7 +22,7 @@ import { ARCHITECTURE_FILE, readArchitecture } from "../architecture/index.js";
 import type { Classification, Inventory } from "../discovery/types.js";
 import { canonicalDigest, canonicalWorkspacePath, contentHash, sha256Digest, workspaceId } from "../ids/index.js";
 import { resolveHome } from "../home/index.js";
-import { gitContext, materializeCommit, removeSnapshot, resolveCommit, resolveComparisonBase, snapshotsDir, SnapshotError } from "../snapshot/index.js";
+import { gitContext, guardRefusalOf, materializeCommit, removeSnapshot, resolveCommit, resolveComparisonBase, snapshotsDir, SnapshotError } from "../snapshot/index.js";
 import {
   resolveSelection,
   skipOverrides,
@@ -327,6 +327,8 @@ export function resolvePlanRefs(workspace: string, request: PlanRequest, env: No
   const t = translator("plan");
   const git = gitContext(workspace, env);
   if (!git.repository) {
+    const refused = guardRefusalOf(git);
+    if (refused) return { code: refused.code, message: refused.message, fix: refused.fix };
     const code = git.available ? "NOT_A_GIT_REPOSITORY" : "GIT_UNAVAILABLE";
     return { code, message: t(`plan_${code.toLowerCase()}`), fix: t(`plan_${code.toLowerCase()}_fix`) };
   }

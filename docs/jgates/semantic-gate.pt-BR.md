@@ -318,6 +318,45 @@ try {
 
 O que cada método diz ao modelo (o objetivo, os critérios e as instruções de cada etapa) faz parte do JGates, e um projeto pode substituir ou estender esse texto com arquivos em `.jgates/ai-review/`. O `jgates semantic prompts` lista cada parte e diz quais o projeto mudou. Veja [personalizar o que a IA verifica](semantic-methods.pt-BR.md#personalizar-o-que-a-ia-verifica).
 
+## Opções da revisão
+
+Além dos métodos, do rigor, do orçamento, dos limites de contexto e do escopo, uma revisão tem opções, cada uma com um conjunto fixo de valores e um padrão para cada rigor. Uma opção é uma escolha da execução: é escolhida quando a revisão começa, não é uma configuração do provedor. Uma opção marcada como salva também pode ter um padrão do projeto, que é configuração salva no `jgates.yml`:
+
+```yaml
+extensions:
+  semantic-gate:
+    provider: anthropic
+    defaults:
+      <opção>: <valor>
+```
+
+O valor que a revisão usa é resolvido uma vez, nesta ordem:
+
+1. **Política.** O `.jgates/policy.yml` pode exigir um valor ou proibir alguns. No uso governado decide a pasta da política; fora dele, a política da pasta de onde a configuração é lida. Uma política só torna a revisão mais rígida. Cada opção ordena os seus valores do menos ao mais rígido (Validação de testes: `off`, `generate`, `validate`, `compare`; as duas formas de avaliar são igualmente rígidas). Um valor exigido vale quando é pelo menos tão rígido quanto o valor que a revisão usaria sem ele, e um pedido ou um padrão do projeto abaixo dele é recusado; um pedido ainda pode escolher um valor mais rígido. Um valor proibido vale enquanto um valor pelo menos tão rígido continua permitido. Um valor da política que deixaria a opção menos rígida (`require: off` numa revisão profunda, proibir `compare`) é aceito e não aplicado: o valor mais rígido fica, e a prévia, o resultado, o `jgates semantic plan` e todas as cópias do relatório dizem isso. Uma revisão que pede um valor proibido, ou um padrão do projeto que a política recusa, não começa, com o código `SEMANTIC_POLICY_OPTION`. Uma política que proíbe o padrão de uma opção sem dizer um valor pelo menos tão rígido para usar é recusada como `SEMANTIC_POLICY_INVALID`. As mesmas regras valem numa revisão como Contributor.
+2. **Pedido.** O que a pessoa escolheu para esta revisão.
+3. **Projeto.** O padrão no `jgates.yml`.
+4. **Padrão.** O padrão da própria opção no rigor escolhido.
+
+```yaml
+# .jgates/policy.yml
+schemaVersion: 1
+semantic:
+  options:
+    <opção>:
+      require: <valor>      # ou: forbid: [<valor>, ...]
+```
+
+Onde você vê e define:
+
+- **Tela de preparação.** Cada opção é uma escolha. O primeiro valor, "herdar", não envia nada, e diz qual valor vale e de onde ele vem. Uma escolha fica lembrada como padrão da próxima preparação. Uma opção que a política fixa mostra o valor e o motivo.
+- **Prévia e resultado.** Cada opção em vigor, com a sua origem e o valor da política que não foi aplicado, se houver. A execução guarda os mesmos valores no seu `request.json` e no seu `result.json`.
+- **Histórico.** Cada revisão de **Revisar com IA > Histórico** lista as opções com que rodou, uma linha cada com a sua origem, como o seu `result.json` as registra (`options` de cada item de `GET /api/semantic/runs`).
+- **Card do semantic gate.** Um campo por opção salva, para o padrão do projeto.
+- **Terminal.** Uma flag por opção, no `jgates semantic plan|run` e numa execução combinada `jgates run --gates quality,semantic`. O `jgates semantic plan` mostra cada opção com a sua origem. Uma opção ou um valor desconhecido é recusado, nunca ignorado. O `--resume` não aceita opção: a revisão retomada envia as opções da revisão que ela continua.
+- **API.** `options` nos corpos de `POST /api/semantic/scope/preview`, `POST /api/semantic/runs`, `POST /api/sequence/plan` e `POST /api/sequences`, só com as opções escolhidas. `GET /api/semantic/options` lista as opções com o valor que uma revisão herda, a sua origem, o motivo da trava e os valores permitidos.
+
+Uma revisão iniciada pela interface começa com o plano que ela mostrou: quando a política, as configurações ou os arquivos mudaram entre a prévia e o início, ela não começa e diz `SEMANTIC_PLAN_CHANGED`. Abra a prévia de novo. Numa execução combinada (`jgates run --gates quality,semantic`) as opções fazem parte das configurações de IA às quais a execução fica vinculada.
+
 ## O resultado
 
 Uma revisão grava o seu próprio `result.json` (gate `semantic`), com a decisão, os achados e, em `semanticRun.outcome`, como a revisão correu. O estado do desfecho é um destes:
@@ -338,6 +377,8 @@ Os códigos de uma revisão `unavailable` incluem `MASKING_TOOLS_UNSUPPORTED` (o
 
 Só é favorável uma revisão concluída que examinou tudo o que devia e não achou nada que bloqueie; qualquer outro estado nunca é. Uma revisão nunca aprova nem reprova uma validação: a decisão dela não vale fora da própria execução. A interface mostra o estado da revisão por IA num cartão em **Projeto > Ferramentas**, que edita os campos essenciais como descrito em [preferências e conexões](#preferências-e-conexões).
 
+O que o checkout não contém é dito em voz alta. Um ponteiro do Git LFS lido como ponteiro (num commit, ou num checkout que nunca baixou o conteúdo), um submódulo não inicializado, um caminho que o checkout esparso deixa de fora e um link (nunca seguido) viram, cada um, uma lacuna `NOT_HELD_BY_CHECKOUT` de todo método cujo escopo os contém. Um arquivo do working tree que o Git LFS já trocou pelo conteúdo é um arquivo comum. Fora o link, uma entrada assim deixa a revisão incompleta só quando está no foco do método. Um clone raso é um aviso (`SCOPE_SHALLOW_CLONE`), não um bloqueio. O cartão Trace mostra as unidades examinadas sobre o total e o número de lacunas; a seção **O que a revisão não cobriu**, sob Trace, conta unidades e arquivos separados, cada um com o próprio total, lista essas entradas com os métodos que elas afetam e os achados cuja busca de variantes não rodou. Uma auditoria de segurança que não terminou abre o `REPORT.md` com "X de Y unidades examinadas; A de B arquivos lidos", e o relatório diz que o método não consultou nenhum alerta de dependência: isso é das verificações de dependências do Quality e do método de avaliação da cadeia de suprimentos.
+
 Um resultado do Quality gravado por uma versão anterior pode trazer um bloco `semantic` (a revisão que o `jgates run` podia anexar naquela época). O JGates continua abrindo esses resultados; nenhuma execução grava mais esse bloco.
 
 ## Tentar reproduzir um achado
@@ -345,6 +386,20 @@ Um resultado do Quality gravado por uma versão anterior pode trazer um bloco `s
 Um achado que uma execução Semantic não conseguiu resolver continua `needs-validation`. Depois você pode pedir ao JGates que tente reproduzi-lo: no relatório da revisão por IA (a tela da execução quando ela termina, ou **Revisar com IA > Histórico** e então a execução), cada achado `needs-validation` de um método que lê o código tem **Tentar reproduzir**, e o topo da lista tem **Tentar reproduzir todos (N)**. Nada começa nesse clique: antes, uma confirmação diz quantos achados serão tentados, o máximo de chamadas ao modelo que a tentativa pode gastar e que ela roda os testes do projeto em um contêiner sem rede. Só **Confirmar e iniciar** começa uma execução Semantic do método `confirm-by-reproduction` (veja [os métodos Semantic](semantic-methods.pt-BR.md#confirmar-por-reprodução)), que você acompanha como qualquer outra. No terminal: `jgates semantic run --method confirm-by-reproduction --from <sem_...> [--finding C1]`.
 
 Quando termina, o resultado anterior mostra cada achado tentado: **confirmado por execução**, com um link para a execução da reprodução, o teste e a saída (segredos mascarados), ou **reprodução tentada** com o motivo, ainda `needs-validation`. Uma reprodução que falha nunca rejeita um achado nem reduz a sua gravidade; a execução anterior não é reescrita. A ação fica desabilitada, com o motivo, para um achado cujo arquivo nenhum executor de testes aceito (pytest, `node:test`) roda, e para todos os achados quando não há motor de contêineres pronto ou as dependências do projeto não estão preparadas (a tela então oferece **Preparar dependências**).
+
+## Comparar duas revisões
+
+Depois de um reparo, compare a nova revisão com uma anterior do mesmo projeto: em **Revisar com IA > Histórico**, pressione **Comparar com uma revisão anterior** na linha da revisão posterior e depois **Usar como revisão anterior** na linha da anterior. Pelo terminal: `jgates semantic compare <anterior> <posterior>` (um ID `sem_`, `run:<ID>` ou `selection:<ID>`; `--json` para a comparação inteira), ou `GET /api/semantic/compare?earlier=<tipo>:<id>&later=<tipo>:<id>`; `jgates semantic report <posterior> --compare <anterior>` acrescenta a comparação ao relatório e à cópia para o agente. Nenhuma das revisões guardadas é alterada, e a comparação de Qualidade do histórico é outra coisa.
+
+A comparação mostra as duas revisões lado a lado (execuções, revisão de código e alterações locais, base, métodos, escopo, configurações, cobertura) e diz se elas podem ser comparadas. Cada achado anterior recebe um resultado com o motivo: **Correção verificada** só quando a revisão posterior executou o método que o encontrou, o escopo cobre o local, o arquivo mudou, e um teste da própria asserção do achado que o reproduziu antes passa agora, ou a revisão posterior o rejeitou citando evidências que leu. Um controle que passa nunca basta. A mesma rejeição em código que não mudou é **Retirado**: nada foi corrigido. Um achado ainda apontado fica **Ainda presente** (ou **Melhorou em parte**, com severidade menor). Um método ausente, uma execução que não terminou, um local fora do escopo, alterações desconhecidas, nenhuma correspondência ou uma correspondência ambígua dão **Reavaliação insuficiente**. Cada achado novo é **Introduzido pelo reparo** (em linhas que o reparo mudou, num arquivo que a revisão anterior examinou), **Problema antigo encontrado agora** (em linhas que não mudaram) ou **Novo, origem desconhecida**. Os achados são casados pela chave de correspondência e depois por categoria, garantia e caminho, seguindo renomeações, cada um uma vez só; um empate é listado à parte, nunca adivinhado.
+
+## Revisar uma série de mudanças
+
+Quando uma mudança parte de outra (base → A → B → C), revise-as como uma série: em **Revisar com IA > Nova revisão**, escolha **Incremental**, informe a base e liste as referências em ordem em **Série de mudanças**, uma por linha. Pelo terminal: `jgates semantic run --base main --series feature-a --series feature-b --series feature-c` (`--series` se repete, em ordem). Cada referência é resolvida para o seu commit uma única vez, antes de qualquer execução, e a fila, cada revisão e o pedido salvo dela registram esses commits; assim, um branch que avance depois, ou uma nova execução, revisa os mesmos commits. Uma série revisa apenas trabalho commitado: mudanças não commitadas ficam de fora, e a prévia avisa. Nada troca de branch, busca do remoto ou mexe no índice ou nos arquivos de trabalho.
+
+Uma série de n referências roda n passos (cada mudança contra a anterior) e, com mais de uma referência, a série inteira contra a base; uma referência é uma comparação. Cada comparação é uma revisão própria de cada método escolhido, numa fila; por isso, mesmo um único método forma uma fila quando há mais de uma comparação. Cada revisão recebe o orçamento de uma revisão dividido pelo número de comparações (arredondado para baixo, no mínimo uma chamada); a prévia mostra cada comparação com os seus commits, a parte de cada revisão e o total. Uma referência que não nomeia nenhum commit, uma referência repetida (pelo nome ou pelo commit) ou uma referência que não contém a anterior é recusada antes de qualquer execução; para um histórico divergente, compare com uma base e um alvo explícitos. Cancelar a fila deixa as comparações que não começaram como não executadas.
+
+A fila mostra uma linha por comparação, com a revisão de cada método dentro dela. Uma comparação só aparece como concluída quando todas as suas revisões cujo método se aplica terminaram; uma com revisão cancelada, incompleta ou não executada mantém esse estado. O relatório final lista as comparações com o seu estado e quantas das suas revisões terminaram, e os seis cards de fase contam comparações; assim, com uma comparação cancelada, nenhum card aparece como concluído. Um problema visto em várias comparações é listado e contado uma vez (as ocorrências são ligadas pela chave de correspondência), e o card dele diz o que a série observou: **visto primeiro em** uma comparação, **visto só na série inteira** ou **não visto na ponta**. São observações, não causas: uma revisão que não terminou, ou que olhou para outro lugar, dá a mesma observação; por isso, cada uma aparece com o estado da comparação em que se apoia, e a atribuição do achado, quando existe, fica ao lado. O relatório do terminal, a exportação em Markdown e a cópia para um agente de código dizem o mesmo.
 
 ## Retomar uma revisão que parou
 

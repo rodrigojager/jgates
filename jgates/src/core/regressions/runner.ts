@@ -16,6 +16,7 @@ import { readVersion } from "../../cli/version.js";
 import { translator } from "../../i18n/index.js";
 import { readDepsState } from "../deps/state.js";
 import { IMAGE_USER, detectEngine, engineLabels, engineRuntime, inspectImage, runInEngine, sourceVolumeName, type EngineContext, type EngineMount } from "../engine/index.js";
+import { RUN_BUDGET_CODE, clampResources, type ContainerCeiling } from "../runner/budgets.js";
 import { CONTAINER_WORKSPACE, stepUser } from "../runner/container.js";
 import { assertNativeAllowed, stepMode } from "../runner/in-image.js";
 import { runSpec, type ExecutionResult } from "../runner/process.js";
@@ -50,6 +51,11 @@ export interface TestCounts {
 export interface TestCase {
   name: string;
   status: "passed" | "failed" | "skipped" | "todo";
+  /**
+   * The failure of a failed case as the runner's own report gives it (never what the test printed): its message, and
+   * whether an assertion failed or something else was thrown. null for a case that did not fail, or whose report gives none.
+   */
+  failure: { message: string; kind: "assertion" | "error" } | null;
 }
 
 export interface TestDependencyMount {
@@ -92,6 +98,10 @@ export interface TestRun {
   reason: string | null;
   /** The test needed a package and no dependency volume was mounted (the workspace's dependencies are not prepared). */
   dependenciesMissing: boolean;
+  /** The package a run that did not pass could not load (a bare specifier), mounted volumes or not; null otherwise. */
+  missingPackage: string | null;
+  /** How many cases the runner's report named (0: nothing was collected, or the run never reached a report). */
+  collected: number;
   /** The facts of the container the test ran in (null: nothing ran). */
   container: TestPlacement | null;
 }
@@ -111,8 +121,22 @@ export interface TestVerdict {
   reason: string | null;
 }
 
+/**
+ * What JGates can do with a test of a recipe (capabilities.ts FRAMEWORK_RECIPES lists every framework with its own):
+ * write a portable scenario, write native source among the project's tests, validate it in isolation (a container of
+ * this runner, with its evidence parser), and run it permanently as a Quality regression. The interface offers an action
+ * only where its capability is true.
+ */
+export interface RecipeCapabilities {
+  scenario: boolean;
+  nativeSource: boolean;
+  isolatedValidation: boolean;
+  qualityExecution: boolean;
+}
+
 export interface TestRecipe {
   id: TestRunnerId;
+  capabilities: RecipeCapabilities;
   /** The `runner` a regression proposal names for this recipe. */
   proposalRunner: string;
   /** The test files the recipe runs. */
@@ -146,10 +170,55 @@ export function tapSummary(stdout: string): TestCounts | null {
     ...(skipped ? { skipped } : {}), ...(todo ? { todo } : {}) };
 }
 
+/**
+ * The failure of a failed TAP case, from the YAML block node:test writes after its result line (`error`, `code`, `name`):
+ * an assertion when its code is ERR_ASSERTION or its name AssertionError, any other thrown error otherwise. null when
+ * the block gives no error. `block` is the text between the case's result line and the next result line.
+ */
+export function tapFailure(block: string): TestCase["failure"] {
+  const lines = block.split(/\r?\n/);
+  const start = lines.findIndex((l) => l.trim() === "---");
+  if (start < 0) return null;
+  const close = lines.findIndex((l, i) => i > start && l.trim() === "...");
+  const body = lines.slice(start + 1, close < 0 ? lines.length : close);
+  const indent = (l: string): number => l.length - l.trimStart().length;
+  const first = body.find((l) => l.trim() !== "");
+  if (first === undefined) return null;
+  const base = indent(first);
+  const scalar = (key: string): string | null => {
+    const at = body.findIndex((l) => indent(l) === base && l.trimStart().startsWith(`${key}:`));
+    if (at < 0) return null;
+    const raw = body[at]!.trimStart().slice(key.length + 1).trim();
+    if (/^[|>][+-]?$/.test(raw)) {
+      const out: string[] = [];
+      for (const l of body.slice(at + 1)) {
+        if (l.trim() !== "" && indent(l) <= base) break;
+        out.push(l.slice(Math.min(indent(l), base + 2)));
+      }
+      return out.join("\n").trim();
+    }
+    if (raw.startsWith("'") && raw.endsWith("'") && raw.length >= 2) return raw.slice(1, -1).replace(/''/g, "'");
+    if (raw.startsWith('"') && raw.endsWith('"') && raw.length >= 2) {
+      try {
+        return String(JSON.parse(raw));
+      } catch {
+        return raw.slice(1, -1);
+      }
+    }
+    return raw;
+  };
+  const message = scalar("error");
+  if (message === null) return null;
+  const assertion = scalar("code") === "ERR_ASSERTION" || scalar("name") === "AssertionError";
+  return { message, kind: assertion ? "assertion" : "error" };
+}
+
 /** TAP puts the verdict of an enclosing test after the verdicts of its subtests. */
 export function tapCases(stdout: string): TestCase[] | null {
   const lines = [...stdout.matchAll(/^([ \t]*)(not ok|ok) \d+ - ([^\r\n]+)$/gm)];
   if (lines.length === 0) return null;
+  // The YAML block of a result sits between its line and the next result line.
+  const blockAfter = (i: number): string => stdout.slice(lines[i]!.index! + lines[i]![0].length, i + 1 < lines.length ? lines[i + 1]!.index! : stdout.length);
   const parents: Array<{ depth: number; name: string; directive?: "skipped" | "todo" }> = [];
   const cases: TestCase[] = [];
   for (let i = lines.length - 1; i >= 0; i--) {
@@ -165,7 +234,8 @@ export function tapCases(stdout: string): TestCase[] | null {
       parents.push({ depth, name, ...(directive ? { directive } : {}) });
     } else {
       const inherited = parents.find((parent) => parent.directive)?.directive;
-      cases.push({ name: [...parents.map((parent) => parent.name), name].join(" > "), status: inherited ?? directive ?? (line[2] === "ok" ? "passed" : "failed") });
+      const status: TestCase["status"] = inherited ?? directive ?? (line[2] === "ok" ? "passed" : "failed");
+      cases.push({ name: [...parents.map((parent) => parent.name), name].join(" > "), status, failure: status === "failed" ? tapFailure(blockAfter(i)) : null });
     }
   }
   return cases.reverse();
@@ -177,6 +247,7 @@ function noTestPassed(tests: TestCounts): TestVerdict {
 
 const NODE_TEST: TestRecipe = {
   id: "node:test",
+  capabilities: { scenario: true, nativeSource: true, isolatedValidation: true, qualityExecution: true },
   proposalRunner: "node-test",
   files: /\.(mjs|cjs|js)$/,
   command: (file) => ["node", "--test-reporter=tap", file],
@@ -229,18 +300,65 @@ export function pytestFailures(stdout: string): string[] {
   return [...new Set([...stdout.matchAll(/^FAILED (\S+?)(?: - .*)?\s*$/gm)].map((m) => m[1] as string))];
 }
 
+/**
+ * The `E` lines of each failed test in the FAILURES section of a pytest run (`--tb=short`), by the section's header
+ * (the node ID after the file, with `::` written as `.`): pytest's own report of the exception, never the test's output.
+ */
+export function pytestFailureBlocks(stdout: string): Map<string, string> {
+  const out = new Map<string, string>();
+  let inFailures = false;
+  let current: string | null = null;
+  for (const raw of stdout.split(/\r?\n/)) {
+    const line = raw.trimEnd();
+    const banner = /^=+ (.+?) =+$/.exec(line);
+    if (banner) {
+      inFailures = banner[1] === "FAILURES";
+      current = null;
+      continue;
+    }
+    if (!inFailures) continue;
+    const header = /^_{3,} (.+?) _{3,}$/.exec(line);
+    if (header) {
+      current = header[1]!;
+      if (!out.has(current)) out.set(current, "");
+      continue;
+    }
+    if (current !== null && /^E(?: |$)/.test(line)) {
+      const text = line.replace(/^E {0,3}/, "");
+      out.set(current, out.get(current) === "" ? text : `${out.get(current)}\n${text}`);
+    }
+  }
+  return out;
+}
+
+/** An assertion (a failed `assert`, an AssertionError, pytest.fail or an unmet pytest.raises) or another exception. */
+const pytestKind = (message: string): "assertion" | "error" => (/^(?:assert\b|AssertionError\b|Failed\b)/.test(message.trimStart()) ? "assertion" : "error");
+
 /** Pytest reports a source location for skips and a node ID for individual pass/fail results. */
 export function pytestCases(stdout: string): TestCase[] | null {
   const cases: TestCase[] = [];
+  const blocks = pytestFailureBlocks(stdout);
   for (const line of stdout.split(/\r?\n/)) {
     const result = /^(PASSED|FAILED|SKIPPED|XFAIL|XPASS)\s+(?:\[\d+\]\s+)?(.+)$/.exec(line.trimEnd());
     if (!result) continue;
     const [, label, detail = ""] = result;
     if (label === "SKIPPED") {
-      cases.push({ name: detail.replace(/(:\d+):.*$/, "$1"), status: "skipped" });
+      cases.push({ name: detail.replace(/(:\d+):.*$/, "$1"), status: "skipped", failure: null });
     } else {
-      const name = label === "PASSED" ? detail : /^(.+?::[^\s[]+(?:\[.*?\])?)(?: - .*)?$/.exec(detail)?.[1];
-      if (name?.includes("::")) cases.push({ name, status: label === "PASSED" ? "passed" : label === "FAILED" ? "failed" : "todo" });
+      const parsed = label === "PASSED" ? { name: detail, summary: undefined } : (() => {
+        const m = /^(.+?::[^\s[]+(?:\[.*?\])?)(?: - (.*))?$/.exec(detail);
+        return m ? { name: m[1], summary: m[2] } : null;
+      })();
+      const name = parsed?.name;
+      if (!name?.includes("::")) continue;
+      const status: TestCase["status"] = label === "PASSED" ? "passed" : label === "FAILED" ? "failed" : "todo";
+      let failure: TestCase["failure"] = null;
+      if (status === "failed") {
+        // The FAILURES section holds the whole message; the short summary line may be cut to the terminal's width.
+        const message = blocks.get(name.split("::").slice(1).join(".")) || parsed?.summary?.trim() || "";
+        failure = message === "" ? null : { message, kind: pytestKind(message) };
+      }
+      cases.push({ name, status, failure });
     }
   }
   return cases.length > 0 ? cases : null;
@@ -254,6 +372,7 @@ const PYTEST_LAUNCH = [
 
 const PYTEST: TestRecipe = {
   id: "pytest",
+  capabilities: { scenario: true, nativeSource: true, isolatedValidation: true, qualityExecution: true },
   proposalRunner: "pytest",
   // A pytest file by pytest's own naming: a module of the project (src/format.py) is never a test.
   files: /(?:^|\/)(?:test_[^/]*|[^/]*_test)\.py$/,
@@ -389,7 +508,7 @@ function maskOutput(text: string, roots: readonly string[]): string {
 
 /** A run that executed nothing (with the reason code, when the reason has one). */
 export function notRunTest(file: string, reason: string, code: string | null = null): TestRun {
-  return { executed: false, outcome: "not-run", code, exitCode: null, timedOut: false, durationMs: 0, tests: null, cases: null, file, output: "", reason, dependenciesMissing: false, container: null };
+  return { executed: false, outcome: "not-run", code, exitCode: null, timedOut: false, durationMs: 0, tests: null, cases: null, file, output: "", reason, dependenciesMissing: false, missingPackage: null, collected: 0, container: null };
 }
 
 /** The answer for a file no recipe runs: not supported, with its reason code, and nothing is started. */
@@ -411,8 +530,27 @@ interface RunTree {
   maskRoots: string[];
 }
 
-async function executeTest(environment: TestEnvironment, recipe: TestRecipe, rel: string, tree: RunTree, options: { timeoutMs?: number; signal?: AbortSignal }): Promise<TestRun> {
-  const timeoutMs = options.timeoutMs ?? TEST_TIMEOUT_MS;
+/** How one test may run: its own time limit, a deadline it never goes past, a resource ceiling, and cancellation. */
+export interface TestRunOptions {
+  timeoutMs?: number;
+  /** When the run must have ended (epoch ms, a validation's deadline): the time limit is cut to it, and none left runs nothing. */
+  deadlineAt?: number;
+  /** The memory and process ceiling of the execution budgets: the container limits are clamped under it, never raised. */
+  ceiling?: ContainerCeiling;
+  signal?: AbortSignal;
+}
+
+/** The time limit of a run under its deadline (ms); 0 when the deadline already passed. */
+function limitUnder(options: TestRunOptions): number {
+  const own = options.timeoutMs ?? TEST_TIMEOUT_MS;
+  return options.deadlineAt === undefined ? own : Math.max(0, Math.min(own, options.deadlineAt - Date.now()));
+}
+
+async function executeTest(environment: TestEnvironment, recipe: TestRecipe, rel: string, tree: RunTree, options: TestRunOptions): Promise<TestRun> {
+  const timeoutMs = limitUnder(options);
+  if (timeoutMs <= 0) return notRunTest(rel, `${RUN_BUDGET_CODE}: no time was left of the run's budget for the test`, RUN_BUDGET_CODE);
+  const clamped = clampResources({ memoryMb: TEST_LIMITS.memoryMb, pids: TEST_LIMITS.pids }, options.ceiling);
+  const limits = { ...TEST_LIMITS, memoryMb: clamped.memoryMb ?? TEST_LIMITS.memoryMb, pids: clamped.pids ?? TEST_LIMITS.pids };
   const command = recipe.command(rel);
   const { runtime } = environment;
   const env = { ...recipe.env };
@@ -421,7 +559,7 @@ async function executeTest(environment: TestEnvironment, recipe: TestRecipe, rel
   if (runtime.mode === "container") {
     const name = `jgates-test-${randomBytes(6).toString("hex")}`;
     const user = stepUser();
-    placement = { mode: "container", image: runtime.image, name, network: "none", readOnlyTree: true, readOnlyRoot: true, user, limits: { ...TEST_LIMITS, timeoutSeconds: Math.round(timeoutMs / 1000) }, dependencies: tree.mounted };
+    placement = { mode: "container", image: runtime.image, name, network: "none", readOnlyTree: true, readOnlyRoot: true, user, limits: { memoryMb: limits.memoryMb, cpus: limits.cpus, pids: limits.pids, tmpfsMb: limits.tmpfsMb, timeoutSeconds: Math.round(timeoutMs / 1000) }, dependencies: tree.mounted };
     result = await runInEngine(
       {
         image: runtime.image,
@@ -433,7 +571,7 @@ async function executeTest(environment: TestEnvironment, recipe: TestRecipe, rel
         user,
         env,
         workdir: CONTAINER_WORKSPACE,
-        resources: { ...TEST_LIMITS },
+        resources: { ...limits },
         timeoutMs,
         ...(options.signal ? { signal: options.signal } : {}),
       },
@@ -446,7 +584,7 @@ async function executeTest(environment: TestEnvironment, recipe: TestRecipe, rel
     result = await runSpec({ executable: command[0] as string, args: command.slice(1), cwd: tree.nativeCwd as string, env, timeoutMs, ...(options.signal ? { signal: options.signal } : {}) });
   }
   const output = maskOutput(`${result.stdout}${result.stderr ? `\n--- stderr ---\n${result.stderr}` : ""}`, [...tree.maskRoots, CONTAINER_WORKSPACE]);
-  const base = { code: null, exitCode: result.exitCode, timedOut: result.timedOut, durationMs: result.durationMs, file: rel, output, cases: null, dependenciesMissing: false, container: placement };
+  const base = { code: null, exitCode: result.exitCode, timedOut: result.timedOut, durationMs: result.durationMs, file: rel, output, cases: null, dependenciesMissing: false, missingPackage: null, collected: 0, container: placement };
   if (result.cancelled) return { ...base, executed: false, outcome: "not-run", tests: null, reason: "the run was cancelled before the test finished" };
   if (result.spawnError) return { ...base, executed: false, outcome: "not-run", tests: null, reason: `the test could not start (${result.spawnError.code}: ${result.spawnError.message.slice(0, 200)})` };
   if (result.runtimeFailure) {
@@ -455,18 +593,18 @@ async function executeTest(environment: TestEnvironment, recipe: TestRecipe, rel
   // A time limit is not a verdict: the file did not finish, so nothing was observed (not run, never passed or failed).
   if (result.timedOut) return { ...base, code: TEST_TIMEOUT, executed: false, outcome: "not-run", tests: recipe.counts(result.stdout), reason: `the test did not finish within ${Math.round(timeoutMs / 1000)} s (the time limit)` };
   const verdict = recipe.verdict(result.stdout, result.exitCode);
+  const roots = [...tree.maskRoots, CONTAINER_WORKSPACE];
   const cases = verdict.tests ? recipe.cases(result.stdout)?.map((test) => {
-    const name = maskOutput(test.name, [...tree.maskRoots, CONTAINER_WORKSPACE]);
+    const name = maskOutput(test.name, roots);
     // A masked identity could collide with a different test at the other revision.
-    return { ...test, name: name === test.name ? name : "" };
+    return { ...test, name: name === test.name ? name : "", failure: test.failure ? { ...test.failure, message: maskOutput(test.failure.message, roots) } : null };
   }) ?? null : null;
-  if (verdict.outcome !== "passed" && tree.mounted.length === 0) {
-    const missing = recipe.missingPackage(`${result.stdout}\n${result.stderr}`);
-    if (missing) {
-      return { ...base, cases, executed: true, outcome: "error", tests: verdict.tests, dependenciesMissing: true, reason: `${DEPENDENCIES_NOT_PREPARED}: the test needs the package ${missing} and the workspace's dependencies are not prepared (jgates deps prepare)` };
-    }
+  const collected = cases?.length ?? 0;
+  const missingPackage = verdict.outcome !== "passed" ? recipe.missingPackage(`${result.stdout}\n${result.stderr}`) : null;
+  if (missingPackage && tree.mounted.length === 0) {
+    return { ...base, cases, collected, missingPackage, executed: true, outcome: "error", tests: verdict.tests, dependenciesMissing: true, reason: `${DEPENDENCIES_NOT_PREPARED}: the test needs the package ${missingPackage} and the workspace's dependencies are not prepared (jgates deps prepare)` };
   }
-  return { ...base, cases, executed: true, outcome: verdict.outcome, tests: verdict.tests, reason: verdict.reason };
+  return { ...base, cases, collected, missingPackage, executed: true, outcome: verdict.outcome, tests: verdict.tests, reason: verdict.reason };
 }
 
 /**
@@ -474,7 +612,7 @@ async function executeTest(environment: TestEnvironment, recipe: TestRecipe, rel
  * The fixture is mounted read-only at /workspace, the prepared dependency volumes read-only on its mount points.
  * `runner` is the runner a proposal names (a runner without a recipe is answered as not supported).
  */
-export async function runTestFile(environment: TestEnvironment, fixture: Fixture, file: string, options: { recipe?: TestRecipe; runner?: string; timeoutMs?: number; signal?: AbortSignal } = {}): Promise<TestRun> {
+export async function runTestFile(environment: TestEnvironment, fixture: Fixture, file: string, options: TestRunOptions & { recipe?: TestRecipe; runner?: string } = {}): Promise<TestRun> {
   const recipe = options.recipe ?? recipeFor(file, options.runner);
   const rel = safeRelative(file);
   if (!recipe || !rel) return notSupportedTest(file, options.runner);

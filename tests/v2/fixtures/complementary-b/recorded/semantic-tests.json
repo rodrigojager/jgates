@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "source": "Recorded from node --test-reporter=tap runs inside the tools image by jgates/tests/docker/semantic-tests.test.js (JGATES_SEMANTIC_TESTS_RECORD=1); a run it cannot make without a prepared dependency volume stays as written by hand.",
+  "source": "Recorded from node --test-reporter=tap runs inside the tools image by jgates/tests/docker/semantic-tests.test.js (JGATES_SEMANTIC_TESTS_RECORD=1); a run it cannot make without a prepared dependency volume stays as written by hand. The two paginate-control runs (the post-patch reproducer with its control case) were recorded from node --test-reporter=tap on the host with the paths masked as the container masks them, while no container engine was available.",
   "matching": "The first run whose file is the container's test file, whose dependencies flag (when set) says whether a dependency volume is mounted, and whose when-conditions (a tree file that contains / lacks a text) all hold.",
   "runs": [
     {
@@ -29,6 +29,40 @@
       "exitCode": 1,
       "stdout": "",
       "stderr": "node:internal/modules/package_json_reader:343\n  throw new ERR_MODULE_NOT_FOUND(packageName, fileURLToPath(base), null);\n        ^\n\nError [ERR_MODULE_NOT_FOUND]: Cannot find package 'left-pad' imported from /workspace/.jgates/regressions/paginate-pages.test.mjs\n    at Object.getPackageJSONURL (node:internal/modules/package_json_reader:343:9)\n    at packageResolve (node:internal/modules/esm/resolve:751:25)\n    at moduleResolve (node:internal/modules/esm/resolve:840:18)\n    at defaultResolve (node:internal/modules/esm/resolve:973:11)\n    at #cachedDefaultResolve (node:internal/modules/esm/loader:708:20)\n    at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:728:38)\n    at ModuleLoader.resolveSync (node:internal/modules/esm/loader:766:56)\n    at #resolve (node:internal/modules/esm/loader:690:17)\n    at ModuleLoader.getOrCreateModuleJob (node:internal/modules/esm/loader:610:35)\n    at ModuleJob.syncLink (node:internal/modules/esm/module_job:277:33) {\n  code: 'ERR_MODULE_NOT_FOUND'\n}\n\nNode.js v26.13.0\n"
+    },
+    {
+      "id": "paginate-control-bound-too-large",
+      "file": ".jgates/regressions/paginate-pages.test.mjs",
+      "when": [
+        {
+          "path": ".jgates/regressions/paginate-pages.test.mjs",
+          "contains": "a page past the end of the list is empty"
+        },
+        {
+          "path": "src/paginate.js",
+          "contains": "start + size + "
+        }
+      ],
+      "exitCode": 1,
+      "stdout": "TAP version 13\n# Subtest: every page holds at most size items and the pages cover the list exactly once\nnot ok 1 - every page holds at most size items and the pages cover the list exactly once\n  ---\n  duration_ms: 1.0596\n  type: 'test'\n  location: '/workspace/.jgates/regressions/paginate-pages.test.mjs:8:1'\n  failureType: 'testCodeFailure'\n  error: 'page 1 of size 1 has 2 items'\n  code: 'ERR_ASSERTION'\n  name: 'AssertionError'\n  expected: true\n  actual: false\n  operator: '=='\n  stack: |-\n    TestContext.<anonymous> (file:///workspace/.jgates/regressions/paginate-pages.test.mjs:14:14)\n    Test.runInAsyncScope (node:async_hooks:226:14)\n    Test.run (node:internal/test_runner/test:1306:25)\n    Test.start (node:internal/test_runner/test:1177:17)\n    startSubtestAfterBootstrap (node:internal/test_runner/harness:385:17)\n  ...\n# Subtest: a page past the end of the list is empty\nok 2 - a page past the end of the list is empty\n  ---\n  duration_ms: 0.5615\n  type: 'test'\n  ...\n1..2\n# tests 2\n# suites 0\n# pass 1\n# fail 1\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 9.4175\n",
+      "stderr": ""
+    },
+    {
+      "id": "paginate-control-bound-correct",
+      "file": ".jgates/regressions/paginate-pages.test.mjs",
+      "when": [
+        {
+          "path": ".jgates/regressions/paginate-pages.test.mjs",
+          "contains": "a page past the end of the list is empty"
+        },
+        {
+          "path": "src/paginate.js",
+          "contains": "start + size;"
+        }
+      ],
+      "exitCode": 0,
+      "stdout": "TAP version 13\n# Subtest: every page holds at most size items and the pages cover the list exactly once\nok 1 - every page holds at most size items and the pages cover the list exactly once\n  ---\n  duration_ms: 1.2109\n  type: 'test'\n  ...\n# Subtest: a page past the end of the list is empty\nok 2 - a page past the end of the list is empty\n  ---\n  duration_ms: 0.1344\n  type: 'test'\n  ...\n1..2\n# tests 2\n# suites 0\n# pass 2\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 13.9068\n",
+      "stderr": ""
     },
     {
       "id": "paginate-bound-too-large",

@@ -9,6 +9,7 @@ const {
   LARGE_OUTPUT_LIMIT, assertGitCommandSucceeded, commandLine, createRevisionView,
   gitChecked, parseNumstatZ, pinRange, quoteForDisplay, recordCommand, runCapturedLarge, scopeError, splitNul
 } = require("./scope/git.js");
+const { guardedGitSync } = require("./scope/git-guard.js");
 const { compileRules, decide, matchesPattern } = require("./scope/ignore.js");
 const { createProjection, signalExitCodes, sweepStaleProjections } = require("./scope/projection.js");
 const englishScopeMessages = require("./scope/messages.en.json");
@@ -980,8 +981,11 @@ function isIgnored(file, ignorePlan) {
   return decide(file, ignorePlan.rules).ignored;
 }
 
-function runCaptured(command, args, cwd) {
-  return spawnSync(command, args, { cwd, encoding: "utf8", errors: "replace", timeout: 30000 });
+// A git call goes through the guard (scope/git-guard.js) like every other git call of the gate.
+function runCaptured(command, args, cwd, env = process.env) {
+  const options = { encoding: "utf8", timeout: 30000 };
+  if (command === "git") return guardedGitSync(args, cwd, options, env);
+  return spawnSync(command, args, { ...options, cwd, env });
 }
 
 function walkFiles(root, includeDependencies) {

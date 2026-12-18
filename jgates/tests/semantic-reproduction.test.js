@@ -132,9 +132,10 @@ test("a reproducer that fails for the defect reproduces its finding; one that pa
     }
     assert.deepEqual(ex.executions.map((e) => e.run.outcome), ["failed", "passed", "error"]);
 
-    // The containers: one per reproducer, no network, the copy and the dependency volume read-only, never the project.
+    // The containers: one per reproducer, then the validation step's run of the one proposal (standard rigor validates
+    // a proposal linked to a blocking occurrence); no network, every mount read-only, never the project.
     const containers = R.testContainers(ws);
-    assert.equal(containers.length, 3);
+    assert.deepEqual(containers.map((k) => k.command.at(-1)), [".jgates/regressions/test_discount_bound.py", ".jgates/regressions/test_reserve_limit.py", ".jgates/regressions/test_token_expiry.py", ".jgates/regressions/test_discount_bound.py"]);
     for (const k of containers) {
       assert.equal(k.network, "none");
       assert.equal(k.readOnlyRoot, true);
@@ -152,7 +153,7 @@ test("a reproducer that fails for the defect reproduces its finding; one that pa
     assert.ok(listing(copy).includes("src/pricing.py"), "the copy was synchronized with the project");
     assert.equal(R.treeHash(ws.dir), before, "the project folder is byte for byte the same");
     assert.deepEqual(fs.readFileSync(seed.file), seedBefore, "the earlier run is never rewritten");
-    const proposed = regressions.readRunProposals(result.runDir);
+    const proposed = regressions.readRunProposals(result.runDir).proposals;
     assert.deepEqual(proposed.map((p) => [p.id, p.runner, p.file, p.origin.candidate]), [["P1", "pytest", "test_discount_bound.py", c.C1.id]]);
     assert.match(proposed[0].content, /case: discount-bound/);
     assert.deepEqual(doc.proposals, ["P1"]);

@@ -1,0 +1,13 @@
+{
+  "semval_api_run_not_found": "A revisão por IA {run} não existe neste workspace.",
+  "semval_api_run_not_found_fix": "Abra o histórico das revisões por IA e escolha uma revisão deste workspace.",
+  "semval_api_not_found": "{ref} não é uma proposta de teste da sua revisão.",
+  "semval_api_not_found_fix": "Liste as propostas com `jgates regressions list` e use uma das referências delas.",
+  "semval_api_revision_unknown": "{revision} não aponta para nenhum commit deste repositório.",
+  "semval_api_revision_unknown_fix": "Indique um branch, uma tag ou um commit do repositório, ou deixe a revisão de fora para validar só no alvo revisado.",
+  "semval_api_refused": "{ref} não pode ser validada: {reason}",
+  "semval_api_refused_fix": "Nada foi executado nem registrado. Rode a revisão de novo para obter uma proposta que possa ser executada.",
+  "semval_option_against": "Rodar o teste também nesta revisão (um branch, uma tag ou um commit) e comparar os dois resultados.",
+  "semval_cli_target": "No alvo revisado:",
+  "semval_cli_reference": "Na referência {commit}:"
+}

@@ -1,0 +1,19 @@
+{
+  "semev_properties_key": "invariant {id}",
+  "semev_properties_proposal": "proposed test {proposal}",
+  "semev_properties_domain": "Domain:",
+  "semev_properties_actors_label": "Actors",
+  "semev_properties_steps_label": "Steps of the sequence, in order",
+  "semev_properties_minimal_label": "Minimal counterexample",
+  "semev_properties_smallest_label": "Smallest known counterexample",
+  "semev_properties_ce_steps": "Steps that break the invariant",
+  "semev_properties_neighbour_label": "Valid neighbouring sequence",
+  "semev_properties_neighbour_steps": "Steps that keep the invariant",
+  "semev_properties_seed": "Seed: {seed}",
+  "semev_properties_unknown_next": "Run the review again to have the sequence stated within the bounds.",
+  "semev_properties_run": "Review {run}",
+  "semev_properties_empty": "Property reasoning stated no invariant for this review. Its uncovered targets are listed with the coverage; run the review again to ask again.",
+  "semev_properties_finding": "From invariant {id}",
+  "semev_properties_finding_steps": "counterexample steps {steps}",
+  "semev_properties_finding_minimal": "minimal counterexample, steps {steps}"
+}

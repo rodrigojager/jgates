@@ -3,7 +3,8 @@
 // host, every check runs in the JGates tools image):
 //   - docker: the container engine is installed but stopped (start it) or absent (install it);
 //   - image: the JGates tools image of this release is not in the engine (download it);
-//   - git: Git refuses to read the project's repository because of its ownership (safe.directory);
+//   - git: Git refuses to read the project's repository because of its ownership (safe.directory), or the git guard
+//     refuses it (a foreign work tree, a git too old, a configuration it cannot read: only the reason and the next step);
 //   - data: an instance's data to prepare (the Semgrep registry rules);
 //   - manual:<key>: anything else that is missing and that JGates cannot fix here (it carries the instruction).
 // The list is read-only. `fixPrerequisite` runs the action of one item, and only when a person confirmed it in the UI:
@@ -12,9 +13,9 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { assessEnvironment, executeRecipe, mergeRecipes, type Assessment, type InstallExecutor, type Recipe, type RecipeOutcome } from "../install/index.js";
 import { displayCommand } from "../install/system.js";
-import { gitContext, resolveGit } from "../snapshot/git.js";
+import { gitContext, guardRefusalOf, resolveGit } from "../snapshot/git.js";
 
-export type PrerequisiteKind = "docker-start" | "docker-install" | "image-pull" | "git-trust" | "data-prepare" | "manual";
+export type PrerequisiteKind = "docker-start" | "docker-install" | "image-pull" | "git-trust" | "git-refused" | "data-prepare" | "manual";
 
 /** run: the UI runs it after a confirmation; copy: the person runs it in a terminal (sudo); null: only the text. */
 export type PrerequisiteAction = "run" | "copy" | null;
@@ -72,6 +73,10 @@ function containsProject(folder: string, projectDir: string): boolean {
 
 function gitItem(projectDir: string, env: NodeJS.ProcessEnv): Prerequisite | null {
   const context = gitContext(projectDir, env);
+  const refused = guardRefusalOf(context);
+  if (refused) {
+    return { id: "git", kind: "git-refused", classification: "essential", names: [projectDir], commands: [], action: null, hosts: [], message: refused.message, fix: refused.fix };
+  }
   if (context.repository || !context.available || context.problem?.code !== "UNSAFE_REPOSITORY") return null;
   const folder = context.problem.fix ? safeDirectoryOf(context.problem.fix) : null;
   const valid = folder !== null && containsProject(folder, projectDir);

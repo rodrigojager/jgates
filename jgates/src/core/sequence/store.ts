@@ -43,7 +43,7 @@ export function sequenceDir(home: string, workspaceId: string, sequenceId: strin
 export interface SequenceRequest {
   /** The Quality side as the plan was asked for (the flags, or the plan file). */
   quality: { source: "built" | "file"; profile: string | null; scope: string | null; paths: string[]; base: string | null; head: string | null; skip: string[]; only: string[]; templates: string[] };
-  semantic: { purpose: SemanticPurpose | null; rigor: SemanticRigor | null; scope: ScopeRequest | null; settingsHash?: string };
+  semantic: { purpose: SemanticPurpose | null; rigor: SemanticRigor | null; scope: ScopeRequest | null; settingsHash?: string; /** The run options the person chose (overrides only). */ options?: Record<string, string> };
   /** Stop after the Quality approval and wait for an explicit advance. */
   manualAdvance: boolean;
   /** Use an equivalent finished Quality run instead of running Quality again, when every input matches. */

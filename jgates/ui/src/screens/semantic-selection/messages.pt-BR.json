@@ -41,5 +41,9 @@
   "semsel_title_report": "Relatório final da revisão por IA",
   "semsel_title_running": "Revisão por IA em andamento",
   "semsel_queued": "{total, plural, one {# método} other {# métodos}} em fila",
-  "semsel_back_to_report": "Voltar ao relatório final"
+  "semsel_back_to_report": "Voltar ao relatório final",
+  "semsel_slices_label": "Fatias da série",
+  "semsel_slice": "{label} ({kind})",
+  "semsel_slice_step": "passo",
+  "semsel_slice_whole": "série inteira"
 }

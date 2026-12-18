@@ -1,0 +1,19 @@
+{
+  "semev_controls_title": "Controles de cada achado",
+  "semev_controls_preserved": "{count} de {of, plural, one {# achado} other {# achados}} com um vizinho válido que se mantém",
+  "semev_controls_summary": "{preserved} de {total, plural, one {# achado} other {# achados}} com um vizinho válido que se mantém; {missing, plural, =0 {nenhum sem ele} one {# sem ele} other {# sem ele}}. Uma correção que recusa tudo passa no caso que falha e quebra o vizinho válido.",
+  "semev_controls_failing": "{title} ({ref}): quando {trigger}, esperado {expected}; real: {actual} ({kind}).",
+  "semev_controls_kind_observed": "observado no código lido",
+  "semev_controls_kind_inferred": "inferido",
+  "semev_controls_case_valid_neighbour": "Vizinho válido",
+  "semev_controls_case_boundary": "Limite",
+  "semev_controls_case_unaffected": "Operação não afetada",
+  "semev_controls_case_recovery": "Recuperação",
+  "semev_controls_holds": "se mantém",
+  "semev_controls_breaks": "não se mantém",
+  "semev_controls_recoverable": "recuperação possível",
+  "semev_controls_not_recoverable": "sem recuperação",
+  "semev_controls_missing": "Evidência ausente: {missing}",
+  "semev_controls_no_neighbour": "nenhum vizinho válido foi mostrado",
+  "semev_controls_weaker": "O achado se mantém, mas sua prova é mais fraca: nada mostra que uma correção mantém o caso válido funcionando."
+}

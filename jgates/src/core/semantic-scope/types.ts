@@ -4,6 +4,7 @@
 // inherited coverage and the completion counts. Scope is independent of purpose, rigor and budget: none of them is an
 // input of a resolution, so changing them never changes the resolved scope (scopeHash).
 import type { ScopeMode, ScopeSpec, ScopeSubject } from "../gates/types.js";
+import type { AbsentEntry } from "./absent.js";
 
 /** What a Semantic module is for. Both use the same scope controls (controls.ts). */
 export const SEMANTIC_PURPOSES = ["general-review", "security"] as const;
@@ -41,6 +42,30 @@ export interface ScopeRequest {
   /** A prior Semantic run whose ledger may be reused after current checks ("latest" or a sem_ ID). */
   baseline?: string | null;
   context?: { policy?: ContextPolicy; maxFiles?: number; maxDepth?: number; maxBytes?: number; allow?: string[] };
+  /**
+   * Incremental: a dependent series, the ordered references after the base (series.ts). Each slice runs as its own
+   * review of committed work; the resolution itself compares the base with the last reference.
+   */
+  series?: string[];
+}
+
+/** One comparison of a series: a step (a reference against the one before it) or the whole (the base against the last). */
+export interface SeriesSlice {
+  index: number;
+  /** "<base ref> → <ref>", as the person typed the references. */
+  label: string;
+  /** Commit IDs, resolved once before anything runs. */
+  base: string;
+  target: string;
+  kind: "step" | "whole";
+}
+
+/** A series as a resolution records it: the base and every reference with its commit, and the slices that run. */
+export interface ScopeSeries {
+  base: string;
+  baseRef: string;
+  commits: Array<{ ref: string; commit: string }>;
+  slices: SeriesSlice[];
 }
 
 /** Machine code plus human text: tests and screens rely on the code, people read the message. */
@@ -179,6 +204,13 @@ export interface SemanticScopeResolution {
   };
   /** true when the files a review reads on disk are the target's content. */
   workingTreeMatchesTarget: boolean;
+  /** A dependent series (request.series): its commits and slices; absent or null for any other request. */
+  series?: ScopeSeries | null;
+  /**
+   * Code in scope that the checkout does not hold (absent.ts): Git LFS pointers read as pointers, submodules, paths a
+   * sparse checkout leaves out, links. Each is a named coverage gap of every method; empty when there is none.
+   */
+  absent: AbsentEntry[];
   blockers: ScopeBlocker[];
   warnings: ScopeBlocker[];
 }

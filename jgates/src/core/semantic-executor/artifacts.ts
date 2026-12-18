@@ -47,22 +47,57 @@ function firstObjectEnd(body: string): number | null {
   return null;
 }
 
+/** How deep `duplicateKey` looks into nested objects and arrays (upstream: the same bound on answer nesting). */
+export const DUPLICATE_KEY_DEPTH = 64;
+
+/**
+ * The first key an object of `text` repeats, compared after decoding its escapes (`"a"` and `"a"` are the same
+ * key), in any object up to DUPLICATE_KEY_DEPTH levels deep; null when no object repeats a key. `text` is JSON the
+ * parser already accepted: JSON.parse keeps the last value of a repeated key, so a repeated key would otherwise pass
+ * silently with half of the answer dropped.
+ */
+export function duplicateKey(text: string): string | null {
+  // One frame per open container: the keys of an object, null for an array or a container past the depth bound.
+  const frames: Array<Set<string> | null> = [];
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "{") frames.push(frames.length < DUPLICATE_KEY_DEPTH ? new Set<string>() : null);
+    else if (c === "[") frames.push(null);
+    else if (c === "}" || c === "]") frames.pop();
+    else if (c === '"') {
+      const start = i;
+      for (i++; i < text.length && text[i] !== '"'; i++) if (text[i] === "\\") i++;
+      const keys = frames[frames.length - 1];
+      if (!keys) continue;
+      let next = i + 1;
+      while (next < text.length && /\s/.test(text[next] ?? "")) next++;
+      if (text[next] !== ":") continue;
+      const key = JSON.parse(text.slice(start, i + 1)) as string;
+      if (keys.has(key)) return key;
+      keys.add(key);
+    }
+  }
+  return null;
+}
+
 /**
  * Parses the final text of a context as one JSON object (a fenced block is accepted); anything else is a problem.
  * One slip is tolerated, because models make it at the end of a long answer and a repair request repeats it: a complete
  * object followed only by stray closing punctuation (at most MAX_STRAY_TAIL characters among `"`, `'`, `]`, `}`, `)`,
  * backticks and whitespace). The tail is dropped and reported in `droppedTail`; the object is validated like any other.
- * Text before the object, a second object or any other text after it stays malformed.
+ * Text before the object, a second object or any other text after it stays malformed. An object that repeats a key is
+ * refused as `duplicate-key` (see duplicateKey), for every method, before any contract sees it.
  */
 export function parseArtifactText(
   text: string | null,
-): { value: Record<string, unknown>; droppedTail?: string } | { code: "empty-output" | "malformed-output" | "not-an-object"; problem: string; detail?: string } {
+): { value: Record<string, unknown>; droppedTail?: string } | { code: "empty-output" | "malformed-output" | "not-an-object" | "duplicate-key"; problem: string; detail?: string } {
   const raw = (text ?? "").trim();
   if (raw === "") return { code: "empty-output", problem: "the context ended without a final answer" };
   const fenced = /^```(?:json)?\s*\n([\s\S]*?)\n```$/i.exec(raw);
   const body = fenced ? (fenced[1] ?? "").trim() : raw;
   let parsed: unknown;
   let droppedTail: string | null = null;
+  let accepted = body;
   try {
     parsed = JSON.parse(body);
   } catch (error) {
@@ -78,8 +113,11 @@ export function parseArtifactText(
       return malformed;
     }
     droppedTail = tail;
+    accepted = body.slice(0, end);
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { code: "not-an-object", problem: "the final answer is not a JSON object" };
+  const repeated = duplicateKey(accepted);
+  if (repeated !== null) return { code: "duplicate-key", problem: `the final answer repeats the key ${JSON.stringify(repeated.slice(0, 120))} in one object; every key appears once` };
   return { value: parsed as Record<string, unknown>, ...(droppedTail !== null ? { droppedTail } : {}) };
 }
 

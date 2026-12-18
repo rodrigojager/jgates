@@ -6,6 +6,7 @@ import { FlowSteps, IconButton, PageHeader } from "../../components/page";
 import { t } from "../../i18n";
 import type { ScreenMeta } from "../../registry";
 import { SemanticMascotStrip, type SemanticMascotSnapshot } from "../semantic-run/SemanticMascotStrip";
+import { openPhase, phaseFacts, useEvidence } from "./EvidenceSections";
 import { SemanticResultsView, type SemanticReport } from "./ResultsView";
 import { ReviewVerdict } from "./Verdict";
 
@@ -18,6 +19,9 @@ export default function SemanticResultsScreen({ params }: { params: Record<strin
   const notFound = loaded.error instanceof ApiError && loaded.error.status === 404;
   const running = loaded.data?.report.lifecycle === "running";
   const queue = loaded.data?.report.selection ?? null;
+  // The evidence of a settled review: the phase cards count it and open it; a running review has none yet.
+  const settled = loaded.data && !running ? id : null;
+  const evidence = useEvidence("run", settled, loaded.data ? `${loaded.data.report.lifecycle}:${loaded.data.report.decision ?? ""}` : "");
   // The coverage map of an ASVS review opens against the Quality run and level that decided what it reviewed, not
   // against today's defaults (a newer Quality run or another level would show other requirements).
   const asvs = loaded.data?.report.asvsReview ?? null;
@@ -58,8 +62,8 @@ export default function SemanticResultsScreen({ params }: { params: Record<strin
             </p>
           ) : null}
           <ReviewVerdict report={loaded.data.report} />
-          <SemanticMascotStrip snapshot={loaded.data.mascots} variant="cards" />
-          <SemanticResultsView report={loaded.data.report} />
+          <SemanticMascotStrip snapshot={loaded.data.mascots} variant="cards" facts={phaseFacts(evidence)} onOpen={(mascot) => openPhase(mascot, evidence)} />
+          <SemanticResultsView report={loaded.data.report} evidence={evidence} />
         </>
       ) : null}
     </div>

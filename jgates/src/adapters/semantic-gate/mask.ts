@@ -1,6 +1,6 @@
 // Masking and exclusions applied to what a review reads BEFORE it reaches the provider. Matches become a placeholder
 // ([MASKED:<label>]) and files that usually hold secrets are never read. Secrets (credential assignments, private
-// keys) are always masked; each PII entity turns on and off alone, and the project's own patterns only add.
+// keys, token forms such as cloud access key ids and JWTs) are always masked; each PII entity turns on and off alone, and the project's own patterns only add.
 // The CPF, CNPJ, card and phone shapes are those of the PII sidecar (quality_sidecar/pii.py), which finds the shapes
 // without validating the digits. The e-mail and IP shapes exist only here (the detector does not recognize them yet).
 
@@ -40,6 +40,15 @@ export const totalCount = (counts: MaskCounts): number => Object.values(counts).
 const PRIVATE_KEY = /-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g;
 // name = value / name: value for names that hold credentials; the value is replaced, the name stays.
 const SECRET_ASSIGNMENT = /\b((?:[A-Za-z0-9_.-]*(?:api[_-]?key|secret|token|passwd|password|credential)[A-Za-z0-9_.-]*)["']?\s*[:=]\s*["']?)([^\s"',;]{4,})/gi;
+// Token forms recognized by their own shape, wherever they stand (also outside an assignment): the forms the agent
+// context's scrub knows (core/agent-context). Cloud access key ids, hosting tokens, `sk-` keys, chat tokens and JWTs.
+const TOKEN_FORMS: readonly RegExp[] = [
+  /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g,
+  /\b(?:ghp|gho|ghu|ghs|ghr|github_pat)_[A-Za-z0-9_]{16,}\b/g,
+  /\bsk-[A-Za-z0-9_-]{16,}\b/g,
+  /\bxox[abprs]-[A-Za-z0-9-]{10,}\b/g,
+  /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{4,}\b/g,
+];
 const CNPJ = /\b\d{2}\.?\d{3}\.?\d{3}\/?\d{4}-?\d{2}\b/g;
 const CARD = /\b(?:\d[ -]*?){13,19}\b/g;
 const CPF = /\b\d{3}\.?\d{3}\.?\d{3}-?\d{2}\b/g;
@@ -120,6 +129,7 @@ export function maskText(text: string, counts: MaskCounts, rules: MaskRules = de
     bump(counts, "secret");
     return `${name}[MASKED:secret]`;
   });
+  for (const re of TOKEN_FORMS) out = replaceAll(out, re, "secret", counts);
   // The project's patterns, then the entities (e-mail before the digit shapes, which could cut an address).
   for (const p of rules.patterns) out = replaceAll(out, p.regex, p.label, counts);
   const on = rules.entities;

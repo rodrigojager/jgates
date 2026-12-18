@@ -1,0 +1,22 @@
+{
+  "semev_expectations_from": "From {where} · {id}",
+  "semev_expectations_applies": "Applies to {count, plural, one {# changed file} other {# changed files}}: {paths}",
+  "semev_expectations_enforced_by": "enforced by {what}",
+  "semev_expectations_not_enforced": "nothing enforces it",
+  "semev_expectations_none_next": "Follow the review's findings and ask the maintainers what the project expects before you hand the change over.",
+  "semev_expectations_conflicts_title": "Conflicts ({count})",
+  "semev_expectations_conflicts_hint": "The repository says two different things here. Neither is overridden: ask the maintainers which one holds.",
+  "semev_expectations_between": "between {ids}",
+  "semev_expectations_self_title": "Rules this change edits ({count})",
+  "semev_expectations_self_hint": "A change cannot authorize itself: the base version of each rule governs this review.",
+  "semev_expectations_self_base": "Lines only the base has",
+  "semev_expectations_self_proposed": "Lines only the change has",
+  "semev_expectations_self_empty": "(none)",
+  "semev_expectations_ignored_title": "Unsafe instructions left out ({count})",
+  "semev_expectations_ignored_hint": "Their text is not shown and was not given to the review. Open the file at the line to read it yourself.",
+  "semev_expectations_sources_title": "Sources not fully read ({count})",
+  "semev_expectations_omitted_sources": "over the limit of 50 sources",
+  "semev_expectations_omitted_bytes": "over the limit of 256 KiB",
+  "semev_expectations_read_from": "Read from {sources, plural, one {# source} other {# sources}} at the base {base}; nothing was run.",
+  "semev_expectations_finding": "Expectations this finding cites:"
+}

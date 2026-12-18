@@ -1,0 +1,13 @@
+{
+  "semval_api_run_not_found": "The AI review {run} does not exist in this workspace.",
+  "semval_api_run_not_found_fix": "Open the history of the AI reviews and choose a review of this workspace.",
+  "semval_api_not_found": "{ref} is not a test proposal of its review.",
+  "semval_api_not_found_fix": "List the proposals with `jgates regressions list` and use one of their references.",
+  "semval_api_revision_unknown": "{revision} names no commit of this repository.",
+  "semval_api_revision_unknown_fix": "Name a branch, a tag or a commit of the repository, or leave the revision out to validate on the reviewed target only.",
+  "semval_api_refused": "{ref} cannot be validated: {reason}",
+  "semval_api_refused_fix": "Nothing ran and nothing was recorded. Run the review again for a proposal that can run.",
+  "semval_option_against": "Also run the test on this revision (a branch, a tag or a commit) and compare the two results.",
+  "semval_cli_target": "On the reviewed target:",
+  "semval_cli_reference": "On the reference {commit}:"
+}

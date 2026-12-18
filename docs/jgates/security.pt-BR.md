@@ -11,6 +11,40 @@ O JGates lê e executa ferramentas sobre código que pode não ser confiável, e
 - Um contêiner não é um sandbox perfeito: compartilha o kernel do seu motor. Isolamento forte contra o autor do código só existe na política externa e no [modo governado](#modo-governado).
 - A imagem de ferramentas é fixada por digest no registro da versão e o motor nunca baixa nada durante uma execução (`--pull never`); uma imagem de outra versão é recusada (`IMAGE_VERSION_MISMATCH`).
 
+## Git no seu repositório
+
+Um repositório pode nomear programas que o git inicia sozinho, também em comandos que só leem: um monitor de arquivos (`core.fsmonitor`), um diff externo, conversões de texto e drivers de diff, filtros de conteúdo (clean, smudge, process), drivers de merge, hooks, um transporte (`core.sshCommand`, um upload pack, a busca preguiçosa de um clone parcial) e um paginador. O JGates só inicia o git no seu repositório por um único auxiliar protegido, que impede todos eles de rodar:
+
+- Toda chamada leva, na configuração por ambiente do git e nunca no repositório, valores que vencem os do repositório: monitor de arquivos desligado, caminho de hooks apontando para o dispositivo nulo, nenhum diff externo, nenhum transporte permitido (`protocol.allow=never`), nenhum paginador. Também define nenhum paginador, nenhum prompt de terminal, nenhum lock opcional, nenhuma busca preguiçosa (`GIT_NO_LAZY_FETCH=1`) e nenhum protocolo permitido, e remove variáveis herdadas que iniciariam um programa ou esconderiam a configuração (`GIT_CONFIG`, todo `GIT_CONFIG_*` exceto as três abaixo, `GIT_EXTERNAL_DIFF`, `GIT_SSH`, `GIT_SSH_COMMAND`, `GIT_ASKPASS`, `GIT_ATTR_SOURCE`).
+- `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_SYSTEM` e `GIT_CONFIG_NOSYSTEM` são mantidas: elas só escolhem qual arquivo o git lê como a sua configuração ou a do sistema, então um `safe.directory` que você ou o seu CI guardam num arquivo assim continua valendo. O auxiliar lê a lista dele com as mesmas variáveis, então cada driver que esse arquivo nomeia é sobreposto como os do repositório.
+- `diff`, `show` e `log` sempre rodam com `--no-ext-diff --no-textconv --no-color`.
+- `status`, `diff`, `diff-files` e `diff-index` sempre rodam com `--ignore-submodules=dirty`: sem isso o git iniciaria outro git dentro de cada submódulo para ver se a árvore de trabalho dele mudou, e esse git lê as configurações do próprio submódulo, cujos drivers o helper nunca leu. Um submódulo cujo commit registrado mudou continua aparecendo; mudanças dentro da árvore de trabalho de um submódulo, não.
+- Antes de cada comando, o auxiliar lê as configurações do repositório (`git config --list`, incluindo os includes e a configuração de um worktree vinculado) e sobrepõe cada filtro de conteúdo, driver de diff e driver de merge que elas nomeiam com um comando vazio, que o git não executa. A lista é lida de novo quando um arquivo de configuração informado pelo git muda de tamanho ou de horário. Quando essa leitura falha ou vem cortada, o comando é recusado (`GIT_GUARD_UNREADABLE`); ele nunca roda com uma lista vazia.
+- Um repositório cujo `core.worktree` aponta para outro diretório é recusado (`GIT_FOREIGN_WORKTREE`), com a configuração no motivo.
+- Não existe configuração que desligue a proteção, e o código do JGates não consegue definir uma chave protegida com o seu próprio `-c` (`GIT_GUARD_OVERRIDE`).
+- Um git anterior ao 2.45 não tem o que a proteção usa (configuração pelo ambiente, a opção que impede a busca preguiçosa) e é recusado (`GIT_TOO_OLD`).
+- Os filtros de conteúdo ficam desligados, então o snapshot de um commit tem o ponteiro do Git LFS no lugar de um arquivo guardado pelo LFS.
+- Um repositório recusado (`GIT_FOREIGN_WORKTREE`, `GIT_TOO_OLD`, `GIT_GUARD_UNREADABLE`) é um bloqueio com o motivo e o próximo passo, no seu idioma: na tela inicial do painel, num plano de Qualidade que compara revisões, no escopo de uma revisão por IA e na linha de aprovação de uma execução, que então vale para o conteúdo da pasta, não para um commit. A validação de qualidade legada para com o mesmo código e o mesmo texto (código de saída 3).
+
+A proteção cobre um repositório recebido já com configurações hostis. Ela não cobre um processo que reescreve essas configurações enquanto o JGates roda: esse processo já tem os seus direitos. Também não cobre programas que uma ferramenta roda dentro de um contêiner do JGates na cópia sincronizada do projeto: esses são limitados pelo contêiner, não por esta proteção.
+
+Todo lugar em que o JGates inicia o git, e como:
+
+| Onde | Comando | Lê ou escreve | Caminho |
+|---|---|---|---|
+| Fatos do workspace, seletores de branch e de commit, snapshots, escopos, visões de arquivos da revisão, fixture de regressões, revisão diferencial, sincronização do volume de código | `rev-parse`, `symbolic-ref`, `status`, `ls-files`, `ls-tree`, `cat-file`, `check-ignore`, `rev-list`, `diff`, `log`, `read-tree`, `checkout-index` | lê (um snapshot escreve só o seu índice privado na pasta de dados) | o auxiliar protegido |
+| `jgates hooks install` / `uninstall` | `rev-parse`; o seu `core.hooksPath` lido sem o valor da própria proteção | lê | o auxiliar protegido |
+| `jgates update`, num clone do JGates | `rev-parse HEAD`, `status` na pasta do JGates | lê | o auxiliar protegido |
+| `jgates pii fix --staged` e o seu `--undo` | `check-attr filter`, depois `add` dos arquivos que ele mudou | escreve no índice | o auxiliar protegido |
+| `jgates update` | `ls-remote` do repositório do JGates | lê a rede | exceção nomeada: iniciado na pasta de dados do JGates, nunca no seu repositório, sem nenhuma variável `GIT_*` herdada e sem prompt de terminal |
+| Tela de pré-requisitos, a seu pedido | `config --global --add safe.directory <pasta>` | escreve a sua própria configuração do git | exceção nomeada: muda só o que você pediu |
+
+Um teste lê o código-fonte e falha quando um processo do git é iniciado em qualquer outro lugar.
+
+O `pii fix --staged`, ao aplicar e ao desfazer, não coloca no índice um arquivo cujos atributos nomeiam um filtro de conteúdo (`filter=...` no `.gitattributes`): colocá-lo com os filtros desligados guardaria bytes diferentes dos que o arquivo tem, e com eles ligados rodaria o programa do repositório. A correção lista cada arquivo assim e termina com código de saída 1, porque os bytes anteriores continuam no índice: o `pii check --staged` continua falhando até você conferir o arquivo e fazer o stage você mesmo.
+
+As visões de arquivos da revisão e o fixture de regressões leem seu workspace por uma única leitura segura, que nunca segue um link e nunca sai do workspace. Um link simbólico, uma junção do Windows ou outro ponto de nova análise (reparse point) nunca é lido, aponte ele para dentro ou para fora do workspace: uma visão o lista com o texto do seu alvo, e um commit lista do mesmo jeito um link (modo `120000`) e um submódulo (modo `160000`), sem ler nenhum dos dois. O fixture nunca copia um link. Quando o Git falta, recusa ou falha em um repositório, o fixture é recusado com o motivo; ele não percorre mais a pasta inteira, o que copiaria arquivos ignorados para a árvore de um teste. Um caminho que muda entre a verificação e a leitura fica fora do que isto cobre.
+
 ## Caches compartilhados e scripts de instalação
 
 - **Os scripts de instalação rodam, no contêiner.** Para rodar testes e builds o JGates instala as dependências do projeto num volume, e os scripts de instalação dos pacotes (`postinstall` do npm, backends de build do Python) rodam nesse passo, com a rede ligada, isolados da sua máquina e do seu projeto. A revisão mostra esse efeito, e a capacidade de supply chain continua apontando scripts de instalação como achados.

@@ -123,6 +123,8 @@ export interface ResultFinding {
   identity?: string;
   /** Component attributed from the run inventory. */
   component?: string;
+  /** A Semantic finding: the candidate of the run's investigation it concludes. */
+  candidateId?: string;
   fingerprintVersion?: number;
   /** Masked evidence, never the raw value. */
   evidence?: string;
@@ -377,6 +379,8 @@ export interface ResultSemanticRun {
   enforcement: "advisory";
   /** The methods the run executed, in order. */
   methods: string[];
+  /** The value of every run option the run used, with where it came from (core/semantic/run-options.ts). */
+  effectiveOptions?: Array<{ id: string; value: string; origin: "policy" | "request" | "project" | "default"; locked: string | null; allowed: string[]; notApplied: string | null }>;
   /** The outcome of the review (a ResultSemantic); null while nothing was reviewed. */
   outcome: ResultSemantic | null;
   /** The source identity the run judged (its full record is the run identity, run.json next to result.json). */

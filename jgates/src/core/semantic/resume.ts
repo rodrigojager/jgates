@@ -11,6 +11,7 @@ import path from "node:path";
 import { INVESTIGATION_RECORD, readResumeState } from "../semantic-executor/index.js";
 import type { ScopeRequest, SemanticPurpose, SemanticRigor } from "../semantic-scope/index.js";
 import { findSemanticRun } from "./store.js";
+import type { EffectiveRunOption } from "./run-options.js";
 
 export const SEMANTIC_REQUEST_FILE = "request.json";
 
@@ -25,6 +26,10 @@ export interface SemanticRunRequest {
   rigor?: SemanticRigor;
   budget?: { maxCalls?: number | null; maxTokens?: number | null };
   scope: ScopeRequest | null;
+  /** The run options the person chose (overrides only); a resumed run sends them again and inherits the rest. */
+  options?: Record<string, string>;
+  /** The value of every run option the run used, with its origin, as its plan resolved it. */
+  effectiveOptions?: EffectiveRunOption[];
   /** The run this one resumes, when it is itself a resumed run. */
   resumes?: string;
 }
@@ -46,7 +51,8 @@ function readRunRequest(runDir: string): SemanticRunRequest | null {
   try {
     const doc = JSON.parse(fs.readFileSync(path.join(runDir, SEMANTIC_REQUEST_FILE), "utf8")) as Partial<SemanticRunRequest>;
     if (doc.schemaVersion !== 1 || typeof doc.method !== "string" || doc.method === "") return null;
-    return { schemaVersion: 1, method: doc.method, quality: typeof doc.quality === "string" ? doc.quality : null, ...(doc.purpose ? { purpose: doc.purpose } : {}), ...(doc.rigor ? { rigor: doc.rigor } : {}), ...(doc.budget ? { budget: doc.budget } : {}), scope: doc.scope ?? null };
+    const options = doc.options !== null && typeof doc.options === "object" && !Array.isArray(doc.options) ? Object.fromEntries(Object.entries(doc.options).filter((e): e is [string, string] => typeof e[1] === "string")) : null;
+    return { schemaVersion: 1, method: doc.method, quality: typeof doc.quality === "string" ? doc.quality : null, ...(doc.purpose ? { purpose: doc.purpose } : {}), ...(doc.rigor ? { rigor: doc.rigor } : {}), ...(doc.budget ? { budget: doc.budget } : {}), scope: doc.scope ?? null, ...(options && Object.keys(options).length > 0 ? { options } : {}), ...(Array.isArray(doc.effectiveOptions) ? { effectiveOptions: doc.effectiveOptions } : {}) };
   } catch {
     return null;
   }

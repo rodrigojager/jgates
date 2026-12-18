@@ -1,4 +1,5 @@
-// jgates providers list | set <provider|connection> | add <name> | remove <name> | test <provider|connection> (D10):
+// jgates providers list | set <provider|connection> | add <name> | remove <name> | test <provider|connection> |
+// contributor (D10; contributor: the settings of a Contributor review, core/semantic-contributor):
 // the user's provider preferences (core/providers), outside every project, in the global config.json of the
 // semantic-gate package next to the key store. Per known provider: base URL, default model and key name; named
 // connections of type openai-compatible (a gateway) with base URL, key name, default model and extra headers that
@@ -22,9 +23,11 @@ import { CLI_PROVIDER_IDS, cliProvidersStatus, cliSpec, commandLineOf, type CliP
 import { resolveSecret, SECRET_MASK } from "../../core/secrets/index.js";
 import { loadModelLister } from "../../adapters/semantic-gate/index.js";
 import { emptyCounts, maskText, strictMaskRules } from "../../adapters/semantic-gate/mask.js";
+import { ContributorSettingsError, readContributorPreference, setContributorPreference, type ContributorPatch } from "../../core/semantic-contributor/settings.js";
 
 const t = translator("providers");
-const ACTIONS = ["list", "set", "add", "remove", "test"] as const;
+const tc = translator("run-options");
+const ACTIONS = ["list", "set", "add", "remove", "test", "contributor"] as const;
 type Action = (typeof ACTIONS)[number];
 const EXIT_TEST_FAILED = 1;
 const TEST_TIMEOUT_MS = 30_000;
@@ -80,6 +83,67 @@ function renderCli(s: CliProviderStatus): string {
   return [`  ${id}  ${t("providers_cli_installed", { version: s.version ?? "?", path: s.path ?? "-" })}`, `  ${"".padEnd(12)}  ${login}`].join("\n");
 }
 
+/** The flags only `providers contributor` takes (it also takes --model). */
+const CONTRIBUTOR_FLAGS = ["provider", "max-calls", "timeout-seconds", "clear"] as const;
+
+/**
+ * jgates providers contributor [--provider <id> --model <m> --max-calls <n> --timeout-seconds <n> | --clear]: the
+ * settings a Contributor review uses in a repository without AI-review settings (core/semantic-contributor), the same
+ * entry the Providers and keys screen edits. Without a flag it shows them.
+ */
+function contributorAction(ctx: CommandContext, extra: string | undefined, header: Record<string, unknown>): number {
+  const env = process.env;
+  const usage = (code: string, message: string): number => reportError(ctx, ctx.json, code, message, tc("semopt_assessment_cli_usage"), EXIT_USAGE);
+  if (extra !== undefined) return usage("UNEXPECTED_ARGUMENT", t("providers_unexpected_argument", { name: extra }));
+  for (const f of ["base-url", "key-env", "header", "allow-http"]) if (ctx.options[f] !== undefined) return usage("UNEXPECTED_OPTION", t("providers_unexpected_option", { name: `--${f}`, action: "contributor" }));
+  const str = (flag: string): string | undefined => (typeof ctx.options[flag] === "string" ? (ctx.options[flag] as string) : undefined);
+  const limit = (flag: string): number | null | undefined | "bad" => {
+    const v = str(flag);
+    if (v === undefined) return undefined;
+    if (v === "") return null;
+    return /^[1-9][0-9]{0,5}$/.test(v) ? Number(v) : "bad";
+  };
+  const patch: ContributorPatch = {};
+  if (ctx.options.clear === true) {
+    if (["provider", "model", "max-calls", "timeout-seconds"].some((f) => ctx.options[f] !== undefined)) return usage("UNEXPECTED_OPTION", tc("semopt_assessment_cli_clear_alone"));
+    patch.provider = null;
+  } else {
+    const provider = str("provider");
+    const model = str("model");
+    if (provider !== undefined) patch.provider = provider === "" ? null : provider;
+    if (model !== undefined) patch.model = model === "" ? null : model;
+    for (const [flag, field] of [["max-calls", "maxCalls"], ["timeout-seconds", "timeoutSeconds"]] as const) {
+      const value = limit(flag);
+      if (value === "bad") return usage("INVALID_LIMIT", tc("semopt_assessment_cli_bad_limit", { flag: `--${flag}` }));
+      if (value !== undefined) patch[field] = value;
+    }
+  }
+  const changing = Object.keys(patch).length > 0;
+  try {
+    if (changing) setContributorPreference(patch, env);
+  } catch (error) {
+    if (error instanceof ContributorSettingsError) {
+      return reportError(ctx, ctx.json, "CONTRIBUTOR_SETTINGS_INVALID", tc("semopt_assessment_settings_invalid", { problems: error.problems.join("; ") }), tc("semopt_assessment_settings_invalid_fix"), EXIT_USAGE);
+    }
+    if (error instanceof ProvidersError) return reportError(ctx, ctx.json, error.code, error.message, t(`providers_fix_${error.code.toLowerCase()}`, {}), error.code === "PREFERENCES_WRITE_FAILED" ? EXIT_INTERNAL : EXIT_USAGE);
+    throw error;
+  }
+  const read = readContributorPreference(env);
+  if (ctx.json) {
+    writeJson(ctx, { ...header, status: "OK", exitCode: 0, changed: changing, ...read });
+    return 0;
+  }
+  const p = read.preference;
+  const lines = [
+    p
+      ? tc("semopt_assessment_cli_show", { provider: p.provider, model: p.model ?? "-", maxCalls: p.maxCalls ?? "-", timeout: p.timeoutSeconds ?? "-" })
+      : tc(read.blocked ? "semopt_assessment_cli_blocked" : "semopt_assessment_cli_none"),
+    ...read.problems.map((x) => `  ${x}`),
+  ];
+  ctx.stdout(`${lines.join("\n")}\n`);
+  return 0;
+}
+
 export const command: CommandModule = {
   name: "providers",
   subcommands: ACTIONS,
@@ -95,6 +159,10 @@ export const command: CommandModule = {
     { name: "key-env", type: "string", get description() { return t("providers_option_key_env"); } },
     { name: "header", type: "string", get description() { return t("providers_option_header"); } },
     { name: "allow-http", type: "boolean", get description() { return t("providers_option_allow_http"); } },
+    { name: "provider", type: "string", get description() { return tc("semopt_assessment_cli_provider"); } },
+    { name: "max-calls", type: "string", get description() { return tc("semopt_assessment_cli_max_calls"); } },
+    { name: "timeout-seconds", type: "string", get description() { return tc("semopt_assessment_cli_timeout"); } },
+    { name: "clear", type: "boolean", get description() { return tc("semopt_assessment_cli_clear"); } },
   ],
   async run(ctx: CommandContext) {
     const header = (action: Action): Record<string, unknown> => ({ schemaVersion: 1, tool: "jgates", version: ctx.version, command: `providers ${action}` });
@@ -114,6 +182,8 @@ export const command: CommandModule = {
     if (!ACTIONS.includes(action as Action)) return fail("UNKNOWN_ACTION", "providers_unknown_action", { name: action ?? "" });
     const env = process.env;
     const flags = ["base-url", "model", "key-env", "header", "allow-http"].filter((f) => ctx.options[f] !== undefined);
+    const contributorOnly = CONTRIBUTOR_FLAGS.filter((f) => ctx.options[f] !== undefined);
+    if (action !== "contributor" && contributorOnly.length > 0) return fail("UNEXPECTED_OPTION", "providers_unexpected_option", { name: `--${contributorOnly[0]}`, action: action as string });
 
     if (action === "list") {
       if (name !== undefined) return fail("UNEXPECTED_ARGUMENT", "providers_unexpected_argument", { name });
@@ -135,6 +205,8 @@ export const command: CommandModule = {
       }
       return 0;
     }
+
+    if (action === "contributor") return contributorAction(ctx, name, header("contributor"));
 
     if (name === undefined) return fail("MISSING_NAME", "providers_missing_name", { action: action as string });
     if (extra.length > 0) return fail("UNEXPECTED_ARGUMENT", "providers_unexpected_argument", { name: extra[0] ?? "" });

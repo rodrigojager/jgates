@@ -69,7 +69,7 @@ test("a finding a reproduction confirmed is confirmed in the detail view, the fi
   const repro = "sem_20261101T110000Z_aaaa0002";
   writeRun(ws, seed, {
     startedAt: "2026-11-01T10:00:00.000Z",
-    findings: [{ severity: "important", confirmation: "needs-validation", category: "injection", message: `${FINDING_TITLE}: the id is concatenated`, path: "app.js", line: 1 }],
+    findings: [{ candidateId: "C1", severity: "important", confirmation: "needs-validation", category: "injection", message: `${FINDING_TITLE}: the id is concatenated`, path: "app.js", line: 1 }],
     candidates: [{ id: "C1", status: "needs-validation", title: FINDING_TITLE, path: "app.js", line: 1 }],
   });
   const reproDir = writeRun(ws, repro, { methods: ["confirm-by-reproduction"], startedAt: "2026-11-01T11:00:00.000Z", decision: "passed" });

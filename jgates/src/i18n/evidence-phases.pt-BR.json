@@ -1,0 +1,16 @@
+{
+  "semev_evidence_title": "Evidências da revisão",
+  "semev_evidence_lead": "O que cada fase produziu, a partir dos registros da revisão. Cada cartão de fase acima abre a sua parte.",
+  "semev_section_unavailable": "Indisponível nesta revisão: {reason}",
+  "semev_section_unavailable_next": "O restante do relatório está completo. Abra a revisão de novo mais tarde, ou rode-a outra vez se os registros foram removidos.",
+  "semev_evidence_failed": "Não foi possível ler as evidências desta revisão. O veredito e os achados acima estão completos; recarregue a página para tentar de novo.",
+  "semev_unlinked": "Sem vínculo com um candidato da revisão: este achado não tem evidência própria.",
+  "semev_card_open": "Abrir o que esta fase produziu",
+  "semev_detail_label": "O que a cópia inclui",
+  "semev_detail_concise": "Cópia concisa",
+  "semev_detail_detailed": "Cópia detalhada",
+  "semev_detail_hint": "A cópia concisa conta as evidências de cada fase; a cópia detalhada lista cada registro.",
+  "semev_option_detail": "Quanto das evidências da revisão o relatório inclui: concise (o padrão) ou detailed.",
+  "semev_bad_detail": "Detalhe desconhecido \"{value}\".",
+  "semev_bad_detail_fix": "Use --detail concise ou --detail detailed."
+}

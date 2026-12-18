@@ -1,0 +1,22 @@
+{
+  "semev_coverage_title": "What the review did not cover",
+  "semev_coverage_units": "{count} of {of} units examined",
+  "semev_coverage_files": "{count} of {of} files read",
+  "semev_coverage_gaps": "{count, plural, =0 {No coverage gap} one {# coverage gap} other {# coverage gaps}}",
+  "semev_coverage_line_units": "{examined} of {total} units examined; {read} of {due} files read.",
+  "semev_coverage_line_files": "{read} of {due} files read.",
+  "semev_coverage_stopped": "The budget stopped this review before it finished: what it found is not a result.",
+  "semev_coverage_unfinished": "This review did not finish: what it found is not a result.",
+  "semev_coverage_gaps_line": "{count, plural, =0 {No coverage gap.} one {# coverage gap.} other {# coverage gaps.}}",
+  "semev_coverage_absent_line": "{count, plural, one {# path in scope is} other {# paths in scope are}} not held by the checkout; nothing was read there.",
+  "semev_coverage_absent_unfinished": "left unfinished: {methods}",
+  "semev_coverage_absent_outside": "outside what {methods} examines",
+  "semev_coverage_absent_more": "and {count} more",
+  "semev_coverage_kind_lfs_pointer": "Git LFS pointer",
+  "semev_coverage_kind_submodule": "submodule",
+  "semev_coverage_kind_sparse": "left out by the sparse checkout",
+  "semev_coverage_kind_link": "link, not followed",
+  "semev_coverage_not_run_line": "{count, plural, one {# finding calls} other {# findings call}} for a variant search that did not run:",
+  "semev_coverage_not_run_not_selected": "variant search not run: the variant analysis method was not selected",
+  "semev_coverage_not_run_over_budget": "variant search not run: the variant analysis budget ran out first"
+}

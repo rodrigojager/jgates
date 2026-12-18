@@ -1,0 +1,9 @@
+{
+  "git_refused_foreign_worktree": "JGates runs no git on the repository at {root}: its core.worktree setting points git at another directory ({worktree}), where a git command could read or change files outside the workspace.",
+  "git_refused_foreign_worktree_fix": "If you did not set core.worktree on purpose, remove it (in {root}, run: git config --unset core.worktree), then try again.",
+  "git_refused_too_old": "Git {version} is too old for JGates: reading a repository without starting the programs it names needs git 2.45 or later, so JGates runs no git on it.",
+  "git_refused_too_old_unknown": "The git JGates found did not report a version it can check: reading a repository without starting the programs it names needs git 2.45 or later, so JGates runs no git on it.",
+  "git_refused_too_old_fix": "Install git 2.45 or later (or set JGATES_GIT to one), then try again.",
+  "git_refused_unreadable": "JGates runs no git on this repository because it cannot tell which programs the repository names: {detail}.",
+  "git_refused_unreadable_fix": "In {dir}, run git config --list: git names the file and the line it cannot read. Correct them, then try again."
+}

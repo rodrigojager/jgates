@@ -9,6 +9,7 @@ import { readDepsState } from "../../deps/state.js";
 import { DEPENDENCIES_NOT_PREPARED, TEST_RECIPES, TEST_RUNNER_NOT_SUPPORTED, type TestRunnerId } from "../../regressions/runner.js";
 import type { ModuleApplicabilityInput } from "../../semantic-executor/index.js";
 import { isObj, list, priorSemanticRuns, str, strings } from "../complementary/shared.js";
+import { controlsOf, type Controls } from "../../semantic-evidence/controls.js";
 
 /** The methods whose findings are never re-examined: they do not read source code, or they are this method itself. */
 export const INELIGIBLE_SEED_METHODS: ReadonlySet<string> = new Set(["supply-chain-assessment", "post-patch-validation", "confirm-by-reproduction", "dependency-deployment"]);
@@ -36,6 +37,8 @@ export interface ReproductionSeed {
   /** The earlier verdict's reason (why it stayed needs-validation). */
   validation: { reason: string } | null;
   runner: TestRunnerId;
+  /** The controls the earlier challenge recorded for the finding; null when it recorded none. */
+  controls: Controls | null;
 }
 
 /** A finding that is not reproduced, with the reason code. */
@@ -177,6 +180,7 @@ export function collectSeeds(
       validationPlan: local || deployment ? { ...(local ? { local } : {}), ...(deployment ? { deployment } : {}) } : null,
       validation: validation ? { reason: validation } : null,
       runner: runner.runner,
+      controls: controlsOf({ details }),
     });
   }
   if (seeds.length === 0) {

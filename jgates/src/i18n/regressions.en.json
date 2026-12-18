@@ -54,12 +54,11 @@
   "regressions_text_tampered": "changed since recorded",
   "regressions_text_validation": "Validation{where}: {outcome} ({pass}/{total} passed).",
   "regressions_text_not_executed": "Not executed: {reason}",
-  "regressions_text_detects": "It fails on the current source: it shows the defect now.",
-  "regressions_text_passes_now": "It passes on the current source: it guards against the defect coming back.",
   "regressions_text_incorporated": "Incorporated {ref} as the Quality check {tool}. Written:",
   "regressions_text_next": "A Quality run (jgates run) now executes it with no model call.",
   "regressions_text_where_container": " in a container of the tools image ({image}, no network, read-only tree, user {user})",
   "regressions_text_where_in_image": " inside the tools image",
   "regressions_text_runtime_missing": "The test was not run: {code}. Tests never run as host processes.",
-  "regressions_text_dependencies_not_prepared": "The workspace's dependencies are not prepared, so a test that needs a package cannot load it: run jgates deps prepare (or use the prepare dependencies action) and validate again."
+  "regressions_text_dependencies_not_prepared": "The workspace's dependencies are not prepared, so a test that needs a package cannot load it: run jgates deps prepare (or use the prepare dependencies action) and validate again.",
+  "regressions_text_attempt": "Attempt {attempt} recorded with the review's observations."
 }

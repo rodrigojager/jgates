@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -40,12 +41,32 @@ const DUE = ["pkg/version.py", "pyproject.toml", "requirements.txt"];
 const OUTSIDE = [".gitignore", "README.md", "cspell.json", "pkg/__init__.py"];
 const gapsOf = (investigation, code) => investigation.coverage.gaps.filter((g) => g.code === code).map((g) => g.path).sort();
 const stageOf = (investigation, id) => investigation.stages.find((s) => s.id === id);
+const source = await load("core/semantic-modules/cloudflare/source.js");
+const { loadMapping } = await load("core/coverage/asvs/mapping.js");
+
+// The blocks of the earlier pin (c1c8a8c, 2026-09-14), by file: every reference must stay valid at the new pin.
+const EARLIER_PIN = {
+  "AI-AND-LLM.md": ["Core discipline","Context, retrieval, and memory attack classes","Indirect injection through retrieved or ingested content","Cross-session or cross-tenant context bleed","Persistent memory poisoning","Prompt role and provenance confusion","Tool and action attack classes","Tool-argument injection into a downstream sink","Excessive agency and confused-deputy authority","Action-confirmation and approval binding","Tool-schema and dispatcher disagreement","Unbounded delegated action loops","MCP and sub-agent trust classes","Sub-agent and MCP trust inheritance","MCP server and tool identity confusion","MCP metadata and schema as policy","Output and disclosure attack classes","Insecure output rendering","Sensitive context extraction","Universal moves","Validation rules"],
+  "ATTACK-CLASSES.md": ["Injection","Access control","Resource and file handling","Cryptography and secrets","Business logic","Feature abuse and data leakage","Chained vulnerabilities and trust boundaries","Wildcard","Obvious things"],
+  "CLIENT-SIDE.md": ["Core discipline","DOM and object-state attack classes","DOM-based XSS","DOM clobbering","Prototype pollution and gadget chain","Cross-origin messaging and network attack classes","`postMessage` origin and source trust","Cross-site WebSocket request use","Credentialed CORS trust","Service-worker and browser-storage attack classes","Service-worker registration and scope takeover","Service-worker cache and identity confusion","Browser-storage disclosure and stale authorization","Cross-context storage and broadcast confusion","Cross-site information leak classes","XS-Leaks and cross-origin state oracles","Window and opener state disclosure","UI-redress and navigation attack classes","Clickjacking","Client-side navigation confusion","Universal moves","Validation rules"],
+  "CLOUD-AND-DEPLOYMENT.md": ["Core discipline","Workload identity and IAM attack classes","Workload identity overreach","Cross-account or cross-tenant role confusion","Application authorization delegated to cloud metadata","Ingress, network, and control-plane attack classes","Unexpected service or management-plane reachability","Trusted-proxy and mesh identity bypass","Metadata and internal-service reachability","Container and orchestration attack classes","Host or control-plane capability exposure","Admission and policy path inconsistency","Namespace and label trust confusion","Configuration and secret lifecycle attack classes","Security-control precedence drift","Secret exposure across workload boundaries","Credential renewal and outage fallback","Managed storage, events, and edge attack classes","Object and signed-URL policy confusion","Event-source identity confusion","Edge/runtime boundary mismatch","Universal moves","Validation rules"],
+  "DATA-ISOLATION-AND-LIFECYCLE.md": ["Core discipline","Tenant and object-isolation attack classes","Missing tenant or owner enforcement","Composite-key and namespace collision","Policy and query disagreement","Blob and signed-reference overreach","Derived-data and disclosure attack classes","Search, cache, and index ACL drift","Analytics, logs, traces, and diagnostics as alternate readers","Enumeration and aggregate oracles","Export, backup, restore, and migration attack classes","Export and backup scope expansion","Import and restore authority expansion","Migration default and ownership confusion","Backup and replication boundary drift","Deletion, revocation, and lifecycle attack classes","Soft-delete and tombstone bypass","Stale authorization and derived copy use","Retention and queued-work overrun","Restore reintroduces invalid state","Universal moves","Validation rules"],
+  "DESKTOP-MOBILE-AND-LOCAL-IPC.md": ["Core discipline","Deep-link, callback, and navigation attack classes","Custom-scheme and deep-link ambiguity","App and account handoff confusion","File-open and intent authority confusion","Webview and native-bridge attack classes","Navigation-origin to bridge confusion","Over-broad native bridge capabilities","Webview file and universal access","Local IPC and exported-component attack classes","IPC peer-authentication gaps","Claimed principal versus channel identity","Exported service, activity, receiver, or provider overreach","IPC lifecycle and correlation confusion","Privileged-helper and local-file attack classes","Privileged helper as confused deputy","Install, update, and repair path trust","Local file ownership and TOCTOU","Credential-store and local-secret boundary mismatch","Application-state and device-lifecycle attack classes","Account switch, logout, and device restore leakage","Pending-action and user-presence confusion","Universal moves","Validation rules"],
+  "MEMORY-SAFETY-AND-BINARY.md": ["Core discipline","Bounds, integer, and representation attack classes","Out-of-bounds read or write","Integer overflow, underflow, truncation, and signedness","Unit and pointer-depth confusion","Uninitialized or partially initialized data","Lifetime, type, and concurrency attack classes","Use-after-free, stale view, and double free","Type confusion and invalid downcast","Reference-count and ownership races","Shared-state races and TOCTOU","Lock-order, deadlock, and starvation","FFI and ABI attack classes","Pointer-length and ownership contract mismatch","Layout, alignment, and enum disagreement","Unwind, exception, and thread-affinity violations","Binary loading and runtime attack classes","Library, plugin, and executable search-order trust","Missing artifact identity or signature binding","Malformed binary metadata and relocation handling","JIT and generated-code consistency","Unload, reload, and teardown safety","Kernel and privileged-interface attack classes","User-copy bounds and repeated reads","Privileged object lifecycle and dispatch consistency","Under-authorized powerful interfaces","Universal moves","Validation rules"],
+  "PROTOCOLS-RPC-AND-MESSAGING.md": ["Core discipline","Framing, schema, and interpretation attack classes","Message boundary and canonicalization disagreement","Union, enum, and default confusion","Envelope and payload identity mismatch","RPC identity and authorization attack classes","Interceptor and method-path inconsistency","Peer identity to application-principal confusion","Per-item and streaming authorization gaps","Callback and reply-correlation confusion","Broker and queue isolation attack classes","Topic, routing-key, and subscription scope gaps","Dead-letter, retry, and diagnostic disclosure","Untrusted producer treated as control plane","Replay, ordering, and transaction attack classes","Duplicate delivery and idempotency gaps","Out-of-order and stale message acceptance","Acknowledgment/commit ordering defects","Partial multi-consumer transitions","Universal moves","Validation rules"],
+  "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md": ["Core discipline","Computational amplification attack classes","Superlinear parsing, matching, or evaluation","Decompression and representation amplification","Database and downstream query amplification","Resource accumulation attack classes","Unbounded buffering and cardinality","File descriptor, handle, and temporary-resource leaks","Detached work after cancellation","Quota and scheduling attack classes","Pre-authentication work imbalance","Quota-accounting scope and reset gaps","Worker, pool, and priority starvation","Failure and recovery attack classes","Reachable fatal error or deadlock","Retry storm and fail-open amplification","Poison-record and head-of-line blocking","Unsafe recovery and capacity rollback","Universal moves","Validation rules"],
+  "SUPPLY-CHAIN-AND-RELEASE.md": ["Core discipline","Dependency and build-input attack classes","Dependency source and namespace confusion","Mutable and unbound build inputs","Generated-source and codegen provenance gaps","Build-context inclusion","CI and automation attack classes","Untrusted code in a privileged workflow","Workflow command and expression confusion","Cache, artifact, and workspace trust mixing","Automation identity overreach","Release and update attack classes","Build-to-promotion substitution","Release authorization and signing-policy gaps","Update metadata and rollback confusion","Plugin and extension trust expansion","Universal moves","Validation rules"],
+  "WEB-PROTOCOL-AND-AUTH.md": ["Core discipline","HTTP framing and cache attack classes","Request framing and desynchronization","Web cache poisoning through unkeyed input","Cache deception and private-response caching","Host and forwarded-header trust","Response-header injection","Browser-session attack classes","Ordinary CSRF","Session fixation and invalidation","Cookie scope and transport","Federated-identity attack classes","JWT verification and claim binding","OAuth/OIDC request and callback binding","SAML signed-object and assertion binding","MFA, passkey, and account-transition attack classes","MFA enrollment and assurance downgrade","Step-up binding and bypass","WebAuthn and passkey verification","Account linking and identity collision","Password reset and broader recovery","API-key and mTLS attack classes","API-key scope and resource binding","API-key exposure and unsafe transport","mTLS peer and application-identity confusion","Certificate lifecycle fallback","Universal moves","Validation rules"],
+};
+const NEW_PIN = "0f8d276b99c3d6ad50bd37c919d8ee76f92c5ba9";
+const vendoredText = (file) => fs.readFileSync(path.join(VENDOR, "attack-classes", file), "utf8").replace(/\r\n/g, "\n");
 
 test("vendored material: pinned upstream URL, commit SHA and MIT license; the distribution check accepts the pack", () => {
   const record = JSON.parse(fs.readFileSync(path.join(VENDOR, "jgates-pack.json"), "utf8"));
   assert.equal(record.source.url, "https://github.com/cloudflare/security-audit-skill");
   assert.match(record.source.revision, /^[0-9a-f]{40}$/);
   assert.equal(record.source.revision, cf.UPSTREAM.revision, "the module and the record pin the same commit");
+  assert.equal(record.source.revision, NEW_PIN);
   assert.equal(record.spdx, "MIT");
   const license = fs.readFileSync(path.join(VENDOR, "LICENSE"), "utf8");
   assert.match(license, /MIT License/);
@@ -75,6 +96,101 @@ test("vendored blocks: every upstream ordinary class and companion section is ad
   }
   assert.match(v.blocks.get("WEB-PROTOCOL-AND-AUTH.md#Ordinary CSRF").text, /^\*\*Ordinary CSRF\*\*\nA browser sends ambient credentials/);
   for (const p of Object.values(v.prompts)) assert.ok(p.length > 300);
+});
+
+test("new pin: 24 ordinary blocks and 305 companion classes; every block of the earlier pin keeps its reference; text as the file has it", () => {
+  const v = cf.loadVendored();
+  const blocks = [...v.blocks.values()];
+  assert.equal(blocks.filter((b) => b.kind === "ordinary").length, 24);
+  assert.equal(blocks.filter((b) => b.kind === "class").length, 305);
+  for (const [file, names] of Object.entries(EARLIER_PIN)) {
+    for (const name of names) assert.ok(v.blocks.has(`${file}#${name}`), `${file}#${name}`);
+  }
+  // The exact names: "More to check: <topic>" and a parenthetical inside a bold class name.
+  assert.ok(v.blocks.has("ATTACK-CLASSES.md#Absent and uneven controls"));
+  assert.ok(v.blocks.has("ATTACK-CLASSES.md#More to check: API styles"));
+  assert.equal(blocks.filter((b) => b.kind === "ordinary" && b.name.startsWith("More to check: ")).length, 14);
+  const parenthetical = "RESOURCE-EXHAUSTION-AND-AVAILABILITY.md#Cost and spend amplification (new class under Quota and scheduling)";
+  assert.ok(v.blocks.has(parenthetical), parenthetical);
+  assert.equal(blocks.filter((b) => b.kind === "class" && b.name.includes("(")).length, 6);
+  assert.ok(v.blocks.has("AI-AND-LLM.md#More attack classes"));
+  // Coverage ids encode those names losslessly.
+  const refs = { surface: "api", boundary: "caller", subsystem: "billing", attack_class: "Cost and spend amplification (new class under Quota and scheduling)" };
+  const id = cf.coverageId(refs);
+  assert.match(id, /Cost%20and%20spend%20amplification%20%28new%20class%20under%20Quota%20and%20scheduling%29$/);
+  assert.equal(decodeURIComponent(id.split("::")[3]), refs.attack_class);
+  assert.match(cf.coverageId({ ...refs, attack_class: "More to check: API styles" }), /::More%20to%20check%3A%20API%20styles$/);
+  // Each block's text is a slice of its file, routing lines included.
+  for (const b of blocks) assert.ok(vendoredText(b.file).includes(b.text), b.ref);
+  assert.match(v.blocks.get("ATTACK-CLASSES.md#More to check: API styles").text, /\n {2}Signals: serializer, expand, projection, fields, select_related/);
+});
+
+test("routing data: Signals: and Path signals: are read for a file, a section, a class and a bullet", () => {
+  const v = cf.loadVendored();
+  // File: the two lines under a companion's title.
+  const ai = v.companions.find((c) => c.file === "AI-AND-LLM.md");
+  assert.ok(ai.signals.includes("openai") && ai.signals.includes("mcp\\b") && ai.signals.includes("chat\\.completions"), JSON.stringify(ai.signals));
+  assert.deepEqual(ai.pathSignals, ["llm", "prompt", "mcp", "agent", "openai", "anthropic"]);
+  for (const c of v.companions) assert.ok(c.signals.length > 0 && c.pathSignals.length > 0, c.file);
+  const cloud = v.companions.find((c) => c.file === "CLOUD-AND-DEPLOYMENT.md");
+  assert.ok(cloud.pathSignals.includes("\\.tf$"), JSON.stringify(cloud.pathSignals));
+  // Section: the line under an attack-class section heading.
+  assert.deepEqual(v.blocks.get("AI-AND-LLM.md#Context, retrieval, and memory attack classes").signals, ["embedding", "vector", "retriev", "rag", "memory", "chunk"]);
+  assert.deepEqual(v.blocks.get("AI-AND-LLM.md#Core discipline").signals, []);
+  // Class: the line under a class name.
+  assert.deepEqual(v.blocks.get("AI-AND-LLM.md#Model artifact loading and provenance").signals, ["pickle", "torch", "checkpoint", "safetensors", "from_pretrained", "huggingface"]);
+  assert.deepEqual(v.blocks.get("AI-AND-LLM.md#Indirect injection through retrieved or ingested content").signals, []);
+  // Bullet: the indented lines under each bullet of a "More to check" block, as data of that block.
+  const auth = v.blocks.get("ATTACK-CLASSES.md#More to check: Authentication and identity");
+  assert.deepEqual(auth.signals, ["redirect", "follow_redirects", "authorization", "keepalive", "proxy", "casefold", "normaliz", "nfkc", "unicode", "lowercase"]);
+  assert.deepEqual(auth.pathSignals, []);
+  assert.deepEqual(v.blocks.get("ATTACK-CLASSES.md#Injection").signals, []);
+});
+
+test("routing data: a companion without its two title lines fails the load with the file's name", (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "jgates-cf-vendor-"));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+  fs.cpSync(VENDOR, tmp, { recursive: true });
+  const file = path.join(tmp, "attack-classes", "CLIENT-SIDE.md");
+  const lines = vendoredText("CLIENT-SIDE.md").split("\n");
+  assert.match(lines[1], /^Signals: /);
+  assert.match(lines[2], /^Path signals: /);
+  fs.writeFileSync(file, [lines[0], ...lines.slice(3)].join("\n"));
+  assert.throws(() => cf.loadVendored(tmp), /CLIENT-SIDE\.md/);
+  // A "More to check" bullet without its Signals: line names its block.
+  fs.cpSync(path.join(VENDOR, "attack-classes", "CLIENT-SIDE.md"), file);
+  const ordinary = path.join(tmp, "attack-classes", "ATTACK-CLASSES.md");
+  fs.writeFileSync(ordinary, vendoredText("ATTACK-CLASSES.md").replace("\n  Signals: serializer, expand, projection, fields, select_related", ""));
+  assert.throws(() => cf.loadVendored(tmp), /ATTACK-CLASSES\.md#More to check: API styles/);
+  fs.cpSync(path.join(VENDOR, "attack-classes", "ATTACK-CLASSES.md"), ordinary);
+  assert.equal([...cf.loadVendored(tmp).blocks.values()].filter((b) => b.kind === "class").length, 305);
+  cf.loadVendored();
+});
+
+test("identities: the manifest's pack identity is the computed one; the material hash is another identity", () => {
+  const record = JSON.parse(fs.readFileSync(path.join(VENDOR, "jgates-pack.json"), "utf8"));
+  const identity = source.packIdentity(VENDOR);
+  assert.match(identity, /^sha256:[0-9a-f]{64}$/);
+  assert.equal(record.artifact.sha256, identity);
+  assert.equal(distribution.checkPack(VENDOR).identity, identity);
+  const material = cf.loadVendored().sha256;
+  assert.match(material, /^[0-9a-f]{64}$/);
+  assert.notEqual(`sha256:${material}`, identity, "the material hash covers only the texts a review receives");
+});
+
+test("ASVS mapping: every attack class it names exists at the new pin", () => {
+  const v = cf.loadVendored();
+  const named = [];
+  const walk = (value) => {
+    if (Array.isArray(value)) value.forEach(walk);
+    else if (value && typeof value === "object") {
+      if (value.unit === "semantic-ledger" && typeof value.id === "string") named.push(value.id);
+      Object.values(value).forEach(walk);
+    }
+  };
+  walk(loadMapping().entries);
+  assert.ok(named.length > 0, "the mapping names attack classes");
+  for (const ref of named) assert.ok(v.blocks.has(ref) && v.blocks.get(ref).kind !== "section", `unknown attack class ${ref}`);
 });
 
 test("registration: purpose security plans security-audit and is no longer blocked as unavailable", () => {
@@ -220,6 +336,48 @@ test("prior ledger: a same-source confirmed record is carried to current refutat
     assert.equal(again.details.carried, undefined);
     assert.equal(again.details.reported_by, "hunting");
     assert.equal(third.json("coverage-ledger.json").find((u) => u.attack_class === "Injection").prior_status, "prior_confirmed_changed_source");
+  } finally {
+    ws.cleanup();
+  }
+});
+
+test("prior ledger: a review records its material hash; a baseline planned with other material is not carried and the run says why", async () => {
+  const ws = setupWorkspace("cf-material", FIXTURES.vulnerable);
+  try {
+    const recordOf = (run) => JSON.parse(fs.readFileSync(path.join(run.result.runDir, "evidence", "investigation.json"), "utf8"));
+    const first = await runAudit(ws, { script: fakeAuditor({ coverageId: cf.coverageId }) });
+    assert.equal(first.json("findings.json")[0].verdict, "confirmed");
+    const material = cf.loadVendored().sha256;
+    const recorded = recordOf(first);
+    assert.equal(recorded.module.provenance.vendoredSha256, material, "the review records the hash of the texts it received");
+    assert.equal(recorded.module.provenance.revision, NEW_PIN);
+    assert.equal(recorded.module.version, `3+${NEW_PIN.slice(0, 7)}`, "the module version follows the pin");
+
+    const expectNotCarried = async (baseline) => {
+      const next = await runAudit(ws, { scope: { mode: "full", baseline: baseline.result.runId }, script: fakeAuditor({ coverageId: cf.coverageId }) });
+      const meta = next.json("run-metadata.json");
+      assert.equal(meta.prior_run.state, "missing");
+      assert.equal(meta.prior_run.baselineRunId, baseline.result.runId);
+      assert.match(meta.prior_run.message, /planned with other material/);
+      assert.ok(next.investigation.candidates.every((c) => c.details.carried === undefined && !String(c.details.reported_by ?? "").startsWith("prior:")), JSON.stringify(next.investigation.candidates.map((c) => c.details)));
+      assert.ok(next.json("coverage-ledger.json").every((u) => !/^prior_confirmed/.test(String(u.prior_status ?? ""))), "no prior unit is seeded from the baseline");
+      return next;
+    };
+
+    // A baseline planned with other material: its recorded hash differs.
+    const file = path.join(first.result.runDir, "evidence", "investigation.json");
+    fs.writeFileSync(file, JSON.stringify({ ...recorded, module: { ...recorded.module, provenance: { ...recorded.module.provenance, vendoredSha256: "0".repeat(64) } } }));
+    await expectNotCarried(first);
+
+    // A baseline that records no material hash at all.
+    const { vendoredSha256: _dropped, ...withoutHash } = recorded.module.provenance;
+    fs.writeFileSync(file, JSON.stringify({ ...recorded, module: { ...recorded.module, provenance: withoutHash } }));
+    await expectNotCarried(first);
+
+    // The same material: the baseline is read again.
+    fs.writeFileSync(file, JSON.stringify(recorded));
+    const same = await runAudit(ws, { scope: { mode: "full", baseline: first.result.runId }, script: fakeAuditor({ coverageId: cf.coverageId }) });
+    assert.equal(same.json("run-metadata.json").prior_run.state, "read");
   } finally {
     ws.cleanup();
   }

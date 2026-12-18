@@ -15,15 +15,26 @@
 //   5 Independent record verification          -> verification (validate, one fresh context per retained record) + host reference check
 //   6 Target-neutral report                    -> host reporting (REPORT.md, FINDINGS-DETAIL.md, NEEDS-VALIDATION.md, agent context)
 import type { InvestigationModule } from "../../semantic-executor/index.js";
-import { moduleBrief } from "./brief.js";
+import { estimateTokens } from "../../semantic-executor/budget.js";
+import { blockCatalog, moduleBrief } from "./brief.js";
 import { checkCoveragePass, checkCoveragePlan, checkCritic, checkHunting, checkReconnaissance, checkRefutation, checkVerification, COVERAGE_SHAPE, CRITIC_SHAPE, HUNT_SHAPE, PLAN_SHAPE, RECON_SHAPE, REFUTE_SHAPE, STAGE, VERIFY_SHAPE } from "./checks.js";
 import { COVERAGE_PASS_INSTRUCTIONS } from "./coverage-pass.js";
 import { inAuditFocus, SECURITY_AUDIT_FOCUS } from "./focus.js";
 import { finalizeAudit } from "./report.js";
+import { matchSignals } from "./signals.js";
 import { loadVendored, UPSTREAM, type VendoredMaterial } from "./source.js";
 
 export const SECURITY_AUDIT_METHOD = "security-audit";
 export const SECURITY_AUDIT_MODULE_ID = "security-audit";
+export const SECURITY_AUDIT_CATALOG_TOO_LARGE = "SECURITY_AUDIT_CATALOG_TOO_LARGE";
+/**
+ * The most the block catalog may take of the coverage-planning context, in estimated tokens: a quarter of a 200,000-token
+ * window, leaving the rest to the method's instructions, the reconnaissance facts, the companion guide and the answer.
+ */
+export const PLANNING_CATALOG_TOKENS = 50_000;
+
+export { matchSignals, safePattern, SIGNAL_LIMITS, SIGNAL_SCAN_BOUND, type SignalMatch } from "./signals.js";
+export { blockCatalog } from "./brief.js";
 
 export { UPSTREAM, loadVendored, vendorDir } from "./source.js";
 export { coverageId, encodeRef, validateLedger, QUICK_SUBSYSTEM } from "./ledger.js";
@@ -38,7 +49,9 @@ export function securityAuditModule(material: VendoredMaterial = loadVendored())
   const p = material.prompts;
   return {
     id: SECURITY_AUDIT_MODULE_ID,
-    version: `1+${UPSTREAM.revision.slice(0, 7)}`,
+    // 2: the planning and critic briefs carry the routing-signal marks and the plan records departures from them.
+    // 3: the method rules that need no execution (notes, deployment controls, conditional findings, impact facts).
+    version: `3+${UPSTREAM.revision.slice(0, 7)}`,
     title: "Security audit (Cloudflare baseline)",
     objective: p.objective,
     provenance: { upstream: UPSTREAM.url, revision: UPSTREAM.revision, path: UPSTREAM.path, spdx: UPSTREAM.spdx, vendoredSha256: material.sha256 },
@@ -59,6 +72,26 @@ export function securityAuditModule(material: VendoredMaterial = loadVendored())
       { id: STAGE.refute, label: "Independent refutation", role: "validate", required: true, contexts: "per-candidate", instructions: p.refutation, artifact: { kind: "custom", shape: REFUTE_SHAPE, validate: checkRefutation() } },
       { id: STAGE.verify, label: "Fresh verification", role: "validate", required: true, contexts: "per-candidate", verify: true, instructions: p.verification, artifact: { kind: "custom", shape: VERIFY_SHAPE, validate: checkVerification() } },
     ],
+    // Host work before any context starts: the routing signals matched against the scope, kept in the module inputs for
+    // the planning brief, its check and the critic. A catalog too large for the planning context refuses the review
+    // instead of being cut.
+    applicability: (input) => {
+      const signals = matchSignals(material, input.scope, input.readFile);
+      const tokens = estimateTokens(blockCatalog(material, signals).length);
+      if (tokens > PLANNING_CATALOG_TOKENS) {
+        return {
+          applicable: false,
+          code: SECURITY_AUDIT_CATALOG_TOO_LARGE,
+          missing: "a block catalog that fits the planning context",
+          reason: `the attack-class catalog with the signal marks of this scope is about ${tokens} tokens, more than the ${PLANNING_CATALOG_TOKENS} the coverage-planning context gives it; the catalog is never cut, so narrow the scope`,
+        };
+      }
+      return {
+        applicable: true,
+        inputs: { signals },
+        record: { signals: { files: signals.files.length, blocks: signals.blocks.length, skipped: signals.skipped.length, bound: signals.bound, catalogTokens: tokens } },
+      };
+    },
     brief: (input) => moduleBrief(material, input),
     finalize: (input) => finalizeAudit(input),
   };

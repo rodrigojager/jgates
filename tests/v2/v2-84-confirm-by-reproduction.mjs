@@ -161,9 +161,11 @@ test("V2-84: confirm by reproduction, asked for from the terminal, shows each ne
     assert.equal(doc.seedRun.runId, SEED_RUN);
     assert.deepEqual(Object.fromEntries(doc.findings.map((f) => [f.finding.candidateId, [f.outcome, f.reason]])), { C1: ["reproduced", null], C2: ["attempted", "REPRODUCER_PASSED"], C3: ["attempted", "REPRODUCER_DID_NOT_LOAD"] });
 
-    // Every reproducer ran in a container without network, never on the host.
+    // Every reproducer ran in a container without network, never on the host, and the run's validation step ran the
+    // one proposal (the reproducer of the blocking C1) once more on the reviewed target.
     const containers = R.testContainers(ws);
-    assert.equal(containers.length, 3);
+    assert.equal(containers.length, 4);
+    assert.equal(containers[3].command.at(-1), containers[0].command.at(-1), "the validation step runs the reproducer that reproduced");
     for (const c of containers) {
       assert.equal(c.network, "none");
       assert.equal(c.labels["org.jgates.test-runner"], "pytest");
@@ -199,7 +201,7 @@ test("V2-84: confirm by reproduction, asked for from the terminal, shows each ne
     assert.ok(costAt < one.out.indexOf("Run sem_"), "the cost is printed before the run");
     const secondRun = /Run (sem_[0-9A-Za-z_]+):/.exec(one.out)?.[1];
     assert.ok(secondRun && secondRun !== reproRun, one.out);
-    assert.equal(R.testContainers(ws).length, 4, "one more container, for C2 only");
+    assert.equal(R.testContainers(ws).length, containers.length + 1, "one more container, for C2 only");
 
     // 6. The history and the views the screens read return the same state and the reproduction run.
     const history = run(["semantic", "history", "--cwd", ws.dir, "--json"]);
@@ -226,7 +228,7 @@ test("V2-84: confirm by reproduction, asked for from the terminal, shows each ne
     // 7. The reproducer that reproduced is a regression proposal; only --approve would apply it.
     assert.equal(linked.C1.proposal, `${reproRun}/P1`);
     const proposals = run(["regressions", "list", "--cwd", ws.dir, "--json"]);
-    assert.deepEqual(proposals.doc.proposals.map((p) => [p.ref, p.method, p.file, p.incorporated]), [[`${reproRun}/P1`, METHOD, "test_discount_bound.py", null]]);
+    assert.deepEqual(proposals.doc.inventory.items.map((p) => [p.ref, p.method, p.file, proposals.doc.adoption[p.ref]]), [[`${reproRun}/P1`, METHOD, "test_discount_bound.py", null]]);
     const unapproved = run(["regressions", "incorporate", `${reproRun}/P1`, "--cwd", ws.dir, "--json"]);
     assert.equal(unapproved.code, 3);
     assert.equal(unapproved.doc.code, "APPROVAL_REQUIRED");

@@ -23,7 +23,7 @@ const VERSION = JSON.parse(fs.readFileSync(path.resolve(here, "..", "..", "packa
 
 const IN_IMAGE_JSON = process.env.JGATES_IMAGE_JSON;
 const ALLOWED_RECIPES = ["docker-install", "docker-start", "image-pull", "prepare"];
-const ALLOWED_PREREQUISITES = ["docker-install", "docker-start", "image-pull", "git-trust", "data-prepare", "manual"];
+const ALLOWED_PREREQUISITES = ["docker-install", "docker-start", "image-pull", "git-trust", "git-refused", "data-prepare", "manual"];
 const made = [];
 const tmp = (prefix) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));

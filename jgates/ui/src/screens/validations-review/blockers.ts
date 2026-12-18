@@ -19,7 +19,11 @@ export interface Blocker {
 /** Causes that one download of the tools image of this release fixes: the tools missing, the image absent or of another version. */
 export const TOOLS_DOWNLOAD: ReadonlySet<string> = new Set(["TOOL_MISSING", "IMAGE_MISSING", "IMAGE_VERSION_MISMATCH"]);
 
-const TARGET_CODES = new Set(["PATHS_REQUIRED", "REF_UNKNOWN", "NOT_A_GIT_REPOSITORY", "GIT_UNAVAILABLE", "REFS_NOT_ALLOWED", "PATHS_NOT_ALLOWED", "SNAPSHOT_FAILED"]);
+const TARGET_CODES = new Set([
+  "PATHS_REQUIRED", "REF_UNKNOWN", "NOT_A_GIT_REPOSITORY", "GIT_UNAVAILABLE", "REFS_NOT_ALLOWED", "PATHS_NOT_ALLOWED", "SNAPSHOT_FAILED",
+  // The git guard refused the repository (core/snapshot/git.ts gitProblem): the refusal carries its own next step.
+  "GIT_FOREIGN_WORKTREE", "GIT_TOO_OLD", "GIT_GUARD_UNREADABLE",
+]);
 /** The code a plan item's availability carries for a tool whose version is outside the adapter's range. */
 const VERSION_CODE = "VERSION_OUT_OF_RANGE";
 /**

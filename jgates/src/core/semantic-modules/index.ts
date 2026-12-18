@@ -56,6 +56,15 @@ for (const entry of SEMANTIC_MODULES) {
   }
 }
 
+/**
+ * The module a run of a queue uses instead of the registered one, given the earlier runs of that queue (newest first):
+ * variant analysis seeded from them. null: the registered module (any other method, or no earlier run).
+ */
+export function queuedModule(method: string, earlierRuns: readonly string[]): InvestigationModule | null {
+  if (method !== VARIANT_ANALYSIS_METHOD || earlierRuns.length === 0 || !investigationModuleFor([method])) return null;
+  return variantAnalysisModule({ seedRuns: earlierRuns });
+}
+
 export { investigationModuleFor, registerInvestigationModule, registeredInvestigationModules };
 export * as securityAudit from "./cloudflare/index.js";
 export * as generalReview from "./general-review/index.js";

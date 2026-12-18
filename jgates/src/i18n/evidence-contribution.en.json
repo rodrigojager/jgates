@@ -1,0 +1,18 @@
+{
+  "semev_contribution_title": "Contribution assessment",
+  "semev_contribution_fact": "{count} of {of, plural, one {# finding} other {# findings}} attributed to the change",
+  "semev_contribution_advisory": "Contribution assessment (advisory): it changes neither the verdict nor the decision above. What was not assessed is not approved.",
+  "semev_contribution_ends": "Change from {base} ({baseCommit}) to {head}.",
+  "semev_contribution_dirty": "Local changes that are not committed were laid over the head.",
+  "semev_contribution_counts": "{related, plural, one {# finding} other {# findings}} attributed to the change, {unattributed, plural, one {# finding} other {# findings}} not attributed to it (inherited, moved or undecided), {optional, plural, one {# optional improvement} other {# optional improvements}}.",
+  "semev_contribution_related_list": "Attributed to the change: {refs}",
+  "semev_contribution_unattributed_list": "Not attributed to the change: {refs}",
+  "semev_contribution_optional_list": "Optional, not needed by the change: {refs}",
+  "semev_contribution_notrun_line": "Not run: {what} ({reason}).",
+  "semev_contribution_notrun_project_checks": "the project's own tests, builds and required checks",
+  "semev_contribution_notrun_quality_checks": "the JGates Quality checks",
+  "semev_contribution_notrun_recommended_context": "the related files the context limits kept out",
+  "semev_contribution_reason_standalone": "a contributor assessment runs only the AI review; run them as the project asks before you hand the change over",
+  "semev_contribution_reason_no_quality_run": "no Quality run was attached to this review",
+  "semev_contribution_reason_outside_limits": "raise the context limits of the scope to include them"
+}

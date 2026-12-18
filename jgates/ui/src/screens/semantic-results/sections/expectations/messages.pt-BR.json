@@ -1,0 +1,22 @@
+{
+  "semev_expectations_from": "De {where} · {id}",
+  "semev_expectations_applies": "Vale para {count, plural, one {# arquivo alterado} other {# arquivos alterados}}: {paths}",
+  "semev_expectations_enforced_by": "imposta por {what}",
+  "semev_expectations_not_enforced": "nada a impõe",
+  "semev_expectations_none_next": "Siga os achados da revisão e pergunte aos mantenedores o que o projeto espera antes de entregar a mudança.",
+  "semev_expectations_conflicts_title": "Conflitos ({count})",
+  "semev_expectations_conflicts_hint": "O repositório diz duas coisas diferentes aqui. Nenhuma é sobreposta: pergunte aos mantenedores qual vale.",
+  "semev_expectations_between": "entre {ids}",
+  "semev_expectations_self_title": "Regras que esta mudança edita ({count})",
+  "semev_expectations_self_hint": "Uma mudança não pode se autorizar: a versão da base de cada regra governa esta revisão.",
+  "semev_expectations_self_base": "Linhas que só a base tem",
+  "semev_expectations_self_proposed": "Linhas que só a mudança tem",
+  "semev_expectations_self_empty": "(nenhuma)",
+  "semev_expectations_ignored_title": "Instruções inseguras deixadas de fora ({count})",
+  "semev_expectations_ignored_hint": "O texto delas não é mostrado e não foi entregue à revisão. Abra o arquivo na linha para lê-lo você mesmo.",
+  "semev_expectations_sources_title": "Fontes não lidas por inteiro ({count})",
+  "semev_expectations_omitted_sources": "acima do limite de 50 fontes",
+  "semev_expectations_omitted_bytes": "acima do limite de 256 KiB",
+  "semev_expectations_read_from": "Lido de {sources, plural, one {# fonte} other {# fontes}} na base {base}; nada foi executado.",
+  "semev_expectations_finding": "Expectativas que este achado cita:"
+}

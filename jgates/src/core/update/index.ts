@@ -1,10 +1,13 @@
 // `jgates update`: finds how this JGates was installed, asks the repository for the newest commit of a branch and,
 // when the person agrees, installs it the same way. JGates never checks on its own: the only network access is
-// `git ls-remote` (and the npm install) when the person runs the command.
+// `git ls-remote` (and the npm install) when the person runs the command. The questions to a clone's own repository go
+// through the guarded helper; the one transport call is updateRemoteTags, started in the JGates home folder.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { resolveHome } from "../home/index.js";
+import { resolveGit, runGit } from "../snapshot/git.js";
 
 export type InstallKind = "dependency" | "global" | "clone";
 
@@ -92,10 +95,11 @@ export function describeInstallation(packageDir: string): Installation {
   let dirty = info?.dirty === true;
   if (!commit && kind === "clone") {
     // A clone has no build-info until `npm run prepare`: its git tells the commit.
-    const head = spawnSync("git", ["-C", packageDir, "rev-parse", "HEAD"], { encoding: "utf8", windowsHide: true });
-    if (head.status === 0 && /^[0-9a-f]{40}$/.test(head.stdout.trim())) {
+    const git = resolveGit(process.env);
+    const head = git ? runGit(git, ["rev-parse", "HEAD"], packageDir, process.env) : null;
+    if (git && head && head.status === 0 && /^[0-9a-f]{40}$/.test(head.stdout.trim())) {
       commit = head.stdout.trim();
-      const st = spawnSync("git", ["-C", packageDir, "status", "--porcelain", "--untracked-files=no"], { encoding: "utf8", windowsHide: true });
+      const st = runGit(git, ["status", "--porcelain", "--untracked-files=no"], packageDir, process.env);
       dirty = st.status === 0 && st.stdout.trim() !== "";
     }
   }
@@ -123,6 +127,26 @@ export interface ResolvedRemoteRef {
   commit: string;
 }
 
+/**
+ * The one git call of JGates that uses a transport, and the named exception to the guard (it must reach the network):
+ * `git ls-remote <url> <patterns>` started in the JGates home folder, never in a user's repository, with every inherited
+ * GIT_* variable removed, no terminal prompt, and the repository discovery stopped above that folder.
+ */
+export function updateRemoteTags(git: string, url: string, patterns: readonly string[], env: NodeJS.ProcessEnv = process.env): { status: number | null; stdout: string; stderr: string; error?: Error } {
+  const home = resolveHome({ env });
+  fs.mkdirSync(home, { recursive: true });
+  const clean: NodeJS.ProcessEnv = {};
+  for (const [name, value] of Object.entries(env)) if (!name.toUpperCase().startsWith("GIT_")) clean[name] = value;
+  const r = spawnSync(git, ["ls-remote", "--", url, ...patterns], {
+    cwd: home,
+    encoding: "utf8",
+    timeout: 60_000,
+    env: { ...clean, GIT_TERMINAL_PROMPT: "0", GIT_OPTIONAL_LOCKS: "0", GIT_CEILING_DIRECTORIES: path.dirname(home) },
+    windowsHide: true,
+  });
+  return { status: r.error ? null : r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "", ...(r.error ? { error: r.error } : {}) };
+}
+
 /** Resolves a branch or tag with one remote query, preferring the branch for a bare name. */
 export function resolveRemoteRef(repository: string, ref: string, env: NodeJS.ProcessEnv = process.env): ResolvedRemoteRef {
   if (ref.endsWith("^{}")) throw new UpdateError("REF_NOT_FOUND", ref);
@@ -132,12 +156,9 @@ export function resolveRemoteRef(repository: string, ref: string, env: NodeJS.Pr
   const tagRef = isTag ? ref : `refs/tags/${ref}`;
   const peeledTagRef = `${tagRef}^{}`;
   const patterns = isBranch ? [branchRef] : isTag ? [tagRef, peeledTagRef] : [branchRef, tagRef, peeledTagRef];
-  const r = spawnSync("git", ["ls-remote", repository, ...patterns], {
-    encoding: "utf8",
-    timeout: 60_000,
-    env: { ...env, GIT_TERMINAL_PROMPT: "0" },
-    windowsHide: true,
-  });
+  const git = resolveGit(env);
+  if (!git) throw new UpdateError("GIT_MISSING", "git");
+  const r = updateRemoteTags(git, repository, patterns, env);
   if (r.error && (r.error as NodeJS.ErrnoException).code === "ENOENT") throw new UpdateError("GIT_MISSING", "git");
   if (r.status !== 0) throw new UpdateError("REMOTE_FAILED", (r.stderr || String(r.error ?? "")).trim());
   const rows = r.stdout.split("\n").map((l) => l.trim().split(/\s+/)).filter((p): p is [string, string] => p.length === 2);

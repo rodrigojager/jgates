@@ -20,6 +20,8 @@ export interface RunChoices {
   maxFiles: string;
   maxDepth: string;
   maxBytes: string;
+  /** The run options the person chose, by option ID: only overrides (an option left alone inherits and is not sent). */
+  options: Record<string, string>;
 }
 
 export interface ScopeChoices {
@@ -32,14 +34,16 @@ export interface ScopeChoices {
   exclusions: string;
   base: string;
   target: string;
+  /** A dependent series: one Git reference per line, in order after the base (incremental mode; empty: none). */
+  series: string;
   dirty: DirtyMode;
   dirtyPaths: string;
   /** Reuse prior evidence of the latest Semantic run (after current checks). */
   baseline: boolean;
 }
 
-export const DEFAULT_CHOICES: RunChoices = { methods: ["general-review"], rigor: "standard", maxCalls: "", maxTokens: "", contextPolicy: "strict", maxFiles: "", maxDepth: "", maxBytes: "" };
-export const DEFAULT_SCOPE: ScopeChoices = { mode: "full", subjects: "", subsystems: "", exclusions: "", base: "", target: "", dirty: "none", dirtyPaths: "", baseline: false };
+export const DEFAULT_CHOICES: RunChoices = { methods: ["general-review"], rigor: "standard", maxCalls: "", maxTokens: "", contextPolicy: "strict", maxFiles: "", maxDepth: "", maxBytes: "", options: {} };
+export const DEFAULT_SCOPE: ScopeChoices = { mode: "full", subjects: "", subsystems: "", exclusions: "", base: "", target: "", series: "", dirty: "none", dirtyPaths: "", baseline: false };
 
 const CHOICES_KEY = "jgates.semantic.choices";
 /** The method started only from a finding of an earlier run ("Try to reproduce"), never chosen for a new review. */
@@ -71,9 +75,18 @@ export const readChoices = (): RunChoices => {
   // left the method list is dropped too.
   const methods = Array.isArray(c.methods) ? c.methods.filter((m): m is string => typeof m === "string" && /^[a-z][a-z0-9-]{1,63}$/.test(m) && m !== FINDING_ONLY_METHOD) : [];
   const { purpose: _legacyPurpose, ...rest } = c as RunChoices & { purpose?: unknown };
-  return { ...rest, methods: methods.length > 0 ? methods : DEFAULT_CHOICES.methods };
+  return { ...rest, methods: methods.length > 0 ? methods : DEFAULT_CHOICES.methods, options: overridesOf(c.options) };
 };
 export const writeChoices = (c: RunChoices): void => write(CHOICES_KEY, c);
+
+/** The run option overrides kept in storage: option ID to value, anything else dropped. */
+function overridesOf(raw: unknown): Record<string, string> {
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) return {};
+  return Object.fromEntries(Object.entries(raw as Record<string, unknown>).filter((e): e is [string, string] => /^[a-z][a-z0-9-]{0,63}$/.test(e[0]) && typeof e[1] === "string" && e[1] !== ""));
+}
+
+/** Remembers the run option overrides as the defaults of the next setup, leaving the other kept choices as they are. */
+export const rememberOptions = (options: Record<string, string>): void => writeChoices({ ...readChoices(), options: overridesOf(options) });
 export const readScope = (): ScopeChoices => read(SCOPE_KEY, DEFAULT_SCOPE);
 export const writeScope = (s: ScopeChoices): void => write(SCOPE_KEY, s);
 
@@ -83,12 +96,12 @@ export function semanticScopeOf(request: ValidationRequest, current: ScopeChoice
     case "paths":
       return { ...current, mode: "selected", subjects: request.paths.filter((path) => path !== "").join("\n"), subsystems: "" };
     case "changed":
-      return { ...current, mode: "incremental", base: request.base.trim() || "HEAD", target: "", dirty: "all" };
+      return { ...current, mode: "incremental", base: request.base.trim() || "HEAD", target: "", series: "", dirty: "all" };
     case "last-commit":
-      return { ...current, mode: "incremental", base: "HEAD~1", target: "HEAD" };
+      return { ...current, mode: "incremental", base: "HEAD~1", target: "HEAD", series: "" };
     case "compare":
     case "pr":
-      return { ...current, mode: "incremental", base: request.base.trim(), target: request.head.trim() };
+      return { ...current, mode: "incremental", base: request.base.trim(), target: request.head.trim(), series: "" };
     default:
       return { ...current, mode: "full" };
   }
@@ -112,6 +125,9 @@ const int = (text: string): number | undefined => {
   return Number.isInteger(n) && n >= 0 ? n : undefined;
 };
 
+/** The references of a series, one per line, in order. */
+export const seriesOf = (scope: ScopeChoices): string[] => lines(scope.series);
+
 /** Problems the server would refuse, said before asking it (keys of the setup screen's catalog). */
 export function problemsOf(choices: RunChoices, scope: ScopeChoices): string[] {
   const out: string[] = [];
@@ -121,7 +137,9 @@ export function problemsOf(choices: RunChoices, scope: ScopeChoices): string[] {
   }
   if (scope.mode === "selected" && lines(scope.subjects).length + lines(scope.subsystems).length === 0) out.push("semsetup_problem_subjects");
   if (scope.mode === "incremental" && scope.base.trim() === "") out.push("semsetup_problem_base");
-  if (scope.mode === "incremental" && scope.dirty === "paths" && lines(scope.dirtyPaths).length === 0) out.push("semsetup_problem_dirty");
+  const series = seriesOf(scope);
+  if (scope.mode === "incremental" && series.length === 0 && scope.dirty === "paths" && lines(scope.dirtyPaths).length === 0) out.push("semsetup_problem_dirty");
+  if (scope.mode === "incremental" && series.some((ref) => /\s/.test(ref))) out.push("semsetup_problem_series_lines");
   return out;
 }
 
@@ -145,9 +163,17 @@ export function requestBody(choices: RunChoices, scope: ScopeChoices): Record<st
   }
   if (scope.mode === "incremental") {
     request.base = scope.base.trim();
-    if (scope.target.trim() !== "") request.target = scope.target.trim();
-    request.dirty = scope.dirty === "paths" ? lines(scope.dirtyPaths) : scope.dirty;
+    const series = seriesOf(scope);
+    if (series.length > 0) {
+      // A series is committed work only and ends at its last reference: no target and no uncommitted changes are sent.
+      request.series = series;
+    } else {
+      if (scope.target.trim() !== "") request.target = scope.target.trim();
+      request.dirty = scope.dirty === "paths" ? lines(scope.dirtyPaths) : scope.dirty;
+    }
   }
   if (scope.baseline) request.baseline = "latest";
-  return { methods: choices.methods, rigor: choices.rigor, ...(Object.keys(budget).length > 0 ? { budget } : {}), scope: request };
+  // Only the options the person chose: an option left on "inherit" is not sent, so the server resolves it.
+  const options = overridesOf(choices.options);
+  return { methods: choices.methods, rigor: choices.rigor, ...(Object.keys(budget).length > 0 ? { budget } : {}), ...(Object.keys(options).length > 0 ? { options } : {}), scope: request };
 }

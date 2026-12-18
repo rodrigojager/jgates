@@ -18,12 +18,14 @@ import { contentHash, workspaceId } from "../ids/index.js";
 import { validateGateRecord } from "../gates/schemas.js";
 import { commitSourceIdentity, computeSourceIdentity } from "../gates/source.js";
 import type { ScopeDirtyInput, ScopeEnd, ScopeSpec, ScopeSubject } from "../gates/types.js";
-import { emptyTreeId, gitContext, NOT_TEXT, resolveCommit, resolveComparisonBase } from "../snapshot/index.js";
+import { emptyTreeId, gitContext, guardRefusalOf, NOT_TEXT, resolveCommit, resolveComparisonBase, type GitProblem } from "../snapshot/index.js";
 import { findSemanticRun, listSemanticRuns } from "../semantic/store.js";
 import { isExcluded } from "../../adapters/semantic-gate/mask.js";
 import { translator } from "../../i18n/index.js";
 import { categoriesOf } from "./classify.js";
 import { buildImportGraph, extractorInfo, type ImportGraph } from "./imports.js";
+import { seriesScope } from "./series.js";
+import { absentCode, isShallowClone, type AbsentEntry } from "./absent.js";
 import { checkReuse, globalFingerprint, methodsHash, readScopeLedger, type ReuseCheck } from "./ledger.js";
 import { commitView, diffCommits, dirtyEntries, overlayView, pathKey, posix, sha256, workingTreeView, type DiffEntry, type FileView, type RepoContext } from "./views.js";
 import {
@@ -63,6 +65,8 @@ export interface ResolveScopeOptions {
 const reason = (code: string, params: Record<string, string | number> = {}, via?: string): Reason => ({ code, message: t(`scope_reason_${code.toLowerCase()}`, params), ...(via ? { via } : {}) });
 const blocker = (code: string, params: Record<string, string | number> = {}): ScopeBlocker => ({ code, message: t(`scope_blocker_${code.toLowerCase()}`, params) });
 const warning = (code: string, params: Record<string, string | number> = {}): ScopeBlocker => ({ code, message: t(`scope_warning_${code.toLowerCase()}`, params) });
+/** The git guard's refusal of the repository (snapshot/git.ts), with its reason and its next step. */
+const refusalBlocker = (problem: GitProblem): ScopeBlocker => ({ code: problem.code, message: problem.fix ? `${problem.message} ${problem.fix}` : problem.message });
 const sortByPath = <T extends { path: string }>(xs: T[]): T[] => xs.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
 
 /** The value without its human text (message fields, reason strings), so the scope hash is the same in every language. */
@@ -172,12 +176,16 @@ export function resolveSemanticScope(options: ResolveScopeOptions): SemanticScop
 export function resolveWithWorkspace(options: ResolveScopeOptions): { resolution: SemanticScopeResolution; workspace: ScopeWorkspace | null } {
   const env = options.env ?? process.env;
   const workspacePath = path.resolve(options.workspacePath);
-  const request = options.request ?? {};
+  const asked = options.request ?? {};
+  // A dependent series resolves its references once, here, and the rest resolves the whole series (base → last).
+  const seriesPart = asked.series && asked.series.length > 0 ? seriesScope({ context: gitContext(workspacePath, env), dir: workspacePath, env }, asked) : null;
+  const request = seriesPart?.request ?? asked;
   const mode = request.mode ?? "full";
   const policy: ContextPolicy = request.context?.policy && (CONTEXT_POLICIES as readonly string[]).includes(request.context.policy) ? request.context.policy : "strict";
   const limits = clampLimits(request.context);
   const blockers: ScopeBlocker[] = [];
-  const warnings: ScopeBlocker[] = [];
+  const warnings: ScopeBlocker[] = [...(seriesPart?.warnings ?? [])];
+  blockers.push(...(seriesPart?.blockers ?? []));
   const unknowns: ScopeUnknown[] = [];
   const unknown = (code: ScopeUnknown["code"], p: string, detail: string): void => {
     if (unknowns.length < MAX_UNKNOWNS) unknowns.push({ code, path: p, detail, message: t(`scope_unknown_${code.toLowerCase()}`, { path: p, detail }) });
@@ -211,7 +219,8 @@ export function resolveWithWorkspace(options: ResolveScopeOptions): { resolution
   const excluded = (p: string): string | null => exclusions.find((g) => matchesPath(p, g) || isExcluded(p, [g])) ?? null;
 
   const git = gitContext(workspacePath, env);
-  if (mode === "incremental" && !git.repository) blockers.push(blocker("SCOPE_REQUIRES_GIT"));
+  const refused = guardRefusalOf(git);
+  if (mode === "incremental" && !git.repository) blockers.push(refused ? refusalBlocker(refused) : blocker("SCOPE_REQUIRES_GIT"));
 
   // Subsystems are the layers of .jgates/architecture.yml (their path globs).
   const subjectGlobs: Array<{ subject: ScopeSubject; globs: string[] }> = [];
@@ -240,7 +249,7 @@ export function resolveWithWorkspace(options: ResolveScopeOptions): { resolution
     const ref = request.target;
     const commit = resolveCommit(git, workspacePath, ref, env);
     if (!git.repository || !commit) {
-      blockers.push(blocker("SCOPE_REF_UNRESOLVED", { ref }));
+      blockers.push(refused ? refusalBlocker(refused) : blocker("SCOPE_REF_UNRESOLVED", { ref }));
     } else {
       targetView = commitView(workspacePath, git, commit, env);
       target = { kind: "commit", commit, overlay: [] };
@@ -261,6 +270,8 @@ export function resolveWithWorkspace(options: ResolveScopeOptions): { resolution
       ends = { base: null, target: { ref, commit, sourceId }, dirtyInputs: [], repositoryId };
     }
   } else if (blockers.length === 0 && mode !== "incremental") {
+    // A repository the guard refused is read as a plain folder, and the person is told why.
+    if (refused) warnings.push(refusalBlocker(refused));
     targetView = workingTreeView(workspacePath, git, env);
     let sourceId: string | null = null;
     let repositoryId: string | null = null;
@@ -591,6 +602,13 @@ export function resolveWithWorkspace(options: ResolveScopeOptions): { resolution
     matches = head === target.commit && workingDirty !== null && read.every((p) => !workingDirty!.has(pathKey(p)) || overlayKeys.has(pathKey(p)));
   }
 
+  // 10. Code in scope the checkout does not hold (absent.ts), and a shallow clone as a note.
+  const repository = git.repository ? { git: git as RepoContext, dir: workspacePath, env } : null;
+  const changedKeys = new Set(changes.flatMap((c) => [c.path, ...(c.previousPath ? [c.previousPath] : [])]).map(pathKey));
+  const inScope = (p: string): boolean => !excluded(p) && (mode === "full" || (mode === "selected" ? inSubjects(p) : changedKeys.has(pathKey(p))));
+  const absent = absentCode(tv, repository).filter((e) => inScope(e.path));
+  if (repository && isShallowClone(repository)) warnings.push(warning("SCOPE_SHALLOW_CLONE"));
+
   return {
     resolution: finish({
       target,
@@ -607,6 +625,7 @@ export function resolveWithWorkspace(options: ResolveScopeOptions): { resolution
       matches,
       baselineCode,
       baselineRunId,
+      absent,
     }),
     workspace: { target: tv, base: baseView, graph },
   };
@@ -626,6 +645,7 @@ export function resolveWithWorkspace(options: ResolveScopeOptions): { resolution
     matches: boolean;
     baselineCode: string | null;
     baselineRunId?: string | null;
+    absent?: AbsentEntry[];
   }
 
   function finish(input: FinishInput): SemanticScopeResolution {
@@ -716,7 +736,13 @@ export function resolveWithWorkspace(options: ResolveScopeOptions): { resolution
       },
       workingTreeMatchesTarget: input.matches,
     };
-    return { schemaVersion: 1, scopeHash: contentHash({ v: 1, ...(withoutText(body) as object) }), ...body, blockers: [...blockers], warnings: [...warnings] };
+    // A series adds its commits to the hash (not the names typed for them): the same commits are the same scope.
+    const series = seriesPart?.series ?? null;
+    const seriesIdentity = series ? { series: series.commits.map((c) => c.commit) } : {};
+    // Code the checkout does not hold is part of what was resolved; a scope without any keeps its earlier hash.
+    const absent = input.absent ?? [];
+    const absentIdentity = absent.length > 0 ? { absent: absent.map((e) => [e.path, e.kind]) } : {};
+    return { schemaVersion: 1, scopeHash: contentHash({ v: 1, ...(withoutText(body) as object), ...seriesIdentity, ...absentIdentity }), ...body, ...(series ? { series } : {}), absent, blockers: [...blockers], warnings: [...warnings] };
   }
 }
 

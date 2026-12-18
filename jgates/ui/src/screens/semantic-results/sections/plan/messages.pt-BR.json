@@ -1,0 +1,18 @@
+{
+  "semev_plan_key": "garantia {key}",
+  "semev_plan_uncertain_label": "Incerta",
+  "semev_plan_actor": "Quem age",
+  "semev_plan_trigger": "Gatilho",
+  "semev_plan_prior": "Estado anterior",
+  "semev_plan_forbidden_label": "Nunca pode acontecer",
+  "semev_plan_refuted_by": "Refutada por",
+  "semev_plan_classes_label": "Classes de falha desta garantia",
+  "semev_plan_challenges_label": "Contestações dos candidatos que citam esta garantia",
+  "semev_plan_gap_state_omitted": "Sem resposta",
+  "semev_plan_gap_state_dropped": "Malformada",
+  "semev_plan_gap_candidate": "candidato {candidate}",
+  "semev_plan_gaps_next": "Execute a revisão de novo para fazê-las outra vez.",
+  "semev_plan_run": "Revisão {run}",
+  "semev_plan_empty": "O planejamento não declarou garantias nesta revisão. As perguntas que ficaram sem resposta estão listadas abaixo; execute a revisão de novo para fazê-las outra vez.",
+  "semev_plan_finding": "Garantia que ele quebra:"
+}

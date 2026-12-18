@@ -1,0 +1,18 @@
+{
+  "semev_patch_verified_correction": "Correção verificada",
+  "semev_patch_not_closed": "Fechamento não demonstrado",
+  "semev_patch_untitled": "Proposta sem título",
+  "semev_patch_proposal": "Proposta {proposal} da revisão {run}, a mais recente de {checks, plural, one {# verificação} other {# verificações}}",
+  "semev_patch_execution": "O que rodou",
+  "semev_patch_interpretation": "O que isso mostra",
+  "semev_patch_end_before": "Antes da correção",
+  "semev_patch_end_after": "Depois da correção",
+  "semev_patch_end_ids": "{commit} · tentativa {attempt}",
+  "semev_patch_ran_passed": "passou",
+  "semev_patch_ran_failed": "falhou",
+  "semev_patch_ran_skipped": "pulado",
+  "semev_patch_ran_todo": "a fazer",
+  "semev_patch_no_cases": "Nenhum caso foi relatado ({code}).",
+  "semev_patch_open_title": "Perguntas em aberto",
+  "semev_patch_finding": "Verificação de correção:"
+}

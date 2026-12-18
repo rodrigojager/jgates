@@ -14,9 +14,10 @@ type Catalog = Record<string, string>;
 // A new screen brings its own messages.pt-BR.json and messages.en.json and edits no shared file. Keys are global, so a screen
 // prefixes its keys with its own name (plan_title, run_state...); a repeated key is reported by duplicateKeys() and fails the
 // i18n test. Both languages are bundled; the language is picked at each call (see locale.ts).
-//  - src/i18n/semantic-report.<locale>.json (the server's folder): the words of a Semantic final report, which the
-//    terminal says too (`jgates semantic report`); one file for both, so they never differ.
-const folderCatalogs = import.meta.glob<Catalog>(["../screens/**/messages.{pt-BR,en}.json", "../components/messages.{pt-BR,en}.json", "../../../src/i18n/semantic-report.{pt-BR,en}.json"], {
+//  - src/i18n/{semantic-report,run-options,evidence-*}.<locale>.json (the server's folder): the words of a Semantic
+//    final report, of the run options and of the evidence of a review, which the terminal says too (`jgates semantic
+//    report`); one file for both, so they never differ.
+const folderCatalogs = import.meta.glob<Catalog>(["../screens/**/messages.{pt-BR,en}.json", "../components/messages.{pt-BR,en}.json", "../../../src/i18n/{semantic-report,run-options,evidence-*}.{pt-BR,en}.json"], {
   eager: true,
   import: "default",
 });

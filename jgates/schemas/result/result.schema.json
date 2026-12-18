@@ -657,6 +657,23 @@
         "schemaVersion": { "const": 1 },
         "enforcement": { "enum": ["advisory"] },
         "methods": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+        "effectiveOptions": {
+          "type": "array",
+          "description": "The value of every run option the review used and where it came from: the policy, the request, the project's default or the option's default.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "value", "origin", "locked", "allowed", "notApplied"],
+            "properties": {
+              "id": { "type": "string", "minLength": 1 },
+              "value": { "type": "string", "minLength": 1 },
+              "origin": { "enum": ["policy", "request", "project", "default"] },
+              "locked": { "type": ["string", "null"] },
+              "allowed": { "type": "array", "items": { "type": "string" } },
+              "notApplied": { "type": ["string", "null"], "description": "The policy values of this option accepted and not applied because they would make the review less strict, in one sentence (null: none)." }
+            }
+          }
+        },
         "outcome": {
           "type": ["object", "null"],
           "description": "The outcome of the review, with the shape of $.semantic.",
@@ -1284,6 +1301,10 @@
         "component": {
           "type": "string",
           "description": "Component attributed from the run inventory."
+        },
+        "candidateId": {
+          "type": "string",
+          "description": "A Semantic finding: the candidate of the run's investigation it concludes."
         },
         "nativeFingerprint": {
           "type": "string",

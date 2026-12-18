@@ -1,0 +1,19 @@
+{
+  "semev_properties_key": "invariante {id}",
+  "semev_properties_proposal": "teste proposto {proposal}",
+  "semev_properties_domain": "Domínio:",
+  "semev_properties_actors_label": "Atores",
+  "semev_properties_steps_label": "Passos da sequência, em ordem",
+  "semev_properties_minimal_label": "Contraexemplo mínimo",
+  "semev_properties_smallest_label": "Menor contraexemplo conhecido",
+  "semev_properties_ce_steps": "Passos que quebram a invariante",
+  "semev_properties_neighbour_label": "Sequência vizinha válida",
+  "semev_properties_neighbour_steps": "Passos que mantêm a invariante",
+  "semev_properties_seed": "Semente: {seed}",
+  "semev_properties_unknown_next": "Rode a revisão de novo para que a sequência seja declarada dentro dos limites.",
+  "semev_properties_run": "Revisão {run}",
+  "semev_properties_empty": "O raciocínio de propriedades não declarou nenhuma invariante nesta revisão. Os alvos não cobertos aparecem na cobertura; rode a revisão de novo para perguntar outra vez.",
+  "semev_properties_finding": "Da invariante {id}",
+  "semev_properties_finding_steps": "passos do contraexemplo {steps}",
+  "semev_properties_finding_minimal": "contraexemplo mínimo, passos {steps}"
+}

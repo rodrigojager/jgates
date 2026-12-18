@@ -129,7 +129,7 @@ test("V2-31: the Semantic/AI area has its own screens and runs, and Quality masc
     assert.equal(report.report.decision, "passed", JSON.stringify(result.summary));
     const investigationFile = path.join(runDir, "evidence", "investigation.json");
     const investigation = result.semanticRun.outcome?.investigation ?? (fs.existsSync(investigationFile) ? JSON.parse(fs.readFileSync(investigationFile, "utf8")) : null);
-    const moduleStages = (investigation?.stages ?? []).map((s) => ({ id: `${investigation.module.id}/${s.id}`, state: s.state, role: s.role }));
+    const moduleStages = (investigation?.stages ?? []).map((s) => ({ id: `${investigation.module.id}/${s.id}`, state: s.state }));
     assert.ok(moduleStages.length > 0, "the review ran as an investigation with stages");
     const expected = [
       ...result.stages.filter((s) => s.id !== "semantic-review").map((s) => ({ id: s.id, state: s.state })),
@@ -140,7 +140,7 @@ test("V2-31: the Semantic/AI area has its own screens and runs, and Quality masc
     assert.equal(snapshot.running, false);
     assert.equal(snapshot.cancelled, false);
     for (const view of snapshot.mascots) {
-      const owned = expected.filter((s) => mascotForStage(s) === view.mascot);
+      const owned = expected.filter((s) => mascotForStage(s.id) === view.mascot);
       assert.deepEqual(view.stages.map((s) => s.id).sort(), owned.map((s) => s.id).sort(), `${view.mascot}: the stages it owns`);
       // A phase with no stage of its own did not happen (incomplete), except the host phases (structured output,
       // reporting), which JGates does after the model stages: done when every stage of the run completed.

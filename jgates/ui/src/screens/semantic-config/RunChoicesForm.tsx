@@ -116,6 +116,112 @@ export interface SemanticOptions {
   ready: boolean;
   blockers: Array<{ code: string; message: string }>;
   latestQualityRun: string | null;
+  /** Every run option with what a review of this workspace inherits (absent from an older server). */
+  runOptions?: RunOptionView[];
+}
+
+export type RunOptionOrigin = "policy" | "request" | "project" | "default";
+
+/** A run option as GET /api/semantic/options gives it: its spec, and the value a request that sends nothing gets. */
+export interface RunOptionView {
+  id: string;
+  flag: string;
+  values: string[];
+  saved: boolean;
+  value: string;
+  origin: RunOptionOrigin;
+  /** Why the policy fixes the value (null: the person may choose among `allowed`). */
+  locked: string | null;
+  allowed: string[];
+}
+
+/** The value of a run option in effect, with its origin (the preview, the result, the history). */
+export interface EffectiveRunOption {
+  id: string;
+  value: string;
+  origin: string;
+  /** Why the policy fixes the value; absent where a run's record is read back (the history). */
+  locked?: string | null;
+  /** What of the policy was accepted and not applied because it would make the review less strict (null: nothing). */
+  notApplied?: string | null;
+}
+
+/** The name of a run option and of one of its values in the reader's language. */
+export const runOptionLabel = (id: string): string => tOr(`semopt_${id}_label`, id);
+export const runOptionValueLabel = (id: string, value: string): string => tOr(`semopt_${id}_${value}`, value);
+export const runOptionOrigin = (origin: string): string => tOr(`semopt_origin_${origin}`, origin);
+
+/** Each run option in effect as a row of a key-value list (the preview, the result and the history say the same). */
+export function EffectiveRunOptions({ options, testPrefix }: { options: EffectiveRunOption[]; testPrefix: string }) {
+  return (
+    <>
+      {options.map((o) => (
+        <div key={o.id} style={{ display: "contents" }}>
+          <dt>{runOptionLabel(o.id)}</dt>
+          <dd data-testid={`${testPrefix}-${o.id}`} data-value={o.value} data-origin={o.origin}>
+            {t("semopt_effective_value", { value: runOptionValueLabel(o.id, o.value), origin: runOptionOrigin(o.origin) })}
+            {o.locked ? <span className="small muted"> · {o.locked}</span> : null}
+            {o.notApplied ? (
+              <span className="small muted" data-testid={`${testPrefix}-${o.id}-not-applied`}>
+                {" "}
+                · {o.notApplied}
+              </span>
+            ) : null}
+          </dd>
+        </div>
+      ))}
+    </>
+  );
+}
+
+/**
+ * One labeled choice per run option. The first value is "inherit", which sends nothing (the server resolves the
+ * policy, the project's default or the option's default); any other value is an override of this review. A value the
+ * policy fixes is shown with its reason, and stays open while the policy allows a stricter value.
+ */
+export function RunOptionsField({ specs, chosen, onChange }: { specs: RunOptionView[]; chosen: Record<string, string>; onChange: (next: Record<string, string>) => void }) {
+  if (specs.length === 0) return null;
+  const set = (id: string, value: string) => {
+    const { [id]: _previous, ...rest } = chosen;
+    onChange(value === "" ? rest : { ...rest, [id]: value });
+  };
+  return (
+    <fieldset className="stack" style={{ gap: 8, border: 0, padding: 0, margin: 0 }} data-testid="semcfg-run-options">
+      <legend>
+        <strong>{t("semopt_title")}</strong>
+      </legend>
+      <p className="small muted">{t("semopt_lead")}</p>
+      {specs.map((spec) => {
+        const selectId = `semcfg-option-${spec.id}`;
+        const current = chosen[spec.id] ?? "";
+        // A kept choice the policy no longer allows stays visible, so the person sees what the preview refuses.
+        const values = [...spec.allowed, ...(current !== "" && !spec.allowed.includes(current) ? [current] : [])];
+        return (
+          <div key={spec.id} className="stack" style={{ gap: 4 }} data-option={spec.id}>
+            <label htmlFor={selectId}>
+              <strong>{runOptionLabel(spec.id)}</strong>
+            </label>
+            {spec.locked ? (
+              <p className="small" data-testid={`${selectId}-locked`}>
+                <strong>{t("semopt_locked_label")}:</strong> {runOptionValueLabel(spec.id, spec.value)} · {spec.locked}
+              </p>
+            ) : null}
+            <select id={selectId} data-testid={selectId} value={current} disabled={spec.locked !== null && spec.allowed.length <= 1 && current === ""} aria-describedby={`${selectId}-help`} onChange={(e) => set(spec.id, e.target.value)}>
+              <option value="">{t("semopt_inherit", { value: runOptionValueLabel(spec.id, spec.value), origin: runOptionOrigin(spec.origin) })}</option>
+              {values.map((v) => (
+                <option key={v} value={v}>
+                  {runOptionValueLabel(spec.id, v)}
+                </option>
+              ))}
+            </select>
+            <span id={`${selectId}-help`} className="small muted">
+              {tOr(`semopt_${spec.id}_help`, "")}
+            </span>
+          </div>
+        );
+      })}
+    </fieldset>
+  );
 }
 
 /** A number field of the run-only choices; empty means "the saved or default limit". */
@@ -178,6 +284,7 @@ export function RunChoicesForm({ options, choices, onChange }: { options: Semant
           <NumberField label={t("semcfg_max_bytes")} value={choices.maxBytes} placeholder={String(limits.maxBytes.default)} onChange={(maxBytes) => set({ maxBytes })} />
         </div>
       </div>
+      <RunOptionsField specs={options.runOptions ?? []} chosen={choices.options ?? {}} onChange={(next) => set({ options: next })} />
     </div>
   );
 }

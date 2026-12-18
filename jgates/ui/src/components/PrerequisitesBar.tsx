@@ -14,7 +14,7 @@ import "./prerequisites.css";
 
 export interface PrerequisiteItem {
   id: string;
-  kind: "docker-start" | "docker-install" | "image-pull" | "git-trust" | "data-prepare" | "manual";
+  kind: "docker-start" | "docker-install" | "image-pull" | "git-trust" | "git-refused" | "data-prepare" | "manual";
   classification: "essential" | "optional";
   names: string[];
   commands: string[];
@@ -52,6 +52,8 @@ function texts(item: PrerequisiteItem, platform: string): { icon: IconName; titl
       return { icon: "power", title: t("prq_docker_install_title"), text: t("prq_docker_text"), button: t("prq_docker_install_button") };
     case "git-trust":
       return { icon: "branch", title: t("prq_git_title"), text: t("prq_git_text", { folder: item.names[0] ?? "-" }), button: t("prq_git_button") };
+    case "git-refused":
+      return { icon: "branch", title: t("prq_git_refused_title"), text: item.message ?? "", button: "" };
     case "image-pull":
       return { icon: "tools", title: t("prq_image_title"), text: item.message ?? t("prq_image_text"), button: t("prq_image_button") };
     case "data-prepare":
@@ -173,8 +175,8 @@ function Row({ item, platform, onRun, waiting, inEnvironment }: { item: Prerequi
         </div>
         <p className="small">{x.text}</p>
         {copyOnly ? <p className="small muted">{t(item.kind === "git-trust" ? "prq_copy_note_git" : "prq_copy_note_sudo")}</p> : null}
-        {item.kind === "manual" && item.fix && !item.route ? <p className="small">{t("prq_manual_fix", { fix: item.fix })}</p> : null}
-        {item.action === null && item.kind !== "manual" && item.message ? <p className="small">{item.message}</p> : null}
+        {(item.kind === "manual" || item.kind === "git-refused") && item.fix && !item.route ? <p className="small">{t("prq_manual_fix", { fix: item.fix })}</p> : null}
+        {item.action === null && item.kind !== "manual" && item.kind !== "git-refused" && item.message ? <p className="small">{item.message}</p> : null}
         {waiting ? (
           <p className="small" role="status" data-testid="prq-waiting">
             {t("prq_docker_waiting")}

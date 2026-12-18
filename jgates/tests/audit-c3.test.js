@@ -189,7 +189,7 @@ test("budget: the challenges judge the most severe candidates first, and a nit t
   assert.deepEqual(gaps.map(({ code, candidate }) => [code, candidate]), [["MINOR_NOT_VALIDATED", "C1"]]);
   const challenge = stageOf(run.investigation, "challenge");
   assert.equal(challenge.state, "completed");
-  assert.match(challenge.limitations.find(({ code }) => code === "MINOR_NOT_VALIDATED").message, /1 suggestion\(s\) or nit\(s\) were not validated/);
+  assert.match(challenge.limitations.find(({ code }) => code === "MINOR_NOT_VALIDATED").message, /^1 suggestion or nit was not validated/);
   // The finding is still listed, as not validated.
   assert.ok(run.outcome.conclusion.findings.some(({ line, confirmation }) => line === 4 && confirmation === "needs-validation"));
 });

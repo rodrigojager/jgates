@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { CommandContext, CommandModule } from "../command.js";
+import type { CommandContext, CommandModule, OptionSpec } from "../command.js";
 import { EXIT_USAGE, errorPayload, reportError, writeJson } from "../output.js";
 import { translator, type Translator } from "../../i18n/index.js";
 import { executeRun, isLegacyPlan, legacyPlan, legacySteps, validateLegacyPlan, type RunOptions, type RunResult } from "../../core/run/index.js";
@@ -19,6 +19,7 @@ import { buildPlan, planStops, readPlanFile, validatePlanAgainstWorkspace, type 
 import type { BridgeSelection } from "../../adapters/quality-bridge/requirements.js";
 import type { GateKind } from "../../core/gates/types.js";
 import { SEMANTIC_PURPOSES, SEMANTIC_RIGORS, type SemanticPurpose, type SemanticRigor } from "../../core/semantic-scope/index.js";
+import { effectiveOptionLines, runOptionFlagName, runOptionFlags, runOptionOverridesOf, RUN_OPTIONS } from "../../core/semantic/run-options.js";
 import { executeSemanticRun, SemanticRunError } from "../../core/semantic/index.js";
 import {
   SequenceError,
@@ -80,7 +81,9 @@ function semanticFlags(ctx: CommandContext): { ok: true; value: SemanticPlanChoi
   if (purpose !== undefined && !(SEMANTIC_PURPOSES as readonly string[]).includes(purpose)) return { ok: false, code: "BAD_PURPOSE", key: "run_bad_purpose", params: { value: purpose, allowed: SEMANTIC_PURPOSES.join(", ") } };
   const rigor = str(ctx, "rigor");
   if (rigor !== undefined && !(SEMANTIC_RIGORS as readonly string[]).includes(rigor)) return { ok: false, code: "BAD_RIGOR", key: "run_bad_rigor", params: { value: rigor, allowed: SEMANTIC_RIGORS.join(", ") } };
-  return { ok: true, value: { ...(purpose !== undefined ? { purpose: purpose as SemanticPurpose } : {}), ...(rigor !== undefined ? { rigor: rigor as SemanticRigor } : {}) } };
+  // The run options: a value the option does not have, or one the policy refuses, is refused by the plan with its reason.
+  const options = runOptionOverridesOf((name) => str(ctx, name));
+  return { ok: true, value: { ...(purpose !== undefined ? { purpose: purpose as SemanticPurpose } : {}), ...(rigor !== undefined ? { rigor: rigor as SemanticRigor } : {}), ...(Object.keys(options).length > 0 ? { options } : {}) } };
 }
 
 /** The run options of an option-driven (legacy) plan: the bridge request and requirement table of that run. */
@@ -225,7 +228,8 @@ const tr = translator("run");
 export const command: CommandModule = {
   name: "run",
   get description() { return tr("run_description"); },
-  options: [
+  // A getter: the run options are read from their registry each time the command line is parsed.
+  get options(): OptionSpec[] { return [
     { name: "cwd", type: "string", get description() { return tr("run_option_cwd"); } },
     { name: "profile", type: "string", get description() { return tr("run_option_profile"); } },
     { name: "scope", type: "string", get description() { return tr("run_option_scope"); } },
@@ -261,7 +265,9 @@ export const command: CommandModule = {
     { name: "quality", type: "string", get description() { return tr("run_option_quality"); } },
     { name: "purpose", type: "string", get description() { return tr("run_option_purpose"); } },
     { name: "rigor", type: "string", get description() { return tr("run_option_rigor"); } },
-  ],
+    // The AI review's run options, one flag each (core/semantic/run-options.ts).
+    ...runOptionFlags()];
+  },
   async run(ctx) {
     // A run that ended for lack of a tool offers to install it and, when it did, to run again (D7).
     for (;;) {
@@ -397,7 +403,8 @@ async function runOnce(ctx: CommandContext, holder: { result: RunResult | null }
       if (!parsed.ok) return usage("BAD_GATES", "run_bad_gates", { value: parsed.problem.value });
       gatesOverride = parsed.gates;
     }
-    const sequenceFlags = SEQUENCE_OPTIONS.filter((name) => ctx.options[name] !== undefined);
+    // The AI review's run options are flags of a selection with Semantic, as --purpose and --rigor are.
+    const sequenceFlags: string[] = [...SEQUENCE_OPTIONS, ...RUN_OPTIONS.map(runOptionFlagName)].filter((name) => ctx.options[name] !== undefined);
     const advanceId = str(ctx, "advance");
     if (advanceId !== undefined) {
       const other = [...sequenceFlags.filter((n) => n !== "advance"), ...PLAN_OPTIONS.filter((n) => ctx.options[n] !== undefined), ...(planFile !== undefined ? ["plan"] : []), ...(gateValues.length > 0 ? ["gates"] : [])];
@@ -473,7 +480,7 @@ async function runOnce(ctx: CommandContext, holder: { result: RunResult | null }
             only: many(ctx, "only"),
             templates: many(ctx, "template"),
           },
-          semantic: { purpose: gatePlan.semanticRequest?.purpose ?? null, rigor: gatePlan.semanticRequest?.rigor ?? null, scope: gatePlan.semanticRequest?.scope ?? null },
+          semantic: { purpose: gatePlan.semanticRequest?.purpose ?? null, rigor: gatePlan.semanticRequest?.rigor ?? null, scope: gatePlan.semanticRequest?.scope ?? null, ...(gatePlan.semanticRequest && Object.keys(gatePlan.semanticRequest.options).length > 0 ? { options: gatePlan.semanticRequest.options } : {}) },
           manualAdvance: ctx.options["manual-advance"] === true,
           reuseQuality: ctx.options["reuse-quality"] === true,
         },
@@ -631,6 +638,7 @@ function gatePlanText(ctx: CommandContext, plan: GatePlan): void {
   }
   if (plan.quality) ctx.stdout(`  quality: ${plan.quality.planHash}  ${plan.quality.groups.willRun.map((i) => i.id).join(", ")}\n`);
   if (plan.semantic) ctx.stdout(`  semantic: ${plan.semantic.planHash}  ${plan.semantic.methods.map((m) => m.id).join(", ")}\n`);
+  for (const line of effectiveOptionLines(plan.semantic?.effectiveOptions ?? [])) ctx.stdout(`    ${line}\n`);
   if (plan.advancement.condition === "quality-approved") ctx.stdout(`  ${t("run_text_advancement", { policy: plan.advancement.qualityCoverage })}\n`);
   for (const b of plan.blockers) ctx.stdout(`  -- ${b.gate} ${b.code}: ${b.message}\n`);
   ctx.stdout(`${plan.ready ? t("run_text_gates_ready") : t("run_text_gates_not_ready")}\n`);

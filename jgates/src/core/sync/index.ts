@@ -10,10 +10,10 @@
 //  - executable bits come from the Git index (`git ls-files -s`) because Windows carries none; every other file is 644.
 // The excluded directories are never copied and never deleted from the volume, so a dependency volume mounted at
 // `.venv` or `node_modules` stays. `.git` is copied.
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { workspaceId } from "../ids/index.js";
+import { resolveGit, runGit } from "../snapshot/git.js";
 import { resolveHome, workspaceDir } from "../home/index.js";
 import {
   IMAGE_USER,
@@ -85,16 +85,12 @@ const toPosix = (p: string): string => p.split(path.sep).join("/");
 
 /** Executable files of the Git index (`git ls-files -s`): mode 100755. Tracked non-executable files are known too. */
 export function gitIndexModes(projectDir: string): Map<string, boolean> | null {
-  const result = spawnSync("git", ["-c", "core.quotepath=off", "ls-files", "-s", "-z"], {
-    cwd: projectDir,
-    encoding: "buffer",
-    maxBuffer: 256 * 1024 * 1024,
-    windowsHide: true,
-    env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
-  });
-  if (result.error || result.status !== 0) return null;
+  const git = resolveGit(process.env);
+  if (!git) return null;
+  const result = runGit(git, ["-c", "core.quotepath=off", "ls-files", "-s", "-z"], projectDir, process.env);
+  if (result.status !== 0) return null;
   const modes = new Map<string, boolean>();
-  for (const record of result.stdout.toString("utf8").split("\0")) {
+  for (const record of result.stdout.split("\0")) {
     // "<mode> <object> <stage>\t<path>"
     const tab = record.indexOf("\t");
     if (tab < 0) continue;

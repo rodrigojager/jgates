@@ -12,7 +12,8 @@ import { readVersion } from "../../../cli/version.js";
 import { loadWorkspaceSettings } from "../../discovery/index.js";
 import { resolveHome } from "../../home/index.js";
 import { workspaceId } from "../../ids/index.js";
-import { removeFixture, writeFixture, type FixtureFile } from "../../regressions/fixture.js";
+import { removeFixture, workspaceFiles, writeFixture, type FixtureFile } from "../../regressions/fixture.js";
+import { appendAttempt, placementOf, treeManifest } from "../../regressions/observations.js";
 import { TEST_RECIPES, WORKSPACE_COPY_UNAVAILABLE, dependencyMountPoints, notRunTest, runTestFile, runTestFileInWorkspaceCopy, testEnvironment, type TestEnvironment, type TestRun } from "../../regressions/runner.js";
 import { syncProject } from "../../sync/index.js";
 import type { ArtifactCheckContext } from "../../semantic-executor/index.js";
@@ -94,6 +95,43 @@ function writeRecord(runDir: string, inputs: ExecutionInputs): void {
   }
 }
 
+/**
+ * The manifest of the workspace copy with the reproducer at its place: the files of the working tree the copy is
+ * synchronized from ("" when they cannot be listed).
+ */
+function workspaceCopyManifest(inputs: ExecutionInputs, reproducer: CheckedReproducer): string {
+  const tree = workspaceFiles(inputs.workspacePath, inputs.env);
+  if ("problem" in tree) return "";
+  return treeManifest([...tree.files.filter((f) => f.path !== reproducer.path), { path: reproducer.path, content: reproducer.content }]);
+}
+
+/**
+ * Appends the execution to the run's observations as the method's own attempt: the reproduction asks whether the
+ * defect of an earlier finding shows on the current code, so it claims the defect present there. The proposal the
+ * reproducer may become is not known yet: its attempts are matched by digest (observations.ts proposalAttempts).
+ */
+function recordAttempt(runDir: string, seed: ReproductionSeed, reproducer: CheckedReproducer, entry: ReproductionExecution, manifest: string, commit: string | null): void {
+  const executed = entry.run.executed || entry.run.timedOut;
+  try {
+    appendAttempt(runDir, {
+      at: entry.executedAt,
+      proposal: null,
+      occurrence: `${seed.source.runId}/${seed.source.candidateId}`,
+      digest: reproducer.sha256,
+      adaptedFrom: null,
+      tree: { role: "target", commit, manifest },
+      claim: "defect-present",
+      recipe: reproducer.runner,
+      ...placementOf(entry.run),
+      run: entry.run,
+      origin: "method",
+      skipped: executed ? null : { code: entry.run.code ?? "NOT_EXECUTED", reason: entry.run.reason ?? "the reproducer was not executed" },
+    });
+  } catch {
+    // The execution record (execution.json) still holds the run; a missing attempt only leaves its labels without it.
+  }
+}
+
 /** Runs one reproducer for one finding and records it. */
 export async function executeReproducer(ctx: ArtifactCheckContext, inputs: ExecutionInputs, seed: ReproductionSeed, candidate: string, reproducer: CheckedReproducer, signal: AbortSignal): Promise<ReproductionExecution> {
   const run = ctx.run!;
@@ -114,6 +152,8 @@ export async function executeReproducer(ctx: ArtifactCheckContext, inputs: Execu
     run: notRunTest(reproducer.path, "not started"),
   };
   const fixtureDir = path.join(run.runDir, "work", "reproduction", candidate.toLowerCase());
+  // The manifest of the tree the reproducer could read ("" when it is not known: the attempt is then inconclusive).
+  let manifest = "";
   try {
     const home = resolveHome({ env: inputs.env });
     const workspace = workspaceId(inputs.workspacePath);
@@ -128,6 +168,7 @@ export async function executeReproducer(ctx: ArtifactCheckContext, inputs: Execu
         entry.run = notRunTest(reproducer.path, `${WORKSPACE_COPY_UNAVAILABLE}: the project could not be synchronized into its workspace copy (${sync.reason})`, WORKSPACE_COPY_UNAVAILABLE);
       } else {
         entry.tree = "workspace-copy";
+        manifest = workspaceCopyManifest(inputs, reproducer);
         const r = await runTestFileInWorkspaceCopy(environment, { workspace, file: reproducer.path, content: reproducer.content, stageDir: path.join(run.runDir, "work", "reproduction") }, { recipe, signal });
         const { placed, removed, ...rest } = r;
         entry.workspaceCopy = { synchronized: true, placed, removed };
@@ -142,6 +183,7 @@ export async function executeReproducer(ctx: ArtifactCheckContext, inputs: Execu
         if (text !== null) files.push({ path: p, content: text });
       }
       files.push({ path: reproducer.path, content: reproducer.content });
+      manifest = treeManifest(files);
       const fixture = writeFixture(fixtureDir, files, { mountPoints: dependencyMountPoints(environment, recipe) });
       entry.tree = "fixture";
       entry.run = await runTestFile(environment, fixture, reproducer.path, { recipe, signal });
@@ -154,6 +196,7 @@ export async function executeReproducer(ctx: ArtifactCheckContext, inputs: Execu
   entry.executed = entry.run.executed;
   entry.reason = entry.run.reason;
   entry.code = entry.run.code;
+  recordAttempt(run.runDir, seed, reproducer, entry, manifest, run.scope.resolution.spec.resolved.target.commit ?? null);
   done.set(key, entry);
   byRun.set(run.runDir, [...executionsOf(run.runDir), entry]);
   writeRecord(run.runDir, inputs);

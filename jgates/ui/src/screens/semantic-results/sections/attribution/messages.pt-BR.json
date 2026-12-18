@@ -1,0 +1,14 @@
+{
+  "semev_attribution_counts": "Atribuições por tipo",
+  "semev_attribution_list": "Atribuição de cada achado",
+  "semev_attribution_serious_title": "Achados graves herdados da base ({count})",
+  "semev_attribution_untitled": "Achado sem título",
+  "semev_attribution_at": "{path}:{line} · {ref}",
+  "semev_attribution_where_lines": "Em uma linha alterada:",
+  "semev_attribution_where_file": "Em um arquivo alterado:",
+  "semev_attribution_where_renamed": "Em um arquivo renomeado:",
+  "semev_attribution_where_callers": "Código alterado que o alcança:",
+  "semev_attribution_facts_title": "O que a sustenta ({count})",
+  "semev_attribution_quality_title": "Comparação de Qualidade com a base",
+  "semev_attribution_finding": "O que a mudança fez:"
+}

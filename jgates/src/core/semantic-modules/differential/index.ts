@@ -20,9 +20,9 @@
 //                 This module adds the before/after comparison, regression and removed-protection detection with
 //                 history, and caller blast radius; it states no generic security checklist of its own.
 import { isUtf8 } from "node:buffer";
-import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { isSensitivePath } from "../../../adapters/semantic-gate/mask.js";
+import { resolveGit, runGit } from "../../snapshot/git.js";
 import { openTarget } from "../../semantic-scope/index.js";
 import { SEVERITY_SHAPE, type ArtifactCheck, type ArtifactCheckContext, type InvestigationModule, type ModuleApplicability, type ModuleApplicabilityInput, type ModuleBriefInput, type ModuleFinalizeInput, type ModuleFinalizeOutput } from "../../semantic-executor/index.js";
 import { briefJson, checkCandidates, checkVerdict, isCodePath, isObj, isTestPath, list, maskBrief, seenPaths, str, strings } from "../complementary/shared.js";
@@ -114,7 +114,9 @@ function enclosing(lines: string[], line: number): string | null {
 function history(workspacePath: string, env: NodeJS.ProcessEnv, base: string, file: string, text: string): Array<{ commit: string; subject: string }> {
   const needle = text.trim();
   if (needle.length < 6) return [];
-  const r = spawnSync("git", ["log", `-S${needle}`, "--format=%h%x09%s", "-n", "5", base, "--", file], { cwd: workspacePath, env, encoding: "utf8", timeout: 15_000, windowsHide: true });
+  const git = resolveGit(env);
+  if (!git) return [];
+  const r = runGit(git, ["log", `-S${needle}`, "--format=%h%x09%s", "-n", "5", base, "--", file], workspacePath, env);
   if (r.status !== 0) return [];
   return r.stdout
     .split("\n")

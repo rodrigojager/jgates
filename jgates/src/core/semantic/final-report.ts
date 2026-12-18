@@ -9,9 +9,12 @@ import path from "node:path";
 import { scrub } from "../agent-context/index.js";
 import { INVESTIGATION_RECORD } from "../semantic-executor/index.js";
 import { mascotForStage } from "../semantic-mascots/index.js";
-import type { Explanation, ReviewHeadline } from "./report-text.js";
+import { matchKeyOf, occurrencesOf } from "../semantic-evidence/occurrences.js";
+import type { OccurrenceRef } from "../semantic-evidence/types.js";
+import type { SeriesSlice } from "../semantic-scope/types.js";
+import type { Explanation, ReportRunOption, ReviewHeadline } from "./report-text.js";
 import { selectionView, type SelectionEntryState, type SemanticSelection } from "./selection.js";
-import { readSemanticRun, type SemanticRunView } from "./store.js";
+import { readSemanticRun, recordedRunOptions, type SemanticRunView } from "./store.js";
 import { reproductionIndex, runReproduction, type FindingReproductionView, type RunReproduction } from "./reproduction.js";
 
 type Rec = Record<string, unknown>;
@@ -68,12 +71,9 @@ export function headlineOf(input: {
   const sourceUnfinished = (typeof coverage?.notExamined === "number" && coverage.notExamined > 0) || unresolved > 0;
 
   const exhausted = explanation?.kind === "budget" ? explanation.stage : null;
-  const stage = exhausted ? list(investigation?.stages).filter(isRec).find((s) => s.id === exhausted) : undefined;
-  const mascot = exhausted ? mascotForStage({
-    id: exhausted,
-    ...(typeof stage?.role === "string" ? { role: stage.role } : {}),
-    verify: stage?.verify === true || stage?.mode === "verify",
-  }) : null;
+  // The module id goes with the stage id: two methods may give one stage id to different phases (`triage`).
+  const moduleId = isRec(investigation?.module) ? text(investigation.module.id) : null;
+  const mascot = exhausted ? mascotForStage(moduleId && !exhausted.includes("/") ? `${moduleId}/${exhausted}` : exhausted) : null;
   const candidates = { confirmed: 0, pending: 0 };
   for (const candidate of list(investigation?.candidates).filter(isRec)) {
     if (candidate.status === "confirmed") candidates.confirmed++;
@@ -106,6 +106,8 @@ export interface FindingRecord {
   message: string;
   path: string | null;
   line: number | null;
+  /** "<runId>/<candidateId>" of the candidate it concludes; null for a finding the conclusion did not link. */
+  ref?: string | null;
 }
 
 /** One problem: the records of it, by every method that found it. */
@@ -126,6 +128,8 @@ export interface FinalFinding {
   records: number;
   /** The title and the detail without anything that looks like a secret or a personal value: what leaves the screen. */
   safe: { title: string; detail: string };
+  /** The occurrences put together here ("<runId>/<candidateId>"); empty when no record was linked to a candidate. */
+  refs: string[];
 }
 
 const SEVERITY_ORDER = ["blocking", "important", "suggestion"];
@@ -145,10 +149,10 @@ export function splitFindingMessage(message: string): { title: string; detail: s
  * that only look alike stay apart; what is merged keeps every place and every method, so nothing is lost by it. The
  * result goes from the most to the least serious, confirmed before those waiting for validation.
  */
-export function consolidateFindings(records: FindingRecord[]): FinalFinding[] {
+export function consolidateFindings(records: FindingRecord[], keyOf?: (record: FindingRecord) => string): FinalFinding[] {
   const groups = new Map<string, FindingRecord[]>();
   for (const record of records) {
-    const key = `${record.category.toLowerCase()}|${splitFindingMessage(record.message).title.toLowerCase().replace(/\s+/g, " ")}`;
+    const key = keyOf ? keyOf(record) : `${record.category.toLowerCase()}|${splitFindingMessage(record.message).title.toLowerCase().replace(/\s+/g, " ")}`;
     const group = groups.get(key);
     if (group) group.push(record);
     else groups.set(key, [record]);
@@ -159,9 +163,11 @@ export function consolidateFindings(records: FindingRecord[]): FinalFinding[] {
     const { title, detail } = splitFindingMessage(lead.message);
     const locations: FinalFinding["locations"] = [];
     const sources: FinalFinding["sources"] = [];
+    const refs: string[] = [];
     for (const r of group) {
       if (r.path !== null && !locations.some((l) => l.path === r.path && l.line === r.line)) locations.push({ path: r.path, line: r.line });
       if (!sources.some((s) => s.runId === r.runId)) sources.push({ method: r.method, runId: r.runId });
+      if (r.ref && !refs.includes(r.ref)) refs.push(r.ref);
     }
     return {
       key,
@@ -174,6 +180,7 @@ export function consolidateFindings(records: FindingRecord[]): FinalFinding[] {
       sources,
       records: group.length,
       safe: { title: scrub(title), detail: scrub(detail) },
+      refs,
     };
   });
   return findings.sort((a, b) => severityRank(a.severity) - severityRank(b.severity) || Number(b.confirmation === "confirmed") - Number(a.confirmation === "confirmed") || a.title.localeCompare(b.title));
@@ -193,6 +200,24 @@ export interface FinalReview {
   findings: number;
   calls: number;
   durationMs: number | null;
+  /** The slice of the series this review compared; present only in the report of a series. */
+  slice?: SeriesSlice | null;
+}
+
+/**
+ * What a series observed across its slices, linked by the match key of each occurrence. These are observations, never
+ * attributions: a slice that did not finish, or that looked elsewhere, gives the same observation, so a reader takes
+ * each with the state and coverage of the slices it rests on.
+ */
+export interface FinalSeries {
+  /** Every slice of the series, in the order they run (the steps, then the whole). */
+  slices: SeriesSlice[];
+  /** By finding key: the index of the first slice the finding was seen in. */
+  firstSeenAt: Record<string, number>;
+  /** Occurrences of the whole comparison whose finding no step saw. */
+  wholeOnly: OccurrenceRef[];
+  /** Occurrences a step saw whose finding the comparison of the tip (the whole, or the only step) did not see: the first one of each finding. */
+  absentAtTip: OccurrenceRef[];
 }
 
 export interface SemanticFinalReport {
@@ -209,20 +234,26 @@ export interface SemanticFinalReport {
   model: string | null;
   rigor: string | null;
   scope: string | null;
+  /** The run options the reviews used (result.semanticRun.effectiveOptions of the first review), with their origin. */
+  options: ReportRunOption[];
   counts: Record<SelectionEntryState, number>;
   /** Finding records before the same problem was put together. */
   records: number;
   findings: FinalFinding[];
   reviews: FinalReview[];
   usage: { calls: number; durationMs: number };
+  /** The report of a series: its reviews carry their slice, and its findings are linked across slices. Absent otherwise. */
+  series?: FinalSeries;
 }
 
 /** One concluded finding of a run with its confirmation resolved against the reproduction runs that tried it. */
 export interface ResolvedFinding {
   /** The finding as the run's conclusion recorded it. */
   finding: Rec;
-  /** Its candidate ID in the run's investigation (null when the conclusion and the candidates do not line up). */
+  /** Its candidate ID in the run's investigation, as the conclusion names it (null: the finding names none). */
   candidateId: string | null;
+  /** "<runId>/<candidateId>": the occurrence the evidence of the review shows for it (null without a candidate). */
+  ref: string | null;
   /** What the run recorded (never rewritten). */
   recorded: string;
   /** What every view shows: confirmed once a reproduction confirmed it by execution, else what was recorded. */
@@ -232,27 +263,26 @@ export interface ResolvedFinding {
 }
 
 /**
- * The findings of a run's conclusion, each with its confirmation as the result of the run shows it: the conclusion
- * lists the candidates that were not rejected, in order, which is how a finding gets its candidate ID (when the counts
- * agree), and so the reproduction that confirmed it. One resolution for the detail view, the final report and its
+ * The findings of a run's conclusion, each with its confirmation as the result of the run shows it: the executor
+ * writes on each finding the ID of the candidate it concludes, which is how a finding finds the reproduction that
+ * confirmed it and its evidence, never by its position. One resolution for the detail view, the final report and its
  * exports, so they never disagree about a finding.
  */
 export function resolvedFindings(view: SemanticRunView, reproduction: RunReproduction | null): ResolvedFinding[] {
   const conclusion: unknown = (view.result?.semanticRun?.outcome as { conclusion?: unknown } | undefined)?.conclusion;
   const concluded = list(isRec(conclusion) ? conclusion.findings : null).filter(isRec);
-  const live = list(investigationRecordOf(view)?.candidates).filter(isRec).filter((c) => c.status !== "rejected");
-  const idAt = (i: number): string | null => (live.length === concluded.length && typeof live[i]?.id === "string" ? String(live[i]?.id) : null);
-  return concluded.map((finding, i) => {
+  return concluded.map((finding) => {
     const recorded = typeof finding.confirmation === "string" ? finding.confirmation : "needs-validation";
-    const candidateId = idAt(i);
+    const candidateId = typeof finding.candidateId === "string" && finding.candidateId !== "" ? finding.candidateId : null;
     const link = candidateId ? (reproduction?.findings.find((r) => r.candidateId === candidateId) ?? null) : null;
-    return { finding, candidateId, recorded, confirmation: link?.state === "confirmed" ? "confirmed" : recorded, link };
+    return { finding, candidateId, ref: candidateId ? `${view.runId}/${candidateId}` : null, recorded, confirmation: link?.state === "confirmed" ? "confirmed" : recorded, link };
   });
 }
 
 function recordsOf(view: SemanticRunView, method: string, reproduction: RunReproduction | null): FindingRecord[] {
-  return resolvedFindings(view, reproduction).map(({ finding: f, confirmation }) => ({
+  return resolvedFindings(view, reproduction).map(({ finding: f, confirmation, ref }) => ({
     method,
+    ref,
     runId: view.runId,
     severity: String(f.severity ?? "unknown"),
     confirmation,
@@ -270,28 +300,48 @@ function stateOfRun(view: SemanticRunView): SelectionEntryState {
   return decision === "passed" || decision === "failed" || decision === "invalid" || decision === "cancelled" ? decision : "incomplete";
 }
 
+/**
+ * The run options a review used, as its result records them, with what of the policy was not applied; a queue or a
+ * series starts every review with the same ones.
+ */
+function runOptionsOf(view: SemanticRunView | null): ReportRunOption[] {
+  return recordedRunOptions(view?.result);
+}
+
 function assemble(
   kind: SemanticFinalReport["kind"],
   id: string,
   live: boolean,
-  entries: Array<{ method: string; runId: string | null; state: SelectionEntryState; view: SemanticRunView | null }>,
+  given: Array<{ method: string; runId: string | null; state: SelectionEntryState; view: SemanticRunView | null; slice?: SeriesSlice | null }>,
   times: { startedAt: string | null; finishedAt: string | null },
   where: { home: string; workspaceId: string },
 ): SemanticFinalReport {
   // The reproduction runs of the workspace, read once: a finding they confirmed is confirmed here too.
   const index = reproductionIndex(where.home, where.workspaceId);
+  // A series: its reviews grouped by slice, in the order the slices run (stable, so each slice keeps its methods' order).
+  const isSeries = given.some((e) => e.slice);
+  const entries = isSeries ? [...given].sort((a, b) => (a.slice?.index ?? Number.MAX_SAFE_INTEGER) - (b.slice?.index ?? Number.MAX_SAFE_INTEGER)) : given;
   const records: FindingRecord[] = [];
   const reviews: FinalReview[] = [];
   const counts: Record<SelectionEntryState, number> = { waiting: 0, running: 0, passed: 0, failed: 0, incomplete: 0, invalid: 0, cancelled: 0, "not-applicable": 0, "not-run": 0 };
+  // A series links a finding across slices by the match key of its occurrence: by run, the key of each candidate.
+  const matchKeys = new Map<string, string>();
+  const sliceOfRun = new Map<string, SeriesSlice>();
   let first: SemanticRunView | null = null;
   for (const entry of entries) {
     counts[entry.state] += 1;
     const view = entry.view;
     const outcome: unknown = view?.result?.semanticRun?.outcome ?? null;
-    const own = view ? recordsOf(view, entry.method, runReproduction(view, index)) : [];
+    const reproduction = view ? runReproduction(view, index) : null;
+    const own = view ? recordsOf(view, entry.method, reproduction) : [];
     records.push(...own);
+    if (view && isSeries) {
+      for (const o of occurrencesOf(view, reproduction)) matchKeys.set(o.ref, o.matchKey);
+      if (entry.slice) sliceOfRun.set(view.runId, entry.slice);
+    }
     if (view && !first) first = view;
     reviews.push({
+      ...(isSeries ? { slice: entry.slice ?? null } : {}),
       method: entry.method,
       runId: view ? entry.runId : null,
       state: entry.state,
@@ -305,6 +355,11 @@ function assemble(
   }
   const plan = first?.plan ?? null;
   const resolution = isRec(plan?.scope) && isRec(plan.scope.resolution) ? plan.scope.resolution : null;
+  // In a series one finding seen in several slices is one problem: its occurrences share a match key.
+  const keyOf = (r: FindingRecord): string => (r.ref ? matchKeys.get(r.ref) : undefined) ?? matchKeyOf({ category: r.category, path: r.path ?? "", title: splitFindingMessage(r.message).title });
+  const findings = isSeries ? consolidateFindings(records, keyOf) : consolidateFindings(records);
+  const slices: SeriesSlice[] = [];
+  for (const e of entries) if (e.slice && !slices.some((s) => s.index === e.slice?.index)) slices.push(e.slice);
   return {
     schemaVersion: 1,
     kind,
@@ -317,18 +372,62 @@ function assemble(
     model: first?.model ?? null,
     rigor: text(plan?.rigor),
     scope: text(resolution?.mode),
+    options: runOptionsOf(first),
     counts,
     records: records.length,
-    findings: consolidateFindings(records),
+    findings,
     reviews,
     usage: { calls: reviews.reduce((sum, r) => sum + r.calls, 0), durationMs: reviews.reduce((sum, r) => sum + (r.durationMs ?? 0), 0) },
+    ...(isSeries ? { series: seriesObservations(slices, findings, sliceOfRun, keyOf, records) } : {}),
   };
+}
+
+/**
+ * What a series observed of each finding: the first slice it was seen in, whether only the whole comparison saw it,
+ * and whether the comparison of the tip did not. A finding is seen in a slice when a review of that slice recorded it,
+ * whatever that review's state: the state stays beside the observation, never folded into it.
+ */
+export function seriesObservations(
+  slices: readonly SeriesSlice[],
+  findings: readonly FinalFinding[],
+  sliceOfRun: ReadonlyMap<string, SeriesSlice>,
+  keyOf: (record: FindingRecord) => string,
+  records: readonly FindingRecord[],
+): FinalSeries {
+  const ordered = [...slices].sort((a, b) => a.index - b.index);
+  const whole = ordered.find((s) => s.kind === "whole") ?? null;
+  // The tip: the whole comparison, or the only step of a one-change series.
+  const tip = whole ?? (ordered.length === 1 ? (ordered[0] as SeriesSlice) : null);
+  const firstSeenAt: Record<string, number> = {};
+  const wholeOnly: OccurrenceRef[] = [];
+  const absentAtTip: OccurrenceRef[] = [];
+  const byKey = new Map<string, FindingRecord[]>();
+  for (const r of records) {
+    const key = keyOf(r);
+    const group = byKey.get(key);
+    if (group) group.push(r);
+    else byKey.set(key, [r]);
+  }
+  for (const finding of findings) {
+    const own = (byKey.get(finding.key) ?? []).map((r) => ({ record: r, slice: sliceOfRun.get(r.runId) ?? null })).filter((x): x is { record: FindingRecord; slice: SeriesSlice } => x.slice !== null);
+    if (own.length === 0) continue;
+    own.sort((a, b) => a.slice.index - b.slice.index);
+    const earliest = own[0] as { record: FindingRecord; slice: SeriesSlice };
+    firstSeenAt[finding.key] = earliest.slice.index;
+    const inSteps = own.some((x) => x.slice.kind === "step");
+    if (whole && !inSteps) for (const x of own) if (x.record.ref && !wholeOnly.includes(x.record.ref)) wholeOnly.push(x.record.ref);
+    if (tip && !own.some((x) => x.slice.index === tip.index)) {
+      const ref = own.find((x) => x.record.ref)?.record.ref;
+      if (ref) absentAtTip.push(ref);
+    }
+  }
+  return { slices: ordered, firstSeenAt, wholeOnly, absentAtTip };
 }
 
 /** The final report of a queue. `working`: the process that runs the queue is known to be alive. */
 export function selectionFinalReport(home: string, workspaceId: string, selection: SemanticSelection, working: boolean): SemanticFinalReport {
   const view = selectionView(home, workspaceId, selection, working);
-  const entries = view.entries.map((e) => ({ method: e.method, runId: e.runId, state: e.state, view: readSemanticRun(home, workspaceId, e.runId) }));
+  const entries = view.entries.map((e) => ({ method: e.method, runId: e.runId, state: e.state, slice: e.slice, view: readSemanticRun(home, workspaceId, e.runId) }));
   const started = entries.map((e) => e.view?.startedAt ?? null).find((s) => s !== null) ?? (selection.createdAt || null);
   return assemble("selection", selection.selectionId, view.live, entries, { startedAt: started, finishedAt: selection.finishedAt ?? null }, { home, workspaceId });
 }

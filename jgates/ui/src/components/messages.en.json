@@ -132,6 +132,7 @@
   "prq_git_title": "Git refuses to read this folder",
   "prq_git_text": "The folder {folder} belongs to another user (for example, the Administrators group), and Git only reads folders you marked as safe.",
   "prq_git_button": "Trust folder",
+  "prq_git_refused_title": "JGates runs no git on this repository",
   "prq_image_title": "The JGates tools are not downloaded",
   "prq_image_text": "Every check runs in the JGates tools image of this version; it is downloaded once.",
   "prq_image_button": "Download the tools",

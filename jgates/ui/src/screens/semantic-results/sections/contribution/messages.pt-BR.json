@@ -1,0 +1,15 @@
+{
+  "semev_contribution_group_related": "Introduzidos, agravados ou tornados alcançáveis pela mudança ({count})",
+  "semev_contribution_group_unattributed": "Não atribuídos à mudança: herdados, movidos ou indeterminados ({count})",
+  "semev_contribution_group_optional": "Melhorias opcionais de que a mudança não precisa ({count})",
+  "semev_contribution_empty_related": "Nenhum achado é atribuído à mudança.",
+  "semev_contribution_empty_unattributed": "Nenhum achado herdado, movido ou indeterminado.",
+  "semev_contribution_empty_optional": "Nenhuma melhoria opcional.",
+  "semev_contribution_untitled": "Achado sem título",
+  "semev_contribution_where": "{path}:{line} · {ref}",
+  "semev_contribution_notrun_title": "O que esta avaliação não executou",
+  "semev_contribution_finding": "Na contribuição:",
+  "semev_contribution_row_related": "Atribuído à mudança",
+  "semev_contribution_row_unattributed": "Não atribuído à mudança",
+  "semev_contribution_row_optional": "Opcional"
+}

@@ -1,0 +1,8 @@
+{
+  "semev_basis_untitled": "Achado sem título",
+  "semev_basis_candidate": "Candidato {candidate} da revisão {run}",
+  "semev_basis_severity_status": "Severidade {severity}; registrado como {status}",
+  "semev_basis_by": "por {by}",
+  "semev_basis_list": "O que apoia este achado",
+  "semev_basis_finding": "Base de evidência:"
+}

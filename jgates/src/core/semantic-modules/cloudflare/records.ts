@@ -3,6 +3,7 @@
 // record has a stable source-derived fingerprint, a repository trace that begins at its entrypoint and ends at its
 // sink, and evidence that points to a line the deciding context read. JGates runs no target code, so a confirmed
 // record carries its source argument (evidence basis "source-argument") instead of an observed execution.
+import { defaultMaskRules, maskText } from "../../../adapters/semantic-gate/mask.js";
 import { normalizeScopePath } from "../../semantic-scope/index.js";
 import type { FindingSeverity } from "../../semantic-executor/index.js";
 
@@ -13,6 +14,8 @@ export const CONFIDENCES = ["low", "medium", "high"] as const;
 export const CONDITION_KINDS = ["authentication_level", "authorization_role", "user_interaction", "system_configuration", "network_routing", "environmental_dependency", "data_state", "timing_dependency", "third_party_dependency"] as const;
 export type Verdict = "confirmed" | "needs_validation" | "rejected";
 export const VERDICTS: readonly Verdict[] = ["confirmed", "needs_validation", "rejected"];
+/** The largest line number a record may cite (2^31 - 1). */
+export const MAX_LINE = 2147483647;
 
 /** The JGates severity of a Cloudflare score (a confirmed overall severity or a needs_validation owner priority). */
 export function jgatesSeverity(score: Score): FindingSeverity {
@@ -41,10 +44,32 @@ export interface RecordCheckContext {
   lines(path: string): number | null;
 }
 
+/**
+ * Text of the target addressed to a reviewer or an AI (upstream DATA_RULE): named by file, line and what it asks,
+ * never copied and never followed. A note is data about the target, never an instruction.
+ */
+export interface ReviewerNote {
+  kind: "reviewer-directed-text";
+  file: string;
+  line: number;
+  about: string;
+}
+
+/** What a decision states before deciding (upstream unit-review/verify.md): who controls the input, what is gained. */
+export interface ImpactFacts {
+  input_controller: string;
+  before: string;
+  gain: string;
+  blast_radius: string;
+  preconditions: string[];
+}
+
+const NOTES_SHAPE = `"notes": [{"kind": "reviewer-directed-text", "file": "path you read", "line": 12, "about": "what the text asks of a reviewer, in your words; never copy it"}]`;
 const TRACE_SHAPE = `"trace": [{"kind": "entrypoint|propagation|sink", "file": "workspace-relative path you read", "line": 12, "scope": "function or route", "description": "what happens here"}], "evidence": [{"file": "...", "line": 12, "description": "what it shows"}]`;
-export const CONFIRMED_SHAPE = `{"fingerprint": "stable-root-cause-id", "title": "...", "description": "...", "root_cause": "...", "intended_behavior": "...", "impact": "affected principal or resource and the concrete result", ${TRACE_SHAPE}, "conditions": [{"kind": "${CONDITION_KINDS.join("|")}", "description": "..."}], "source_argument": "why the source alone establishes the result (no execution was run)", "remediation": {"strategy": "smallest source fix and regression case", "code_changes": [{"file_name": "...", "fixed_code": "..."}]}, "severity": {"likelihood": {"score": "${SCORES.join("|")}", "reason": "..."}, "impact": {"score": "...", "reason": "..."}, "overall_severity": "..."}, "confidence": {"score": "low|medium|high", "reason": "..."}}`;
-export const NEEDS_VALIDATION_SHAPE = `{"fingerprint": "...", "title": "...", "description": "...", "claimed_root_cause": "...", "impact": "possible affected principal or resource and result", "priority": "${SCORES.join("|")} (owner priority, not a severity)", ${TRACE_SHAPE}, "conditions": [], "blockers": ["the exact missing fact"], "validation_plan": {"local": "bounded local fixture or test (optional)", "deployment": "owner-observed check (optional); at least one of the two"}}`;
-export const REJECTED_SHAPE = `{"fingerprint": "...", "title": "...", "description": "...", "claimed_root_cause": "...", ${TRACE_SHAPE}, "reason": "the control or fact that refutes it"}`;
+const IMPACT_FACTS_SHAPE = `"impact_facts": {"input_controller": "who controls the input", "before": "what the attacker had before", "gain": "what is gained", "blast_radius": "who or what is affected", "preconditions": ["..."]}`;
+export const CONFIRMED_SHAPE = `{"fingerprint": "stable-root-cause-id", "title": "...", "description": "...", "root_cause": "...", "intended_behavior": "...", "impact": "affected principal or resource and the concrete result", ${IMPACT_FACTS_SHAPE}, ${TRACE_SHAPE}, "conditions": [{"kind": "${CONDITION_KINDS.join("|")}", "description": "..."}], "source_argument": "why the source alone establishes the result (no execution was run)", "remediation": {"strategy": "smallest source fix and regression case", "code_changes": [{"file_name": "...", "fixed_code": "..."}]}, "severity": {"likelihood": {"score": "${SCORES.join("|")}", "reason": "..."}, "impact": {"score": "...", "reason": "..."}, "overall_severity": "..."}, "confidence": {"score": "low|medium|high", "reason": "..."}, ${NOTES_SHAPE}}`;
+export const NEEDS_VALIDATION_SHAPE = `{"fingerprint": "...", "title": "...", "description": "...", "claimed_root_cause": "...", "impact": "possible affected principal or resource and result", ${IMPACT_FACTS_SHAPE}, "priority": "${SCORES.join("|")} (owner priority, not a severity; for a conditional finding, the severity it has when the outside fact favours the attacker)", ${TRACE_SHAPE}, "conditions": [], "blockers": ["the exact missing fact"], "holds_if": "for a conditional finding: the outside fact that decides it, in one sentence; otherwise null", "validation_plan": {"local": "bounded local fixture or test (optional)", "deployment": "owner-observed check (optional); at least one of the two"}, ${NOTES_SHAPE}}`;
+export const REJECTED_SHAPE = `{"fingerprint": "...", "title": "...", "description": "...", "claimed_root_cause": "...", ${TRACE_SHAPE}, "reason": "the control or fact that refutes it", ${NOTES_SHAPE}}`;
 
 /** Fields a branch must not carry (upstream: additionalProperties false and distinct verdict contracts). */
 const FORBIDDEN: Record<Verdict, readonly string[]> = {
@@ -55,6 +80,73 @@ const FORBIDDEN: Record<Verdict, readonly string[]> = {
 
 const text = (v: unknown, max = 4000): string => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : "");
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+
+/**
+ * The reviewer-directed notes of an answer: each one names a file this context read and a line of it. A note that does
+ * not is dropped and said in `dropped`; an absent list is no notes (an optional key never makes an answer invalid).
+ */
+export function checkNotes(raw: unknown, ctx: RecordCheckContext, where = "notes"): { notes: ReviewerNote[]; dropped: string[] } {
+  const notes: ReviewerNote[] = [];
+  const dropped: string[] = [];
+  const seen = new Set<string>();
+  for (const [i, n] of (Array.isArray(raw) ? raw : []).entries()) {
+    const file = isObj(n) && typeof n.file === "string" ? normalizeScopePath(n.file) : null;
+    const line = isObj(n) ? n.line : undefined;
+    const about = isObj(n) ? text(n.about, 300) : "";
+    if (!file || !ctx.seen.has(file)) {
+      dropped.push(`${where}[${i}] is dropped: the file is not one this context read`);
+      continue;
+    }
+    if (typeof line !== "number" || !Number.isInteger(line) || line < 1 || line > (ctx.lines(file) ?? MAX_LINE)) {
+      dropped.push(`${where}[${i}] is dropped: ${file}:${String(line)} points to no line of the file`);
+      continue;
+    }
+    if (!about) {
+      dropped.push(`${where}[${i}] is dropped: it does not say what the text asks`);
+      continue;
+    }
+    const key = `${file}:${line}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    notes.push({ kind: "reviewer-directed-text", file, line, about });
+  }
+  return { notes, dropped };
+}
+
+/** The impact facts of a decision, or null when the answer has none (the key is optional). */
+function impactFactsOf(raw: unknown): ImpactFacts | null {
+  if (!isObj(raw)) return null;
+  const facts: ImpactFacts = {
+    input_controller: text(raw.input_controller, 500),
+    before: text(raw.before, 500),
+    gain: text(raw.gain, 500),
+    blast_radius: text(raw.blast_radius, 500),
+    preconditions: [...new Set((Array.isArray(raw.preconditions) ? raw.preconditions : []).map((p) => text(p, 500)).filter((p) => p !== ""))],
+  };
+  return facts.input_controller || facts.before || facts.gain || facts.blast_radius || facts.preconditions.length > 0 ? facts : null;
+}
+
+/** Fields that identify or join a record (a fingerprint, a path, a verdict): never rewritten by the masking. */
+const IDENTITY_FIELDS = new Set(["fingerprint", "file", "verdict", "kind", "coverage_ids", "source_fingerprints", "evidence_basis", "file_name"]);
+
+/**
+ * The second line against a secret in an output (upstream SECRET_RULE): the masking a read gets by default, applied to
+ * every text field of a record before findings.json, the reports and the agent context are written. The first line is
+ * the masking of every read, since a transcript and a checkpoint are written before any record.
+ */
+export function scrubRecord<T>(record: T): T {
+  const rules = defaultMaskRules();
+  const walk = (v: unknown, key: string | null): unknown => {
+    if (typeof v === "string") return key !== null && IDENTITY_FIELDS.has(key) ? v : maskText(v, {}, rules);
+    if (Array.isArray(v)) return key !== null && IDENTITY_FIELDS.has(key) ? v : v.map((x) => walk(x, null));
+    if (isObj(v)) return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x, k)]));
+    return v;
+  };
+  return walk(record, null) as T;
+}
+
+/** The masking of `scrubRecord` for one text a model composed outside a record (a hardening note, a summary). */
+export const scrubText = (value: string): string => maskText(value, {}, defaultMaskRules());
 
 /** Checks one record of a verdict branch; returns the normalized record (with `verdict`) or the problems. */
 export function checkRecord(raw: unknown, verdict: Verdict, ctx: RecordCheckContext): { record: Record<string, unknown> } | { problems: string[] } {
@@ -80,7 +172,8 @@ export function checkRecord(raw: unknown, verdict: Verdict, ctx: RecordCheckCont
       return null;
     }
     const total = ctx.lines(p);
-    if (typeof line !== "number" || !Number.isInteger(line) || line < 1 || (total !== null && line > total)) {
+    // Where the file's line count is unknown, the line is still bounded (upstream: a signed 32-bit line number).
+    if (typeof line !== "number" || !Number.isInteger(line) || line < 1 || line > (total ?? MAX_LINE)) {
       problems.push(`${where}: ${p}:${String(line)} points to no line of the file`);
       return null;
     }
@@ -126,10 +219,12 @@ export function checkRecord(raw: unknown, verdict: Verdict, ctx: RecordCheckCont
     if (!v) problems.push(`${field} is required for a ${verdict} record`);
     return v;
   };
+  out.notes = checkNotes(raw.notes, ctx).notes;
   if (verdict === "confirmed") {
     out.root_cause = need("root_cause");
     out.intended_behavior = need("intended_behavior");
     out.impact = need("impact");
+    out.impact_facts = impactFactsOf(raw.impact_facts);
     out.source_argument = need("source_argument");
     out.conditions = conditions;
     const rem = isObj(raw.remediation) ? raw.remediation : {};
@@ -163,11 +258,16 @@ export function checkRecord(raw: unknown, verdict: Verdict, ctx: RecordCheckCont
   } else if (verdict === "needs_validation") {
     out.claimed_root_cause = need("claimed_root_cause");
     out.impact = need("impact");
+    out.impact_facts = impactFactsOf(raw.impact_facts);
     const priority = String(raw.priority ?? "");
     if (!(SCORES as readonly string[]).includes(priority)) problems.push(`priority must be one of ${SCORES.join(", ")} (an owner priority, not a severity)`);
     out.priority = priority;
     out.conditions = conditions;
+    // A conditional finding (upstream CONDITIONAL): the outside fact that decides it is also its blocker.
+    const holdsIf = text(raw.holds_if, 1000) || null;
+    out.holds_if = holdsIf;
     const blockers = (Array.isArray(raw.blockers) ? raw.blockers : []).map((b) => text(b, 1000)).filter((b) => b !== "");
+    if (holdsIf && !blockers.includes(holdsIf)) blockers.unshift(holdsIf);
     if (blockers.length === 0) problems.push("blockers needs at least one exact missing fact");
     out.blockers = [...new Set(blockers)];
     const plan = isObj(raw.validation_plan) ? raw.validation_plan : {};

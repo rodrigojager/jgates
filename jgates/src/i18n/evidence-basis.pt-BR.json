@@ -1,0 +1,23 @@
+{
+  "semev_basis_title": "Base de evidência de cada achado",
+  "semev_basis_challenged": "{count} de {of, plural, one {# achado} other {# achados}} com apoio além de uma suspeita",
+  "semev_basis_summary": "{supported} de {total, plural, one {# achado} other {# achados}} com apoio além de uma suspeita. Severidade e status são os da própria revisão; a base diz apenas o que apoia cada afirmação.",
+  "semev_basis_line": "{title} ({ref}): {severity}, registrado como {status}. Base: {basis}.",
+  "semev_basis_unproven": "Não comprovado: nada verificou o código nem executou um teste para ele.",
+  "semev_basis_label_suspicion": "Suspeita",
+  "semev_basis_label_traced_code": "Rastreado no código",
+  "semev_basis_label_independent_confirmation": "Confirmado de forma independente",
+  "semev_basis_label_runtime_reproduction": "Reproduzido em execução",
+  "semev_basis_label_regression_proven": "Regressão comprovada",
+  "semev_basis_label_deterministic_verification": "Verificado de forma determinística (só o que o teste exercitou)",
+  "semev_basis_label_inconclusive": "Investigação inconclusiva",
+  "semev_basis_status_open": "aberto",
+  "semev_basis_status_confirmed": "confirmado",
+  "semev_basis_status_rejected": "rejeitado",
+  "semev_basis_status_needs_validation": "precisa de validação",
+  "semev_basis_status_unresolved": "não resolvido",
+  "semev_basis_severity_blocking": "bloqueante",
+  "semev_basis_severity_important": "importante",
+  "semev_basis_severity_suggestion": "sugestão",
+  "semev_basis_severity_nit": "detalhe"
+}
