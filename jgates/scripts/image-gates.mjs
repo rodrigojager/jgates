@@ -875,22 +875,33 @@ function copyFixture(root, relative, target) {
 /**
  * Writes the project of one side (bad or clean) of a group. `executables`: the paths under tests/fixtures that Git
  * records as executable. A folder bind-mounted from Windows shows every file as executable, so each copied file gets the
- * mode Git records (what bash-exec checks); without the list (null) the copied modes stay.
+ * mode Git records (what bash-exec checks); without the list (null) the copied modes stay. `lineFeeds`: the paths
+ * under tests/fixtures that Git stores with LF but the checkout holds with CRLF (core.autocrlf on Windows); each copy
+ * gets LF back, so the tools judge what the repository holds; without the list (null) the copied bytes stay.
  */
-function writeProject(dir, side, fixtures, executables = null) {
+function writeProject(dir, side, fixtures, executables = null, lineFeeds = null) {
   fs.mkdirSync(dir, { recursive: true });
+  const toLineFeeds = (file) => fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace(/\r\n/g, "\n"));
   for (const entry of [side.copy ?? []].flat()) {
     const { from, to } = typeof entry === "string" ? { from: entry, to: "." } : entry;
     const source = path.join(fixtures, ...from.split("/"));
     const target = path.join(dir, ...to.split("/"));
     copyFixture(fixtures, from, target);
-    if (!executables || !fs.statSync(source).isDirectory()) continue;
-    // Only the files this entry brought: walk its source and set the modes of their copies.
+    if (!fs.statSync(source).isDirectory()) {
+      if (lineFeeds?.has(from) && fs.statSync(target).isFile()) toLineFeeds(target);
+      continue;
+    }
+    if (!executables && !lineFeeds) continue;
+    // Only the files this entry brought: walk its source and set the modes and line endings of their copies.
     const walk = (folder, relative) => {
       for (const item of fs.readdirSync(folder, { withFileTypes: true })) {
         const rel = relative ? `${relative}/${item.name}` : item.name;
         if (item.isDirectory()) walk(path.join(folder, item.name), rel);
-        else if (item.isFile()) fs.chmodSync(path.join(target, ...rel.split("/")), executables.has(`${from}/${rel}`) ? 0o755 : 0o644);
+        else if (item.isFile()) {
+          const copy = path.join(target, ...rel.split("/"));
+          if (executables) fs.chmodSync(copy, executables.has(`${from}/${rel}`) ? 0o755 : 0o644);
+          if (lineFeeds?.has(`${from}/${rel}`)) toLineFeeds(copy);
+        }
       }
     };
     walk(source, "");
@@ -983,7 +994,7 @@ export const summarize = (project, ran, document, expected, adapters = null, eac
  * Runs inside the image: `jgates ci` on every smoke project. `groups` and `fixtures` come from the host (the groups
  * file and the read-only mount of tests/fixtures); `only` names the group ids to run (all by default).
  */
-export function smokeInImage({ groups = SMOKE_GROUPS, fixtures = "/fixtures", only, executables = null, work = fs.mkdtempSync(path.join(os.tmpdir(), "jgates-smoke-")) } = {}) {
+export function smokeInImage({ groups = SMOKE_GROUPS, fixtures = "/fixtures", only, executables = null, lineFeeds = null, work = fs.mkdtempSync(path.join(os.tmpdir(), "jgates-smoke-")) } = {}) {
   const results = [];
   // The image user's home (/tmp/home) lives on the /tmp tmpfs, empty at the start: tools that need an existing home
   // (dotnet, NuGet) would otherwise depend on an earlier group having created it.
@@ -1013,7 +1024,7 @@ export function smokeInImage({ groups = SMOKE_GROUPS, fixtures = "/fixtures", on
     writePolicy(policyDir, group);
     for (const [side, expected] of [["bad", "failed"], ["clean", "passed"]]) {
       const dir = path.join(work, `${group.id}-${side}`);
-      writeProject(dir, group[side], fixtures, executables);
+      writeProject(dir, group[side], fixtures, executables, lineFeeds);
       git(dir, "init", "-q");
       git(dir, "add", "-A");
       git(dir, "commit", "-qm", "smoke");
@@ -1132,6 +1143,17 @@ export function fixtureExecutables() {
     .map((file) => file.replace(/^tests\/fixtures\//, ""));
 }
 
+/** The paths under tests/fixtures that Git stores with LF and the checkout holds with CRLF (relative to tests/fixtures, with /). */
+export function fixtureLineFeeds() {
+  const listed = spawnSync("git", ["ls-files", "--eol", "-z", "--", "tests/fixtures"], { cwd: packageRoot, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  if (listed.status !== 0) throw new Error(`git ls-files could not list the fixtures: ${listed.stderr.trim()}`);
+  return listed.stdout
+    .split("\0")
+    .map((record) => /^i\/lf\s+w\/crlf\s+attr\/\S*\s*\t(.+)$/.exec(record)?.[1])
+    .filter(Boolean)
+    .map((file) => file.replace(/^tests\/fixtures\//, ""));
+}
+
 async function gateSmoke({ image, outDir }) {
   // The rows come from the matrix of this build and the trust table; a row nobody covers fails the gate before anything runs.
   const dist = path.join(packageRoot, "dist");
@@ -1152,7 +1174,10 @@ async function gateSmoke({ image, outDir }) {
   // The fixture files Git records as executable (a Windows bind mount shows every file as executable).
   const modesFile = path.join(outDir, "smoke-modes.json");
   fs.writeFileSync(modesFile, `${JSON.stringify(fixtureExecutables())}\n`);
-  const mounts = ["-v", `${hostPath(path.join(packageRoot, "tests", "fixtures"))}:/fixtures:ro`, "-v", `${hostPath(groupsFile)}:/gate/smoke-groups.json:ro`, "-v", `${hostPath(modesFile)}:/gate/smoke-modes.json:ro`];
+  // The fixture files a Windows checkout holds with CRLF although Git stores them with LF.
+  const lineFeedsFile = path.join(outDir, "smoke-line-feeds.json");
+  fs.writeFileSync(lineFeedsFile, `${JSON.stringify(fixtureLineFeeds())}\n`);
+  const mounts = ["-v", `${hostPath(path.join(packageRoot, "tests", "fixtures"))}:/fixtures:ro`, "-v", `${hostPath(groupsFile)}:/gate/smoke-groups.json:ro`, "-v", `${hostPath(modesFile)}:/gate/smoke-modes.json:ro`, "-v", `${hostPath(lineFeedsFile)}:/gate/smoke-line-feeds.json:ro`];
   // Development: the CLI baked into the image is replaced by the build of this working tree (a real build bakes it in).
   if (process.env.JGATES_SMOKE_DIST) mounts.push("-v", `${hostPath(process.env.JGATES_SMOKE_DIST)}:/opt/jgates/jgates/dist:ro`);
   const ran = docker([...BASE_RUN, "--network", "none", "--read-only", "--tmpfs", "/tmp:exec,uid=10001,gid=10001,size=4g", "--memory", "6g", ...MOUNT_SELF(self), ...mounts, ...(only ? ["-e", `JGATES_SMOKE_GROUPS=${only.join(",")}`] : []), image, "node", "/gate/image-gates.mjs", "smoke"], { allowFailure: true, timeout: 4 * 60 * 60_000 });
@@ -1262,7 +1287,9 @@ if (process.argv[1] && path.resolve(process.argv[1]) === self) {
     const groups = fs.existsSync(groupsFile) ? JSON.parse(fs.readFileSync(groupsFile, "utf8")) : SMOKE_GROUPS;
     const modesFile = "/gate/smoke-modes.json";
     const executables = fs.existsSync(modesFile) ? new Set(JSON.parse(fs.readFileSync(modesFile, "utf8"))) : null;
-    process.stdout.write(`${JSON.stringify(smokeInImage({ groups, executables, ...(only?.length ? { only } : {}) }))}\n`);
+    const lineFeedsFile = "/gate/smoke-line-feeds.json";
+    const lineFeeds = fs.existsSync(lineFeedsFile) ? new Set(JSON.parse(fs.readFileSync(lineFeedsFile, "utf8"))) : null;
+    process.stdout.write(`${JSON.stringify(smokeInImage({ groups, executables, lineFeeds, ...(only?.length ? { only } : {}) }))}\n`);
   } else if (command === "run") {
     const groups = option(rest, "group")?.split(",").filter(Boolean);
     // A smoke group alone: --group without --only runs the smoke gate only.
