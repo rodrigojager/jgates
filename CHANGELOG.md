@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.1 (2026-12-23)
 
 A review of the whole project for defects of any size: command line, panel, local server, documentation. No command, route or file changed its name.
 
