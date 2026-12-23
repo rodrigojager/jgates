@@ -119,6 +119,26 @@ jgates deps clean
 - `deps prepare` installs them. A run also prepares what it needs; this command is for doing it ahead of time. The volume has a key made of the lockfile, the manifest, the manager, the language version and the image version: when the key does not change nothing is reinstalled, and a failed install never replaces a good volume.
 - `deps clean` deletes the dependency volumes of the workspace.
 - A component without a lockfile installs from the manifest and shows a note ("versions may vary"); in `jgates ci` that is a blocker.
+- Every dependency group a component declares is installed, the development and test ones included. To install only some of them, list their names in the component, in `.jgates/workspace.yml` or in Workspace > "More fields of" the component:
+
+  ```yaml
+  # .jgates/workspace.yml
+  components:
+    - id: api
+      path: api
+      dependencies:
+        groups: [test]   # the main dependencies and "test"; [] installs only the main ones
+  ```
+
+  | Manager | Names to use |
+  |---|---|
+  | uv, poetry, pdm | extras and groups of `pyproject.toml` |
+  | pipenv | `dev` (`dev-packages`) and the other tables of the `Pipfile` |
+  | pip | the end of the file name: `dev` for `requirements-dev.txt` |
+  | npm, pnpm, yarn 1 | `devDependencies` (or `dev`) and `optionalDependencies` (or `optional`) |
+  | yarn 2 or later, go, cargo, dotnet, an `install.command` of your own | none: a list leaves the component not ready |
+
+  A name the project does not declare also leaves the component not ready, with the names that exist. Components that share an install (a Node workspace) need the same list, or one in the component at the install root. Two things to know before leaving a group out: a tool that comes from it (pytest, ESLint, TypeScript) is no longer there for the checks that use the project's copy, and leaving out `optionalDependencies` also drops the optional packages of your dependencies, such as the platform binary of esbuild.
 - When a component pins a language version other than the image's default (`.python-version`, `.nvmrc`, `go.mod`, `rust-toolchain.toml`, `global.json`), JGates installs it into the shared volume `jgates-toolchains`. If it cannot be obtained, the checks of that component are not ready, with the reason and an action. To use the image's default version this time, set `JGATES_TOOLCHAIN_DEFAULT` to `1` (every language) or to a list such as `python,node`.
 - For a private registry, declare it in `.jgates/dependencies.yml`: the URL and the **name** of the secret that holds the token, never the token. The value comes from your [key store](security.en.md#the-user-key-store) or from the CI environment, reaches the install container only in memory and in `/tmp`, and is masked in logs.
 

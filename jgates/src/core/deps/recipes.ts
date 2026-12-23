@@ -4,6 +4,7 @@
 // and a component without a lockfile is not installed at all.
 import fs from "node:fs";
 import path from "node:path";
+import { MAIN_GROUP, NODE_DEV, NODE_OPTIONAL, chooseGroups, isRequirementsFile, selectableGroups, type GroupChoice } from "../discovery/dependency-groups.js";
 import { CREDENTIALS_DIR, type ResolvedRegistry } from "./credentials.js";
 import type { ToolchainPin } from "./toolchains.js";
 import type { InstallUnit } from "./units.js";
@@ -98,7 +99,7 @@ function keyFilesOf(unit: InstallUnit, files: string[]): string[] {
   }
 }
 
-const notReady = (reasonKey: string, params: Record<string, string> = {}): RecipeResult => ({ ok: false, code: "DEPENDENCIES_NOT_READY", reasonKey, params });
+const notReady = (reasonKey: string, params: Record<string, string> = {}): Extract<RecipeResult, { ok: false }> => ({ ok: false, code: "DEPENDENCIES_NOT_READY", reasonKey, params });
 
 const DEPENDENCY_TABLE = /^\s*\[(?:target\.[^\]]+\.)?(?:dependencies|dev-dependencies|build-dependencies)\]\s*$/;
 
@@ -173,6 +174,22 @@ export function declaresNoDependencies(unit: InstallUnit, options: Pick<RecipeOp
   return false;
 }
 
+/**
+ * What the unit's choice of dependency groups keeps and leaves out: null when nothing was chosen (everything is
+ * installed), or why the choice cannot be followed. A choice is never dropped in silence.
+ */
+export function groupChoiceFor(unit: InstallUnit, options: Pick<RecipeOptions, "files" | "read">): GroupChoice | Extract<RecipeResult, { ok: false }> | null {
+  const names = unit.groupChoice ?? null;
+  if (names === null) return null;
+  const params = { unit: unit.id, components: unit.components.join(", "), root: unit.installRoot, manager: unit.info.variant === "berry" ? "yarn 2+" : (unit.info.manager ?? "-") };
+  if (names === "conflict") return notReady("deps_not_ready_groups_conflict", params);
+  const groups = selectableGroups(unit.info.manager, unit.info.variant, { files: options.files, read: options.read ?? (() => undefined) });
+  if (groups === null) return notReady("deps_not_ready_groups_unsupported", params);
+  const choice = chooseGroups(unit.info.manager, names, groups);
+  if (choice.unknown.length === 0) return choice;
+  return notReady("deps_not_ready_groups_unknown", { ...params, unknown: choice.unknown.join(", "), known: [...new Set([MAIN_GROUP, ...groups.map((g) => g.name)])].join(", ") });
+}
+
 /** The recipe of a unit, or why it cannot be installed (ambiguous, unsupported, governed without a lockfile). */
 export function recipeFor(unit: InstallUnit, options: RecipeOptions): RecipeResult {
   const info = unit.info;
@@ -181,6 +198,8 @@ export function recipeFor(unit: InstallUnit, options: RecipeOptions): RecipeResu
   if (info.state === "ambiguous") return notReady("deps_not_ready_ambiguous", { ...params, candidates: info.candidates.join(", ") });
   const custom = options.installCommand;
   if ((info.manager === "bun" || info.state === "unsupported") && !custom) return notReady("deps_not_ready_unsupported", { ...params, manager: info.manager ?? "-" });
+  const groups = groupChoiceFor(unit, options);
+  if (groups && "ok" in groups) return groups;
   // Python files with no manifest at all (no pyproject.toml, requirements, Pipfile): nothing to install, the unit is the
   // image's Python in an empty virtual environment.
   if (!info.manager && info.ecosystem === "python" && info.lockfile === null) {
@@ -231,7 +250,7 @@ export function recipeFor(unit: InstallUnit, options: RecipeOptions): RecipeResu
           }
           return {
             ok: true,
-            recipe: { ...base, manager: "uv", target: venv, commands: [createVenv(false), ["uv", "sync", ...(locked ? [governed ? "--locked" : "--frozen"] : []), "--all-extras", "--all-groups"]], installEnv: common, stepEnv: venvStep, pathPrefix },
+            recipe: { ...base, manager: "uv", target: venv, commands: [createVenv(false), ["uv", "sync", ...(locked ? [governed ? "--locked" : "--frozen"] : []), ...uvGroups(groups)]], installEnv: common, stepEnv: venvStep, pathPrefix },
           };
         }
         case "poetry":
@@ -241,7 +260,7 @@ export function recipeFor(unit: InstallUnit, options: RecipeOptions): RecipeResu
               ...base,
               manager: "poetry",
               target: venv,
-              commands: [createVenv(true), ...(governed ? [[...uvx("poetry"), "check", "--lock"]] : []), [...uvx("poetry"), "sync", "--no-root", "--all-extras", "--all-groups"]],
+              commands: [createVenv(true), ...(governed ? [[...uvx("poetry"), "check", "--lock"]] : []), [...uvx("poetry"), "sync", "--no-root", ...poetryGroups(groups)]],
               installEnv: { ...common, POETRY_VIRTUALENVS_IN_PROJECT: "true", POETRY_VIRTUALENVS_CREATE: "true", POETRY_CACHE_DIR: `${CACHE_TARGET}/poetry`, POETRY_NO_INTERACTION: "1" },
               stepEnv: venvStep,
               pathPrefix,
@@ -254,7 +273,7 @@ export function recipeFor(unit: InstallUnit, options: RecipeOptions): RecipeResu
               ...base,
               manager: "pdm",
               target: venv,
-              commands: [createVenv(true), [...uvx("pdm"), locked ? "sync" : "install", "--no-self", "-G", ":all"]],
+              commands: [createVenv(true), [...uvx("pdm"), locked ? "sync" : "install", "--no-self", "-G", ":all", ...(groups?.left ?? []).flatMap((g) => ["--without", g.id])]],
               installEnv: { ...common, PDM_CACHE_DIR: `${CACHE_TARGET}/pdm`, PDM_NON_INTERACTIVE: "1", PDM_CHECK_UPDATE: "false" },
               stepEnv: venvStep,
               pathPrefix,
@@ -267,18 +286,20 @@ export function recipeFor(unit: InstallUnit, options: RecipeOptions): RecipeResu
               ...base,
               manager: "pipenv",
               target: venv,
-              commands: [createVenv(true), [...uvx("pipenv"), locked ? "sync" : "install", "--dev"]],
+              commands: [createVenv(true), [...uvx("pipenv"), locked ? "sync" : "install", ...(groups ? ["--categories", ["packages", ...groups.chosen.map((g) => g.id)].join(",")] : ["--dev"])]],
               installEnv: { ...common, PIPENV_VENV_IN_PROJECT: "1", PIPENV_CACHE_DIR: `${CACHE_TARGET}/pipenv`, PIPENV_NOSPIN: "1", PIPENV_YES: "1" },
               stepEnv: venvStep,
               pathPrefix,
             },
           };
         case "pip": {
-          const requirements = options.files.filter((n) => /^requirements.*\.txt$/.test(n)).sort();
-          if (requirements.length === 0) return notReady("deps_not_ready_no_manager", params);
+          const declared = options.files.filter(isRequirementsFile).sort();
+          if (declared.length === 0) return notReady("deps_not_ready_no_manager", params);
+          const requirements = declared.filter((file) => !groups?.left.some((g) => g.id === file));
+          const install = requirements.length > 0 ? [["uv", "pip", "install", "--python", `${venv}/bin/python`, ...requirements.flatMap((f) => ["-r", f])]] : [];
           return {
             ok: true,
-            recipe: { ...base, manager: "pip", target: venv, commands: [createVenv(false), ["uv", "pip", "install", "--python", `${venv}/bin/python`, ...requirements.flatMap((f) => ["-r", f])]], installEnv: common, stepEnv: venvStep, pathPrefix },
+            recipe: { ...base, manager: "pip", target: venv, commands: [createVenv(false), ...install], installEnv: common, stepEnv: venvStep, pathPrefix },
           };
         }
       }
@@ -290,11 +311,17 @@ export function recipeFor(unit: InstallUnit, options: RecipeOptions): RecipeResu
       const common = { npm_config_cache: `${CACHE_TARGET}/npm`, COREPACK_HOME: `${CACHE_TARGET}/corepack`, COREPACK_ENABLE_DOWNLOAD_PROMPT: "0", npm_config_update_notifier: "false", npm_config_fund: "false", npm_config_audit: "false" };
       const recipe = (manager: string, commands: string[][], env: Record<string, string> = {}): RecipeResult => ({ ok: true, recipe: { ...base, manager, target: modules, commands, installEnv: { ...common, ...env }, stepEnv: {}, pathPrefix } });
       if (custom && (info.manager === "bun" || info.state === "unsupported")) return recipe("custom", [["sh", "-c", custom]]);
+      const leaves = (section: string): boolean => groups?.left.some((g) => g.id === section) ?? false;
+      const noDev = leaves(NODE_DEV);
+      // Leaving the optional ones out also drops the ones other packages bring (the esbuild binary of the platform, for
+      // example), so it happens only when the project declares some of its own to leave out.
+      const noOptional = leaves(NODE_OPTIONAL) && unit.declaresOptional === true;
+      const flags = (dev: string, optional: string): string[] => [...(noDev ? [dev] : []), ...(noOptional ? [optional] : [])];
       switch (info.manager) {
         case "npm":
-          return recipe("npm", [locked ? ["npm", "ci"] : ["npm", "install", "--no-package-lock"]]);
+          return recipe("npm", [[...(locked ? ["npm", "ci"] : ["npm", "install", "--no-package-lock"]), ...flags("--omit=dev", "--omit=optional")]]);
         case "pnpm":
-          return recipe("pnpm", [["pnpm", "install", locked ? "--frozen-lockfile" : "--no-lockfile", "--store-dir", `${CACHE_TARGET}/pnpm-store`, "--config.confirmModulesPurge=false", "--reporter=append-only"]]);
+          return recipe("pnpm", [["pnpm", "install", locked ? "--frozen-lockfile" : "--no-lockfile", "--store-dir", `${CACHE_TARGET}/pnpm-store`, "--config.confirmModulesPurge=false", "--reporter=append-only", ...flags("--prod", "--no-optional")]]);
         case "yarn":
           if (info.variant === "berry") {
             return recipe("yarn", [["yarn", "install", ...(locked ? ["--immutable"] : ["--no-immutable"])]], {
@@ -305,7 +332,7 @@ export function recipeFor(unit: InstallUnit, options: RecipeOptions): RecipeResu
               YARN_ENABLE_PROGRESS_BARS: "0",
             });
           }
-          return recipe("yarn", [["yarn", "install", locked ? "--frozen-lockfile" : "--no-lockfile", "--non-interactive", "--no-progress"]], { YARN_CACHE_FOLDER: `${CACHE_TARGET}/yarn` });
+          return recipe("yarn", [["yarn", "install", locked ? "--frozen-lockfile" : "--no-lockfile", "--non-interactive", "--no-progress", ...flags("--production=true", "--ignore-optional")]], { YARN_CACHE_FOLDER: `${CACHE_TARGET}/yarn` });
       }
       break;
     }
@@ -351,6 +378,18 @@ export function recipeFor(unit: InstallUnit, options: RecipeOptions): RecipeResu
     }
   }
   return notReady("deps_not_ready_unsupported", { ...params, manager: info.manager ?? "-" });
+}
+
+/** The groups of a uv install: everything, or only the chosen extras and dependency groups. */
+const uvGroups = (choice: GroupChoice | null): string[] =>
+  choice ? ["--no-default-groups", ...choice.chosen.flatMap((g) => [g.kind === "extra" ? "--extra" : "--group", g.id])] : ["--all-extras", "--all-groups"];
+
+/** The groups of a Poetry install. Poetry installs the groups that are not optional unless each one is left out by name. */
+function poetryGroups(choice: GroupChoice | null): string[] {
+  if (!choice) return ["--all-extras", "--all-groups"];
+  const groups = (from: GroupChoice["chosen"]): string => from.filter((g) => g.kind === "group").map((g) => g.id).join(",");
+  const [kept, left] = [groups(choice.chosen), groups(choice.left)];
+  return [...choice.chosen.filter((g) => g.kind === "extra").flatMap((g) => ["--extras", g.id]), ...(kept ? ["--with", kept] : []), ...(left ? ["--without", left] : [])];
 }
 
 /** Names of the files directly in a folder of the analyzed tree (empty when it cannot be read). */

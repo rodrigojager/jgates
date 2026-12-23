@@ -340,6 +340,45 @@ test("Workspace: kind, enabled, include, exclude, manager and groups have contro
   );
 });
 
+test("Dependências tells the groups each component installs: all of them, the declared ones or only the main ones", async ({ page }) => {
+  const component = (id: string, groups: string) => `  - id: ${id}\n    path: ${id}\n    language: python\n    dependencies:\n      manager: pip\n${groups}`;
+  await withServer(
+    async ({ fixture, server }) => {
+      await open(page, server, "/config/dependencies");
+      const go = (hash: string) => page.goto(`${page.url().split("#")[0]}#${hash}`);
+      const groups = (id: string) => page.getByTestId("dep-managers").locator(`tr[data-component="${id}"] td`).last();
+      await expect(groups("every")).toHaveText(/^todos:\s+dev\s+main\s*$/);
+      await expect(groups("some")).toHaveText(/^dev\s*$/);
+      await expect(groups("none")).toHaveText("só as dependências principais");
+      expect(await serious(page, "dependencies")).toEqual([]);
+
+      // The list is written from the component's own fields, whose help says what an empty list does.
+      await go("/workspace");
+      const card = page.locator('article[data-component="every"]');
+      await card.getByText("Mais campos de every").click();
+      const field = card.locator('[data-field="components[0].dependencies.groups"]');
+      await expect(field).toContainText("uma lista vazia instala só as dependências principais");
+      await field.locator("input").fill("dev");
+      await field.locator("input").press("Enter");
+      await field.getByRole("button", { name: /^Revisar e salvar/ }).click();
+      await page.getByRole("dialog").getByRole("button", { name: "Salvar", exact: true }).click();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      expect(read(path.join(fixture.dir, ".jgates", "workspace.yml"))).toMatch(/groups:\s*(?:\[\s*dev\s*\]|\n\s+- dev)/);
+      await go("/config/dependencies");
+      await expect(groups("every")).toHaveText(/^dev\s*$/);
+    },
+    (fixture) => {
+      for (const id of ["every", "some", "none"]) {
+        fs.mkdirSync(path.join(fixture.dir, id), { recursive: true });
+        fs.writeFileSync(path.join(fixture.dir, id, "requirements.txt"), "iniconfig==2.0.0\n");
+        fs.writeFileSync(path.join(fixture.dir, id, "requirements-dev.txt"), "idna==3.10\n");
+        fs.writeFileSync(path.join(fixture.dir, id, "a.py"), "");
+      }
+      fs.writeFileSync(path.join(fixture.dir, ".jgates", "workspace.yml"), `schemaVersion: 1\ncomponents:\n${component("every", "")}${component("some", "      groups: [dev]\n")}${component("none", "      groups: []\n")}`);
+    },
+  );
+});
+
 test("Dependências creates .jgates/dependencies.yml, edits registries by the name of the secret and never shows a token value", async ({ page }) => {
   const TOKEN = "s3cr3t-token-value-0123456789";
   await withServer(

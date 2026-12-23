@@ -5,6 +5,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { translator } from "../../i18n/index.js";
 import type { Classification } from "../discovery/types.js";
+import { leftOutOfInstall } from "./left-out.js";
+import { installUnits } from "./units.js";
 
 /**
  * Adapters whose checks run with the project's environment (tests, type checks, mutation, lint plugins, and govulncheck,
@@ -123,7 +125,7 @@ export function declaringFile(projectDir: string, roots: string[], pkg: ToolPack
 
 /**
  * Where the tool of an item comes from, for its first component of a matching language: the project when the component
- * (or its install root) declares the package, the image otherwise. Null for items whose tool the project never supplies.
+ * (or its install root) declares the package in a dependency group that is installed, the image otherwise. Null for items whose tool the project never supplies.
  */
 export function toolSourceOf(projectDir: string, item: ToolItem, classifications: readonly Classification[], contract?: Record<string, unknown>): ToolSource | null {
   const t = translator("deps");
@@ -132,14 +134,17 @@ export function toolSourceOf(projectDir: string, item: ToolItem, classifications
     if (!pkg) continue;
     const c = classifications.find((x) => x.id === ref.id);
     const roots = [ref.root, ...(c?.dependencies ? [c.dependencies.installRoot] : [])];
-    const file = declaringFile(projectDir, roots, pkg);
+    const declared = declaringFile(projectDir, roots, pkg);
+    const unit = declared && classifications.some((x) => x.dependencies?.chosenGroups) ? installUnits(classifications.filter((x) => x.approvable)).units.find((u) => u.components.includes(ref.id)) : undefined;
+    const leftOut = unit !== undefined && leftOutOfInstall(unit, projectDir, { node: [pkg.name], python: (text) => pythonDeclares(text, pkg.name) }, roots);
+    const file = leftOut ? null : declared;
     return {
       origin: file ? "project" : "image",
       tool: pkg.label,
       package: pkg.name,
       component: ref.id,
       declaredIn: file,
-      message: file ? t("deps_tool_project", { tool: pkg.label, file }) : t("deps_tool_image", { tool: pkg.label }),
+      message: file ? t("deps_tool_project", { tool: pkg.label, file }) : t(leftOut ? "deps_tool_image_left_out" : "deps_tool_image", { tool: pkg.label }),
     };
   }
   return null;

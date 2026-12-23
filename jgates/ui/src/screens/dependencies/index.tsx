@@ -33,6 +33,19 @@ interface Classification {
   componentRoot: string;
   packageManager: string | null;
   classificationStatus: string;
+  dependencies?: { groups: string[] } | null;
+}
+
+/** The groups a component installs: the declared list, or all the ones its manifests have. */
+function Groups({ declared, detected }: { declared: string[] | undefined; detected: string[] }) {
+  const names = (declared ?? detected).map((g) => <code key={g}>{g} </code>);
+  if (declared) return declared.length > 0 ? <>{names}</> : <span className="muted">{t("dep_groups_main_only")}</span>;
+  if (detected.length === 0) return <span className="muted">{t("dep_none")}</span>;
+  return (
+    <>
+      <span className="muted">{t("dep_groups_all")}</span> {names}
+    </>
+  );
 }
 
 function Managers() {
@@ -80,7 +93,9 @@ function Managers() {
                         <span className="muted">{t("dep_none")}</span>
                       )}
                     </td>
-                    <td>{own?.groups && own.groups.length > 0 ? own.groups.map((g) => <code key={g}>{g} </code>) : <span className="muted">{t("dep_none")}</span>}</td>
+                    <td>
+                      <Groups declared={own?.groups} detected={c.dependencies?.groups ?? []} />
+                    </td>
                   </tr>
                 );
               })}

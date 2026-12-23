@@ -4,6 +4,7 @@
 // several components for checks").
 import type { Classification } from "../discovery/types.js";
 import type { DependencyInfo } from "../discovery/dependencies.js";
+import { NODE_OPTIONAL, canonicalChoice } from "../discovery/dependency-groups.js";
 
 export interface InstallUnit {
   /** Volume suffix: the id of the component at the install root, otherwise a slug of the root. */
@@ -14,6 +15,28 @@ export interface InstallUnit {
   components: string[];
   /** The dependencies block of the component at the install root (or of the first component). */
   info: DependencyInfo;
+  /**
+   * The dependency groups installed besides the main dependencies (components[].dependencies.groups); absent or null
+   * installs all of them. "conflict" when the components of the unit ask for different installs.
+   */
+  groupChoice?: string[] | "conflict" | null;
+  /** Some component of a Node unit declares optionalDependencies of its own. */
+  declaresOptional?: boolean;
+}
+
+/**
+ * The choice of a unit. One install serves every component of it, so the choice of the component at the install root
+ * covers the ones that declare none; without it, every component has to make the same choice.
+ */
+function groupChoiceOf(members: readonly Classification[], installRoot: string): string[] | "conflict" | null {
+  const choices = members.map((m) => m.dependencies?.chosenGroups ?? null);
+  const made = choices.filter((c) => c !== null);
+  const [first] = made;
+  if (first === undefined) return null;
+  const manager = members[0]?.dependencies?.manager ?? null;
+  const same = new Set(made.map((names) => canonicalChoice(manager, names))).size === 1;
+  const rootChose = members.some((m, i) => m.componentRoot === installRoot && choices[i] !== null);
+  return same && (rootChose || made.length === members.length) ? first : "conflict";
 }
 
 const slug = (text: string): string =>
@@ -47,7 +70,14 @@ export function installUnits(classifications: readonly Classification[]): { unit
     let id = base;
     for (let n = 2; used.has(id); n++) id = `${base}-${n}`;
     used.add(id);
-    const unit: InstallUnit = { id, installRoot: info.installRoot, components: members.map((m) => m.id).sort(), info: (atRoot ?? first).dependencies as DependencyInfo };
+    const unit: InstallUnit = {
+      id,
+      installRoot: info.installRoot,
+      components: members.map((m) => m.id).sort(),
+      info: (atRoot ?? first).dependencies as DependencyInfo,
+      groupChoice: groupChoiceOf(members, info.installRoot),
+      declaresOptional: members.some((m) => m.dependencies?.availableGroups?.includes(NODE_OPTIONAL)),
+    };
     units.push(unit);
     for (const m of members) unitOf.set(m.id, id);
   }

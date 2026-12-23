@@ -135,7 +135,7 @@ export function planUnit(unit: InstallUnit, input: UnitPlanInput): UnitPlan {
   const { target } = result.recipe;
   const pins: ToolchainPin[] = resolution.kind === "pinned" ? [resolution.pin] : [];
   if (target !== null && declaresPlaywright(unit, input.projectDir)) {
-    pins.push(playwrightPin(unit.installRoot, target, unit.info.ecosystem === "python" ? "python" : "node"));
+    pins.push(playwrightPin(unit.installRoot, target, unit.info.ecosystem === "python" ? "python" : "node", (unit.groupChoice ?? null) !== null));
   }
   const recipe = withToolchains(result.recipe, pins);
   const key = dependencyKey({ projectDir: input.projectDir, unit, recipe, imageId: input.imageId, governed: input.governed, registryUrl: settingsRegistry?.url ?? null });

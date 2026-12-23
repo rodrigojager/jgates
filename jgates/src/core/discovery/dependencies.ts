@@ -1,3 +1,4 @@
+import { MAIN_GROUP, selectableGroups } from "./dependency-groups.js";
 import { goWorkOf, type DetectContext } from "./detectors.js";
 import { compareStrings } from "./walk.js";
 
@@ -40,6 +41,10 @@ export interface DependencyInfo {
   language: LanguageVersion;
   /** Dependency groups or extras the install includes (dev and test included by default). */
   groups: string[];
+  /** The groups the component's manifests declare, chosen or not. */
+  availableGroups: string[];
+  /** components[].dependencies.groups of workspace.yml: the groups installed besides the main dependencies; null when nothing was chosen (all of them). */
+  chosenGroups: string[] | null;
   /** "sem lockfile" when the install would come from the manifest only; otherwise null. */
   note: string | null;
   /** Reason code of an unsupported or ambiguous state. */
@@ -250,15 +255,12 @@ function pythonManifestManager(ctx: DetectContext, dir: string): { manager: Depe
   return null;
 }
 
-function pythonGroups(ctx: DetectContext, dir: string): string[] {
-  const text = namesIn(ctx, dir).includes("pyproject.toml") ? (ctx.read(join(dir, "pyproject.toml")) ?? "") : "";
-  const groups = new Set<string>(["main"]);
-  const keysOf = (body: string | undefined): string[] => (body ? [...body.matchAll(/^\s*([A-Za-z0-9_.-]+)\s*=/gm)].map((m) => m[1] as string) : []);
-  for (const k of keysOf(tableBody(text, "project.optional-dependencies"))) groups.add(k);
-  for (const k of keysOf(tableBody(text, "dependency-groups"))) groups.add(k);
-  for (const m of text.matchAll(/^\s*\[tool\.poetry\.group\.([A-Za-z0-9_.-]+)\.dependencies\]/gm)) groups.add(m[1] as string);
-  if (/^\s*\[tool\.poetry\.dev-dependencies\]/m.test(text)) groups.add("dev");
-  return [...groups].sort(compareStrings);
+/** The main group and the ones the manifests of a Python component declare. */
+function pythonGroups(ctx: DetectContext, dir: string, manager: DependencyManager | null): { available: string[]; byDefault: string[] } {
+  const files = namesIn(ctx, dir);
+  const found = selectableGroups(manager, null, { files, read: (name) => (files.includes(name) ? ctx.read(join(dir, name)) : undefined) }) ?? [];
+  const names = (groups: typeof found): string[] => uniqSorted([MAIN_GROUP, ...groups.map((g) => g.name)]);
+  return { available: names(found), byDefault: names(found.filter((g) => g.byDefault)) };
 }
 
 function nodeGroups(pkg: Record<string, unknown> | null): string[] {
@@ -336,13 +338,9 @@ export function detectDependencies(ctx: DetectContext, componentRoot: string, la
   const hasLock = lockfile !== null;
   const note = !hasLock && manager !== null && state !== "ambiguous" ? NO_LOCKFILE_NOTE : null;
 
-  const groups = override?.groups
-    ? [...override.groups].sort(compareStrings)
-    : ecosystem === "python"
-      ? pythonGroups(ctx, componentRoot)
-      : ecosystem === "node"
-        ? nodeGroups(pkg)
-        : [];
+  const chosenGroups = override?.groups ? uniqSorted(override.groups) : null;
+  const sections = ecosystem === "node" ? nodeGroups(pkg) : [];
+  const { available, byDefault } = ecosystem === "python" ? pythonGroups(ctx, componentRoot, manager) : { available: sections, byDefault: sections };
 
   return {
     ecosystem,
@@ -353,7 +351,9 @@ export function detectDependencies(ctx: DetectContext, componentRoot: string, la
     lockfile,
     installRoot,
     language: findVersion(ctx, componentRoot, ecosystem, installRoot),
-    groups,
+    groups: chosenGroups ?? byDefault,
+    availableGroups: available,
+    chosenGroups,
     note,
     reasonCode,
     chosenBy,

@@ -12,6 +12,7 @@ import { translator } from "../../i18n/index.js";
 import { EngineError, IMAGE_USER, engineLabels, ensureVolume, listManaged, runInEngine, sourceMount, type EngineContext, type EngineMount } from "../engine/index.js";
 import { renameWithRetry } from "../fs-retry/index.js";
 import type { DependencyEcosystem } from "../discovery/dependencies.js";
+import { leftOutOfInstall } from "./left-out.js";
 import type { InstallRecipe } from "./recipes.js";
 import type { InstallUnit } from "./units.js";
 
@@ -471,7 +472,9 @@ function dotnetPin(request: string, source: string | null): ToolchainPin {
  * Node unit, from the virtual environment (the `playwright` distribution that pytest-playwright brings) for a Python
  * unit. Both share the browsers folder: a Playwright version installs its own browser revision there.
  */
-export function playwrightPin(installRoot: string, target: string, ecosystem: "node" | "python" = "node"): ToolchainPin {
+export function playwrightPin(installRoot: string, target: string, ecosystem: "node" | "python" = "node", groupsChosen = false): ToolchainPin {
+  // With a choice of dependency groups, Playwright may be in a group that was left out: then there is no browser to fetch.
+  const missing = (where: string): string => (groupsChosen ? `{ echo ${quote(`${UP_TO_DATE} playwright (not in the chosen dependency groups)`)}; exit 0; }` : `{ echo "Playwright is not installed in ${where}" >&2; exit 5; }`);
   const cwd = path.posix.join("/workspace", installRoot === "." ? "" : installRoot);
   const browsers = `${TOOLCHAINS_TARGET}/playwright`;
   if (ecosystem === "python") {
@@ -492,7 +495,7 @@ export function playwrightPin(installRoot: string, target: string, ecosystem: "n
         `cd ${quote(cwd)}`,
         'py="$JGATES_PLAYWRIGHT_VENV/bin/python"',
         '[ -x "$py" ] || { echo "no Python environment in $JGATES_PLAYWRIGHT_VENV" >&2; exit 5; }',
-        `version=$("$py" -c "import importlib.metadata as m; print(m.version('playwright'))" 2>/dev/null) || { echo "Playwright is not installed in $JGATES_PLAYWRIGHT_VENV" >&2; exit 5; }`,
+        `version=$("$py" -c "import importlib.metadata as m; print(m.version('playwright'))" 2>/dev/null) || ${missing("$JGATES_PLAYWRIGHT_VENV")}`,
         `mkdir -p ${quote(browsers)}`,
         `marker=${quote(browsers)}/.jgates-${PLAYWRIGHT_BROWSERS.join("-")}-$version.json`,
         `if [ -f "$marker" ]; then echo ${quote(`${UP_TO_DATE} playwright`)} "$version"; exit 0; fi`,
@@ -519,7 +522,7 @@ export function playwrightPin(installRoot: string, target: string, ecosystem: "n
       `cd ${quote(cwd)}`,
       'modules="$JGATES_PLAYWRIGHT_MODULES"',
       'pkg="$modules/@playwright/test/package.json"; [ -f "$pkg" ] || pkg="$modules/playwright/package.json"',
-      '[ -f "$pkg" ] || { echo "Playwright is not installed in $modules" >&2; exit 5; }',
+      `[ -f "$pkg" ] || ${missing("$modules")}`,
       'version=$(node -p "require(process.argv[1]).version" "$pkg")',
       `mkdir -p ${quote(browsers)}`,
       `marker=${quote(browsers)}/.jgates-${PLAYWRIGHT_BROWSERS.join("-")}-$version.json`,
@@ -576,9 +579,10 @@ export function resolveToolchain(unit: InstallUnit, input: ResolveInput): Toolch
 const PYTHON_DEPENDENCY_FILES = ["pyproject.toml", "requirements.txt", "requirements-dev.txt", "requirements-test.txt", "setup.cfg", "Pipfile"];
 const PYTHON_PLAYWRIGHT = /(?:^|["'\s])(?:pytest[-_.])?playwright(?![\w.-])/im;
 
-/** Does the unit declare Playwright (package.json; for Python, playwright or pytest-playwright in its dependency files)? (read-only, host side) */
+/** Does the unit declare Playwright (package.json; for Python, playwright or pytest-playwright in its dependency files) in a group that is installed? (read-only, host side) */
 export function declaresPlaywright(unit: InstallUnit, projectDir: string): boolean {
   const root = path.join(projectDir, ...(unit.installRoot === "." ? [] : unit.installRoot.split("/")));
+  if (leftOutOfInstall(unit, projectDir, { node: ["@playwright/test", "playwright"], python: (text) => PYTHON_PLAYWRIGHT.test(text) })) return false;
   if (unit.info.ecosystem === "python") {
     return PYTHON_DEPENDENCY_FILES.some((name) => {
       try {

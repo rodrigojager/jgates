@@ -34,7 +34,7 @@
             "additionalProperties": false,
             "properties": {
               "manager": { "enum": ["uv", "poetry", "pdm", "pipenv", "pip", "npm", "pnpm", "yarn", "bun", "go", "cargo", "dotnet"] },
-              "groups": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+              "groups": { "description": "Dependency groups installed besides the main dependencies: extras and groups of pyproject.toml, tables of the Pipfile, dev for requirements-dev.txt, devDependencies and optionalDependencies of package.json. Without this key every group is installed; an empty list installs only the main dependencies. Yarn 2 or later, Go, Cargo, .NET and a custom install command cannot choose groups.", "type": "array", "items": { "type": "string", "minLength": 1 } }
             }
           },
           "include": { "type": "array", "items": { "type": "string", "minLength": 1 } },

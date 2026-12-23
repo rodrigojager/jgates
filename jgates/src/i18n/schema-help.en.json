@@ -133,6 +133,7 @@
   "h_00ce78a80c79": "Discovery, components, includes and excludes of the workspace.",
   "h_d4d692930593": "Automatic detection of components. Default true; false keeps only the components declared here.",
   "h_93106d75a87c": "Whether the checks run on this component. Default true.",
+  "h_6a459535ed54": "Dependency groups installed besides the main dependencies: extras and groups of pyproject.toml, tables of the Pipfile, dev for requirements-dev.txt, devDependencies and optionalDependencies of package.json. Without this key every group is installed; an empty list installs only the main dependencies. Yarn 2 or later, Go, Cargo, .NET and a custom install command cannot choose groups.",
   "h_61d2d8f45e6f": "How far the profile's capability, category and component entries reach: core (the tools JGates always had), main (also the main tool of each language and format) or extended (every tool). A tool above the tier is off with its reason until a tool:<id> entry switches it on. Absent: inherited from extends; core when no profile of the chain says one.",
   "h_afffd8091f76": "Built-in templates only: true makes the template part of every project's configuration without being listed in jgates.yml, with activation detected when it has a match (always otherwise). A project switches it off by listing the same id with enabled: false or activation: manual.",
   "h_55aa498ca4d6": "Which profile runs the instance by default: core (absent), main (from Balanced up) or extended (Strict). A tool:<id> entry switches it on under any profile.",

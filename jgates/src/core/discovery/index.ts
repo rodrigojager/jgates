@@ -19,6 +19,7 @@ import {
 
 export * from "./types.js";
 export * from "./dependencies.js";
+export * from "./dependency-groups.js";
 export { matchesPathOrParent, matchesExactly } from "./glob.js";
 export { DETECTOR_TABLES, buildVocabulary, labelOf, type DetectorTables, type DiscoveryVocabulary, type VocabularyFramework, type VocabularyLanguage } from "./vocabulary.js";
 

@@ -119,6 +119,26 @@ jgates deps clean
 - `deps prepare` as instala. Uma execução também prepara o que precisa; este comando serve para fazer isso antes. O volume tem uma chave feita do lockfile, do manifesto, do gerenciador, da versão da linguagem e da versão da imagem: quando a chave não muda nada é reinstalado, e uma instalação que falha nunca substitui um volume bom.
 - `deps clean` apaga os volumes de dependências do workspace.
 - Um componente sem lockfile instala a partir do manifesto e mostra uma nota ("as versões podem variar"); no `jgates ci` isso é um bloqueio.
+- Todos os grupos de dependências que o componente declara são instalados, inclusive os de desenvolvimento e de testes. Para instalar só alguns, liste os nomes no componente, em `.jgates/workspace.yml` ou em Workspace > "Mais campos de" seguido do componente:
+
+  ```yaml
+  # .jgates/workspace.yml
+  components:
+    - id: api
+      path: api
+      dependencies:
+        groups: [test]   # as dependências principais e "test"; [] instala só as principais
+  ```
+
+  | Gerenciador | Nomes a usar |
+  |---|---|
+  | uv, poetry, pdm | extras e grupos do `pyproject.toml` |
+  | pipenv | `dev` (`dev-packages`) e as outras tabelas do `Pipfile` |
+  | pip | o fim do nome do arquivo: `dev` para `requirements-dev.txt` |
+  | npm, pnpm, yarn 1 | `devDependencies` (ou `dev`) e `optionalDependencies` (ou `optional`) |
+  | yarn 2 ou mais novo, go, cargo, dotnet, um `install.command` próprio | nenhum: uma lista deixa o componente não pronto |
+
+  Um nome que o projeto não declara também deixa o componente não pronto, com os nomes que existem. Componentes que dividem uma instalação (um workspace Node) precisam da mesma lista, ou de uma no componente que fica na raiz da instalação. Duas coisas a saber antes de deixar um grupo de fora: uma ferramenta que vem dele (pytest, ESLint, TypeScript) deixa de existir para as verificações que usam a cópia do projeto, e deixar `optionalDependencies` de fora também tira os pacotes opcionais das suas dependências, como o binário do esbuild para a plataforma.
 - Quando um componente fixa uma versão de linguagem diferente da padrão da imagem (`.python-version`, `.nvmrc`, `go.mod`, `rust-toolchain.toml`, `global.json`), o JGates a instala no volume compartilhado `jgates-toolchains`. Se não for possível obtê-la, as verificações desse componente ficam não prontas, com o motivo e uma ação. Para usar a versão padrão da imagem desta vez, defina `JGATES_TOOLCHAIN_DEFAULT` como `1` (todas as linguagens) ou como uma lista, como `python,node`.
 - Para um registro privado, declare-o em `.jgates/dependencies.yml`: a URL e o **nome** do segredo que guarda o token, nunca o token. O valor vem do seu [cofre de chaves](security.pt-BR.md#o-cofre-de-chaves-do-usuário) ou do ambiente do CI, chega ao contêiner de instalação só na memória e em `/tmp`, e é mascarado nos logs.
 
