@@ -26,7 +26,7 @@ import { unifiedDiff } from "../documents/diff.js";
 import { qualityBlocker } from "../semantic-evidence/sections/proposals.js";
 import { safeRead, safeStat } from "../semantic-scope/safe-read.js";
 import { DATA_BEGIN, DATA_END } from "../semantic/report-text.js";
-import { semanticRunsDir } from "../semantic/store.js";
+import { findSemanticRun } from "../semantic/store.js";
 import { EVIDENCE_SCHEMA_FILE, MANIFEST_FILE, REGRESSION_CAPABILITY, ROOT_CONFIG, RUNNER_FILE, TEMPLATE_FILE, TEMPLATE_ID, evidenceSchema, manifestState, recoverAdoption, regressionTool, runnerScript, templateText, type AdoptionRecovery, type IncorporatedRegression, type RegressionManifest } from "./incorporate.js";
 import { labelsOf, proposalAttempts, type EvidenceLabels, type TestAttempt } from "./observations.js";
 import { PROPOSAL_ID_PATTERN, REGRESSIONS_DIR, findProposal, readRunProposals, sha256, type RegressionProposal, type TestProposal } from "./proposals.js";
@@ -145,7 +145,8 @@ interface Found {
 function proposalOf(input: AdoptionInput): Found | Refused {
   const m = REF.exec(input.ref);
   if (!m || !PROPOSAL_ID_PATTERN.test(m[2] ?? "")) return refuse("BAD_PROPOSAL", input.ref);
-  const runDir = path.join(semanticRunsDir(input.home, input.workspaceId), m[1] ?? "");
+  const runDir = findSemanticRun(input.home, input.workspaceId, m[1] ?? "")?.dir;
+  if (!runDir) return refuse("PROPOSAL_NOT_FOUND", input.ref);
   const read = readRunProposals(runDir);
   const proposal = read.proposals.find((p) => p.id === m[2]);
   if (!proposal) return refuse("PROPOSAL_NOT_FOUND", input.ref);

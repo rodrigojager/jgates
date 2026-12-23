@@ -47,7 +47,7 @@ The step checks again every 3 seconds while the page is open, so a Docker starte
 The step lists what will be downloaded, before anything is downloaded:
 
 - the **tools image** (`jgates-tools`): its version, the download size and the space on disk, and the tools it carries, each with its version, licence and what it is used for;
-- the four **security databases** (Trivy, OSV, Go vulnerability database, RustSec): where each comes from, its approximate size and which checks use it;
+- the six **security databases** (Trivy, OSV, Go vulnerability database, RustSec, Grype, Kubescape): where each comes from, its approximate size and which checks use it;
 - the totals and the free space of the disk.
 
 **Download the JGates tools** starts the download, with progress, speed and time left; it goes on in the background while you move on. When everything is ready the step says so and offers **Continue**.

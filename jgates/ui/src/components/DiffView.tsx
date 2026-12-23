@@ -4,12 +4,14 @@ import { t } from "../i18n";
 export function DiffView({ diff }: { diff: string }) {
   if (diff.trim() === "") return <p>{t("diff_none")}</p>;
   const lines = diff.replace(/\n$/, "").split("\n");
+  // The file header comes before the first hunk; after it, a line that starts with "---" or "+++" is changed text.
+  const firstHunk = lines.findIndex((line) => line.startsWith("@@"));
   return (
     <div className="diff" role="group" aria-label={t("diff_label")} tabIndex={0}>
       {lines.map((line, index) => {
         let kind = "ctx";
         if (line.startsWith("@@")) kind = "hunk";
-        else if (line.startsWith("---") || line.startsWith("+++")) kind = "meta";
+        else if ((firstHunk < 0 || index < firstHunk) && (line.startsWith("---") || line.startsWith("+++"))) kind = "meta";
         else if (line.startsWith("+")) kind = "add";
         else if (line.startsWith("-")) kind = "del";
         const sign = kind === "add" ? "+" : kind === "del" ? "-" : " ";

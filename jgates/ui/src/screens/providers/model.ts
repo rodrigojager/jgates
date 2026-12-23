@@ -89,6 +89,16 @@ export function formatDate(iso: string | null): string | null {
   return iso ? formatDateTime(iso) : null;
 }
 
+/**
+ * What a form shows after its record was read again: what the person typed stays, and a field they did not touch takes
+ * the new value (so a save never writes the old one back).
+ */
+export function keepTyped<T extends object>(typed: T, before: T, now: T): T {
+  const out = { ...typed };
+  for (const key of Object.keys(now) as Array<keyof T>) if (typed[key] === before[key]) out[key] = now[key];
+  return out;
+}
+
 /** true for plain http to a host that is not loopback: the key would travel in clear text (the server asks for a confirmation). */
 export function insecureHttp(url: string): boolean {
   try {

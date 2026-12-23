@@ -3,7 +3,7 @@ import { api } from "../../api";
 import { ErrorNotice, Loading } from "../../components/common";
 import { Icon } from "../../components/icons";
 import { t, tOr } from "../../i18n";
-import { formatDuration } from "../validations-result/ResultView";
+import { formatDuration } from "../../components/format";
 import { groupLogs, isBlank, parseLog, type CommandFact, type LogFile, type LogGroup, type Stream } from "./log-parts";
 import "./step-log.css";
 
@@ -14,9 +14,14 @@ function useLogPages(runId: string, name: string | undefined) {
   const [done, setDone] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const [loading, setLoading] = useState(false);
   const started = useRef(false);
+  // One page at a time: a second press before the answer would read, and show, the same page twice.
+  const busy = useRef(false);
   async function more() {
-    if (!name) return;
+    if (!name || busy.current) return;
+    busy.current = true;
+    setLoading(true);
     try {
       const r = await api("GET", `/api/results/${runId}/logs/${encodeURIComponent(name)}?offset=${next}`);
       setText((old) => old + r.text);
@@ -26,6 +31,9 @@ function useLogPages(runId: string, name: string | undefined) {
       setError(null);
     } catch (e) {
       setError(e);
+    } finally {
+      busy.current = false;
+      setLoading(false);
     }
   }
   useEffect(() => {
@@ -34,7 +42,7 @@ function useLogPages(runId: string, name: string | undefined) {
     void more();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  return { text, done, loaded, error, more };
+  return { text, done, loaded, loading, error, more };
 }
 
 function shellWord(word: string): string {
@@ -98,7 +106,7 @@ function StreamView({ stream, title, page }: { stream: Stream; title: string; pa
       ) : null}
       {page.loaded && !page.done ? (
         <div>
-          <button type="button" className="btn" onClick={page.more} aria-label={t("vrun_logs_more_of", { stream: label.toLowerCase(), tool: title })}>
+          <button type="button" className="btn" disabled={page.loading} onClick={page.more} aria-label={t("vrun_logs_more_of", { stream: label.toLowerCase(), tool: title })}>
             {t("vrun_logs_more")}
           </button>
         </div>

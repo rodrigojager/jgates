@@ -7,6 +7,7 @@ import "./review.css";
 import { PreparationGroup, ToolsDownload, preparationSteps, useEnvironmentForReview } from "./preparation";
 import { ApiError, api } from "../../api";
 import { ErrorNotice, Loading, Pill, useAsync } from "../../components/common";
+import { formatNumber } from "../../components/format";
 import { Icon, type IconName } from "../../components/icons";
 import { useToast } from "../../components/Toast";
 import { useShell } from "../../app/shell-context";
@@ -648,7 +649,7 @@ function SemanticHalf({ plan, request, choose, reload, loading }: { plan: any | 
           <dt>{t("vrev_seq_budget")}</dt>
           <dd data-testid="sequence-semantic-budget">
             {perMethod === null ? t("vrev_seq_budget_none") : t(methods.length > 1 ? "vrev_seq_budget_calls_each" : "vrev_seq_budget_calls", { calls: perMethod, total: perMethod * Math.max(1, methods.length), methods: methods.length })}
-            {tokens !== null ? ` · ${t("vrev_seq_budget_tokens", { tokens })}` : ""}
+            {tokens !== null ? ` · ${t("vrev_seq_budget_tokens", { tokens: formatNumber(tokens) })}` : ""}
           </dd>
         </dl>
       ) : null}

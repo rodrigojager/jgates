@@ -196,7 +196,7 @@ export function TemplateWizard({ folder, editing, onClose, onDone }: { folder: s
   }
 
   return (
-    <Dialog title={title} onClose={onClose} wide>
+    <Dialog title={title} keepOpen={busy === "save"} onClose={() => { if (busy !== "save") onClose(); }} wide>
       <div className="stack" data-testid="template-wizard">
         <p className="small muted">{editing ? t("cft_w_edit_lead") : t("cft_create_lead", { folder })}</p>
         <Stepper
@@ -347,7 +347,7 @@ export function TemplateWizard({ folder, editing, onClose, onDone }: { folder: s
               {editing ? t("cft_w_save") : t("cft_create_confirm")}
             </button>
           )}
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn" disabled={busy === "save"} onClick={onClose}>
             <Icon name="x" /> {t("cancel")}
           </button>
         </div>

@@ -25,6 +25,8 @@ export interface ToolTabProps {
   active: boolean;
   /** Switches to the Files tab with that file open (and the cursor on the line). */
   openFile: (target: FileTarget) => void;
+  /** The tab wrote the instance or one of its files: the rest of the tool screen (header, execution) reads it again. */
+  onChanged?: () => void;
 }
 
 export interface ToolTabModule {

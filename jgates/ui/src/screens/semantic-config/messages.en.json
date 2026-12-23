@@ -11,7 +11,6 @@
   "semcfg_state_off": "Off",
   "semcfg_state_invalid": "Invalid settings",
   "semcfg_backend": "Provider and model",
-  "semcfg_model": "Model",
   "semcfg_limits": "Saved limits",
   "semcfg_limits_value": "{calls} calls, {seconds} s per call",
   "semcfg_cost": "Cost per call",

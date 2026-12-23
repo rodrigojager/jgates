@@ -6,13 +6,12 @@ import { runMascots } from "../mascots.js";
 import fs from "node:fs";
 import path from "node:path";
 import { buildAgentContext, scrub } from "../../core/agent-context/index.js";
-import { workspaceDir, workspaceLineage } from "../../core/home/index.js";
-import { listRunHeads } from "../../core/artifacts/index.js";
+import { findRunDir, listRunHeads } from "../../core/artifacts/index.js";
 import { approvalWording, approvalWordingParams, compareWithPrevious, componentsOfPlan, toSarif } from "../../core/results/index.js";
 import { classCountsOf } from "../../core/results/baseline.js";
 import { readLogPage } from "../../core/results/log-page.js";
 import { attemptedChecks, newChecks, toolsOfStages } from "../../core/results/new-checks.js";
-import { RESULT_FILE } from "../../core/run/index.js";
+import { RESULT_FILE, RUN_CANCEL_FILE } from "../../core/run/index.js";
 import type { RunResult } from "../../core/run/types.js";
 import { openInBrowser } from "../browser.js";
 import { refuse } from "../http.js";
@@ -26,15 +25,9 @@ const LOG_NAME = "^[A-Za-z0-9][A-Za-z0-9._#@-]{0,150}\\.log$";
 const runParams = { type: "object", properties: { runId: { type: "string", pattern: RUN_ID_PATTERN } }, required: ["runId"], additionalProperties: false };
 
 function runDirOf(server: ServerContext, runId: string): string {
-  for (const id of workspaceLineage(server.home, server.workspace.id)) {
-    const dir = path.join(workspaceDir(server.home, id), "runs", runId);
-    try {
-      if (fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return dir;
-    } catch {
-      // An unavailable folder at one workspace path must not hide runs at the other paths.
-    }
-  }
-  throw refuse(404, "RUN_NOT_FOUND");
+  const dir = findRunDir(server.home, server.workspace.id, runId);
+  if (!dir) throw refuse(404, "RUN_NOT_FOUND");
+  return dir;
 }
 
 function readResult(server: ServerContext, runId: string): { dir: string; result: RunResult } {
@@ -95,7 +88,7 @@ export const routes: RouteDefinition[] = [
         return { ...finding, component };
       });
       const baseline = result.baseline ? { ...result.baseline, classes: classCountsOf(result.baseline) } : undefined;
-      return { status: 200, json: { schemaVersion: 1, status: "OK", result: { ...localizeResult(result), findings, approval: approvalOf(result), ...(baseline ? { baseline } : {}) }, mascots: runMascots(server, result.runId, result, { orphan: result.partial === true, runDir: dir }), previous: previousOf(server, result), ...(usedCurrentLayout ? { componentBasis: "current-layout" } : {}) } };
+      return { status: 200, json: { schemaVersion: 1, status: "OK", result: { ...localizeResult(result), findings, approval: approvalOf(result), ...(baseline ? { baseline } : {}) }, mascots: runMascots(server, result.runId, result, { orphan: result.partial === true, runDir: dir }), previous: previousOf(server, result), ...(result.partial === true && fs.existsSync(path.join(dir, RUN_CANCEL_FILE)) ? { cancelRequested: true } : {}), ...(usedCurrentLayout ? { componentBasis: "current-layout" } : {}) } };
     },
   },
   {

@@ -18,6 +18,7 @@
   "rules_create_confirm": "Criar regra",
   "rules_created": "Regra {file} criada.",
   "rules_rename": "Renomear",
+  "rules_rename_aria": "Renomear {file}",
   "rules_rename_confirm": "Renomear",
   "rules_renamed": "Regra renomeada para {file}.",
   "rules_renamed_pending": "Regra renomeada para {file}. {count, plural, one {# referência ao nome antigo precisa de ajuste manual} other {# referências ao nome antigo precisam de ajuste manual}}: {where}.",

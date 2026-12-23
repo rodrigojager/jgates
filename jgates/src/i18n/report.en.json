@@ -18,5 +18,6 @@
   "report_unreadable_fix": "The run may have been interrupted or deleted by retention.",
   "report_write_failed": "Could not write {path}: {reason}",
   "report_write_failed_fix": "Check the folder and the permissions.",
-  "report_written": "Report written to {path}"
+  "report_written": "Report written to {path}",
+  "report_unexpected_argument": "Unexpected argument: {name}"
 }

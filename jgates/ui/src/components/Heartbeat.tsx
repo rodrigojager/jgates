@@ -2,10 +2,11 @@ import { t } from "../i18n";
 import "./heartbeat.css";
 
 // The pulse of a run, beside the run screen's state: a green heart that beats and an ECG trace (P wave, QRS complex,
-// T wave) that runs while the run's process beats; a flat red line when it stopped beating. The text says the same,
-// so the state never depends on color or motion alone; with reduced motion the trace stays still.
+// T wave) that runs while the run's process beats; a flat red line when it stopped beating; a flat grey line when the
+// server does not answer, so nobody knows. The text says the same, so the state never depends on color or motion alone;
+// with reduced motion the trace stays still.
 
-export type PulseState = "alive" | "dead";
+export type PulseState = "alive" | "dead" | "unknown";
 
 /** One beat of the trace in a 100x40 box: baseline, P, PR segment, QRS, ST segment, T, baseline. */
 const BEAT = "h14 q4 -6 8 0 h6 l3 4 l5 -26 l5 32 l3 -10 h8 q6 -9 12 0 h36";
@@ -27,7 +28,7 @@ export function Heartbeat({ state, detail }: { state: PulseState; detail?: strin
         )}
       </svg>
       <span className="pulse-text">
-        <strong>{alive ? t("pulse_alive") : t("pulse_dead")}</strong>
+        <strong>{t(`pulse_${state}`)}</strong>
         {detail ? <span className="small muted"> · {detail}</span> : null}
       </span>
     </div>

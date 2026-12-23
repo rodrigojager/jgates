@@ -376,7 +376,7 @@
   "vrev_seq_rigor_deep": "Deep",
   "vrev_seq_budget": "Budget",
   "vrev_seq_budget_none": "The limit of the AI review settings",
-  "vrev_seq_budget_calls": "Up to {calls} model calls",
+  "vrev_seq_budget_calls": "Up to {calls, plural, one {# model call} other {# model calls}}",
   "vrev_seq_budget_calls_each": "Up to {total} model calls ({calls} per method, {methods} methods)",
   "vrev_seq_budget_tokens": "up to {tokens} tokens",
   "vrev_seq_purpose": "Purpose",

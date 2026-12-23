@@ -26,8 +26,11 @@ const theme = EditorView.theme({
   "&.cm-focused": { outline: "3px solid var(--focus)", outlineOffset: "-3px" },
   ".cm-scroller": { fontFamily: "var(--mono)", fontSize: "13px", lineHeight: "1.55", overflow: "auto" },
   ".cm-gutters": { backgroundColor: "var(--sidebar)", color: "var(--muted)", borderRight: "1px solid var(--line)" },
-  ".cm-activeLine, .cm-activeLineGutter": { backgroundColor: "var(--mint)" },
-  "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection": { backgroundColor: "var(--blue-bg)" },
+  ".cm-activeLineGutter": { backgroundColor: "var(--mint)" },
+  // The selection is painted behind the lines: the current line stays translucent, or it would hide what is selected in it.
+  ".cm-activeLine": { backgroundColor: "color-mix(in srgb, var(--mint) 45%, transparent)" },
+  // The first selector is the one CodeMirror uses for its own light color, which would win over a shorter one.
+  "&.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .cm-selectionBackground, ::selection": { backgroundColor: "color-mix(in srgb, var(--blue) 13%, var(--surface))" },
   ".cm-content": { caretColor: "var(--ink)" },
   ".cm-cursor, .cm-dropCursor": { borderLeftColor: "var(--ink)" },
   ".cm-diag-line": { backgroundColor: "color-mix(in srgb, var(--red) 14%, transparent)", textDecoration: "underline wavy var(--red)", textUnderlineOffset: "3px" },

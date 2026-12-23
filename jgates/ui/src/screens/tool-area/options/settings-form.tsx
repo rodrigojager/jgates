@@ -84,7 +84,7 @@ function problemOf(field: SettingsField, value: unknown): string | null {
  * `onSaved(true)` after a save (the parent reloads the view and keeps the notice); `onSaved(false)` only reloads.
  * `keptBelow`: the keys this form has no field for are in the derived form under it (no "kept as written" note).
  */
-export function SettingsForm({ view, focus: focusIn, justSaved, onSaved, keptBelow = false }: { view: SettingsView; focus: string[]; justSaved: boolean; onSaved: (saved: boolean) => void; keptBelow?: boolean }) {
+export function SettingsForm({ view, focus: focusIn, justSaved, onSaved, waiting = false, keptBelow = false }: { view: SettingsView; focus: string[]; justSaved: boolean; onSaved: (saved: boolean) => void; /** The file is being read again: the save waits for its revision. */ waiting?: boolean; keptBelow?: boolean }) {
   const fields = view.fields;
   // A setting the form has no field for (performance budgets, a map kept in the YAML) lands on the field that can stand
   // in for it (the baseline file) and says where the setting itself is edited.
@@ -573,7 +573,7 @@ export function SettingsForm({ view, focus: focusIn, justSaved, onSaved, keptBel
       ) : null}
       <div className="edit-bar">
         <span className="small muted">{t("rtf_save_note", { file })}</span>
-        <button type="submit" className="btn primary" disabled={!view.editable || busy}>
+        <button type="submit" className="btn primary" disabled={!view.editable || busy || waiting}>
           {busy ? <Spinner /> : <Icon name="check" />}
           {t("rtf_save")}
         </button>

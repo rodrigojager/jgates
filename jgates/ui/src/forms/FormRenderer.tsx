@@ -14,11 +14,14 @@ export interface FormRendererProps {
   readOnly: boolean;
   onPending: (field: FieldView, next: Pending) => void;
   openAt: (line: number | null) => void;
+  /** What a field holds that is not a value of it, and the signal to show the values again (see useFieldProblems). */
+  onProblem?: (field: FieldView, problem: string | null) => void;
+  resetKey?: number;
 }
 
 const domId = (field: FieldView) => `field-${field.id.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
 
-function FieldRow({ field, pending, readOnly, onPending, openAt }: { field: FieldView; pending: Pending | undefined; readOnly: boolean; onPending: FormRendererProps["onPending"]; openAt: FormRendererProps["openAt"] }) {
+function FieldRow({ field, pending, readOnly, onPending, openAt, onProblem, resetKey }: { field: FieldView; pending: Pending | undefined } & Pick<FormRendererProps, "readOnly" | "onPending" | "openAt" | "onProblem" | "resetKey">) {
   const id = domId(field);
   const shown = effective(field, pending);
   const changed = pending !== undefined;
@@ -72,7 +75,7 @@ function FieldRow({ field, pending, readOnly, onPending, openAt }: { field: Fiel
         {field.help}
       </p>
       <div className="field-body">
-        <Widget field={field} id={id} value={shown.inherited ? undefined : shown.value} disabled={readOnly || shown.inherited} reason={readOnly ? ft("read_only") : ft("inherited_reason")} onChange={(value) => onPending(field, { op: "set", value })} />
+        <Widget field={field} id={id} value={shown.inherited ? undefined : shown.value} disabled={readOnly || shown.inherited} reason={readOnly ? ft("read_only") : ft("inherited_reason")} onChange={(value) => onPending(field, { op: "set", value })} onProblem={(problem) => onProblem?.(field, problem)} resetKey={resetKey} />
         <label className="row choice inherit">
           <input
             type="checkbox"
@@ -100,7 +103,7 @@ function Group({ view, group, fields, props, open }: { view: FormView; group: "c
       <section key={section.id} className="form-section" aria-label={section.label}>
         <h3>{section.label}</h3>
         {list.map((f) => (
-          <FieldRow key={f.id} field={f} pending={props.pending.get(f.id)} readOnly={props.readOnly} onPending={props.onPending} openAt={props.openAt} />
+          <FieldRow key={f.id} field={f} pending={props.pending.get(f.id)} readOnly={props.readOnly} onPending={props.onPending} openAt={props.openAt} onProblem={props.onProblem} resetKey={props.resetKey} />
         ))}
       </section>
     ));

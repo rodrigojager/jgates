@@ -1,12 +1,13 @@
 // Reviews as a contributor (GET/PUT /api/contributor/settings): the provider, model and limits a Contributor review
 // uses in a repository that has no AI-review settings of its own. Kept in the user's preferences, never in a project;
 // a project with its own settings keeps using them. The CLI equivalent is `jgates providers contributor`.
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { api, ApiError } from "../../../api";
 import { ErrorNotice, Loading, useAsync } from "../../../components/common";
 import { Icon } from "../../../components/icons";
 import { useToast } from "../../../components/Toast";
 import { t } from "../../../i18n";
+import { keepTyped } from "../model";
 
 interface ContributorView {
   preference: { provider: string; model: string | null; reasoningEffort: string | null; timeoutSeconds: number | null; maxCalls: number | null } | null;
@@ -16,23 +17,38 @@ interface ContributorView {
   revision: string | null;
 }
 
+interface Draft {
+  provider: string;
+  model: string;
+  maxCalls: string;
+  timeoutSeconds: string;
+}
+
+const draftOf = (p: ContributorView["preference"]): Draft => ({ provider: p?.provider ?? "", model: p?.model ?? "", maxCalls: p?.maxCalls != null ? String(p.maxCalls) : "", timeoutSeconds: p?.timeoutSeconds != null ? String(p.timeoutSeconds) : "" });
+
 const limitOf = (text: string): number | null | "bad" => {
   const v = text.trim();
   if (v === "") return null;
   return /^[1-9][0-9]{0,5}$/.test(v) ? Number(v) : "bad";
 };
 
-export function ContributorSettings({ providers, tick }: { providers: string[]; tick: number }) {
+/** `onChanged`: the preferences file was written, or has to be read again; the provider cards above write the same file. */
+export function ContributorSettings({ providers, tick, onChanged }: { providers: string[]; tick: number; onChanged: () => void }) {
   const id = useId();
   const toast = useToast();
-  const [own, setOwn] = useState(0);
-  const data = useAsync(() => api<ContributorView>("GET", "/api/contributor/settings"), `contributor:${tick}:${own}`);
-  const [draft, setDraft] = useState({ provider: "", model: "", maxCalls: "", timeoutSeconds: "" });
+  const data = useAsync(() => api<ContributorView>("GET", "/api/contributor/settings"), `contributor:${tick}`);
+  const [draft, setDraft] = useState<Draft>(() => draftOf(null));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const p = data.data?.preference ?? null;
+  // What the fields showed when they were last read (or saved): what is typed since then stays when they are read again.
+  const read = useRef(draft);
   useEffect(() => {
-    setDraft({ provider: p?.provider ?? "", model: p?.model ?? "", maxCalls: p?.maxCalls != null ? String(p.maxCalls) : "", timeoutSeconds: p?.timeoutSeconds != null ? String(p.timeoutSeconds) : "" });
+    const before = read.current;
+    const now = draftOf(p);
+    read.current = now;
+    setDraft((typed) => keepTyped(typed, before, now));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [p?.provider, p?.model, p?.maxCalls, p?.timeoutSeconds]);
 
   if (data.error) return <ErrorNotice error={data.error} onRetry={data.reload} />;
@@ -51,7 +67,8 @@ export function ContributorSettings({ providers, tick }: { providers: string[]; 
         : { expectedRevision: view.revision, provider: draft.provider, model: draft.model.trim() === "" ? null : draft.model.trim(), maxCalls, timeoutSeconds: timeout };
       await api("PUT", "/api/contributor/settings", body);
       toast(t(remove ? "pkc_removed" : "pkc_saved"), "ok");
-      setOwn((n) => n + 1);
+      read.current = draft;
+      onChanged();
     } catch (e) {
       setError(e);
     } finally {
@@ -103,7 +120,25 @@ export function ContributorSettings({ providers, tick }: { providers: string[]; 
         </label>
       </div>
       {locked ? <p className="small muted">{t("pkc_locked")}</p> : problem ? <p className="small muted" data-testid="contributor-problem">{problem}</p> : null}
-      {error ? <p className="small" role="alert" style={{ overflowWrap: "anywhere" }}>{error instanceof ApiError ? error.message : String(error)}</p> : null}
+      {error ? (
+        <div className="row wrap">
+          <p className="small" role="alert" style={{ overflowWrap: "anywhere" }}>{error instanceof ApiError ? error.message : String(error)}</p>
+          {error instanceof ApiError && error.code === "REVISION_CONFLICT" ? (
+            <button
+              type="button"
+              className="btn"
+              data-testid="contributor-reload"
+              onClick={() => {
+                setError(null);
+                onChanged();
+              }}
+            >
+              <Icon name="refresh" />
+              {t("pk_reload")}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       {!locked ? (
         <div className="row wrap" style={{ gap: 8 }}>
           <button type="button" className="btn primary" data-testid="contributor-save" disabled={busy || problem !== null} title={problem ?? undefined} onClick={() => void save(false)}>

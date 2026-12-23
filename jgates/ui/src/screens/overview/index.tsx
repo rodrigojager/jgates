@@ -207,12 +207,21 @@ interface ReviewInfo {
 }
 
 /** The last AI review (its outcome, when, the six phases in miniature) and the way to a new one; an invitation when there is none. */
-function ReviewCard({ list }: { list: { data: { runs: ReviewInfo[] } | null } }) {
+function ReviewCard({ list }: { list: { data: { runs: ReviewInfo[] } | null; error: unknown; reload: () => void } }) {
   const last = list.data?.runs[0] ?? null;
   const phases = useAsync(
     () => (last ? api<{ mascots?: { mascots: Array<{ mascot: string; state: string }> } }>("GET", `/api/semantic/runs/${encodeURIComponent(last.runId)}/mascots`) : Promise.resolve(null)),
     `ov-review-mascots:${last?.runId ?? "none"}`,
   );
+  // Each new answer of the list (a running review is asked again every few seconds) reads the phases again too.
+  const answered = useRef(list.data);
+  useEffect(() => {
+    const before = answered.current;
+    if (!list.data) return;
+    answered.current = list.data;
+    if (before && before !== list.data && before.runs[0]?.runId === last?.runId) phases.reload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [list.data]);
   const minis = phases.data?.mascots?.mascots ?? null;
   const decision = last?.lifecycle === "running" ? "running" : (last?.decision ?? null);
   return (
@@ -235,8 +244,12 @@ function ReviewCard({ list }: { list: { data: { runs: ReviewInfo[] } | null } })
             {last.provider ? <ProviderName provider={last.provider} /> : null}
           </p>
         </>
-      ) : (
+      ) : list.data ? (
         <p className="small">{t("overview_ai_text")}</p>
+      ) : list.error ? (
+        <ErrorNotice error={list.error} onRetry={list.reload} />
+      ) : (
+        <Loading />
       )}
       <div className="row wrap ov-card-actions">
         {last ? (
@@ -383,7 +396,7 @@ function Readiness({ items, doctor }: { items: ReadinessItem[]; doctor: boolean 
         <li key={i.id} data-readiness={i.id} data-ready={i.ok === null ? "unknown" : String(i.ok)} data-warning={String(i.warning)}>
           <a href={i.id === "data" && i.warning ? "#/environment?section=data" : "#/environment"}>
             <Pill tone={i.ok === null ? undefined : i.ok && !i.warning ? "green" : "gold"}>
-              <Icon name={i.ok === false || i.warning ? "alert" : "check"} />
+              <Icon name={i.ok === false || i.warning ? "alert" : i.ok === null ? "info" : "check"} />
               {t(`overview_ready_${i.id}`)}
               <span className="ov-ready-state">{t(i.ok === null ? "overview_ready_state_unknown" : i.warning ? "overview_ready_state_warning" : i.ok ? "overview_ready_state_ok" : "overview_ready_state_attention")}</span>
             </Pill>
@@ -634,9 +647,19 @@ export default function OverviewScreen() {
     const timer = setInterval(() => reload.current(), 5000);
     return () => clearInterval(timer);
   }, [lastRunning]);
+  // The same for the last AI review.
+  const reviewRunning = reviews.data?.runs[0]?.lifecycle === "running";
+  const reloadReviews = useRef(reviews.reload);
+  reloadReviews.current = reviews.reload;
+  useEffect(() => {
+    if (!reviewRunning) return;
+    const timer = setInterval(() => reloadReviews.current(), 5000);
+    return () => clearInterval(timer);
+  }, [reviewRunning]);
 
   const recheck = () => {
     loaded.reload();
+    reviews.reload();
     loadEnv();
     setBarKey((n) => n + 1);
   };

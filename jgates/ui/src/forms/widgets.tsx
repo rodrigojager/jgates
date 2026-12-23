@@ -12,17 +12,27 @@ export interface WidgetProps {
   /** Why the control is disabled (its tooltip and description). */
   reason?: string;
   onChange: (value: unknown) => void;
+  /** What is typed and is not a value of the field (null: nothing). */
+  onProblem?: (problem: string | null) => void;
+  /** When it changes, the control shows its value again in place of a text that is not one. */
+  resetKey?: number;
 }
 
 const asList = (value: unknown): string[] => (Array.isArray(value) ? value.map(String) : []);
 
-function NumberWidget({ field, id, value, disabled, reason, onChange }: WidgetProps) {
+function NumberWidget({ field, id, value, disabled, reason, onChange, onProblem, resetKey }: WidgetProps) {
   const [text, setText] = useState(value === undefined ? "" : String(value));
   const [problem, setProblem] = useState<string | null>(null);
   useEffect(() => {
     setText(value === undefined ? "" : String(value));
     setProblem(null);
-  }, [value]);
+  }, [value, resetKey]);
+  useEffect(() => {
+    onProblem?.(problem);
+    return () => onProblem?.(null);
+    // Only the problem itself is reported, not each new callback.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [problem]);
   const min = typeof field.schema.minimum === "number" ? field.schema.minimum : null;
   const max = typeof field.schema.maximum === "number" ? field.schema.maximum : null;
   return (
@@ -180,7 +190,9 @@ function MapWidget({ field, id, value, disabled, reason, onChange }: WidgetProps
       {entries.map(([k, v]) => (
         <div key={k} className="row wrap map-row">
           <code className="map-key">{k}</code>
+          {/* Keyed by its value: a discarded change does not leave the text typed for it. */}
           <input
+            key={asList(v).join(", ")}
             type="text"
             className="input grow"
             defaultValue={asList(v).join(", ")}

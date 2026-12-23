@@ -6,7 +6,7 @@
   "providers_option_header": "Cabeçalho extra de uma conexão, Nome=Valor, repetível; nunca uma credencial. Um valor vazio remove todos.",
   "providers_option_allow_http": "Confirma uma base URL http sem TLS para um host que não é loopback (a chave iria em texto claro).",
   "providers_unknown_action": "Ação \"{name}\" desconhecida para o jgates providers.",
-  "providers_unknown_action_fix": "Use: jgates providers list, set <provider|conexão>, add <nome>, remove <nome> ou test <provider|conexão>.",
+  "providers_unknown_action_fix": "Use: jgates providers list, set <provider|conexão>, add <nome>, remove <nome>, test <provider|conexão> ou contributor.",
   "providers_unexpected_argument": "Argumento inesperado \"{name}\".",
   "providers_unexpected_argument_fix": "O jgates providers list não recebe argumento; as outras ações recebem só o nome.",
   "providers_unexpected_option": "{name} não é usado pelo jgates providers {action}.",
@@ -108,5 +108,6 @@
   "providers_cli_unknown_command_failed": "login desconhecido: o comando de status falhou (rode {command} se precisar)",
   "providers_cli_unknown_unrecognized_output": "login desconhecido: a saída do status não foi reconhecida (rode {command} se precisar)",
   "providers_cli_unknown_not_installed": "não instalado",
-  "providers_cli_unknown_status_command": "login desconhecido"
+  "providers_cli_unknown_status_command": "login desconhecido",
+  "providers_missing_subcommand": "Falta o subcomando."
 }

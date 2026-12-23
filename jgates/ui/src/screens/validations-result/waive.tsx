@@ -8,6 +8,7 @@ import { api } from "../../api";
 import { useShell } from "../../app/shell-context";
 import { DiffView } from "../../components/DiffView";
 import { Dialog, ErrorNotice, Spinner } from "../../components/common";
+import { formatDate } from "../../components/format";
 import { Icon } from "../../components/icons";
 import { IconButton } from "../../components/page";
 import { t } from "../../i18n";
@@ -54,7 +55,10 @@ interface WaiveApi {
   undoAdd(f: any): Promise<void>;
   remove(f: any, id: string): Promise<void>;
   undoRemove(f: any): Promise<void>;
-  error: unknown;
+  /** An undo puts back the file as it was before its own write, so only the latest write here can be undone. */
+  canUndo(undo: UndoData): boolean;
+  /** What went wrong in the last action, on the card of the finding it was asked for. */
+  errorOf(f: any): unknown;
   busy: boolean;
   preview(f: any, until: string, reason: string): Promise<{ diff: string; created: boolean }>;
 }
@@ -98,7 +102,7 @@ export function WaiveProvider({ result, children }: { result: any; children: Rea
   const [listing, setListing] = useState<WaiverListing | null>(null);
   const [added, setAdded] = useState<Record<string, Added>>({});
   const [removed, setRemoved] = useState<Record<string, UndoData>>({});
-  const [error, setError] = useState<unknown>(null);
+  const [failed, setFailed] = useState<{ key: string; error: unknown } | null>(null);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
@@ -114,13 +118,13 @@ export function WaiveProvider({ result, children }: { result: any; children: Rea
 
   const stageStates = useMemo(() => new Map<string, string>((result.stages ?? []).map((s: any) => [String(s.id), String(s.state)])), [result]);
 
-  const guarded = async <T,>(work: () => Promise<T>): Promise<T> => {
+  const guarded = async <T,>(f: any, work: () => Promise<T>): Promise<T> => {
     setBusy(true);
-    setError(null);
+    setFailed(null);
     try {
       return await work();
     } catch (e) {
-      setError(e);
+      setFailed({ key: keyOf(f), error: e });
       throw e;
     } finally {
       setBusy(false);
@@ -154,7 +158,7 @@ export function WaiveProvider({ result, children }: { result: any; children: Rea
     async save(f, until, reason) {
       const fp = fingerprintOf(f);
       if (!fp) return;
-      const r = await guarded(() => api("POST", "/api/waivers", { runId, fingerprints: [fp], until, reason, ...(listing ? { expectedRevision: listing.revision } : {}) }));
+      const r = await guarded(f, () => api("POST", "/api/waivers", { runId, fingerprints: [fp], until, reason, ...(listing ? { expectedRevision: listing.revision } : {}) }));
       setListing(r.waivers as WaiverListing);
       setAdded((a) => ({ ...a, [fp]: { until, undo: r.undo as UndoData } }));
       setRemoved(({ [fp]: _gone, ...rest }) => rest);
@@ -163,14 +167,14 @@ export function WaiveProvider({ result, children }: { result: any; children: Rea
       const fp = fingerprintOf(f);
       const entry = fp ? added[fp] : undefined;
       if (!fp || !entry) return;
-      const r = await guarded(() => api("POST", "/api/waivers/undo", { undo: entry.undo }));
+      const r = await guarded(f, () => api("POST", "/api/waivers/undo", { undo: entry.undo }));
       setListing(r.waivers as WaiverListing);
       setAdded(({ [fp]: _gone, ...rest }) => rest);
     },
     async remove(f, id) {
       const fp = keyOf(f);
       const query = listing ? `?expectedRevision=${encodeURIComponent(listing.revision)}` : "";
-      const r = await guarded(() => api("DELETE", `/api/waivers/${encodeURIComponent(id)}${query}`));
+      const r = await guarded(f, () => api("DELETE", `/api/waivers/${encodeURIComponent(id)}${query}`));
       setListing(r.waivers as WaiverListing);
       setRemoved((x) => ({ ...x, [fp]: r.undo as UndoData }));
     },
@@ -178,11 +182,12 @@ export function WaiveProvider({ result, children }: { result: any; children: Rea
       const fp = keyOf(f);
       const undo = removed[fp];
       if (!undo) return;
-      const r = await guarded(() => api("POST", "/api/waivers/undo", { undo }));
+      const r = await guarded(f, () => api("POST", "/api/waivers/undo", { undo }));
       setListing(r.waivers as WaiverListing);
       setRemoved(({ [fp]: _gone, ...rest }) => rest);
     },
-    error,
+    canUndo: (undo) => !listing || undo.expectedRevision === listing.revision,
+    errorOf: (f) => (failed && failed.key === keyOf(f) ? failed.error : null),
     busy,
   };
   return <WaiveContext.Provider value={value}>{children}</WaiveContext.Provider>;
@@ -220,20 +225,22 @@ export function WaiveBlock({ f }: { f: any }) {
   const removed = waive.removedOf(f);
   const removableId = waive.removableId(f);
   const governed = waive.blockedReason(f);
+  const error = waive.errorOf(f);
   const asked = (work: Promise<void>) => work.catch(() => undefined);
   if (added) {
     return (
       <div className="stack" style={{ gap: 6 }} data-testid="waive-state" data-state="added">
         <p className="small">
-          <strong>{t(f.review === true ? "vres_reviewed_until" : "vres_waive_added_until", { date: added.until })}</strong> · {t("vres_waive_counts_next")}
+          <strong>{t(f.review === true ? "vres_reviewed_until" : "vres_waive_added_until", { date: formatDate(added.until) })}</strong> · {t("vres_waive_counts_next")}
         </p>
         <div className="row wrap">
-          <button type="button" className="btn" disabled={waive.busy} onClick={() => asked(waive.undoAdd(f))} data-testid="waive-undo">
+          <button type="button" className="btn" disabled={waive.busy || !waive.canUndo(added.undo)} onClick={() => asked(waive.undoAdd(f))} data-testid="waive-undo">
             <Icon name="back" />
             {t("vres_waive_undo")}
           </button>
+          {waive.canUndo(added.undo) ? null : <span className="small muted" data-testid="waive-undo-later">{t("vres_waive_undo_later")}</span>}
         </div>
-        {waive.error ? <ErrorNotice error={waive.error} /> : null}
+        {error ? <ErrorNotice error={error} /> : null}
       </div>
     );
   }
@@ -244,12 +251,13 @@ export function WaiveBlock({ f }: { f: any }) {
           <strong>{t("vres_waive_removed")}</strong> · {t("vres_waive_counts_next")}
         </p>
         <div className="row wrap">
-          <button type="button" className="btn" disabled={waive.busy} onClick={() => asked(waive.undoRemove(f))} data-testid="waive-undo-remove">
+          <button type="button" className="btn" disabled={waive.busy || !waive.canUndo(removed)} onClick={() => asked(waive.undoRemove(f))} data-testid="waive-undo-remove">
             <Icon name="back" />
             {t("vres_waive_undo")}
           </button>
+          {waive.canUndo(removed) ? null : <span className="small muted" data-testid="waive-undo-later">{t("vres_waive_undo_later")}</span>}
         </div>
-        {waive.error ? <ErrorNotice error={waive.error} /> : null}
+        {error ? <ErrorNotice error={error} /> : null}
       </div>
     );
   }
@@ -264,7 +272,7 @@ export function WaiveBlock({ f }: { f: any }) {
           </button>
           {governed ? <span className="small muted">{governed}</span> : null}
         </div>
-        {waive.error ? <ErrorNotice error={waive.error} /> : null}
+        {error ? <ErrorNotice error={error} /> : null}
       </div>
     );
   }

@@ -1,7 +1,6 @@
 {
   "pii_title": "Personal data (PII)",
   "pii_lead": "One rule per entity: each one turns on and off by itself, and the change is written by patch to .jgates/pii.yml, leaving the rest of the file alone.",
-  "pii_back": "All tools",
   "pii_file": "File: {file}",
   "pii_file_new": "The file does not exist yet; it is created on the first change.",
   "pii_saved": "Change written to {file}.",

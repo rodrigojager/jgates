@@ -63,7 +63,7 @@ export function CreateDialog({ adapters, components, initialAdapter, existing, o
 
   const name = adapterName(adapter, choices.find((a) => a.adapter === adapter)?.displayName ?? adapter);
   return (
-    <Dialog title={initialAdapter ? t("tools_dialog_create_for", { tool: name }) : t("tools_dialog_create")} onClose={onClose}>
+    <Dialog title={initialAdapter ? t("tools_dialog_create_for", { tool: name }) : t("tools_dialog_create")} keepOpen={busy} onClose={() => { if (!busy) onClose(); }}>
       <form className="stack" onSubmit={path === "own" ? (e) => (e.preventDefault(), onOwn?.()) : submit}>
         {onOwn && !initialAdapter ? (
           <fieldset className="stack tight" data-testid="tools-path">
@@ -87,7 +87,7 @@ export function CreateDialog({ adapters, components, initialAdapter, existing, o
             <button type="submit" className="btn primary" data-testid="tools-path-continue">
               {t("tools_path_continue")}
             </button>
-            <button type="button" className="btn" onClick={onClose}>
+            <button type="button" className="btn" disabled={busy} onClick={onClose}>
               {t("tools_dialog_cancel")}
             </button>
           </div>
@@ -140,7 +140,7 @@ export function CreateDialog({ adapters, components, initialAdapter, existing, o
             <Icon name="check" />
             {busy ? t("tools_dialog_creating") : t("tools_dialog_create_action")}
           </button>
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn" disabled={busy} onClick={onClose}>
             {t("tools_dialog_cancel")}
           </button>
         </div>
@@ -169,7 +169,7 @@ export function RenameDialog({ id, onClose, onDone }: { id: string; onClose: () 
     }
   }
   return (
-    <Dialog title={t("tools_dialog_rename_title", { tool: id })} onClose={onClose}>
+    <Dialog title={t("tools_dialog_rename_title", { tool: id })} keepOpen={busy} onClose={() => { if (!busy) onClose(); }}>
       <form className="stack" onSubmit={submit}>
         <label className="stack tight">
           <span>{t("tools_dialog_id")}</span>
@@ -181,7 +181,7 @@ export function RenameDialog({ id, onClose, onDone }: { id: string; onClose: () 
           <button type="submit" className="btn primary" disabled={busy || name === id || !name}>
             {t("tools_dialog_rename_action")}
           </button>
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn" disabled={busy} onClick={onClose}>
             {t("tools_dialog_cancel")}
           </button>
         </div>
@@ -206,7 +206,7 @@ export function RemoveDialog({ id, onClose, onDone }: { id: string; onClose: () 
     }
   }
   return (
-    <Dialog title={t("tools_dialog_remove_title", { tool: id })} onClose={onClose}>
+    <Dialog title={t("tools_dialog_remove_title", { tool: id })} keepOpen={busy} onClose={() => { if (!busy) onClose(); }}>
       <div className="stack">
         <p>{t("tools_dialog_remove_lead")}</p>
         {error ? <Refusal error={error} /> : null}
@@ -214,7 +214,7 @@ export function RemoveDialog({ id, onClose, onDone }: { id: string; onClose: () 
           <button type="button" className="btn danger" disabled={busy} onClick={remove}>
             {t("tools_dialog_remove_action")}
           </button>
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn" disabled={busy} onClick={onClose}>
             {t("tools_dialog_cancel")}
           </button>
         </div>

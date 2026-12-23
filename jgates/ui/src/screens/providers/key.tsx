@@ -32,7 +32,7 @@ function RemoveDialog({ name, onClose, onDone }: { name: string; onClose: () => 
     }
   };
   return (
-    <Dialog title={t("pk_key_remove_title", { name })} onClose={onClose}>
+    <Dialog title={t("pk_key_remove_title", { name })} keepOpen={busy} onClose={() => { if (!busy) onClose(); }}>
       <div className="stack">
         <p>{t("pk_key_remove_lead", { name })}</p>
         {error ? <ErrorNotice error={error} /> : null}
@@ -41,7 +41,7 @@ function RemoveDialog({ name, onClose, onDone }: { name: string; onClose: () => 
             <Icon name="x" />
             {t("pk_key_remove_confirm")}
           </button>
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn" disabled={busy} onClick={onClose}>
             <Icon name="x" />
             {t("pk_cancel")}
           </button>

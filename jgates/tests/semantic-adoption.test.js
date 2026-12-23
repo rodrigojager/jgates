@@ -450,3 +450,47 @@ test("the approval route refuses a stale token; the manifest route links a check
   fs.writeFileSync(path.join(ws.dir, ...MANIFEST_FILE.split("/")), "[]");
   assert.deepEqual(manifestRoute.handler({ server: ws.server }).json.manifest, { state: "damaged", regressions: [] });
 });
+
+test("a proposal of the folder the project moved from is previewed, found and adopted once it is relinked", async () => {
+  const old = workspace();
+  const run = review(old);
+  const moved = path.join(old.root, "moved");
+  const { registerWorkspace, relinkWorkspace } = await load("core/home/index.js");
+  const { findProposal } = await load("core/regressions/proposals.js");
+  const before = registerWorkspace(old.dir, { home: old.home });
+  assert.equal(before.id, old.wsId);
+  fs.renameSync(old.dir, moved);
+  const ws = { ...old, dir: moved, wsId: workspaceId(moved) };
+  assert.equal(findProposal(ws.home, ws.wsId, run.ref("P1")), null);
+  assert.equal(previewOf(ws, run.ref("P1")).code, "PROPOSAL_NOT_FOUND");
+  relinkWorkspace(before.id, moved, { home: ws.home });
+  assert.equal(findProposal(ws.home, ws.wsId, run.ref("P1")).runDir, run.dir);
+  const preview = previewOf(ws, run.ref("P1"));
+  assert.equal(preview.ok, true, JSON.stringify(preview));
+  const adopted = await incorporateProposal(options(ws, run.ref("P1"), { token: preview.preview.token }));
+  assert.equal(adopted.ok, true, JSON.stringify(adopted));
+  assert.ok(fs.existsSync(path.join(moved, ...MANIFEST_FILE.split("/"))));
+});
+
+test("a cancellation during the fresh validation writes nothing in the project and releases its lock", async () => {
+  const ws = workspace();
+  const run = review(ws);
+  const before = snapshot(ws.dir);
+  const stop = new AbortController();
+  let given = null;
+  const environment = async (input) => {
+    stop.abort("SIGINT");
+    return fakeEnvironment(input);
+  };
+  const runTest = async (_environment, _fixture, file, opts) => {
+    given = opts;
+    return runOf("passed", file, "first");
+  };
+  const result = await incorporateProposal(options(ws, run.ref("P1"), { signal: stop.signal, validation: { environment, runTest } }));
+  assert.equal(result.ok, false);
+  assert.equal(result.code, "VALIDATION_NOT_EXECUTED");
+  assert.equal(result.validation.attempt.skipped.code, "VALIDATION_CANCELLED");
+  assert.equal(given, null, "the test never started");
+  assert.deepEqual(snapshot(ws.dir), before);
+  assert.equal(fs.existsSync(path.join(ws.dir, ...ADOPTION_LOCK.split("/"))), false);
+});

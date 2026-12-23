@@ -282,3 +282,91 @@ test("the governed mode shows the fields locked with the reason in the four tabs
     fixture.cleanup();
   }
 });
+
+test("a key changed in the details of a template leaves the list usable; a change from outside offers Recarregar", async ({ page }) => {
+  await withServer(
+    async ({ fixture, server }) => {
+      const root = path.join(fixture.dir, "jgates.yml");
+      const listed = () => page.waitForResponse((r) => r.request().method() === "GET" && new URL(r.url()).pathname === "/api/config/templates");
+      await openTab(page, server, "Templates", "Templates");
+      await page.getByRole("button", { name: "Ver os detalhes do template Team" }).click();
+      const entry = page.getByTestId("template-entry");
+      await entry.locator("summary").first().click();
+      const again = listed();
+      await entry.locator('[data-field$=".enabled"] [role="switch"]').click();
+      await expect(entry.getByTestId("df-undo")).toHaveAttribute("data-state", "saved");
+      expect(read(root)).toMatch(/id: team\n(?: {4}.*\n)* {4}enabled: false/);
+      await again;
+      await page.keyboard.press("Escape");
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+
+      // The list shows the change and writes over it.
+      const team = page.getByRole("switch", { name: "Usar o template Team" });
+      await expect(team).toHaveAttribute("aria-checked", "false");
+      await team.click();
+      await expect(team).toHaveAttribute("aria-checked", "true");
+      expect(read(root)).toMatch(/id: team\n(?: {4}.*\n)* {4}enabled: true/);
+
+      // The file changed outside the panel: nothing is written over it, and the error has a way out.
+      fs.appendFileSync(root, "# edited outside\n");
+      await team.click();
+      const reload = page.getByRole("button", { name: "Recarregar", exact: true });
+      await expect(reload).toBeVisible();
+      expect(read(root)).toMatch(/id: team\n(?: {4}.*\n)* {4}enabled: true/);
+      const fresh = listed();
+      await reload.click();
+      await fresh;
+      await expect(reload).toHaveCount(0);
+      await team.click();
+      await expect(team).toHaveAttribute("aria-checked", "false");
+      expect(read(root)).toContain("# edited outside");
+    },
+    (fixture) => {
+      const dir = path.join(fixture.dir, ".jgates", "templates");
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, "team.yml"), "schemaVersion: 1\nid: team\nlabel: Team\nextends:\n  - builtin:base\n");
+      const root = path.join(fixture.dir, "jgates.yml");
+      fs.writeFileSync(root, read(root).replace(/^templates:\r?\n/m, "templates:\n  - id: team\n    source: .jgates/templates/team.yml\n    activation: manual\n    enabled: true\n"));
+    },
+  );
+});
+
+test("Arquitetura: what is typed in the keys of the file and the Undo of a switch outlive another save of the screen", async ({ page }) => {
+  await withServer(
+    async ({ fixture, server }) => {
+      const file = path.join(fixture.dir, ".jgates", "architecture.yml");
+      const screenRead = () => page.waitForResponse((r) => r.request().method() === "GET" && new URL(r.url()).pathname === "/api/config/architecture");
+      await openTab(page, server, "Arquitetura", "Arquitetura");
+      const form = page.getByTestId("arch-keys").getByTestId("derived-form");
+      const label = form.locator('[data-field="architecture.layers[0].label"]');
+      await label.getByRole("textbox").fill("Núcleo");
+      await expect(label).toHaveAttribute("data-pending", "true");
+
+      // A rule turned off above: the form reads the file again and keeps the text.
+      const revision = (await form.getAttribute("data-revision")) as string;
+      await page.getByTestId("toggle-domain-independent").click();
+      await expect(form).not.toHaveAttribute("data-revision", revision);
+      await expect(label.getByRole("textbox")).toHaveValue("Núcleo");
+
+      // A switch of the form: Desfazer is still there after the screen read the file again, and it works.
+      const before = read(file);
+      const again = screenRead();
+      await form.locator('[data-field="architecture.rules[0].blocking"] [role="switch"]').click();
+      await again;
+      const undo = form.getByTestId("df-undo");
+      await expect(undo).toHaveAttribute("data-state", "saved");
+      expect(read(file)).toContain("blocking: false");
+      await undo.getByRole("button", { name: "Desfazer" }).click();
+      await expect(undo).toHaveAttribute("data-state", "undone");
+      expect(read(file)).toBe(before);
+
+      await expect(label.getByRole("textbox")).toHaveValue("Núcleo");
+      await label.getByRole("button", { name: /^Revisar e salvar/ }).click();
+      await page.getByRole("dialog").getByRole("button", { name: "Salvar", exact: true }).click();
+      await expect(page.getByRole("dialog")).toHaveCount(0);
+      expect(read(file)).toContain("label: Núcleo");
+      expect(read(file)).toContain("enabled: false");
+    },
+    (fixture) => fs.writeFileSync(path.join(fixture.dir, ".jgates", "architecture.yml"), ARCHITECTURE),
+  );
+});

@@ -65,7 +65,7 @@ not absent-protection Review. No executable check or examined coverage is claime
 
 ## Semantic gate
 
-The semantic gate is optional, stays on the host and is described in [semantic gate](semantic-gate.en.md). Every test uses a fake provider, to spend no tokens. The **smoke with a real provider is pending**: no real review was run end to end with a real key. The behavior on timeout, exhausted budget and unavailable provider is covered by the fake provider.
+The semantic gate is optional, stays on the host and is described in [semantic gate](semantic-gate.en.md). The automated tests use a fake provider, to spend no tokens; the command-line agents are also checked with real reviews (`npm run check:agent-clis`, in the repository). The **smoke with a real API provider is pending**: no real review was run end to end with an API key. The behavior on timeout, exhausted budget and unavailable provider is covered by the fake provider.
 
 ## Licenses
 

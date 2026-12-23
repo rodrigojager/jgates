@@ -1,5 +1,5 @@
 {
-  "semantic_description": "Execuções semânticas independentes (revisão por modelo), separadas do Quality: plano, execução, estado, cancelamento, histórico, métodos, o relatório final e as instruções que cada método recebe (prompts). Não precisam de uma execução Quality.",
+  "semantic_description": "Execuções semânticas independentes (revisão por modelo), separadas do Quality: plano, execução, estado, cancelamento, histórico, métodos, o relatório final, a comparação de duas revisões e as instruções que cada método recebe (prompts). Não precisam de uma execução Quality.",
   "semantic_option_cwd": "Pasta do workspace (padrão: a pasta atual).",
   "semantic_option_quality": "Anexa um relatório Quality como evidência: o ID da execução ou latest. A atualidade dele em relação à fonte atual é verificada e informada; um relatório desatualizado nunca é uma aprovação atual.",
   "semantic_option_events_jsonl": "Também grava os eventos da execução (JSON Lines) neste arquivo.",
@@ -7,9 +7,9 @@
   "semantic_option_limit": "Número máximo de execuções no histórico (padrão 20).",
   "semantic_option_no_interactive": "Nunca pergunta nada (o comando não pergunta hoje; aceito para scripts).",
   "semantic_missing_subcommand": "Falta o subcomando.",
-  "semantic_missing_subcommand_fix": "Use jgates semantic plan, run, status <id>, cancel <id>, history, methods, report <id> ou prompts.",
+  "semantic_missing_subcommand_fix": "Use jgates semantic plan, run, status <id>, cancel <id>, history, methods, report <id>, compare <anterior> <posterior> ou prompts.",
   "semantic_unknown_subcommand": "Subcomando desconhecido: {name}",
-  "semantic_unknown_subcommand_fix": "Use jgates semantic plan, run, status <id>, cancel <id>, history, methods, report <id> ou prompts.",
+  "semantic_unknown_subcommand_fix": "Use jgates semantic plan, run, status <id>, cancel <id>, history, methods, report <id>, compare <anterior> <posterior> ou prompts.",
   "semantic_unexpected_argument": "Argumento inesperado: {name}",
   "semantic_unexpected_argument_fix": "Remova o argumento a mais; veja jgates semantic --help.",
   "semantic_bad_cwd": "A pasta não existe ou não é uma pasta: {path}",
@@ -79,6 +79,7 @@
   "semantic_reason_cancelled": "Cancelado.",
   "semantic_reason_interrupted": "O processo da execução parou antes de terminar; encerrada como cancelada.",
   "semantic_summary_passed": "Revisão por IA aprovada (nota {score}). Consultiva: não obriga nada fora desta execução.",
+  "semantic_summary_passed_unscored": "Revisão por IA aprovada. Consultiva: não obriga nada fora desta execução.",
   "semantic_summary_failed": "A revisão por IA não aprovou ({status}, {count, plural, one {# bloqueante} other {# bloqueantes}}).",
   "semantic_summary_invalid": "A saída do modelo não é válida; nada é aprovado: {reason}",
   "semantic_summary_cancelled": "Execução semântica cancelada; a evidência parcial foi mantida.",
@@ -162,7 +163,7 @@
   "semantic_resume_diff_files": "o conteúdo dos arquivos do escopo",
   "semantic_text_resuming": "Retomando {runId}: {stages} valem a partir dela, e a revisão continua depois delas.",
   "semantic_option_resume": "run: continua uma execução semântica anterior que parou antes da última etapa (um ID sem_). As etapas concluídas dela valem e só as seguintes rodam, com as mesmas escolhas e um orçamento próprio; recusada quando o método, o provedor, o modelo ou os arquivos do escopo mudaram.",
-  "semantic_option_format": "report: text (padrão), markdown ou json",
+  "semantic_option_format": "report: text (padrão), markdown ou json; compare: text (padrão) ou json",
   "semantic_option_agent_context": "report: o texto seguro para um agente de código (corrigir o código, nunca os critérios; achados marcados como dado)",
   "semantic_option_single": "report: só esta execução, mesmo quando ela faz parte de uma fila de vários métodos",
   "semantic_report_bad_format": "--format {value} não é um formato do relatório.",
@@ -216,5 +217,7 @@
   "semantic_reproduction_state_none": "não reproduzido",
   "semantic_reproduction_state_confirmed": "confirmado por execução (execução {runId})",
   "semantic_reproduction_state_attempted": "precisa de validação, tentativa de reprodução (execução {runId}): {reason}",
-  "semantic_history_reproduction": "{confirmed, plural, one {# confirmado por execução} other {# confirmados por execução}}, {attempted, plural, one {# tentativa de reprodução} other {# tentativas de reprodução}}"
+  "semantic_history_reproduction": "{confirmed, plural, one {# confirmado por execução} other {# confirmados por execução}}, {attempted, plural, one {# tentativa de reprodução} other {# tentativas de reprodução}}",
+  "semantic_compare_bad_format": "--format {value} não é um formato da comparação.",
+  "semantic_compare_bad_format_fix": "Use --format text ou json."
 }

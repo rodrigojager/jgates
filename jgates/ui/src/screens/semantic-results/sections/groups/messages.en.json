@@ -26,7 +26,7 @@
   "semev_groups_ungrouped_title": "Occurrences not grouped ({count})",
   "semev_groups_ungrouped_none": "Every occurrence is in a group.",
   "semev_groups_finding": "Cause group:",
-  "semev_groups_finding_shared": "Shares a cause with {count} other occurrences in {id}: {siblings}",
-  "semev_groups_finding_provisional": "Possibly associated with {count} other occurrences in {id}: {siblings}",
+  "semev_groups_finding_shared": "Shares a cause with {count, plural, one {# other occurrence} other {# other occurrences}} in {id}: {siblings}",
+  "semev_groups_finding_provisional": "Possibly associated with {count, plural, one {# other occurrence} other {# other occurrences}} in {id}: {siblings}",
   "semev_groups_finding_separated": "Shown apart from {from}, as you chose."
 }

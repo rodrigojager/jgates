@@ -76,7 +76,6 @@
   "ws_field_language": "Language",
   "ws_field_framework": "Framework",
   "ws_help_path": "The component's folder, relative to the project root. Pick a suggestion or type one; use . for the root.",
-  "ws_folder_detected": "detected component",
   "ws_help_id": "Short name of the component in reports and in workspace.yml: lowercase letters, digits, dot, hyphen or underscore. Suggested from the path.",
   "ws_help_language": "Sets which checks and templates apply to the component. With “Detect from the folder”, the language found in the files applies.",
   "ws_language_detect": "Detect from the folder",

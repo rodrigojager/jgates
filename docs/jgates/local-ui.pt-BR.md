@@ -47,7 +47,7 @@ O passo confere de novo a cada 3 segundos enquanto a página está aberta, entã
 O passo lista o que vai ser baixado, antes de baixar qualquer coisa:
 
 - a **imagem de ferramentas** (`jgates-tools`): a versão, o tamanho do download e o espaço em disco, e as ferramentas que ela traz, cada uma com versão, licença e para que serve;
-- os quatro **bancos de dados de segurança** (Trivy, OSV, banco de vulnerabilidades do Go, RustSec): de onde vem cada um, o tamanho aproximado e quais verificações o usam;
+- os seis **bancos de dados de segurança** (Trivy, OSV, banco de vulnerabilidades do Go, RustSec, Grype, Kubescape): de onde vem cada um, o tamanho aproximado e quais verificações o usam;
 - os totais e o espaço livre no disco.
 
 **Baixar as ferramentas do JGates** inicia o download, com progresso, velocidade e tempo restante; ele continua em segundo plano enquanto você segue. Quando tudo está pronto, o passo diz isso e oferece **Continuar**.

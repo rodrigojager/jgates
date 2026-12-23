@@ -115,9 +115,11 @@ export const command: CommandModule = {
   run(ctx: CommandContext) {
     const fail = (code: string, key: string, params: Record<string, string> = {}, fixKey = "hooks_cmd_usage_fix"): number =>
       reportError(ctx, ctx.json, code, t(key, params), t(fixKey), EXIT_USAGE);
-    const [action, hook] = ctx.args;
-    if (!SUBCOMMANDS.some((subcommand) => subcommand === action)) return fail("UNKNOWN_ACTION", "hooks_cmd_unknown_action", { name: action ?? "" });
+    const [action, hook, extra] = ctx.args;
+    if (action === undefined) return fail("MISSING_SUBCOMMAND", "hooks_cmd_missing_subcommand");
+    if (!SUBCOMMANDS.some((subcommand) => subcommand === action)) return fail("UNKNOWN_ACTION", "hooks_cmd_unknown_action", { name: action });
     if (hook !== HOOK_NAME) return fail("UNKNOWN_HOOK", "hooks_cmd_unknown_hook", { name: hook ?? "" });
+    if (extra !== undefined) return fail("UNEXPECTED_ARGUMENT", "hooks_cmd_unexpected_argument", { name: extra });
 
     const cwd = path.resolve(typeof ctx.options.cwd === "string" ? ctx.options.cwd : process.cwd());
     const executable = resolveGit(process.env);

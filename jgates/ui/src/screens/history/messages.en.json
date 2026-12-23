@@ -40,7 +40,6 @@
   "history_col_findings": "Findings",
   "history_col_duration": "Duration",
   "history_col_actions": "Actions",
-  "history_findings": "{active} active, {blocking} blocking",
   "history_decision_passed": "Approved",
   "history_decision_failed": "Rejected",
   "history_decision_incomplete": "Incomplete",

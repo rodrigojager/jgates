@@ -1,11 +1,11 @@
 {
-  "regressions_description": "Regressões geradas: lista, mostra e valida os testes que métodos Semantic propuseram, e incorpora um às verificações Quality do projeto somente com --approve.",
+  "regressions_description": "Regressões geradas: lista, mostra, copia, valida e exporta os testes que métodos Semantic propuseram, confere uma correção com um deles, e incorpora um às verificações Quality do projeto somente com --approve.",
   "regressions_option_cwd": "Pasta do workspace (padrão: a pasta atual).",
   "regressions_option_approve": "Aprovação explícita da incorporação (obrigatória; sem ela nada é executado nem escrito).",
   "regressions_missing_subcommand": "Falta o subcomando.",
-  "regressions_missing_subcommand_fix": "Use jgates regressions list, show <execução>/<id>, validate <execução>/<id> ou incorporate <execução>/<id> --approve.",
+  "regressions_missing_subcommand_fix": "Use jgates regressions list, show <execução>/<id>, copy <execução>/<id>, validate <execução>/<id>, export-patch <execução>/<id>, check-patch <execução>/<id> --before <revisão> ou incorporate <execução>/<id> --approve.",
   "regressions_unknown_subcommand": "Subcomando desconhecido: {name}",
-  "regressions_unknown_subcommand_fix": "Use jgates regressions list, show <execução>/<id>, validate <execução>/<id> ou incorporate <execução>/<id> --approve.",
+  "regressions_unknown_subcommand_fix": "Use jgates regressions list, show <execução>/<id>, copy <execução>/<id>, validate <execução>/<id>, export-patch <execução>/<id>, check-patch <execução>/<id> --before <revisão> ou incorporate <execução>/<id> --approve.",
   "regressions_unexpected_argument": "Argumento inesperado: {name}",
   "regressions_unexpected_argument_fix": "Veja jgates regressions --help.",
   "regressions_bad_cwd": "A pasta não existe ou não é uma pasta: {path}",
@@ -60,5 +60,7 @@
   "regressions_text_where_in_image": " dentro da imagem de ferramentas",
   "regressions_text_runtime_missing": "O teste não foi executado: {code}. Testes nunca rodam como processos do host.",
   "regressions_text_dependencies_not_prepared": "As dependências do workspace não estão preparadas, então um teste que precisa de um pacote não consegue carregá-lo: rode jgates deps prepare (ou use a ação de preparar dependências) e valide de novo.",
-  "regressions_text_attempt": "Tentativa {attempt} registrada nas observações da revisão."
+  "regressions_text_attempt": "Tentativa {attempt} registrada nas observações da revisão.",
+  "regressions_cancelled": "Interrompido a seu pedido. Nada foi gravado no projeto.",
+  "regressions_cancelled_fix": "Rode o comando de novo quando quiser continuar."
 }

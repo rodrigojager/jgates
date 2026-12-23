@@ -361,7 +361,7 @@ de aceitação de cada membro. `GET` e `PUT /api/semantic/reports/<run|selection
 ## A área de revisão por IA e seus mascotes
 
 O `jgates ui` mantém a revisão por IA em uma área própria, **Revisar com IA** no menu (Nova revisão, Histórico,
-Provedores e chaves). Uma nova revisão passa pelas etapas Quem revisa, O que revisar, Métodos, Prévia, Execução e
+Instruções, Provedores e chaves). Uma nova revisão passa pelas etapas Quem revisa, O que revisar, Métodos, Prévia, Execução e
 Relatório. A área tem seis mascotes de IA, um por fase: reconhecimento, caça guiada pela cobertura, validação dos candidatos, saída estruturada,
 verificação independente e relatório; como os do Quality, cada um tem como título o que faz e mostra o seu status embaixo. Os seis mascotes do Quality nunca mostram trabalho de IA e
 os mascotes de IA nunca mostram um domínio do Quality. Veja [os mascotes Semantic](semantic-mascots.pt-BR.md).

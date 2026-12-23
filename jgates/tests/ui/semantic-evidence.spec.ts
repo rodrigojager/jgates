@@ -74,6 +74,43 @@ async function language(page: Page, base: string, locale: "pt-BR" | "en"): Promi
   await page.reload();
 }
 
+test("a stop of a running review that fails is said beside its button, which is offered again, and the review is still followed", async ({ page }) => {
+  const fixture = createFixture();
+  let server: UiServer | null = null;
+  let posts = 0;
+  let polls = 0;
+  await page.route((url) => url.pathname.startsWith(`/api/semantic/runs/${RUN}`), (route) => {
+    const tail = new URL(route.request().url()).pathname.slice(`/api/semantic/runs/${RUN}`.length);
+    if (tail === "/cancel") {
+      posts += 1;
+      return posts === 1 ? route.fulfill({ status: 500, json: { status: "ERROR", code: "INTERNAL", message: "boom", fix: null } }) : route.fulfill({ status: 202, json: { status: "OK" } });
+    }
+    if (tail === "/mascots") return route.fulfill({ json: { lifecycle: "running", mascots: { ...snapshot, running: true } } });
+    if (tail === "/events") {
+      polls += 1;
+      return route.fulfill({ json: { events: [], cursor: 0, live: false, done: false } });
+    }
+    return route.fulfill({ json: { run: { runId: RUN, lifecycle: "running", decision: null, selection: null } } });
+  });
+  try {
+    server = await startServer(fixture);
+    const base = await openApp(page, server);
+    await page.goto(`${base}#/semantic/runs/${RUN}`);
+    const button = page.getByRole("button", { name: "Cancelar a revisão" });
+    await button.click();
+    await expect(page.getByRole("alert").filter({ hasText: "boom" })).toBeVisible();
+    await expect(button).toBeEnabled();
+    const before = polls;
+    await expect.poll(() => polls).toBeGreaterThan(before);
+    await button.click();
+    await expect(button).toBeDisabled();
+    await expect(page.getByRole("alert").filter({ hasText: "boom" })).toHaveCount(0);
+  } finally {
+    await server?.stop();
+    fixture.cleanup();
+  }
+});
+
 test("the Seal card opens the verified records with the keyboard, in pt-BR and en, at 1280 and 375 px", async ({ page }) => {
   test.setTimeout(240_000);
   const fixture = createFixture();

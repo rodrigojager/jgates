@@ -53,6 +53,8 @@ export interface KeyEditor {
   busy: ReadonlySet<string>;
   /** The failure of an immediate write, by field id. */
   failures: ReadonlyMap<string, unknown>;
+  /** Takes the failure of an immediate write away (the person reads the form again). */
+  dismissFailure: (field: DerivedField) => void;
   undo: UndoState | null;
   undoLast: () => Promise<void>;
   dismissUndo: () => void;
@@ -61,7 +63,7 @@ export interface KeyEditor {
   cancel: () => void;
 }
 
-const isConflict = (e: unknown) => e instanceof ApiError && (e.status === 409 || e.code === "REVISION_CONFLICT");
+export const isConflict = (e: unknown) => e instanceof ApiError && (e.status === 409 || e.code === "REVISION_CONFLICT");
 
 /** The edits, the review dialog and the undo of one form; `reload` reads the form again after a write. */
 export function useKeyEditor(reload: () => void, onWrite?: (event: WriteEvent) => void): KeyEditor {
@@ -130,14 +132,17 @@ export function useKeyEditor(reload: () => void, onWrite?: (event: WriteEvent) =
     }
   };
 
-  const saveNow = async (field: DerivedField, title: string, asked: KeyEditRequest) => {
-    const request = upToDate(asked);
-    setBusy((s) => new Set(s).add(field.id));
+  const dismissFailure = (field: DerivedField) =>
     setFailures((m) => {
       const next = new Map(m);
       next.delete(field.id);
       return next;
     });
+
+  const saveNow = async (field: DerivedField, title: string, asked: KeyEditRequest) => {
+    const request = upToDate(asked);
+    setBusy((s) => new Set(s).add(field.id));
+    dismissFailure(field);
     try {
       const previous = request.expectedRevision ? await readFileText(request.file) : null;
       const save = await saveKey(request);
@@ -176,6 +181,7 @@ export function useKeyEditor(reload: () => void, onWrite?: (event: WriteEvent) =
     saveNow,
     busy,
     failures,
+    dismissFailure,
     undo,
     undoLast,
     dismissUndo: () => setUndo(null),
@@ -192,8 +198,13 @@ export function ReviewDialog({ editor, onReload }: { editor: KeyEditor; onReload
   const p = r.preview;
   const blocked = p !== null && (p.problems.length > 0 || !p.writable);
   const conflict = isConflict(r.error);
+  // While the save is in flight there is nothing left to cancel; the wait for the diff can still be left.
+  const saving = r.busy && p !== null;
+  const close = () => {
+    if (!saving) editor.cancel();
+  };
   return (
-    <Dialog title={ft("df_review_title", { file: r.request.file })} onClose={editor.cancel} wide>
+    <Dialog title={ft("df_review_title", { file: r.request.file })} onClose={close} keepOpen={saving} wide>
       <div className="stack df-review" data-testid="df-review">
         <p>
           {ft(r.request.op === "remove" ? "df_review_remove" : "df_review_set", { field: r.title })} <code>{r.field.id}</code>
@@ -259,10 +270,10 @@ export function ReviewDialog({ editor, onReload }: { editor: KeyEditor; onReload
         ) : null}
         <div className="row wrap">
           <button type="button" className="btn primary" disabled={!p || !p.changed || blocked || r.busy || conflict} onClick={() => void editor.confirm()}>
-            {r.busy && p ? <Spinner /> : null}
+            {saving ? <Spinner /> : null}
             {ft("df_save")}
           </button>
-          <button type="button" className="btn" onClick={editor.cancel}>
+          <button type="button" className="btn" disabled={saving} onClick={close}>
             {ft("df_cancel")}
           </button>
         </div>

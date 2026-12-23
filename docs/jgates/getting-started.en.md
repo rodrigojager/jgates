@@ -10,7 +10,7 @@ This page goes from zero to the first validation. The other pages in this folder
 
 - Node 22 or newer and Git, to run JGates itself.
 - A Docker-compatible container engine, running on a `linux/amd64` system. Docker Desktop, Rancher Desktop, Podman Desktop, or Docker Engine on Linux all work. Docker Desktop has license terms of its own that depend on who uses it and how; read them on Docker's site, or choose one of the alternatives. To use another executable than `docker`, choose it in the Docker step of the guided setup (Docker, Podman or another executable; saved in the preferences) or set `JGATES_CONTAINER_RUNTIME`, which wins over the saved choice.
-- Memory for the engine: 4 GB or more is recommended (a step asks for 4 GB and 2 CPUs by default), and room on the disk for the tools image: about 5 GB to download and around 13 GB unpacked.
+- Memory for the engine: 8 GB is recommended (a step asks for 4 GB and 2 CPUs by default), and room on the disk for the tools image: about 5 GB to download and around 13 GB unpacked.
 - Nothing else. No scanner, linter, test runner or language runtime of the project is installed on your machine: they all come in the tools image.
 
 On Windows, Docker Desktop needs WSL 2; see [common problems](troubleshooting.en.md#windows-and-wsl). Linux is the tested system; the first-run flow was also checked by hand on Windows 10 (see [limitations](limitations.en.md)), and macOS was not tested on a real Mac.
@@ -79,7 +79,7 @@ A recipe that installs Docker is shown with the system's command (`apt-get` on D
 In the interface (`jgates ui`), a project that has not finished setting up opens the **Guided setup** (`#/setup`) by itself. It has six steps and each one shows the equivalent command:
 
 1. **Docker**: the doctor mascot examines the machine and shows what JGates needs with the measured values (engine, memory, free disk, CPUs; below the recommended is only a warning), and the choice of the engine executable (Docker, Podman or another executable, tested and saved in the preferences). When the engine is missing or stopped, it shows the commands to install or start it (nothing runs without you). It checks again every 3 seconds while the page is open.
-2. **Tools**: lists what will be downloaded (the tools image with its version, size and the tools it carries, and the four security databases) and downloads it, with progress, speed and time left. The download goes on in the background, so you can move to the next steps; if the server restarts, download again and what already arrived is reused.
+2. **Tools**: lists what will be downloaded (the tools image with its version, size and the tools it carries, and the six security databases) and downloads it, with progress, speed and time left. The download goes on in the background, so you can move to the next steps; if the server restarts, download again and what already arrived is reused.
 3. **Project**: describes in words each component discovery found (language, framework, package manager, language version, lockfile, with the evidence) and asks only about what is ambiguous; **Declare component** works inside the wizard. It also offers the compose [services](services.en.md) of the project.
 4. **Profile**: Essential, Balanced or Strict, with the profile editor inside the step: turn capabilities and tools on and off and create a new profile without leaving the wizard, in a draft that becomes a file only when you confirm. Strict turns on everything that has a tool for this project; what does not apply shows with its reason and never blocks.
 5. **Dependencies**: shows, per unit, the manager, the lockfile, what is installed, the volume and the network, and prepares the dependencies in volumes (the first time takes a few minutes).
@@ -139,7 +139,7 @@ Vulnerability scanners run without network, so the databases live in the volume 
 jgates tools update-data
 ```
 
-It refreshes the Trivy, OSV, Go and RustSec databases and records when each was fetched; the result records it too. A database older than the limit (7 days by default, `execution.dataMaxAgeDays` in `jgates.yml`) makes the checks that use it `incomplete` with `DATA_STALE`, and one never downloaded with `DATA_MISSING`: a scan with old or no data is never reported as clean. The policy of a governed run can require a lower limit. `jgates setup` already downloads them, and `jgates status` shows the age of each. The OSV mirror covers npm, PyPI, Go, crates.io and NuGet only.
+It refreshes the Trivy, OSV, Go, RustSec, Grype and Kubescape databases and records when each was fetched; the result records it too. A database older than the limit (7 days by default, `execution.dataMaxAgeDays` in `jgates.yml`) makes the checks that use it `incomplete` with `DATA_STALE`, and one never downloaded with `DATA_MISSING`: a scan with old or no data is never reported as clean. The policy of a governed run can require a lower limit. `jgates setup` already downloads them, and `jgates status` shows the age of each. The OSV mirror covers npm, PyPI, Go, crates.io and NuGet only.
 
 ### CodeQL
 

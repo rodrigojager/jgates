@@ -179,7 +179,7 @@ for (const language of ["pt-BR", "en"] as const) {
       const info = projectOne.getByTestId("finding-waiver");
       await expect(info).toContainText(words.pill);
       await expect(info).toContainText("False positive");
-      await expect(info).toContainText("2027-03-01");
+      await expect(info).toContainText(language === "en" ? "03/01/2027" : "01/03/2027");
       await expect(info).toContainText(language === "en" ? "project file" : "arquivo do projeto");
       const flagged = page.locator('[data-testid="finding-card"][data-rule="F401"]').getByTestId("finding-waiver");
       await expect(flagged).toContainText("Legacy code");

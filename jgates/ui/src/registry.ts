@@ -31,6 +31,15 @@ export const screens: ScreenModule[] = entries
   .map((entry) => ({ screen: entry.screen, default: lazy(entry.load) as unknown as ScreenModule["default"] }))
   .sort((a, b) => a.screen.order - b.screen.order);
 
+/** A part of the address, decoded; null when it is malformed (a lone "%"), so the route is not found instead of throwing. */
+function decodePart(part: string): string | null {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return null;
+  }
+}
+
 export function matchRoute(pattern: string, pathname: string): Record<string, string> | null {
   const want = pattern.split("/").filter(Boolean);
   const have = pathname.split("/").filter(Boolean);
@@ -39,8 +48,11 @@ export function matchRoute(pattern: string, pathname: string): Record<string, st
   for (let i = 0; i < want.length; i++) {
     const w = want[i] as string;
     const h = have[i] as string;
-    if (w.startsWith(":")) params[w.slice(1)] = decodeURIComponent(h);
-    else if (w !== h) return null;
+    if (w.startsWith(":")) {
+      const value = decodePart(h);
+      if (value === null) return null;
+      params[w.slice(1)] = value;
+    } else if (w !== h) return null;
   }
   return params;
 }

@@ -65,7 +65,7 @@ ausente. Nenhuma verificação executável nem cobertura examinada é atribuída
 
 ## Semantic gate
 
-O semantic gate é opcional, continua no computador e está descrito em [semantic gate](semantic-gate.pt-BR.md). Todo teste usa um provider falso, para não gastar tokens. O **smoke com um provider real está pendente**: nenhuma revisão real foi executada de ponta a ponta com uma chave real. O comportamento em timeout, orçamento esgotado e provider indisponível é coberto pelo provider falso.
+O semantic gate é opcional, continua no computador e está descrito em [semantic gate](semantic-gate.pt-BR.md). Os testes automáticos usam um provider falso, para não gastar tokens; os agentes de linha de comando também são conferidos com revisões reais (`npm run check:agent-clis`, no repositório). O **smoke com um provider de API real está pendente**: nenhuma revisão real foi executada de ponta a ponta com uma chave de API. O comportamento em timeout, orçamento esgotado e provider indisponível é coberto pelo provider falso.
 
 ## Licenças
 

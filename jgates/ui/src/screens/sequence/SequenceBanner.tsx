@@ -11,12 +11,13 @@ interface Found {
 /**
  * A link to the sequence a run belongs to, shown on that run's own screens (the run and its result; nothing when it is
  * not part of a sequence). A sequence that waits for the person (Quality approved, AI review not started) says so, since
- * the overview is the only place to advance or cancel it.
+ * the overview is the only place to advance or cancel it. `refresh`: a change of it asks again (the run ended, so the
+ * sequence may now wait for the person), keeping what is shown until the answer.
  */
-export function SequenceBanner({ runId }: { runId: string }) {
+export function SequenceBanner({ runId, refresh }: { runId: string; refresh?: boolean }) {
   const [found, setFound] = useState<Found | null>(null);
+  useEffect(() => setFound(null), [runId]);
   useEffect(() => {
-    setFound(null);
     if (!/^(run|sem)_/.test(runId)) return;
     const abort = new AbortController();
     api<{ sequences: Array<{ sequenceId: string; record: { status: string; runs: Array<{ runId: string }> } }> }>("GET", "/api/sequences?limit=200", undefined, abort.signal)
@@ -28,7 +29,7 @@ export function SequenceBanner({ runId }: { runId: string }) {
       // The banner is a shortcut: without an answer the screen simply has none.
       .catch(() => undefined);
     return () => abort.abort();
-  }, [runId]);
+  }, [runId, refresh]);
   if (!found) return null;
   const waiting = found.status === "awaiting-advancement";
   return (

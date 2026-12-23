@@ -132,6 +132,27 @@ test("jgates update --check only reports, in JSON and in both languages", () => 
   }
 });
 
+test("an update whose installation fails answers one structured error, with and without --json", () => {
+  const repo = repository();
+  const inst = installation(repo.first);
+  // The newest commit cannot be installed: its package.json is not JSON.
+  fs.writeFileSync(path.join(repo.dir, "package.json"), "{");
+  git(repo.dir, "commit", "-q", "-am", "broken");
+  const env = { JGATES_UPDATE_PACKAGE_DIR: inst.pkg, JGATES_UPDATE_REPOSITORY: repo.url };
+  try {
+    const failed = cli(["update", "--yes", "--json"], env);
+    assert.equal(failed.status, 4, failed.stdout + failed.stderr);
+    const doc = JSON.parse(failed.stdout);
+    assert.equal(doc.error.code, "INSTALL_FAILED");
+    assert.ok(doc.error.fix);
+    const plain = cli(["update", "--yes", "--locale", "en"], env);
+    assert.equal(plain.status, 4);
+    assert.match(plain.stderr, /ERROR INSTALL_FAILED/);
+  } finally {
+    for (const d of [repo.dir, inst.prefix]) fs.rmSync(d, { recursive: true, force: true });
+  }
+});
+
 test("jgates help lists the update command", () => {
   const r = cli(["help", "--json"], {});
   assert.equal(r.status, 0);

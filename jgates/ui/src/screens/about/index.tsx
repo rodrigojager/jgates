@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { api, ApiError } from "../../api";
-import { Pill } from "../../components/common";
+import { api } from "../../api";
+import { errorText, Pill } from "../../components/common";
 import { Icon } from "../../components/icons";
 import { PageHeader } from "../../components/page";
 import { t } from "../../i18n";
@@ -46,7 +46,7 @@ function Updates() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ message: string; fix: string | null } | null>(null);
 
-  const fail = (e: unknown) => setError(e instanceof ApiError ? { message: e.message, fix: e.fix } : { message: String(e), fix: null });
+  const fail = (e: unknown) => setError(errorText(e));
 
   useEffect(() => {
     // An install started earlier (another tab, a reload) is shown again; this asks only the local server.
@@ -61,7 +61,11 @@ function Updates() {
   useEffect(() => {
     if (install?.state !== "running") return;
     const timer = window.setInterval(() => {
-      api<{ update: InstallStatus }>("GET", "/api/update/status").then((r) => setInstall(r.update), fail);
+      api<{ update: InstallStatus }>("GET", "/api/update/status").then((r) => {
+        setInstall(r.update);
+        // The server answers again: a failed read of the status is over.
+        setError(null);
+      }, fail);
     }, 2000);
     return () => window.clearInterval(timer);
   }, [install?.state]);

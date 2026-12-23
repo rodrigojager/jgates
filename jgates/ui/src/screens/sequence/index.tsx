@@ -179,6 +179,7 @@ export default function SequenceScreen({ params }: { params: Record<string, stri
   const running = sequence.lifecycle === "running";
   // A sequence nobody drives any more (waiting for the advance, or whose process died) is still open: the core settles
   // it as cancelled on request, so it gets Cancel too (C-011).
+  const cancelling = running && sequence.cancelRequested === true;
   const cancellable = running || sequence.lifecycle === "waiting" || sequence.lifecycle === "interrupted";
 
   return (
@@ -190,7 +191,7 @@ export default function SequenceScreen({ params }: { params: Record<string, stri
         actions={
           <>
             {cancellable ? (
-              <button type="button" className="btn" disabled={busy} onClick={() => act("cancel")} data-testid="sequence-cancel">
+              <button type="button" className="btn" disabled={busy || cancelling} onClick={() => act("cancel")} data-testid="sequence-cancel">
                 <Icon name="stop" />
                 {t("seq_cancel")}
               </button>
@@ -229,6 +230,11 @@ export default function SequenceScreen({ params }: { params: Record<string, stri
             {t("seq_interrupted")} {t("seq_cancel_interrupted_hint")}
           </span>
         </div>
+      ) : null}
+      {cancelling ? (
+        <p className="spinner-text" role="status" data-testid="sequence-cancelling">
+          {t("seq_cancelling")}
+        </p>
       ) : null}
       {sequence.lifecycle === "waiting" ? <p className="muted small" data-testid="sequence-cancel-hint">{t("seq_cancel_waiting_hint")}</p> : null}
 

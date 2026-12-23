@@ -28,5 +28,6 @@
   "baseline_warning_RULES_CHANGED": "as regras, ferramentas ou configurações diferem entre a execução de referência e a atual",
   "baseline_warning_SCOPE_CHANGED": "o escopo difere entre a execução de referência e a atual",
   "baseline_unverified": "Achados não verificados: {count}",
-  "baseline_not_comparable": "Atenção: a comparação não é direta ({codes})."
+  "baseline_not_comparable": "Atenção: a comparação não é direta ({codes}).",
+  "baseline_unexpected_argument": "Argumento inesperado: {name}"
 }

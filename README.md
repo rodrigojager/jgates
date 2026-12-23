@@ -42,7 +42,7 @@ Apex, Bash, C, C++, C#, Clojure, CoffeeScript, Dart, F#, Go, Groovy, Java, JavaS
 *The validation plan in the original JGates demo.*
 
 1. **Open your project.** JGates detects the stack and helps you pick a starting profile.
-2. **Prepare the environment.** Build or import the tools image, then let the first-run guide check Docker. JGates can prepare your project's dependencies and reuse them on later runs. Use `jgates status` to see what's ready.
+2. **Prepare the environment.** Run `jgates setup` to download the tools image, then let the first-run guide check Docker. JGates can prepare your project's dependencies and reuse them on later runs. Use `jgates status` to see what's ready.
 3. **Review the plan.** See what will run, what's turned off, and why a check is missing or doesn't apply. Change individual tools before you start.
 4. **Watch the checks run.** Follow progress and open the log for a tool when you need the details.
 5. **Read the result.** See whether the gate approved, failed, or couldn't complete. Each finding points to the rule and, when the tool provides it, the location in the code. Give the summary to your coding agent or work through it yourself.
@@ -285,7 +285,7 @@ Apex, Bash, C, C++, C#, Clojure, CoffeeScript, Dart, F#, Go, Groovy, Java, JavaS
 *O plano de validação na demonstração original do JGates.*
 
 1. **Abra o seu projeto.** O JGates detecta a stack e ajuda você a escolher um perfil inicial.
-2. **Prepare o ambiente.** Construa ou importe a imagem de ferramentas e deixe o guia de primeiro acesso conferir o Docker. O JGates pode preparar as dependências do seu projeto e reutilizá-las nas execuções seguintes. Use `jgates status` para ver o que está pronto.
+2. **Prepare o ambiente.** Rode `jgates setup` para baixar a imagem de ferramentas e deixe o guia de primeiro acesso conferir o Docker. O JGates pode preparar as dependências do seu projeto e reutilizá-las nas execuções seguintes. Use `jgates status` para ver o que está pronto.
 3. **Revise o plano.** Veja o que vai rodar, o que está desligado e por que uma verificação falta ou não se aplica. Mude ferramentas individuais antes de começar.
 4. **Acompanhe as verificações.** Siga o progresso e abra o log de uma ferramenta quando precisar dos detalhes.
 5. **Leia o resultado.** Veja se o gate aprovou, reprovou ou não conseguiu concluir. Cada achado aponta a regra e, quando a ferramenta informa, o lugar no código. Entregue o resumo ao seu agente de código ou trabalhe nele você mesmo.
@@ -394,7 +394,7 @@ Veja [integrações do Quality](docs/jgates/quality-integrations.pt-BR.md).
 
 ### No CI
 
-No computador local você edita tudo: `jgates.yml`, perfis, templates e waivers. No CI, as regras não vêm do projeto analisado: o `jgates ci` lê as regras de um repositório de políticas, conferido por um hash (`JGATES_POLICY_SHA256`), e analisa o commit numa cópia limpa.
+No computador local você edita tudo: `jgates.yml`, perfis, templates e dispensas. No CI, as regras não vêm do projeto analisado: o `jgates ci` lê as regras de um repositório de políticas, conferido por um hash (`JGATES_POLICY_SHA256`), e analisa o commit numa cópia limpa.
 
 ```bash
 jgates ci --policy <policy-folder> --sarif jgates.sarif

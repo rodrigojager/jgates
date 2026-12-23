@@ -244,10 +244,12 @@ export function provedBy(title: string): string[] {
 /**
  * Problems that break the matrix: a capability without a real test, a cited test that does not say it exercises the
  * capability (its title carries no `[proves: <adapter>#<capability>]` marker), an adapter without a described
- * limitation, or a stack limitation or uncovered item without a translation.
+ * limitation, or a stack limitation or uncovered item without a translation. An installed copy does not carry the
+ * tests, so there the cited tests are not looked up.
  */
 export function verifyMatrix(matrix: Matrix): string[] {
   const problems: string[] = [];
+  const hasTests = fs.existsSync(testsDir);
   const cache = new Map<string, string[] | null>();
   const titles = (file: string) => {
     if (!cache.has(file)) {
@@ -263,6 +265,7 @@ export function verifyMatrix(matrix: Matrix): string[] {
   };
   /** `accepted`: the markers that count as proof (the first is the one named in the problem); null: any test. */
   const checkRef = (where: string, ref: TestRef, accepted: string[] | null) => {
+    if (!hasTests) return;
     const list = titles(ref.file);
     if (list === null) {
       problems.push(`${where}: test file ${ref.file} does not exist`);

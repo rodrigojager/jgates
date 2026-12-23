@@ -22,7 +22,7 @@
   "run_summary_passed_waivers": "approved with {waivers, plural, one {# waiver} other {# waivers}}{more, plural, =0 {} other { ({findings, plural, one {# finding} other {# findings}})}}",
   "run_summary_passed_reduced_waivers": "passed with {count, plural, one {# check turned off} other {# checks turned off}} in this run; approved with {waivers, plural, one {# waiver} other {# waivers}}{more, plural, =0 {} other { ({findings, plural, one {# finding} other {# findings}})}}",
   "run_summary_failed": "failed: {count, plural, one {# blocking violation} other {# blocking violations}}",
-  "run_summary_incomplete": "incomplete: {count} required requirements without evidence",
+  "run_summary_incomplete": "incomplete: {count, plural, one {# required requirement} other {# required requirements}} without evidence",
   "run_summary_failed_incomplete": "failed: {count, plural, one {# blocking violation} other {# blocking violations}}; {missing, plural, one {# required requirement without evidence} other {# required requirements without evidence}}",
   "run_summary_other": "{decision}",
   "run_base_phase": "Compare findings against the base",

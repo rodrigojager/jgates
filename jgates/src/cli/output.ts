@@ -32,6 +32,7 @@ export function errorPayload(code: string, message: string, fix: string | null, 
  */
 export function reportError(sink: Sink, json: boolean, code: string, message: string, fix: string | null, exitCode: number): number {
   if (json) writeJson(sink, errorPayload(code, message, fix, exitCode));
-  else sink.stderr(`ERROR ${code}\n${message}\n${fix ?? ""}\n`);
+  // A message that already says what to do is its own fix: the terminal shows it once.
+  else sink.stderr(`ERROR ${code}\n${message}\n${fix !== null && fix !== message ? fix : ""}\n`);
   return exitCode;
 }

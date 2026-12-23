@@ -1,7 +1,7 @@
 import { scrub } from "../core/agent-context/index.js";
 import fs from "node:fs";
 import path from "node:path";
-import { workspaceDir } from "../core/home/index.js";
+import { findRunDir } from "../core/artifacts/index.js";
 import { readEvents, type RunEvent } from "../core/events/index.js";
 import { projectMascots } from "../core/mascots/index.js";
 import type { Plan } from "../core/plan/types.js";
@@ -10,7 +10,7 @@ import type { ServerContext } from "./types.js";
 
 /** The frozen run artifact, never the current workspace configuration. Do not follow symlinks. */
 export function frozenPlan(server: ServerContext, runId: string | null, runDir?: string): Plan | null {
-  const dir = runDir ?? (runId ? path.join(workspaceDir(server.home, server.workspace.id), "runs", runId) : null);
+  const dir = runDir ?? (runId ? findRunDir(server.home, server.workspace.id, runId) : null);
   if (!dir) return null;
   const file = path.join(dir, "plan.json");
   try {
@@ -23,7 +23,7 @@ export function frozenPlan(server: ServerContext, runId: string | null, runDir?:
 export function runMascots(server: ServerContext, runId: string | null, result: RunResult | null, options: {
   plan?: Plan | null; events?: RunEvent[]; running?: boolean; orphan?: boolean; cancelRequested?: boolean; runDir?: string;
 } = {}) {
-  const dir = options.runDir ?? (runId ? path.join(workspaceDir(server.home, server.workspace.id), "runs", runId) : undefined);
+  const dir = options.runDir ?? (runId ? findRunDir(server.home, server.workspace.id, runId) : null) ?? undefined;
   const events = options.events ?? (dir && runId ? readEvents(path.join(dir, "events.jsonl"), { runId }).events : []);
   const snapshot = projectMascots({ plan: frozenPlan(server, runId, dir) ?? options.plan ?? null, result, runId,
     events, running: options.running === true && (!result || result.partial === true),

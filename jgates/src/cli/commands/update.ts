@@ -53,7 +53,7 @@ export const command: CommandModule = {
     const install = installCommand(installed, repository, latest);
     const manual = t(installed.kind === "clone" ? "update_manual_clone" : "update_manual_global", { repository: repository.replace(/^git\+/, ""), ref, packageDir: installed.packageDir });
 
-    const report = (applied: boolean | null, exitCode = 0) => {
+    const report = (applied: boolean | null): number => {
       if (ctx.json) {
         writeJson(ctx, {
           schemaVersion: 1,
@@ -72,7 +72,7 @@ export const command: CommandModule = {
           applied,
         });
       }
-      return exitCode;
+      return 0;
     };
 
     if (!ctx.json) {
@@ -93,10 +93,7 @@ export const command: CommandModule = {
       return report(false);
     }
     const status = runInstall(install);
-    if (status !== 0) {
-      if (ctx.json) return report(false, EXIT_INTERNAL);
-      return reportError(ctx, false, "INSTALL_FAILED", t("update_install_failed", { status }), t("update_install_failed_fix"), EXIT_INTERNAL);
-    }
+    if (status !== 0) return reportError(ctx, ctx.json, "INSTALL_FAILED", t("update_install_failed", { status }), t("update_install_failed_fix"), EXIT_INTERNAL);
     if (!ctx.json) ctx.stdout(t("update_text_done", { commit: short(latest) }) + "\n" + t("update_text_after") + "\n");
     return report(true);
   },

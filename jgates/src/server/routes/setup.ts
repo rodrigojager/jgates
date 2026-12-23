@@ -818,7 +818,7 @@ function writeDraft(server: ServerContext, draft: Draft, services: SetupState["c
   // Every file is checked before any is written: another editor may have saved the project meanwhile.
   for (const f of changed) {
     if (readRevision(path.join(server.projectDir, ...f.file.split("/"))).hash !== (draft.meta.base[f.file] ?? null)) {
-      throw new HttpError(409, "REVISION_CONFLICT", t("setup_config_conflict", { file: f.file }), t("setup_draft_conflict_fix"));
+      throw new HttpError(409, "REVISION_CONFLICT", t("setup_config_conflict", { file: f.file }), t("setup_config_conflict_fix"));
     }
   }
   for (const f of changed) {

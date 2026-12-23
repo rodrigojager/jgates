@@ -53,5 +53,6 @@
   "toolchain_action_default": "Use the default version {version} this time",
   "toolchain_action_fix": "Fix {file}",
   "toolchain_log_failed": "Language version {id} could not be fetched into the toolchain volume.",
-  "toolchain_playwright_failed": "Could not download the Playwright browsers ({browsers}) for the installed version: {message}"
+  "toolchain_playwright_failed": "Could not download the Playwright browsers ({browsers}) for the installed version: {message}",
+  "deps_cmd_missing_subcommand": "Missing subcommand."
 }

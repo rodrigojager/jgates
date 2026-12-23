@@ -18,5 +18,6 @@
   "workspaces_relink_same_fix": "Give the new project folder.",
   "workspaces_relink_cycle": "The history of {id} already descends from the new workspace.",
   "workspaces_relink_cycle_fix": "Relink in the other direction or choose another path.",
-  "workspaces_relinked": "History of {old} linked to {id} ({path})"
+  "workspaces_relinked": "History of {old} linked to {id} ({path})",
+  "workspaces_unexpected_argument": "Unexpected argument: {name}"
 }

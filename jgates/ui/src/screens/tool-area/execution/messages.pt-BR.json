@@ -1,5 +1,4 @@
 {
-  "exec_title": "Execução",
   "exec_summary": "Execução: comando renderizado, pasta, contexto, rede e efeitos",
   "exec_lead": "É o comando que o plano usa para esta instância. Nada roda aqui.",
   "exec_not_planned": "Esta instância não tem um processo próprio: ela é executada dentro da ponte do quality-gate, junto com as outras verificações dela.",

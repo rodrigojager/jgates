@@ -76,7 +76,6 @@
   "ws_field_language": "Linguagem",
   "ws_field_framework": "Framework",
   "ws_help_path": "Pasta do componente, relativa à raiz do projeto. Escolha uma sugestão ou digite; use . para a raiz.",
-  "ws_folder_detected": "componente detectado",
   "ws_help_id": "Nome curto do componente nos relatórios e no workspace.yml: letras minúsculas, números, ponto, hífen ou sublinhado. Sugerido a partir do caminho.",
   "ws_help_language": "Define quais verificações e templates valem para o componente. Em “Detectar pela pasta”, vale a linguagem encontrada nos arquivos.",
   "ws_language_detect": "Detectar pela pasta",

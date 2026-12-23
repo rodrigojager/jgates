@@ -1,10 +1,10 @@
-import { useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ErrorNotice, Loading, Pill, Updating, useAsync } from "../../components/common";
 import { Icon } from "../../components/icons";
 import { ft } from "../i18n";
 import { formKey, loadForm, pathText, yamlHref } from "./api";
 import { FieldControl, labelFor } from "./controls";
-import { ReviewDialog, UndoBar, useKeyEditor, type KeyEditor, type WriteEvent } from "./editor";
+import { ReviewDialog, UndoBar, isConflict, useKeyEditor, type KeyEditor, type WriteEvent } from "./editor";
 import { display, editIsNoop, fieldTitle, groupTitle, isWritten, originText, removeRequest, setRequest } from "./model";
 import type { DerivedField, DerivedFormData, DerivedGroup, FieldEdit, FormSource, KeyPath } from "./types";
 import "../forms.css";
@@ -32,6 +32,13 @@ export interface DerivedFormProps {
   readOnly?: boolean;
   /** After each write (a save or an undo), with the new revision of the file. */
   onWrite?: (event: WriteEvent) => void;
+  /**
+   * When it changes, the form is read again: another part of the screen wrote the same file. What is typed and not saved
+   * yet and the undo of the last save stay (a `key` that changes would drop both).
+   */
+  refreshKey?: string | number | null;
+  /** The other part of the screen is writing, or its write was not read back yet: the switches here wait for it. */
+  waiting?: boolean;
   /** Heading level of the top groups (3 by default; nested groups go one level down, up to 6). */
   headingLevel?: 2 | 3 | 4;
 }
@@ -57,7 +64,11 @@ function fileReason(form: DerivedFormData): string {
 interface RenderContext {
   form: DerivedFormData;
   editor: KeyEditor;
+  /** Reads the form again (a refused switch offers it). */
+  reload: () => void;
   readOnly: boolean;
+  /** Another part of the screen wrote the file and it is being read again: a switch (which saves at once) waits. */
+  waiting: boolean;
   fields: DerivedField[];
   groups: DerivedGroup[];
   unavailable?: (field: DerivedField) => string | null;
@@ -90,6 +101,7 @@ function FieldRow({ field, ctx, level }: { field: DerivedField; ctx: RenderConte
   const failure = editor.failures.get(field.id);
   const children = ctx.fields.filter((f) => f.group === field.id);
   const inherited = field.state === "inherited";
+  const [problem, setProblem] = useState<string | null>(null);
   return (
     <div className={`df-field${pending ? " changed" : ""}`} data-field={field.id} data-state={field.state} data-widget={field.widget} data-pending={pending ? "true" : undefined}>
       <div className="df-field-head">
@@ -121,9 +133,10 @@ function FieldRow({ field, ctx, level }: { field: DerivedField; ctx: RenderConte
           title={title}
           edit={edit}
           disabled={disabled}
-          busy={editor.busy.has(field.id)}
+          busy={editor.busy.has(field.id) || ctx.waiting}
           onEdit={(next) => editor.setEdit(field, editIsNoop(field, next) ? null : next)}
           onSwitch={(value) => void editor.saveNow(field, title, setRequest(form, field, { value }))}
+          onProblem={setProblem}
         />
       </div>
       {field.diagnostics.length > 0 ? (
@@ -139,7 +152,20 @@ function FieldRow({ field, ctx, level }: { field: DerivedField; ctx: RenderConte
           </ul>
         </div>
       ) : null}
-      {failure ? <ErrorNotice error={failure} /> : null}
+      {failure ? (
+        <ErrorNotice
+          error={failure}
+          {...(isConflict(failure)
+            ? {
+                retryLabel: ft("df_conflict_reload"),
+                onRetry: () => {
+                  editor.dismissFailure(field);
+                  ctx.reload();
+                },
+              }
+            : {})}
+        />
+      ) : null}
       <p className="small df-origin" data-testid="df-origin" data-origin={field.origin.kind}>
         <span>{originText(field, form)}</span>
         {inherited ? <span className="muted">{` ${display(field.value) ? ft("df_inherited_value", { value: display(field.value) }) : ft("df_inherited_none")}`}</span> : null}
@@ -159,7 +185,7 @@ function FieldRow({ field, ctx, level }: { field: DerivedField; ctx: RenderConte
       <div className="row wrap df-actions">
         {pending && writable ? (
           <>
-            <button type="button" className="btn primary" aria-label={`${ft("df_review_save")}: ${title}`} onClick={() => editor.review(field, title, setRequest(form, field, edit as FieldEdit))}>
+            <button type="button" className="btn primary" aria-label={`${ft("df_review_save")}: ${title}`} disabled={problem !== null} title={problem ?? undefined} onClick={() => editor.review(field, title, setRequest(form, field, edit as FieldEdit))}>
               {ft("df_review_save")}
             </button>
             <button type="button" className="btn" aria-label={`${ft("df_discard")}: ${title}`} onClick={() => editor.setEdit(field, null)}>
@@ -239,16 +265,18 @@ export interface DerivedFormViewProps {
   headingLevel?: 2 | 3 | 4;
   /** The reason a field's value has no effect yet (the control stays editable and carries the mark); null: it has. */
   unavailable?: (field: DerivedField) => string | null;
+  /** The file is being read again after a write from outside this form: its switches wait. */
+  waiting?: boolean;
 }
 
 /** The form for data already loaded (the screen owns the request); see DerivedForm for the usual case. */
-export function DerivedFormView({ form, editor, reload, under, include, readOnly, headingLevel, unavailable }: DerivedFormViewProps) {
+export function DerivedFormView({ form, editor, reload, under, include, readOnly, headingLevel, unavailable, waiting }: DerivedFormViewProps) {
   const ctx = useMemo<RenderContext>(() => {
     const prefix = under ?? (form.section as KeyPath | undefined) ?? [];
     const fields = form.fields.filter((f) => startsWith(f.path, prefix) && (!include || include(f)));
     const groups = form.groups.filter((g) => startsWith(g.path, prefix) && g.path.length > 0);
-    return { form, editor, readOnly: readOnly === true, fields, groups, ...(unavailable ? { unavailable } : {}) };
-  }, [form, editor, under, include, readOnly, unavailable]);
+    return { form, editor, reload, readOnly: readOnly === true, waiting: waiting === true, fields, groups, ...(unavailable ? { unavailable } : {}) };
+  }, [form, editor, reload, under, include, readOnly, unavailable, waiting]);
   // The top of the tree: the group at the prefix when there is one, else whatever has no shown parent.
   const ids = new Set([...ctx.groups.map((g) => g.id), ...ctx.fields.map((f) => f.id)]);
   const prefix = pathText(under ?? (form.section as KeyPath | undefined) ?? []);
@@ -302,18 +330,56 @@ export function DerivedFormView({ form, editor, reload, under, include, readOnly
   );
 }
 
+/**
+ * What the list item a key belongs to is, beyond its position (null: the key is in no list): the item's id when it has
+ * one, else how many items the list has. The keys of an item are named by its index, so another item can take the name.
+ */
+function itemIdentity(form: DerivedFormData, path: KeyPath): string | null {
+  const at = path.findIndex((s) => typeof s === "number");
+  if (at < 0) return null;
+  const inList = form.fields.filter((f) => typeof f.path[at] === "number" && startsWith(f.path, path.slice(0, at)));
+  const id = inList.find((f) => f.path.length === at + 2 && f.path[at] === path[at] && f.path[at + 1] === "id");
+  return id ? `id:${String(id.value)}` : `items:${new Set(inList.map((f) => f.path[at])).size}`;
+}
+
 /** Loads the derived form of a file or tool instance and renders it with the per-key write model. */
-export function DerivedForm({ source, under, include, readOnly, onWrite, headingLevel }: DerivedFormProps) {
+export function DerivedForm({ source, under, include, readOnly, onWrite, refreshKey, waiting, headingLevel }: DerivedFormProps) {
   const key = formKey(source);
-  const loaded = useAsync(() => loadForm(source), `derived-form:${key}`);
-  const editor = useKeyEditor(loaded.reload, onWrite);
+  const refresh = String(refreshKey ?? "");
+  const loaded = useAsync(() => loadForm(source), `derived-form:${key}:${refresh}`);
+  const ownRevision = useRef<string | null>(null);
+  // This form's own write needs no wait: the editor sends the next request with the revision that write left.
+  const ownWrite = useRef(false);
+  const editor = useKeyEditor(loaded.reload, (event) => {
+    ownRevision.current = event.revision;
+    ownWrite.current = true;
+    onWrite?.(event);
+  });
+  // A write from another part of the screen can remove or move the items of a list: a pending edit of an item that is
+  // not the same any more is dropped, so it is never saved into the item that took its place.
+  const seen = useRef<{ form: DerivedFormData; refresh: string } | null>(null);
+  useEffect(() => {
+    const form = loaded.data;
+    if (!form) return;
+    const before = seen.current;
+    seen.current = { form, refresh };
+    ownWrite.current = false;
+    if (!before || before.refresh === refresh || form.file.revision === ownRevision.current) return;
+    for (const id of editor.edits.keys()) {
+      const field = before.form.fields.find((f) => f.id === id);
+      if (field && itemIdentity(before.form, field.path) !== itemIdentity(form, field.path)) editor.setEdit(field, null);
+    }
+    // Only a new answer of the server is compared with the one before it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded.data]);
+  const behind = !ownWrite.current && (waiting === true || (loaded.reloading && seen.current !== null && seen.current.refresh !== refresh));
   if (loaded.loading && !loaded.data) return <Loading />;
   if (loaded.error && !loaded.data) return <ErrorNotice error={loaded.error} onRetry={loaded.reload} />;
   if (!loaded.data) return null;
   return (
     <div className="stack" aria-busy={loaded.reloading ? true : undefined}>
       <Updating active={loaded.reloading} />
-      <DerivedFormView form={loaded.data} editor={editor} reload={loaded.reload} {...(under ? { under } : {})} {...(include ? { include } : {})} readOnly={readOnly === true} {...(headingLevel ? { headingLevel } : {})} />
+      <DerivedFormView form={loaded.data} editor={editor} reload={loaded.reload} {...(under ? { under } : {})} {...(include ? { include } : {})} readOnly={readOnly === true} waiting={behind} {...(headingLevel ? { headingLevel } : {})} />
     </div>
   );
 }

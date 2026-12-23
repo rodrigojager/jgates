@@ -98,7 +98,7 @@ function SelectFileDialog({ instance, binding, current, onClose, onDone }: { ins
     }
   }
   return (
-    <Dialog title={t("tool_select_title")} onClose={onClose}>
+    <Dialog title={t("tool_select_title")} keepOpen={busy} onClose={() => { if (!busy) onClose(); }}>
       <form className="stack" onSubmit={submit}>
         <label className="stack tight">
           <span>{t("tool_select_label")}</span>
@@ -113,7 +113,7 @@ function SelectFileDialog({ instance, binding, current, onClose, onDone }: { ins
             <Icon name="check" />
             {t("tool_select_action")}
           </button>
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn" disabled={busy} onClick={onClose}>
             <Icon name="x" />
             {t("tool_cancel")}
           </button>
@@ -178,14 +178,18 @@ function FilesTab({ instance, target, onChanged }: { instance: any; target: (Fil
     hasDraft: restored !== null,
   });
 
+  // The file asked for last: the answer of an earlier one that arrives later is dropped.
+  const asked = useRef(0);
+
   /** Shows a document read from the disk, or its draft when one was typed over it and not saved. */
   const show = useCallback(
-    async (next: Selection, document: any, useDraft: boolean) => {
+    async (next: Selection, document: any, useDraft: boolean, mine: number) => {
       let shown: string = document.text ?? "";
       let base: string | null = document.revision;
       let from: DraftView | null = null;
       if (useDraft && document.state === "editable") {
         const d = await fetchDraft(instance.id, next.binding, next.entry).catch(() => null);
+        if (mine !== asked.current) return;
         if (d && d.text !== (document.text ?? "")) {
           shown = d.text;
           base = d.baseRevision;
@@ -203,9 +207,10 @@ function FilesTab({ instance, target, onChanged }: { instance: any; target: (Fil
   );
 
   const open = useCallback(
-    async (next: Selection) => {
+    async (next: Selection): Promise<boolean> => {
       // The typed text is kept as a draft in the data folder, so leaving the file does not lose it.
-      if (dirty && draft.state !== "saved" && !window.confirm(t("doc_discard_confirm"))) return;
+      if (dirty && draft.state !== "saved" && !window.confirm(t("doc_discard_confirm"))) return true;
+      const mine = ++asked.current;
       setSelection(next);
       setLoading(true);
       setError(null);
@@ -214,12 +219,13 @@ function FilesTab({ instance, target, onChanged }: { instance: any; target: (Fil
       setDoc(null);
       try {
         const r = await api("GET", documentPath(instance.id, next.binding) + entryQuery(next.entry));
-        await show(next, r.document, true);
+        if (mine === asked.current) await show(next, r.document, true, mine);
       } catch (e) {
-        setError(e);
+        if (mine === asked.current) setError(e);
       } finally {
-        setLoading(false);
+        if (mine === asked.current) setLoading(false);
       }
+      return mine === asked.current;
     },
     [dirty, draft.state, instance.id, show],
   );
@@ -227,7 +233,9 @@ function FilesTab({ instance, target, onChanged }: { instance: any; target: (Fil
   useEffect(() => {
     if (!target) return;
     setGoLine(null);
-    void open({ binding: target.binding, entry: target.entry ?? null }).then(() => setGoLine(target.line ?? null));
+    void open({ binding: target.binding, entry: target.entry ?? null }).then((latest) => {
+      if (latest) setGoLine(target.line ?? null);
+    });
     // Only a new request (nonce) opens the file again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [target?.nonce]);
@@ -301,6 +309,7 @@ function FilesTab({ instance, target, onChanged }: { instance: any; target: (Fil
 
   async function confirmSave() {
     if (!selection || !doc || !review || !reviewed) return;
+    const mine = asked.current;
     setBusy(true);
     setSaveError(null);
     try {
@@ -316,8 +325,10 @@ function FilesTab({ instance, target, onChanged }: { instance: any; target: (Fil
       closeReview();
       await draft.discard();
       const fresh = await api("GET", documentPath(instance.id, selection.binding) + entryQuery(selection.entry));
-      await show(selection, fresh.document, false);
-      setSaved(t("doc_saved", { revision: shortRevision(r.save.revision ?? fresh.document.revision) }));
+      if (mine === asked.current) {
+        await show(selection, fresh.document, false, mine);
+        setSaved(t("doc_saved", { revision: shortRevision(r.save.revision ?? fresh.document.revision) }));
+      }
       setRulesKey((n) => n + 1);
     } catch (e) {
       closeReview();
@@ -331,17 +342,19 @@ function FilesTab({ instance, target, onChanged }: { instance: any; target: (Fil
   async function reloadFromDisk() {
     setConflict(null);
     if (!selection) return;
+    const mine = ++asked.current;
     setLoading(true);
     try {
       // Reloading from the disk is the explicit choice to give up the typed text, so its draft goes too.
       await draft.discard();
       const r = await api("GET", documentPath(instance.id, selection.binding) + entryQuery(selection.entry));
-      await show(selection, r.document, false);
+      if (mine !== asked.current) return;
+      await show(selection, r.document, false, mine);
       setSaved(null);
     } catch (e) {
-      setError(e);
+      if (mine === asked.current) setError(e);
     } finally {
-      setLoading(false);
+      if (mine === asked.current) setLoading(false);
     }
   }
 
@@ -391,6 +404,7 @@ function FilesTab({ instance, target, onChanged }: { instance: any; target: (Fil
     const typed = text;
     const wasDirty = dirty;
     const next: Selection = { binding: selection.binding, entry: to };
+    const mine = ++asked.current;
     setLoading(true);
     setError(null);
     try {
@@ -398,12 +412,13 @@ function FilesTab({ instance, target, onChanged }: { instance: any; target: (Fil
       await discardDraft(instance.id, selection.binding, from).catch(() => undefined);
       setSelection(next);
       const r = await api("GET", documentPath(instance.id, next.binding) + entryQuery(next.entry));
-      await show(next, r.document, false);
+      if (mine !== asked.current) return;
+      await show(next, r.document, false, mine);
       if (wasDirty) setText(typed);
     } catch (e) {
-      setError(e);
+      if (mine === asked.current) setError(e);
     } finally {
-      setLoading(false);
+      if (mine === asked.current) setLoading(false);
     }
   }
 
@@ -616,7 +631,7 @@ function FilesTab({ instance, target, onChanged }: { instance: any; target: (Fil
       ) : null}
 
       {review && reviewed ? (
-        <Dialog title={review.mode === "diff" ? eb("diff_only_title") : t("diff_title")} onClose={closeReview} wide>
+        <Dialog title={review.mode === "diff" ? eb("diff_only_title") : t("diff_title")} keepOpen={busy} onClose={() => { if (!busy) closeReview(); }} wide>
           <DiffView diff={reviewed.preview.diff} />
           <ValidationLine validation={reviewed.preview.validation} />
           {review.mode === "save" && reviewed.preview.validation?.status === "invalid" ? (
@@ -632,7 +647,7 @@ function FilesTab({ instance, target, onChanged }: { instance: any; target: (Fil
                 {busy ? t("saving") : t("save")}
               </button>
             ) : null}
-            <button type="button" className="btn" onClick={closeReview}>
+            <button type="button" className="btn" disabled={busy} onClick={closeReview}>
               <Icon name="back" />
               {t("back_to_editor")}
             </button>
@@ -968,7 +983,7 @@ function ToolTabs({ instance, onChanged }: { instance: any; onChanged: () => voi
         const Tab = m.default;
         return (
           <div key={m.tab.id} role="tabpanel" id={"panel-" + m.tab.id} aria-labelledby={"tab-" + m.tab.id} hidden={selected !== m.tab.id}>
-            <Tab instance={instance} active={selected === m.tab.id} openFile={openFile} />
+            <Tab instance={instance} active={selected === m.tab.id} openFile={openFile} onChanged={onChanged} />
           </div>
         );
       })}

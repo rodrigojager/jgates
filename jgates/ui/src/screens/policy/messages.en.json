@@ -18,7 +18,7 @@
   "pol_project_local": "The configuration of this project is editable here. It applies to local validations.",
   "pol_project_governed": "The CI of this project is governed by the policy {policy}; the project configuration is locked.",
   "pol_project_how": "The CI rules live in a separate policy repository. To edit them with these same screens, open the interface on the policy folder:",
-  "pol_project_note": "In that mode the Configuration and Tools screens save to the policy folder, and this screen shows the fingerprint and the ready CI snippets.",
+  "pol_project_note": "In that mode the Rules and configuration and Tools screens save to the policy folder, and this screen shows the fingerprint and the ready CI snippets.",
   "pol_problem_title": "The policy has a problem",
   "pol_reload": "Recalculate",
   "pol_hash_title": "Policy fingerprint",

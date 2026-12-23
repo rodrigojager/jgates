@@ -26,7 +26,7 @@
   "semev_groups_ungrouped_title": "Ocorrências fora de grupos ({count})",
   "semev_groups_ungrouped_none": "Todas as ocorrências estão em um grupo.",
   "semev_groups_finding": "Grupo de causa:",
-  "semev_groups_finding_shared": "Tem a mesma causa que {count} outras ocorrências em {id}: {siblings}",
-  "semev_groups_finding_provisional": "Possivelmente associado a {count} outras ocorrências em {id}: {siblings}",
+  "semev_groups_finding_shared": "Tem a mesma causa que {count, plural, one {# outra ocorrência} other {# outras ocorrências}} em {id}: {siblings}",
+  "semev_groups_finding_provisional": "Possivelmente associado a {count, plural, one {# outra ocorrência} other {# outras ocorrências}} em {id}: {siblings}",
   "semev_groups_finding_separated": "Mostrado separado de {from}, por sua escolha."
 }

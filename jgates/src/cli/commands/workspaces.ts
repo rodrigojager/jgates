@@ -15,6 +15,8 @@ export const command: CommandModule = {
   options: [{ name: "cwd", type: "string", get description() { return t("workspaces_option_cwd"); } }],
   run(ctx) {
     const action = ctx.args[0] ?? ACTIONS.list;
+    const extra = ctx.args[action === ACTIONS.list ? 1 : 2];
+    if ((Object.values(ACTIONS) as string[]).includes(action) && extra !== undefined) return reportError(ctx, ctx.json, "UNEXPECTED_ARGUMENT", t("workspaces_unexpected_argument", { name: extra }), t("workspaces_unknown_action_fix"), EXIT_USAGE);
     const home = resolveHome();
     if (action === ACTIONS.list) {
       const workspaces = listWorkspaces(home);

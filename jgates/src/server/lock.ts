@@ -21,7 +21,7 @@ export interface ServerLock {
   version: string;
   policyContext?: string;
   /**
-   * Which code serves: the installation folder and a hash of its built UI. Two installations can share a version
+   * Which code serves: the installation folder and a hash of its build (core/build-identity). Two installations can share a version
    * number (a local build and an installed package); a server of another build is replaced, not reused.
    */
   build?: { dir: string; hash: string };

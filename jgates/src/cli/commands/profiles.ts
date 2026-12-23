@@ -3,7 +3,8 @@ import path from "node:path";
 import type { CommandContext, CommandModule } from "../command.js";
 import { EXIT_USAGE, errorPayload, reportError, writeJson } from "../output.js";
 import { translator, type Translator } from "../../i18n/index.js";
-import { resolveHome, workspaceDir } from "../../core/home/index.js";
+import { findRunDir } from "../../core/artifacts/index.js";
+import { resolveHome } from "../../core/home/index.js";
 import { workspaceId } from "../../core/ids/index.js";
 import { createProfile, deleteProfile, listProfiles, ProfileError, renameProfile, setDefaultProfile } from "../../core/profiles/index.js";
 import { parseSkipList } from "../../core/selection/index.js";
@@ -89,10 +90,11 @@ function runSave(ctx: CommandContext, projectDir: string, t: Translator): number
   if (typeof id !== "string") return reportError(ctx, ctx.json, "PROFILE_ID_REQUIRED", t("profiles_save_missing_as"), t("profiles_save_missing_as_fix"), EXIT_USAGE);
   const notFound = () => reportError(ctx, ctx.json, "RUN_NOT_FOUND", t("profiles_save_run_not_found", { run: runId }), t("profiles_save_run_not_found_fix"), EXIT_USAGE);
   if (!/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(runId)) return notFound();
-  const planFile = path.join(workspaceDir(resolveHome(), workspaceId(projectDir)), "runs", runId, "plan.json");
+  const runDir = findRunDir(resolveHome(), workspaceId(projectDir), runId);
+  if (!runDir) return notFound();
   let plan: { profile?: { id?: string } | null; selection?: { request?: { profile?: string | null; skip?: string[]; only?: string[] } } };
   try {
-    plan = JSON.parse(fs.readFileSync(planFile, "utf8")) as typeof plan;
+    plan = JSON.parse(fs.readFileSync(path.join(runDir, "plan.json"), "utf8")) as typeof plan;
   } catch {
     return notFound();
   }

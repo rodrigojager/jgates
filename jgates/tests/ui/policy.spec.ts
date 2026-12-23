@@ -50,6 +50,8 @@ test("the policy mode opens on the CI policy screen with the fixed band, and a p
     const band = page.getByTestId("policy-band");
     await expect(band).toContainText("Editando a política de CI");
     await expect(page.getByTestId("local-card")).toContainText("Editando a política de CI");
+    // The card opens the Environment elsewhere, a screen this mode does not have: here it opens the policy.
+    await expect(page.getByTestId("local-card")).toHaveAttribute("href", "#/policy");
     const before = (await page.getByTestId("pol-hash").textContent()) ?? "";
     expect(before).toMatch(/^[0-9a-f]{64}$/);
     await expect(page.getByTestId("pol-files")).toContainText("jgates.yml");
@@ -154,6 +156,13 @@ test("the screens that validate a project are unavailable in the policy mode, wi
     await expect(note).toContainText("não é um projeto");
     await page.goto(`${page.url().split("#")[0]}#/validations/review`);
     await expect(page.getByTestId("policy-unavailable")).toBeVisible();
+    // An address that does not exist leads back to the policy, not to the Home this mode does not have.
+    await page.goto(`${page.url().split("#")[0]}#/no-such-screen`);
+    const missing = page.locator('[data-state="unavailable"]');
+    await expect(missing).toBeVisible();
+    await expect(missing).not.toContainText("Volte ao Início");
+    await missing.getByTestId("unavailable-back").click();
+    await expect(page.getByRole("heading", { name: "Política de CI", level: 1 })).toBeVisible();
     // The server refuses to run anything on a policy as well.
     const status = await page.evaluate(async () => {
       const session = await (await fetch("/api/session", { credentials: "same-origin" })).json();

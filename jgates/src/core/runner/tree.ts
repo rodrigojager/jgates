@@ -2,7 +2,7 @@
 // Windows. The runner only ever stops processes it started (by pid, never by name).
 import fs from "node:fs";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawnSync, type ChildProcess } from "node:child_process";
 
 /** A Windows system tool by absolute path: the PATH of a run may hold nothing but the tool it runs. */
 function windowsSystemTool(...parts: string[]): string {
@@ -126,6 +126,12 @@ export function signalTree(rootPid: number, signal: NodeJS.Signals, options: { g
   signalPid(rootPid, signal);
   for (const pid of targets) signalPid(pid, signal);
   return [rootPid, ...targets];
+}
+
+/** Forces a child the local server started, with what that child started (it leads its own group on Unix). Harmless when it is gone. */
+export function forceStop(child: ChildProcess): void {
+  if (child.pid === undefined || child.exitCode !== null || child.signalCode !== null) return;
+  signalTree(child.pid, "SIGKILL", { group: true });
 }
 
 export interface TreeStopper {

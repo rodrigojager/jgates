@@ -4,6 +4,7 @@
   "seq_not_found": "This sequence does not exist in this workspace.",
   "seq_new": "New validation",
   "seq_cancel": "Cancel the sequence",
+  "seq_cancelling": "Cancel requested; the sequence is stopping.",
   "seq_interrupted": "The process driving this sequence stopped before it finished.",
   "seq_status_pending": "Starting",
   "seq_status_running": "In progress",

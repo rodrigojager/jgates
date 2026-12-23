@@ -91,6 +91,7 @@ export function SemanticRunBody({ id, embedded = false }: { id: string; embedded
   const [error, setError] = useState<unknown>(null);
   const [notFound, setNotFound] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+  const [cancelError, setCancelError] = useState<unknown>(null);
   const [connectionLost, setConnectionLost] = useState(false);
   const [version, setVersion] = useState(0);
 
@@ -104,6 +105,7 @@ export function SemanticRunBody({ id, embedded = false }: { id: string; embedded
     setError(null);
     setNotFound(false);
     setCancelling(false);
+    setCancelError(null);
     let cursor = 0;
     async function follow() {
       try {
@@ -180,12 +182,15 @@ export function SemanticRunBody({ id, embedded = false }: { id: string; embedded
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, version]);
 
+  // Stopping has its own error, beside the button that failed and is offered again; the review goes on being followed.
   async function cancel() {
     setCancelling(true);
+    setCancelError(null);
     try {
       await api("POST", `/api/semantic/runs/${encodeURIComponent(id)}/cancel`);
     } catch (e) {
-      if (!(e instanceof ApiError && e.code === "RUN_NOT_ACTIVE")) setError(e);
+      setCancelling(false);
+      if (!(e instanceof ApiError && e.code === "RUN_NOT_ACTIVE")) setCancelError(e);
     }
   }
 
@@ -240,7 +245,7 @@ export function SemanticRunBody({ id, embedded = false }: { id: string; embedded
               </button>
             ) : null}
           </div>
-          {running || uiState === "interrupted" ? <Heartbeat state={running && !connectionLost ? "alive" : "dead"} detail={connectionLost ? t("pulse_connection_lost") : running ? t("semrun_alive") : t("semrun_interrupted_detail")} /> : null}
+          {running || uiState === "interrupted" ? <Heartbeat state={connectionLost ? "unknown" : running ? "alive" : "dead"} detail={connectionLost ? t("pulse_connection_lost") : running ? t("semrun_alive") : t("semrun_interrupted_detail")} /> : null}
           {mascots?.skipped ? (
             <span className="small muted" data-testid="semantic-run-progress">{t("semrun_phases_skipped")}</span>
           ) : stages.length > 0 ? (
@@ -255,6 +260,7 @@ export function SemanticRunBody({ id, embedded = false }: { id: string; embedded
           ) : null}
           {/* Embedded, the queue holds the cancel and its hint: only a cancel already asked for is said here. */}
           {running && (!embedded || run.cancelRequested) ? <p className="muted small">{cancelling || run.cancelRequested ? t("semrun_cancelling") : t("semrun_cancel_hint")}</p> : null}
+          {cancelError ? <ErrorNotice error={cancelError} /> : null}
         </section>
       ) : null}
       {connectionLost ? (

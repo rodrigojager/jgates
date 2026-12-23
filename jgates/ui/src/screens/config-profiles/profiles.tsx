@@ -106,7 +106,7 @@ export function CreateDialog({ cards, starters, from, onClose, onCreated, draft 
   };
 
   return (
-    <Dialog title={t("cfgp_create_title")} onClose={onClose}>
+    <Dialog title={t("cfgp_create_title")} keepOpen={busy} onClose={() => { if (!busy) onClose(); }}>
       <form className="stack" onSubmit={submit}>
         <label className="field">
           <span className="field-label">{t("cfgp_create_from")}</span>
@@ -172,7 +172,7 @@ export function CreateDialog({ cards, starters, from, onClose, onCreated, draft 
             {busy ? <Spinner /> : null}
             {t("cfgp_create_confirm")}
           </button>
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn" disabled={busy} onClick={onClose}>
             {t("cancel")}
           </button>
         </div>
@@ -187,6 +187,7 @@ function RenameDialog({ card, viewQuery, onClose, onDone }: { card: Card; viewQu
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
   const ok = ID_RE.test(to) && to !== card.id;
+  const reason = to === card.id ? t("nothing_changed") : ok ? undefined : t("cfgp_rename_invalid");
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setBusy(true);
@@ -202,20 +203,25 @@ function RenameDialog({ card, viewQuery, onClose, onDone }: { card: Card; viewQu
     }
   };
   return (
-    <Dialog title={t("cfgp_rename_title", { id: card.id })} onClose={onClose}>
+    <Dialog title={t("cfgp_rename_title", { id: card.id })} keepOpen={busy} onClose={() => { if (!busy) onClose(); }}>
       <form className="stack" onSubmit={submit}>
         <label className="field">
           <span className="field-label">{t("cfgp_rename_new")}</span>
-          <input className="input" value={to} onChange={(e) => setTo(e.target.value)} autoComplete="off" spellCheck={false} />
+          <input className="input" value={to} onChange={(e) => setTo(e.target.value)} aria-invalid={!ok && to !== card.id ? true : undefined} aria-describedby={!ok && to !== card.id ? "cfgp-rename-help" : undefined} autoComplete="off" spellCheck={false} />
+          {!ok && to !== card.id ? (
+            <span className="small field-problem" id="cfgp-rename-help">
+              {reason}
+            </span>
+          ) : null}
         </label>
         <p className="small muted">{t("cfgp_rename_note")}</p>
         {error ? <ErrorNotice error={error} /> : null}
         <div className="row">
-          <button type="submit" className="btn primary" disabled={!ok || busy} {...busyProps(busy)}>
+          <button type="submit" className="btn primary" disabled={!ok || busy} title={busy ? undefined : reason} {...busyProps(busy)}>
             {busy ? <Spinner /> : null}
             {t("cfgp_rename_confirm")}
           </button>
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn" disabled={busy} onClick={onClose}>
             {t("cancel")}
           </button>
         </div>
@@ -242,7 +248,7 @@ function DeleteDialog({ card, viewQuery, onClose, onDone }: { card: Card; viewQu
     }
   };
   return (
-    <Dialog title={t("cfgp_delete_title", { id: card.id })} onClose={onClose}>
+    <Dialog title={t("cfgp_delete_title", { id: card.id })} keepOpen={busy} onClose={() => { if (!busy) onClose(); }}>
       <div className="stack">
         <p>{t("cfgp_delete_text")}</p>
         {error ? (
@@ -255,7 +261,7 @@ function DeleteDialog({ card, viewQuery, onClose, onDone }: { card: Card; viewQu
             {busy ? <Spinner /> : null}
             {t("cfgp_delete_confirm")}
           </button>
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn" disabled={busy} onClick={onClose}>
             {t("cancel")}
           </button>
         </div>
@@ -360,14 +366,14 @@ export function ProfileCards({
               </p>
             ) : null}
             <details className="profile-changes">
-              <summary>{t("cfgp_changes_summary", { count: card.changes.length, parent: card.extends ? parentName(card.extends) : "-" })}</summary>
+              <summary>{card.extends ? t("cfgp_changes_summary", { count: card.changes.length, parent: parentName(card.extends) }) : t("cfgp_sets_summary", { count: card.changes.length })}</summary>
               {card.changes.length === 0 ? (
-                <p className="small muted">{t("cfgp_changes_none")}</p>
+                <p className="small muted">{t(card.extends ? "cfgp_changes_none" : "cfgp_sets_none")}</p>
               ) : (
                 <ul className="small" data-testid="changes">
                   {card.changes.map((c) => (
                     <li key={c.selector}>
-                      <code>{c.selector}</code>: {c.parentValue === null ? "-" : c.parentValue ? t("cfgp_on") : t("cfgp_off")} {t("cfgp_arrow")} <strong>{typeof c.value === "boolean" ? (c.value ? t("cfgp_on") : t("cfgp_off")) : c.value}</strong>
+                      <code>{c.selector}</code>: {card.extends ? `${c.parentValue === null ? "-" : c.parentValue ? t("cfgp_on") : t("cfgp_off")} ${t("cfgp_arrow")} ` : null}<strong>{typeof c.value === "boolean" ? (c.value ? t("cfgp_on") : t("cfgp_off")) : c.value}</strong>
                       {c.parentValue !== null && c.parentValue === c.value ? <span className="muted"> ({t("cfgp_same_as_parent")})</span> : null}
                     </li>
                   ))}

@@ -132,7 +132,7 @@ export interface FinalFinding {
   refs: string[];
 }
 
-const SEVERITY_ORDER = ["blocking", "important", "suggestion"];
+const SEVERITY_ORDER = ["blocking", "important", "suggestion", "nit"];
 const severityRank = (severity: string): number => {
   const at = SEVERITY_ORDER.indexOf(severity);
   return at === -1 ? SEVERITY_ORDER.length : at;

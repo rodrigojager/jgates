@@ -26,8 +26,12 @@ interface Detail {
 }
 
 /** The template modal: how it is applied, what it inherits, what it sets over its parents and the YAML. */
-export function TemplateDetail({ id, onClose }: { id: string; onClose: () => void }) {
+export function TemplateDetail({ id, onClose, onChanged }: { id: string; onClose: () => void; /** A key was written: the list behind reads the file again (its data and its revision). */ onChanged: () => void }) {
   const detail = useAsync<Detail>(() => api("GET", `/api/config/templates/${encodeURIComponent(id)}`), `template:${id}`);
+  const written = () => {
+    detail.reload();
+    onChanged();
+  };
   const d = detail.data;
   return (
     <Dialog title={d ? d.template.label : id} onClose={onClose} wide>
@@ -85,7 +89,7 @@ export function TemplateDetail({ id, onClose }: { id: string; onClose: () => voi
                 <h3>{t("cft_d_entry")}</h3>
               </summary>
               <p className="small muted">{t("cft_d_entry_lead")}</p>
-              <DerivedForm source={{ file: "jgates.yml" }} under={["templates", d.entry]} headingLevel={4} onWrite={() => detail.reload()} />
+              <DerivedForm source={{ file: "jgates.yml" }} under={["templates", d.entry]} headingLevel={4} onWrite={written} />
             </details>
           ) : null}
           {!d.yaml.readOnly ? (
@@ -94,7 +98,7 @@ export function TemplateDetail({ id, onClose }: { id: string; onClose: () => voi
                 <h3>{t("cft_d_keys")}</h3>
               </summary>
               <p className="small muted">{t("cft_d_keys_lead", { file: d.yaml.file })}</p>
-              <DerivedForm source={{ file: d.yaml.file }} headingLevel={4} onWrite={() => detail.reload()} />
+              <DerivedForm source={{ file: d.yaml.file }} headingLevel={4} onWrite={written} />
             </details>
           ) : null}
           <section className="stack" aria-labelledby="cft-chain-title">

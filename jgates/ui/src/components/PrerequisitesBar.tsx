@@ -126,7 +126,8 @@ function ConfirmDialog({ item, platform, onClose, onDone }: { item: Prerequisite
     }
   };
   return (
-    <Dialog title={x.title} onClose={onClose}>
+    // While the fix runs the dialog stays: its failure is said here, and closing it would not stop the fix.
+    <Dialog title={x.title} keepOpen={running} onClose={() => { if (!running) onClose(); }}>
       <div className="stack">
         <p>{t(item.kind === "git-trust" ? "prq_confirm_git" : item.kind === "image-pull" ? "prq_confirm_image" : item.kind === "data-prepare" ? "prq_confirm_data" : "prq_confirm_docker")}</p>
         <pre className="prq-pre" data-testid="prq-confirm-commands">
@@ -240,9 +241,11 @@ export function PrerequisitesBar({ showReady = false, inEnvironment = false, pla
   // After "Abrir Docker Desktop" the daemon needs time: check again until it answers or the wait runs out.
   useEffect(() => {
     if (dockerSince === null) return;
+    let live = true;
     const tick = async () => {
       try {
         const r = await api<Report>("GET", "/api/prerequisites");
+        if (!live) return;
         setReport(r);
         const still = r.items.some((i) => i.id === "docker");
         if (!still) {
@@ -254,11 +257,13 @@ export function PrerequisitesBar({ showReady = false, inEnvironment = false, pla
       } catch {
         // A failed check is retried on the next tick.
       }
+      if (!live) return;
       if (Date.now() - dockerSince < DOCKER_WAIT_MS) timer.current = setTimeout(() => void tick(), DOCKER_POLL_MS);
       else setDockerSince(null);
     };
     timer.current = setTimeout(() => void tick(), DOCKER_POLL_MS);
     return () => {
+      live = false;
       if (timer.current) clearTimeout(timer.current);
     };
   }, [dockerSince]);
@@ -296,6 +301,8 @@ export function PrerequisitesBar({ showReady = false, inEnvironment = false, pla
 
   let state: DoctorState;
   let className = "prq";
+  // Only the list of items has a heading of its own to name the section.
+  let titled = false;
   let body: ReactNode;
   if (!report && loaded.error) {
     state = "error";
@@ -330,6 +337,7 @@ export function PrerequisitesBar({ showReady = false, inEnvironment = false, pla
   } else {
     const essential = report.items.filter((i) => i.classification === "essential").length;
     state = "needs-you";
+    titled = true;
     body = (
       <>
         {/* Plain: the host already says what is missing (with the Doctor and "check again"); here are only the items. */}
@@ -367,7 +375,7 @@ export function PrerequisitesBar({ showReady = false, inEnvironment = false, pla
     );
   }
   return (
-    <section className={className} data-testid="prerequisites" data-state={state} aria-live="polite" {...(state === "needs-you" ? { "aria-labelledby": "prq-title" } : {})}>
+    <section className={className} data-testid="prerequisites" data-state={state} aria-live="polite" {...(titled ? { "aria-labelledby": "prq-title" } : { "aria-label": t("prq_eyebrow") })}>
       <DoctorAvatar state={state} />
       <div className="grow prq-body">{body}</div>
     </section>

@@ -461,3 +461,48 @@ test("Imagem de extensão without a Dockerfile says so and offers the own-tool f
     },
   );
 });
+
+test("Detecção e escopo: typed patterns stay through a change of the mode and of the detection; patterns changed outside are a conflict", async ({ page }) => {
+  await withServer(
+    async ({ fixture, server }) => {
+      const file = path.join(fixture.dir, ".jgates", "workspace.yml");
+      await open(page, server, "/workspace");
+      await page.getByRole("tab", { name: /Detecção e escopo/ }).click();
+      const exclude = page.locator("#ws-exclude");
+      const state = page.getByTestId("scope-state");
+      await exclude.fill("docs/**");
+      await expect(state).toHaveAttribute("data-state", "unsaved");
+
+      await page.getByRole("radio", { name: /^Declarar/ }).click();
+      await expect(page.getByRole("radio", { name: /^Declarar/ })).toBeChecked();
+      expect(read(file)).toContain("mode: explicit");
+      await expect(exclude).toHaveValue("docs/**");
+
+      const settingsRead = page.waitForResponse((r) => r.request().method() === "GET" && new URL(r.url()).pathname === "/api/workspace/settings");
+      const detection = page.getByTestId("ws-discovery-switch");
+      await detection.locator('[role="switch"]').click();
+      await settingsRead;
+      await expect(detection.getByTestId("df-undo")).toHaveAttribute("data-state", "saved");
+      await expect(exclude).toHaveValue("docs/**");
+      await expect(state).toHaveAttribute("data-state", "unsaved");
+
+      await page.getByRole("button", { name: "Salvar", exact: true }).click();
+      await expect(state).toHaveAttribute("data-state", "saved");
+      expect(read(file)).toContain("docs/**");
+      expect(read(file)).toContain("enabled: false");
+      expect(read(file)).toContain("mode: explicit");
+
+      // Someone else changed the patterns: refused, with the typed text on screen until the person reloads.
+      await exclude.fill("docs/**\nbuild/**");
+      const outside = read(file).replace("docs/**", "site/**");
+      fs.writeFileSync(file, outside);
+      await page.getByRole("button", { name: "Salvar", exact: true }).click();
+      await expect(state).toHaveAttribute("data-state", "conflict");
+      await expect(exclude).toHaveValue("docs/**\nbuild/**");
+      expect(read(file)).toBe(outside);
+      await page.getByRole("button", { name: "Recarregar o arquivo" }).click();
+      await expect(exclude).toHaveValue("site/**");
+    },
+    (fixture) => fs.writeFileSync(path.join(fixture.dir, ".jgates", "workspace.yml"), WORKSPACE_YML),
+  );
+});

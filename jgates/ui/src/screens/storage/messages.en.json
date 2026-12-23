@@ -84,7 +84,6 @@
   "storage_in_use": "In use",
   "storage_cleanup_confirm": "{count, plural, one {Remove # item} other {Remove # items}}",
   "storage_cleanup_done": "{count, plural, one {# item removed} other {# items removed}}, {size} freed.",
-  "storage_cleanup_left": "{count, plural, one {# item stayed} other {# items stayed}} because it was in use or could not be removed.",
   "storage_cleanup_outcome_removed": "Removed",
   "storage_cleanup_outcome_absent": "Already absent",
   "storage_cleanup_outcome_refused": "Removal refused",

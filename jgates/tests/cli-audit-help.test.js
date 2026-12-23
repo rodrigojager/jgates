@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { once } from "node:events";
+import { spawn, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "../dist/cli/args.js";
+import { workspaceId } from "../dist/core/ids/index.js";
 
 const MAIN = fileURLToPath(new URL("../dist/cli/main.js", import.meta.url));
 
@@ -179,4 +181,70 @@ test("doctor still accepts --fix and reports readiness without deprecation", (t)
   assert.ok(result.session);
   assert.deepEqual(result.session.outcomes, []);
   assert.ok(!Object.hasOwn(result, "deprecated"));
+});
+
+test("an argument a command does not take is refused, never ignored", (t) => {
+  const { cli, home } = fixture(t);
+  for (const args of [["baseline", "clear", "extra"], ["baseline", "show", "extra"], ["history", "preserve", "run_1", "extra"], ["report", "run_1", "extra"], ["workspaces", "list", "extra"], ["hooks", "install", "pre-commit", "extra"]]) {
+    const refused = json(cli([...args, "--cwd", home, "--json"]), 3);
+    assert.equal(refused.error.code, "UNEXPECTED_ARGUMENT", args.join(" "));
+    assert.match(refused.error.message, /extra/);
+    assert.ok(refused.error.fix.startsWith("Use"), `${args.join(" ")}: ${refused.error.fix}`);
+  }
+});
+
+test("a command without its subcommand says that it is missing, not that an empty one is unknown", (t) => {
+  const { cli, home } = fixture(t);
+  const env = { APPDATA: home, XDG_CONFIG_HOME: home };
+  for (const command of ["pii", "secrets", "providers", "hooks", "deps"]) {
+    const missing = json(cli([command, "--json"], env), 3);
+    assert.equal(missing.error.code, "MISSING_SUBCOMMAND", command);
+    const unknown = json(cli([command, "no-such-action", "--json"], env), 3);
+    assert.match(unknown.error.code, /^UNKNOWN_(ACTION|SUBCOMMAND)$/, command);
+    assert.match(unknown.error.message, /no-such-action/);
+    assert.equal(missing.error.fix, unknown.error.fix, command);
+  }
+});
+
+test("report --format text --json is one JSON document that holds the text", (t) => {
+  const { cli, home } = fixture(t);
+  const project = path.join(home, "project");
+  fs.mkdirSync(project);
+  const runId = "run_20260101T000000Z_0000aaaa";
+  const dir = path.join(home, "workspaces", workspaceId(project), "runs", runId);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "result.json"), JSON.stringify({ schemaVersion: 1, runId, startedAt: "2026-01-01T00:00:00.000Z", decision: "passed", complete: true, reduced: false, exitCode: 0, requirements: [], stages: [], findings: [], disabled: [], metrics: [], architecture: [], unsatisfied: [], warnings: [], blockingViolations: 0, selection: { adapter: "plan", options: {}, overrides: [], profile: "standard", scope: "workspace" }, workspace: { id: "w", path: project } }));
+  const text = cli(["report", runId, "--format", "text", "--cwd", project]);
+  assert.equal(text.status, 0, text.stderr);
+  const doc = json(cli(["report", runId, "--format", "text", "--cwd", project, "--json"]));
+  assert.deepEqual([doc.status, doc.runId, doc.format, doc.text], ["OK", runId, "text", text.stdout]);
+});
+
+test("errors name what to do in words: a damaged tools file, a project without jgates.yml, a comparison format", (t) => {
+  const { cli, home } = fixture(t);
+  const project = path.join(home, "project");
+  fs.mkdirSync(path.join(project, ".jgates"), { recursive: true });
+  const missing = cli(["profiles", "list", "--cwd", project, "--locale", "en"]);
+  if (missing.status !== 0) assert.match(missing.stderr, /jgates init/);
+  fs.writeFileSync(path.join(project, "jgates.yml"), "schemaVersion: 1\nextends:\n  - .jgates/tools.yml\n");
+  fs.writeFileSync(path.join(project, ".jgates", "tools.yml"), "tools: [\n");
+  for (const locale of ["en", "pt-BR"]) {
+    const damaged = cli(["tools", "add-custom", "mine", "--command", "mine", "--capability", "lint", "--cwd", project, "--locale", locale]);
+    assert.equal(damaged.status, 3, damaged.stdout + damaged.stderr);
+    assert.match(damaged.stderr, /TOOLS_FILE_INVALID/);
+    assert.match(damaged.stderr, /\.jgates\/tools\.yml/);
+    assert.doesNotMatch(damaged.stderr, /extension_add_/);
+  }
+  const compare = json(cli(["semantic", "compare", "sem_20260101T000000Z_aaaaaaaa", "sem_20260101T000001Z_bbbbbbbb", "--format", "xml", "--cwd", project, "--json"]), 3);
+  assert.equal(compare.error.code, "BAD_FORMAT");
+});
+
+test("a reader that leaves early does not make the CLI print a stack trace", async (t) => {
+  const { home } = fixture(t);
+  const child = spawn(process.execPath, [MAIN, "help", "--json"], { env: { ...process.env, JGATES_HOME: home }, stdio: ["ignore", "pipe", "pipe"] });
+  let stderr = "";
+  child.stderr.on("data", (d) => (stderr += d));
+  child.stdout.destroy();
+  await once(child, "close");
+  assert.equal(stderr, "");
 });

@@ -56,7 +56,7 @@ A profile chooses the capabilities that count. The three built-in ones inherit f
 | --- | --- | --- |
 | `minimal` (Essential) | lint, file size, secrets and agent configuration | - |
 | `standard` (Balanced, the `init` default) | plus SAST, dependencies, duplication, IaC and personal data | `minimal` |
-| `strict` (Rigorous) | plus unit tests and coverage, required; and every other check for which a tool exists, in the "where a tool exists" mode (below) | `standard` |
+| `strict` (Strict) | plus unit tests and coverage, required; and every other check for which a tool exists, in the "where a tool exists" mode (below) | `standard` |
 
 The [tool catalog](tools.en.md) lists the implicit templates, their file evidence and their default tiers. Core tools are available from Essential, main tools from Balanced and extended tools from Strict, subject to the capability and matching files. In **Project > Rules and configuration**, choose a profile and toggle individual tools. From the terminal, use `jgates profiles set-default <id>` to set the default or edit the profile in `.jgates/profiles.yml`. Use `jgates config resolve` to inspect the result. To select one for a run, use `--only tool:<id>`. After an upgrade, the **New checks** indicator identifies tools added to the installed catalog.
 

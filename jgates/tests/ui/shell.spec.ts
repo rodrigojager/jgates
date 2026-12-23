@@ -371,6 +371,28 @@ test("the selector lists the registered workspaces and choosing the other one op
   }
 });
 
+test("a malformed address lands on the not-found screen, with its title in the path, and the menu still works", async ({ page }) => {
+  await withServer(committedFixture(), async (server) => {
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await page.goto(server.bootstrapUrl);
+    await expect(page.locator("main h1")).toBeVisible();
+    const base = page.url().split("#")[0] as string;
+    // A lone % cannot be decoded.
+    await page.goto(`${base}#/tools/%`);
+    await page.reload();
+    await expect(page.locator('main [data-state="unavailable"]')).toBeVisible();
+    await page.goto(`${base}#/no-such-screen`);
+    const missing = page.locator('main [data-state="unavailable"]');
+    await expect(missing.getByRole("heading", { level: 1 })).toHaveText("Esta tela não existe.");
+    await expect(page.getByTestId("crumb-page")).toHaveText("Esta tela não existe.");
+    await missing.getByTestId("unavailable-back").click();
+    await expect.poll(() => new URL(page.url()).hash).toBe("#/overview");
+    await expect(page.getByTestId("overview")).toBeVisible();
+    expect(errors).toEqual([]);
+  });
+});
+
 test("with the server stopped the UI says so and tells how to recover", async ({ page }) => {
   const fixture = committedFixture();
   const server = await startServer(fixture);

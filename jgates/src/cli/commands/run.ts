@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { withCancellation } from "../cancellation.js";
 import type { CommandContext, CommandModule, OptionSpec } from "../command.js";
 import { EXIT_USAGE, errorPayload, reportError, writeJson } from "../output.js";
 import { translator, type Translator } from "../../i18n/index.js";
@@ -200,26 +201,6 @@ function stageLine(style: TerminalStyle, s: { id: string; state: string; reason?
   const color: Paint = s.state === "completed" ? "green" : ["failed", "error", "timeout", "blocked"].includes(s.state) ? "red" : ["disabled", "not_applicable"].includes(s.state) ? "dim" : "yellow";
   const mark = color === "green" ? "✓" : color === "red" ? "✗" : color === "dim" ? "–" : "!";
   return `  ${paint(style, color, `${mark} ${s.state.padEnd(14)}`)} ${s.id}${s.reason ? paint(style, "dim", `  (${s.reason})`) : ""}`;
-}
-
-/**
- * Runs with Ctrl+C (SIGINT), SIGTERM (the server's cancel) and SIGHUP turned into a cancellation of the run: the
- * running process tree is stopped, the partial result is written and the run exits with 130. A second signal while
- * the run is stopping exits at once with 130.
- */
-async function withCancellation<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> {
-  const controller = new AbortController();
-  const signals: NodeJS.Signals[] = process.platform === "win32" ? ["SIGINT", "SIGBREAK"] : ["SIGINT", "SIGTERM", "SIGHUP"];
-  const onSignal = (name: NodeJS.Signals): void => {
-    if (controller.signal.aborted) process.exit(130);
-    controller.abort(name);
-  };
-  for (const name of signals) process.on(name, onSignal);
-  try {
-    return await work(controller.signal);
-  } finally {
-    for (const name of signals) process.off(name, onSignal);
-  }
 }
 
 // Descriptions resolved from the "run" catalog at load time: help shows plain text as is.

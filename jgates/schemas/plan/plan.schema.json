@@ -52,7 +52,7 @@
                 "properties": { "id": { "type": "string" }, "file": { "type": "string" }, "path": { "type": "string" } }
               }
             },
-            "tier": { "description": "How far the profile's capability entries reach (ADR-0022).", "$ref": "#/$defs/tier" }
+            "tier": { "description": "How far the profile's capability entries reach.", "$ref": "#/$defs/tier" }
           }
         }
       ]
@@ -514,7 +514,7 @@
         "id": { "type": "string", "minLength": 1 },
         "identity": { "$ref": "#/$defs/hash" },
         "tool": { "type": "string" },
-        "tier": { "description": "The instance's tier when it is above core (ADR-0022); absent: core.", "$ref": "#/$defs/tier" },
+        "tier": { "description": "The instance's tier when it is above core; absent: core.", "$ref": "#/$defs/tier" },
         "adapter": { "type": ["string", "null"] },
         "subcheck": { "type": ["string", "null"] },
         "label": { "type": "string" },

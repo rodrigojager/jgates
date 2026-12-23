@@ -1,0 +1,17 @@
+/* The AI review history: six columns, one of them a list of options. Each option is its name with the value under it, in a
+   column wide enough to read, and the row becomes a card (as `stack-table` in theme.css does at phone width) as soon as the
+   list is too narrow for the six columns, whatever the width of the window. */
+.semhist-list { container-type: inline-size; }
+.semhist-table .kv { grid-template-columns: minmax(0, 1fr); gap: 0; min-width: 170px; }
+.semhist-table .kv dd { margin-bottom: 6px; }
+.semhist-table .kv div:last-child dd { margin-bottom: 0; }
+.semhist-table th[scope="row"] { min-width: 170px; }
+.semhist-table th code { overflow-wrap: anywhere; }
+
+@container (max-width: 880px) {
+  .semhist-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .semhist-table, .semhist-table tbody, .semhist-table tr, .semhist-table th, .semhist-table td { display: block; width: 100%; }
+  .semhist-table tr { border: 1px solid var(--line); border-radius: var(--radius); margin: 0 0 10px; padding: 6px 4px; background: var(--surface); }
+  .semhist-table th, .semhist-table td { border-bottom: 0; padding: 6px 10px; overflow-wrap: anywhere; }
+  .semhist-table td[data-label]::before { content: attr(data-label); display: block; font-size: 11px; color: var(--muted); margin-bottom: 2px; }
+}

@@ -213,6 +213,14 @@ test("the history lists the options each review ran with, as its result shows th
       await expect(assessment).toHaveText(words.assessment);
       // A review whose result records no option says so, and invents none.
       await expect(page.locator(`tr[data-run="${UNRECORDED}"]`).getByTestId("semhist-options")).toHaveText("-");
+      // Each value keeps room to be read (never one letter per line), and the page does not scroll sideways.
+      const size = page.viewportSize()!;
+      for (const width of [1366, 1100, 700, 375]) {
+        await page.setViewportSize({ width, height: 900 });
+        await expect.poll(async () => (await validation.boundingBox())!.width, { message: `the option value at ${width} px` }).toBeGreaterThan(140);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth), `no sideways scroll at ${width} px`).toBeLessThanOrEqual(0);
+      }
+      await page.setViewportSize(size);
 
       // The result of the same review names the same options with the same words.
       await page.goto(`${base}#/semantic/results/${STORED}`);

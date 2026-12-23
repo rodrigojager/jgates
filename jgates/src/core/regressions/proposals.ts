@@ -13,6 +13,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { OccurrenceRef } from "../semantic-evidence/types.js";
+import { workspaceLineage } from "../home/index.js";
 import { semanticRunsDir } from "../semantic/store.js";
 import type { NativeExample, ProposalTarget } from "./capabilities.js";
 import { scenarioOf, type PortableScenario } from "./scenario.js";
@@ -322,18 +323,18 @@ export interface ListedProposal {
   tampered: boolean;
 }
 
-/** Every proposed test of the workspace's Semantic runs, newest run first (a run whose file is not intact only as tampered). */
+/** Every proposed test of the workspace's Semantic runs (and of the ids relinked into it), newest run first (a run whose file is not intact only as tampered). */
 export function listProposals(home: string, workspaceId: string): ListedProposal[] {
-  const root = semanticRunsDir(home, workspaceId);
-  let names: string[] = [];
-  try {
-    names = fs.readdirSync(root).filter((n) => n.startsWith("sem_"));
-  } catch {
-    return [];
-  }
+  const runs = workspaceLineage(home, workspaceId).flatMap((id) => {
+    const root = semanticRunsDir(home, id);
+    try {
+      return fs.readdirSync(root).filter((n) => n.startsWith("sem_")).map((runId) => ({ runId, runDir: path.join(root, runId) }));
+    } catch {
+      return [];
+    }
+  });
   const out: ListedProposal[] = [];
-  for (const runId of names.sort().reverse()) {
-    const runDir = path.join(root, runId);
+  for (const { runId, runDir } of runs.sort((a, b) => (a.runId < b.runId ? 1 : -1))) {
     const read = readRunProposals(runDir);
     for (const proposal of read.proposals) {
       if (proposal.kind !== "test") continue;

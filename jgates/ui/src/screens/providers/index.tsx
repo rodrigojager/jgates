@@ -7,7 +7,7 @@ import { ActionBar, PageHeader } from "../../components/page";
 import { useToast } from "../../components/Toast";
 import { t } from "../../i18n";
 import type { ScreenMeta } from "../../registry";
-import { fieldErrors, ModelList, ProviderCard } from "./card";
+import { fieldErrors, ModelList, ProviderCard, WriteError } from "./card";
 import { CliProviders } from "./cli-card";
 import { KeyControl } from "./key";
 import { ContributorSettings } from "./contributor/card";
@@ -21,7 +21,7 @@ import "./providers.css";
 export const screen: ScreenMeta = { id: "providers", path: "/semantic/providers", area: "semantic", navLabel: "pk_nav", navPath: "/semantic/providers", order: 54, icon: "lock" };
 
 /** Acrescentar conexão: name, base URL, default model, key name and extra headers of an openai-compatible gateway. */
-function AddConnection({ revision, reserved, onDone, onCancel }: { revision: string | null; reserved: string[]; onDone: (revision: string | null, name: string) => void; onCancel: () => void }) {
+function AddConnection({ revision, reserved, onDone, onReload, onCancel }: { revision: string | null; reserved: string[]; onDone: (revision: string | null, name: string) => void; onReload: () => void; onCancel: () => void }) {
   const id = useId();
   const toast = useToast();
   const [draft, setDraft] = useState({ name: "", baseUrl: "", model: "", apiKeyEnv: "", headers: "", allowInsecureHttp: false });
@@ -30,7 +30,7 @@ function AddConnection({ revision, reserved, onDone, onCancel }: { revision: str
   const errors = fieldErrors(error);
   const name = draft.name.trim();
   const nameProblem = name === "" ? null : !CONNECTION_NAME.test(name) ? t("pk_add_name_invalid") : reserved.includes(name) ? t("pk_add_name_reserved") : null;
-  const derivedKey = name && !nameProblem ? `${name.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}_API_KEY`.replace(/^([0-9])/, "_$1") : "NOME_API_KEY";
+  const derivedKey = name && !nameProblem ? `${name.toUpperCase().replace(/[^A-Z0-9]+/g, "_")}_API_KEY`.replace(/^([0-9])/, "_$1") : t("pk_add_key_example");
   const http = insecureHttp(draft.baseUrl);
 
   const submit = async () => {
@@ -110,7 +110,7 @@ function AddConnection({ revision, reserved, onDone, onCancel }: { revision: str
           {t("pk_allow_http")}
         </label>
       ) : null}
-      {error ? <ErrorNotice error={error} /> : null}
+      {error ? <WriteError error={error} onReload={() => (setError(null), onReload())} /> : null}
       <ActionBar
         secondary={
           <button type="button" className="btn" onClick={onCancel}>
@@ -173,7 +173,7 @@ function AddKey({ known, onDone, onCancel }: { known: string[]; onDone: () => vo
         <label className="field-label" htmlFor={`${id}-name`}>
           {t("pk_addkey_name")}
         </label>
-        <input id={`${id}-name`} className="input" type="text" spellCheck={false} autoCapitalize="characters" value={name} placeholder="MINHA_CHAVE" aria-invalid={problem ? true : undefined} aria-describedby={`${id}-name-help`} onChange={(e) => setName(e.target.value)} />
+        <input id={`${id}-name`} className="input" type="text" spellCheck={false} autoCapitalize="characters" value={name} placeholder={t("pk_addkey_name_example")} aria-invalid={problem ? true : undefined} aria-describedby={`${id}-name-help`} onChange={(e) => setName(e.target.value)} />
         <p className="small muted" id={`${id}-name-help`}>
           {problem ? <span className="field-problem">{problem}</span> : t("pk_addkey_name_help")}
         </p>
@@ -337,6 +337,7 @@ export default function ProvidersScreen() {
             revision={p.revision}
             reserved={reserved}
             onCancel={() => setAdding(null)}
+            onReload={refresh}
             onDone={() => {
               setAdding(null);
               refresh();
@@ -351,7 +352,7 @@ export default function ProvidersScreen() {
           <h2 id="pk-contributor">{t("pkc_title")}</h2>
           <p className="small muted">{t("pkc_lead")}</p>
         </div>
-        <ContributorSettings providers={p.providers.map((e) => e.name)} tick={tick} />
+        <ContributorSettings providers={p.providers.map((e) => e.name)} tick={tick} onChanged={refresh} />
       </section>
 
       <section className="stack" aria-labelledby="pk-other">

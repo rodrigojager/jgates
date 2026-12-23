@@ -317,7 +317,7 @@ export function reasonProblem(reason: string | undefined): string | null {
   if (reason === undefined) return "a reason is required";
   if (/[\u0000-\u001f\u007f-\u009f]/.test(reason) || reason.includes(String.fromCharCode(0x2028)) || reason.includes(String.fromCharCode(0x2029))) return "the reason has control characters";
   const n = [...reason.trim()].length;
-  if (n < REASON_MIN) return `the reason has ${n} characters; it needs at least ${REASON_MIN}`;
+  if (n < REASON_MIN) return `the reason has ${n} ${n === 1 ? "character" : "characters"}; it needs at least ${REASON_MIN}`;
   if (n > REASON_MAX) return `the reason has ${n} characters; it takes at most ${REASON_MAX}`;
   return null;
 }

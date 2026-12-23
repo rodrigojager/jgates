@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { api, ApiError } from "../../api";
 import { Dialog, ErrorNotice, Pill, Spinner } from "../../components/common";
 import { ProviderName } from "../../components/brand-icons";
@@ -6,7 +6,7 @@ import { Icon } from "../../components/icons";
 import { useToast } from "../../components/Toast";
 import { t } from "../../i18n";
 import { KeyControl } from "./key";
-import { headersText, insecureHttp, parseHeaders, providerPath, type FieldErrorView, type FieldValue, type ModelsAnswer, type ProviderEntry, type SecretView } from "./model";
+import { headersText, insecureHttp, keepTyped, parseHeaders, providerPath, type FieldErrorView, type FieldValue, type ModelsAnswer, type ProviderEntry, type SecretView } from "./model";
 
 export const originText = (v: FieldValue): string => t(`pk_origin_${v.origin}`);
 
@@ -24,6 +24,12 @@ export function fieldErrors(error: unknown): Map<string, string> {
     }
   }
   return out;
+}
+
+/** A refusal of a write; when the preferences moved since they were read, it offers to read them again. */
+export function WriteError({ error, onReload }: { error: unknown; onReload: () => void }) {
+  const conflict = error instanceof ApiError && error.code === "REVISION_CONFLICT";
+  return <ErrorNotice error={error} {...(conflict ? { onRetry: onReload, retryLabel: t("pk_reload") } : {})} />;
 }
 
 /** Testar, and the list of models that feeds the choice of the default model. */
@@ -81,7 +87,7 @@ interface Draft {
 const userText = (v: FieldValue): string => (v.origin === "user" && v.value ? v.value : "");
 
 /** Configurar: base URL, default model (with the provider's models when the key is set), key name and extra headers. */
-function PrefsForm({ entry, revision, models, onSaved, onCancel }: { entry: ProviderEntry; revision: string | null; models: ReturnType<typeof useModels>; onSaved: (revision: string | null) => void; onCancel: () => void }) {
+function PrefsForm({ entry, revision, models, onSaved, onReload, onCancel }: { entry: ProviderEntry; revision: string | null; models: ReturnType<typeof useModels>; onSaved: (revision: string | null) => void; onReload: () => void; onCancel: () => void }) {
   const id = useId();
   const toast = useToast();
   const initial: Draft = { baseUrl: userText(entry.baseUrl), model: userText(entry.model), apiKeyEnv: userText(entry.apiKeyEnv), headers: headersText(entry.headers), allowInsecureHttp: entry.allowInsecureHttp };
@@ -91,6 +97,14 @@ function PrefsForm({ entry, revision, models, onSaved, onCancel }: { entry: Prov
   const has = (f: "baseUrl" | "apiKeyEnv") => entry.fields.includes(f);
   const connection = entry.kind === "connection";
   const keySet = entry.key?.state === "set";
+  // The preferences read again (after a conflict, or a write of another card).
+  const read = useRef(initial);
+  useEffect(() => {
+    const before = read.current;
+    read.current = initial;
+    setDraft((typed) => keepTyped(typed, before, initial));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [JSON.stringify(initial)]);
 
   // With the key set, the provider's models are listed once when the form opens (no prompt, no token).
   useEffect(() => {
@@ -213,7 +227,7 @@ function PrefsForm({ entry, revision, models, onSaved, onCancel }: { entry: Prov
           {t("pk_allow_http")}
         </label>
       ) : null}
-      {error ? <ErrorNotice error={error} /> : null}
+      {error ? <WriteError error={error} onReload={() => (setError(null), onReload())} /> : null}
       <div className="row wrap">
         <button type="submit" className="btn primary" disabled={busy} aria-label={t("pk_save_aria", { name: entry.name })}>
           <Icon name="check" />
@@ -229,7 +243,7 @@ function PrefsForm({ entry, revision, models, onSaved, onCancel }: { entry: Prov
 }
 
 /** Remover a connection, or Restaurar padrões of a provider (its preferences go back to the defaults). */
-export function RemoveConnectionDialog({ entry, revision, onClose, onDone }: { entry: ProviderEntry; revision: string | null; onClose: () => void; onDone: () => void }) {
+export function RemoveConnectionDialog({ entry, revision, onClose, onDone, onReload }: { entry: ProviderEntry; revision: string | null; onClose: () => void; onDone: () => void; onReload: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const connection = entry.kind === "connection";
@@ -245,16 +259,16 @@ export function RemoveConnectionDialog({ entry, revision, onClose, onDone }: { e
     }
   };
   return (
-    <Dialog title={t(connection ? "pk_remove_connection_title" : "pk_reset_title", { name: entry.name })} onClose={onClose}>
+    <Dialog title={t(connection ? "pk_remove_connection_title" : "pk_reset_title", { name: entry.name })} keepOpen={busy} onClose={() => { if (!busy) onClose(); }}>
       <div className="stack">
         <p>{t(connection ? "pk_remove_connection_lead" : "pk_reset_lead", { name: entry.name, key: entry.apiKeyEnv.value ?? "" })}</p>
-        {error ? <ErrorNotice error={error} /> : null}
+        {error ? <WriteError error={error} onReload={() => (setError(null), onReload())} /> : null}
         <div className="row wrap">
           <button type="button" className="btn danger" disabled={busy} onClick={() => void remove()}>
             <Icon name="x" />
             {t(connection ? "pk_remove_connection_confirm" : "pk_reset_confirm")}
           </button>
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn" disabled={busy} onClick={onClose}>
             <Icon name="x" />
             {t("pk_cancel")}
           </button>
@@ -312,6 +326,7 @@ export function ProviderCard({ entry, secret, writable, revision, onChanged }: {
           revision={revision}
           models={models}
           onCancel={() => setEditing(false)}
+          onReload={() => onChanged()}
           onSaved={(next) => {
             setEditing(false);
             onChanged(next);
@@ -347,6 +362,7 @@ export function ProviderCard({ entry, secret, writable, revision, onChanged }: {
           entry={entry}
           revision={revision}
           onClose={() => setRemoving(false)}
+          onReload={() => onChanged()}
           onDone={() => {
             setRemoving(false);
             toast(t(connection ? "pk_connection_removed" : "pk_reset_done", { name: entry.name }), "ok");

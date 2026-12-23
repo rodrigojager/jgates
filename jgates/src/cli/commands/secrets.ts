@@ -112,7 +112,8 @@ export const command: CommandModule = {
     };
 
     const [action, name, ...extra] = ctx.args;
-    if (!ACTIONS.includes(action as Action)) return fail("UNKNOWN_ACTION", "secrets_unknown_action", { name: action ?? "" });
+    if (action === undefined) return fail("MISSING_SUBCOMMAND", "secrets_missing_subcommand", {}, EXIT_USAGE, "secrets_unknown_action_fix");
+    if (!ACTIONS.includes(action as Action)) return fail("UNKNOWN_ACTION", "secrets_unknown_action", { name: action });
     const env = process.env;
     const file = vaultPath(env);
 

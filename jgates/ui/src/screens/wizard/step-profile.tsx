@@ -45,7 +45,10 @@ export function ProfileStep({ view, act, busy, back }: StepProps) {
   const { reload } = useShell();
   const [info, setInfo] = useState<ProfilesInfo | null>(null);
   const [counting, setCounting] = useState(false);
+  // What the last write (or preview) was refused with stays on screen until the next one; a failed reading has its own place.
   const [error, setError] = useState<unknown>(null);
+  const [readError, setReadError] = useState<unknown>(null);
+  const [editorError, setEditorError] = useState<unknown>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [editor, setEditor] = useState<DraftProfileView | null>(null);
   const [writing, setWriting] = useState(0);
@@ -56,6 +59,10 @@ export function ProfileStep({ view, act, busy, back }: StepProps) {
   const createButtons = useRef(new Map<string, HTMLButtonElement>());
   const latestCounts = useLatest();
   const latestEditor = useLatest();
+  const latestChoice = useLatest();
+  // The profile the draft holds, and whether the radios have to go back to it (a choice that could not be saved).
+  const held = useRef<string | null>(null);
+  const restore = useRef(false);
 
   // What each profile runs, the selected one's plan and the mascots: asked again after every change of the draft.
   const loadCounts = useCallback(async () => {
@@ -65,10 +72,13 @@ export function ProfileStep({ view, act, busy, back }: StepProps) {
       const next = await fetchProfiles();
       if (!current()) return;
       setInfo(next);
-      setError(null);
-      setSelected((s) => s ?? next.selected ?? next.recommended);
+      setReadError(null);
+      held.current = next.selected ?? next.recommended;
+      const back = restore.current;
+      restore.current = false;
+      setSelected((s) => (back || s === null ? held.current : s));
     } catch (e) {
-      if (current()) setError(e);
+      if (current()) setReadError(e);
     } finally {
       if (current()) setCounting(false);
     }
@@ -81,11 +91,12 @@ export function ProfileStep({ view, act, busy, back }: StepProps) {
   // The editor of the selected profile (its categories and switches).
   const loadEditor = useCallback(async (ref: string) => {
     const current = latestEditor();
+    setEditorError(null);
     try {
       const next = await fetchDraftProfile(ref);
       if (current()) setEditor(next);
     } catch (e) {
-      if (current()) setError(e);
+      if (current()) setEditorError(e);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -100,6 +111,7 @@ export function ProfileStep({ view, act, busy, back }: StepProps) {
   const chain = useRef<Promise<unknown>>(Promise.resolve());
   const write = <T,>(work: () => Promise<T>): Promise<T> => {
     setWriting((n) => n + 1);
+    setError(null);
     const next = chain.current.then(work, work);
     chain.current = next.catch(() => undefined);
     return next.finally(() => {
@@ -110,16 +122,25 @@ export function ProfileStep({ view, act, busy, back }: StepProps) {
 
   const choose = (id: string) => {
     setSelected(id);
+    restore.current = false;
     const current = latestEditor();
+    const chosen = latestChoice();
     void write(() => chooseDraftProfile(id)).then(
       (answer) => {
+        held.current = id;
         if (current()) setEditor(answer.view);
       },
-      (e) => setError(e),
+      (e) => {
+        setError(e);
+        // The draft still holds the profile of before: the radios say so, and the next reading of the draft confirms it.
+        if (!chosen()) return;
+        restore.current = true;
+        if (held.current !== null) setSelected(held.current);
+      },
     );
   };
 
-  if (!info) return error ? <ErrorNotice error={error} onRetry={() => void loadCounts()} /> : <Loading label={t("wizard_loading_profile")} />;
+  if (!info) return readError ? <ErrorNotice error={readError} onRetry={() => void loadCounts()} /> : <Loading label={t("wizard_loading_profile")} />;
 
   const choice = selected ?? info.selected ?? info.recommended;
   const shownEditor = editor && editor.profile.ref === choice ? editor : null;
@@ -128,6 +149,7 @@ export function ProfileStep({ view, act, busy, back }: StepProps) {
   const showPreview = async () => {
     if (previewing) return;
     setPreviewing(true);
+    setError(null);
     try {
       // After the writes the person already made: the preview shows the draft as they left it.
       await chain.current;
@@ -141,6 +163,7 @@ export function ProfileStep({ view, act, busy, back }: StepProps) {
   const discard = async () => {
     if (discarding) return;
     setDiscarding(true);
+    setError(null);
     try {
       const answer = await discardDraft();
       setSelected(answer.selected);
@@ -165,6 +188,7 @@ export function ProfileStep({ view, act, busy, back }: StepProps) {
       <p className="wizard-lead">{t("wizard_profile_lead")}</p>
       <p className="small muted">{t(info.draft.mode === "new" ? "wizard_profile_draft_new" : "wizard_profile_draft_existing")}</p>
       {error ? <ErrorNotice error={error} /> : null}
+      {readError ? <ErrorNotice error={readError} onRetry={() => void loadCounts()} /> : null}
       <fieldset className="stack wizard-fieldset">
         <legend>{t("wizard_profile_legend")}</legend>
         <ul className="wizard-cards wizard-grid" aria-busy={counting ? true : undefined}>
@@ -247,6 +271,8 @@ export function ProfileStep({ view, act, busy, back }: StepProps) {
             }}
           />
         </div>
+      ) : editorError ? (
+        <ErrorNotice error={editorError} onRetry={() => void loadEditor(choice)} />
       ) : (
         <Loading label={t("wizard_loading_profile_editor")} />
       )}

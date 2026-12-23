@@ -49,10 +49,12 @@ export const command: CommandModule = {
     }
     const lines = [ctx.t("help_title", { version: ctx.version }), ""];
     const valueName = ctx.t("help_value");
+    // A name longer than the column still keeps two spaces before its description.
+    const column = (name: string, width: number): string => (name.length + 2 > width ? `${name}  ` : name.padEnd(width));
     const addOptions = (heading: string, options: OptionSpec[]): void => {
       if (options.length === 0) return;
       lines.push("", ctx.t(heading));
-      for (const option of options) lines.push(`  ${optionName(option, valueName).padEnd(32)}${ctx.t(option.description)}`);
+      for (const option of options) lines.push(`  ${column(optionName(option, valueName), 32)}${ctx.t(option.description)}`);
     };
     if (selected) {
       const positionals = selected.positionals ?? (selected.subcommands?.length ? ctx.t("help_subcommand_arg") : "");

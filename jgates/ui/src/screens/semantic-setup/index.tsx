@@ -1,7 +1,8 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, ApiError } from "../../api";
 import { currentQuery, navigate } from "../../app/route";
 import { ErrorNotice, Loading, Pill, Spinner, useAsync } from "../../components/common";
+import { formatNumber } from "../../components/format";
 import { Icon, type IconName } from "../../components/icons";
 import { ActionBar, Fold, HubCard, IconButton, PageHeader } from "../../components/page";
 import { Stepper } from "../../components/Stepper";
@@ -21,6 +22,8 @@ export const screen: ScreenMeta = { id: "semantic-setup", path: "/semantic/setup
 type Step = "provider" | "scope" | "choices" | "preview";
 const STEPS: Step[] = ["provider", "scope", "choices", "preview"];
 const MODES: ScopeMode[] = ["full", "selected", "incremental"];
+/** Decimals of a cost: enough for the price of one cheap call, without the noise of the multiplication. */
+const COST_DECIMALS = 6;
 
 interface Reason {
   code: string;
@@ -158,6 +161,13 @@ function PreviewList({ id, title, count, children }: { id: string; title: string
       {children}
     </section>
   );
+}
+
+/** Entries of a preview list shown at once; the rest are counted on a last line. */
+const LIST_SHOWN = 200;
+const GAPS_SHOWN = 100;
+function MoreLine({ total, shown }: { total: number; shown: number }) {
+  return total > shown ? <li className="muted">{t("semres_list_more", { count: total - shown })}</li> : null;
 }
 
 const reasonText = (reasons: Reason[]): string => reasons.map((r) => (r.via ? `${r.message} (${r.via})` : r.message)).join("; ");
@@ -298,7 +308,7 @@ function PreviewStep({ preview, options, choices, attachedQuality, onProvider, a
   const reviews = cellQueue ? Math.max(cellQueue.cells.length, 1) : Math.max(preview.methods?.length ?? 1, 1);
   const reserved = rigor ? Math.ceil(calls * rigor.reserve) : 0;
   const cost = options.settings.costPerCall !== null ? calls * options.settings.costPerCall : null;
-  const perReview = (total: number, each: number): string => (reviews > 1 ? t("semsetup_est_total_value", { total, each, reviews }) : String(each));
+  const perReview = (total: number, each: number, decimals = 0): string => (reviews > 1 ? t("semsetup_est_total_value", { total: formatNumber(total, decimals), each: formatNumber(each, decimals), reviews }) : formatNumber(each, decimals));
   const contextBytes = r.context.reduce((sum, c) => sum + c.bytes, 0);
   const gaps = r.impact.unknowns.length + r.impact.recommendedExpansion.length + r.warnings.length;
   return (
@@ -351,7 +361,7 @@ function PreviewStep({ preview, options, choices, attachedQuality, onProvider, a
           <dt>{t("semsetup_est_reserve")}</dt>
           <dd data-testid="semsetup-reserve">{rigor ? t(reviews > 1 ? "semsetup_est_reserve_value_each" : "semsetup_est_reserve_value", { calls: reserved, percent: Math.round(rigor.reserve * 100) }) : "-"}</dd>
           <dt>{t("semsetup_est_cost")}</dt>
-          <dd data-testid="semsetup-cost">{cost !== null ? perReview(cost * reviews, cost) : t("semres_usage_cost_unreported")}</dd>
+          <dd data-testid="semsetup-cost">{cost !== null ? perReview(cost * reviews, cost, COST_DECIMALS) : t("semres_usage_cost_unreported")}</dd>
           {attachedQuality ? (
             <>
               <dt>{t("semsetup_est_quality")}</dt>
@@ -397,31 +407,34 @@ function PreviewStep({ preview, options, choices, attachedQuality, onProvider, a
       <div className="sem-preview-grid">
         <PreviewList id="semsetup-subjects" title={t("semsetup_pv_subjects")} count={r.subjects.length}>
           <ul className="small">
-            {r.subjects.slice(0, 200).map((s) => (
+            {r.subjects.slice(0, LIST_SHOWN).map((s) => (
               <li key={s.path} data-disposition={s.disposition}>
-                <code>{s.path}</code> <span className="muted">· {tOr(`semsetup_disposition_${s.disposition}`, s.disposition)}{s.change !== "unchanged" ? ` · ${s.change}` : ""}</span>
+                <code>{s.path}</code> <span className="muted">· {tOr(`semsetup_disposition_${s.disposition}`, s.disposition)}{s.change !== "unchanged" ? ` · ${tOr(`semsetup_change_${s.change}`, s.change)}` : ""}</span>
               </li>
             ))}
+            <MoreLine total={r.subjects.length} shown={LIST_SHOWN} />
           </ul>
         </PreviewList>
         <PreviewList id="semsetup-context" title={t("semsetup_pv_context")} count={r.context.length}>
           {r.context.length === 0 ? <p className="small muted">{t("semsetup_pv_none")}</p> : null}
           <ul className="small">
-            {r.context.slice(0, 200).map((c) => (
+            {r.context.slice(0, LIST_SHOWN).map((c) => (
               <li key={c.path}>
                 <code>{c.path}</code> <span className="muted">· {reasonText(c.reasons) || c.relation}</span>
               </li>
             ))}
+            <MoreLine total={r.context.length} shown={LIST_SHOWN} />
           </ul>
         </PreviewList>
         <PreviewList id="semsetup-exclusions" title={t("semsetup_pv_exclusions")} count={r.exclusions.excluded.length}>
           {r.exclusions.excluded.length === 0 ? <p className="small muted">{t("semsetup_pv_none")}</p> : null}
           <ul className="small">
-            {r.exclusions.excluded.slice(0, 200).map((e) => (
+            {r.exclusions.excluded.slice(0, LIST_SHOWN).map((e) => (
               <li key={e.path}>
                 <code>{e.path}</code> <span className="muted">· {e.reason.message}</span>
               </li>
             ))}
+            <MoreLine total={r.exclusions.excluded.length} shown={LIST_SHOWN} />
           </ul>
         </PreviewList>
         <PreviewList id="semsetup-reuse" title={t("semsetup_pv_reuse")} count={r.reuse.reused.length + (r.reuse.reexamined?.length ?? 0)}>
@@ -438,16 +451,18 @@ function PreviewStep({ preview, options, choices, attachedQuality, onProvider, a
         <PreviewList id="semsetup-gaps" title={t("semsetup_pv_gaps")} count={gaps}>
           {gaps === 0 ? <p className="small muted">{t("semsetup_pv_none")}</p> : null}
           <ul className="small">
-            {r.impact.unknowns.slice(0, 100).map((u) => (
+            {r.impact.unknowns.slice(0, GAPS_SHOWN).map((u) => (
               <li key={`${u.code}:${u.path}`}>
                 <code>{u.path}</code> <span className="muted">· {u.message}</span>
               </li>
             ))}
-            {r.impact.recommendedExpansion.slice(0, 100).map((x) => (
+            <MoreLine total={r.impact.unknowns.length} shown={GAPS_SHOWN} />
+            {r.impact.recommendedExpansion.slice(0, GAPS_SHOWN).map((x) => (
               <li key={`exp:${x.path}`}>
                 {t("semsetup_pv_recommended")} <code>{x.path}</code> <span className="muted">· {reasonText(x.reasons)}</span>
               </li>
             ))}
+            <MoreLine total={r.impact.recommendedExpansion.length} shown={GAPS_SHOWN} />
             {r.warnings.map((w) => (
               <li key={`w:${w.code}`}>{w.message}</li>
             ))}
@@ -491,6 +506,10 @@ export default function SemanticSetupScreen() {
   const startRefused = failure instanceof ApiError && failure.code === "SEMANTIC_NOT_READY";
   const options = useAsync(() => api<SemanticOptions>("GET", "/api/semantic/options"), "semantic-options");
   const problems = problemsOf(choices, scope);
+  // What the screen would ask for now: a preview answered after a choice changed describes a review nobody would start.
+  const body = { ...requestBody(choices, scope), ...(attachedQuality ? { quality: attachedQuality } : {}) };
+  const wanted = useRef("");
+  wanted.current = JSON.stringify(body);
 
   async function showPreview() {
     setBusy("preview");
@@ -498,7 +517,9 @@ export default function SemanticSetupScreen() {
     try {
       writeScope(scope);
       setAsvsConfirmed(false);
-      setPreview(await api<Preview>("POST", "/api/semantic/scope/preview", { ...requestBody(choices, scope), ...(attachedQuality ? { quality: attachedQuality } : {}) }));
+      const answer = await api<Preview>("POST", "/api/semantic/scope/preview", body);
+      if (wanted.current !== JSON.stringify(body)) return;
+      setPreview(answer);
       setStep("preview");
     } catch (e) {
       setFailure(e);
@@ -512,7 +533,6 @@ export default function SemanticSetupScreen() {
     setFailure(null);
     try {
       // The ID that was displayed and previewed, never "latest": what starts is what the preview showed.
-      const body = { ...requestBody(choices, scope), ...(attachedQuality ? { quality: attachedQuality } : {}) };
       const started = await api<{ run: { runId: string }; selection?: string | null }>("POST", "/api/semantic/runs", body);
       // Several methods run one after the other as a queue, which has a screen of its own; one method is one run.
       navigate(started.selection ? `/semantic/selections/${encodeURIComponent(started.selection)}` : `/semantic/runs/${encodeURIComponent(started.run.runId)}`);

@@ -5,7 +5,9 @@
 // refs are secondary text. Shown in the result of a review asked with `compare`, and in the history's comparison.
 import { MascotStatus, type MascotTone } from "../../../../components/MascotStatus";
 import { Icon, type IconName } from "../../../../components/icons";
-import { t } from "../../../../i18n";
+import { t, tOr } from "../../../../i18n";
+import { runOptionLabel, runOptionValueLabel } from "../../../semantic-config/RunChoicesForm";
+import { methodName } from "../../method-name";
 import type { CurrentEntry, CurrentOutcome, PriorEntry, PriorOutcome, ReviewComparison, ReviewFacts } from "../../../../../../src/core/semantic-evidence/compare";
 import type { ComparisonData, ComparisonRow } from "../../../../../../src/core/semantic-evidence/sections/comparison";
 import type { EvidenceSectionView } from "../../EvidenceSections";
@@ -41,9 +43,9 @@ function factsCells(f: ReviewFacts): Array<[string, string]> {
     [t("semev_comparison_ui_revision"), f.revision ? f.revision.slice(0, 12) : "-"],
     [t("semev_comparison_ui_local_state"), t(f.dirty === true ? "semev_comparison_state_dirty" : f.dirty === false ? "semev_comparison_state_clean" : "semev_comparison_state_unknown")],
     [t("semev_comparison_ui_base"), f.base ?? "-"],
-    [t("semev_comparison_ui_methods"), f.methods.join(", ") || "-"],
-    [t("semev_comparison_ui_scope"), t("semev_comparison_ui_scope_value", { mode: f.scope.mode ?? "-", subjects: f.scope.subjects })],
-    [t("semev_comparison_ui_options"), f.options.map((o) => `${o.id}=${o.value}`).join(", ") || "-"],
+    [t("semev_comparison_ui_methods"), f.methods.map(methodName).join(", ") || "-"],
+    [t("semev_comparison_ui_scope"), t("semev_comparison_ui_scope_value", { mode: f.scope.mode ? tOr(`semsetup_mode_${f.scope.mode}`, f.scope.mode) : "-", subjects: f.scope.subjects })],
+    [t("semev_comparison_ui_options"), f.options.map((o) => `${runOptionLabel(o.id)}: ${runOptionValueLabel(o.id, o.value)}`).join("; ") || "-"],
     [t("semev_comparison_ui_coverage"), t("semev_comparison_ui_coverage_value", { examined: f.coverage.examined, total: f.coverage.subjects, state: t(f.coverage.complete ? "semev_comparison_complete" : "semev_comparison_incomplete") })],
   ];
 }

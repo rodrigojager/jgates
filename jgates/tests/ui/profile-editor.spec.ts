@@ -370,3 +370,30 @@ test("Política under a governed policy is read-only and says why", async ({ pag
     fixture.cleanup();
   }
 });
+
+test("a check switched in the profile keeps what was changed and not saved in the project defaults", async ({ page }) => {
+  await withServer(async ({ fixture, server }) => {
+    const root = path.join(fixture.dir, "jgates.yml");
+    await openProfiles(page, server);
+    const scope = page.getByTestId("project-defaults").locator('[data-field="selection.scope"]');
+    const full = scope.locator('input[type="radio"]').nth(1);
+    await full.check();
+    await expect(scope).toHaveAttribute("data-pending", "true");
+
+    const before = read(profilesFile(fixture));
+    const again = page.waitForResponse((r) => {
+      const url = new URL(r.url());
+      return url.pathname === "/api/forms/derived/file" && url.searchParams.get("file") === "jgates.yml";
+    });
+    await page.getByTestId("category-quality").click();
+    await expect.poll(() => read(profilesFile(fixture))).not.toBe(before);
+    await again;
+    await expect(scope).toHaveAttribute("data-pending", "true");
+    await expect(full).toBeChecked();
+
+    await scope.getByRole("button", { name: /^Revisar e salvar/ }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Salvar", exact: true }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect.poll(() => read(root)).toContain("scope: full");
+  });
+});

@@ -349,6 +349,45 @@ test("the API settles a cancelled Semantic run when its own stop is delayed past
   }
 });
 
+test("the API stops the child of a queue when a later review of it is cancelled, and leaves a queue that went on alone", async () => {
+  const p = workspace("approved");
+  const semantic = await load("core/semantic/index.js");
+  const { semanticRunRoutes, trackSemanticChild } = await load("server/routes/semantic-runs.js");
+  const { workspaceId } = await load("core/ids/index.js");
+  const wsId = workspaceId(p.dir);
+  const cancel = semanticRunRoutes({ cancelGraceMs: 50 }).find((r) => r.method === "POST" && r.path === "/api/semantic/runs/:id/cancel");
+  const queue = (ids, beatAt) => {
+    semantic.writeSelection(p.home, wsId, { schemaVersion: 1, selectionId: ids[0], createdAt: "2026-01-01T00:00:00.000Z", methods: ids.map((runId, i) => ({ method: ["general-review", "security-audit"][i], runId })) });
+    // Stands in for the process that runs the queue: it never looks at a cancel request.
+    const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore", detached: process.platform !== "win32" });
+    pids.push(child.pid);
+    const dir = path.join(semantic.semanticRunsDir(p.home, wsId), ids[1]);
+    fs.mkdirSync(dir, { recursive: true });
+    const result = { schemaVersion: 1, runId: ids[1], partial: true, startedAt: new Date().toISOString(), stages: [], findings: [] };
+    fs.writeFileSync(path.join(dir, "result.json"), JSON.stringify(result));
+    fs.writeFileSync(path.join(dir, "heartbeat.json"), JSON.stringify({ schemaVersion: 1, pid: child.pid, updatedAt: beatAt.toISOString() }));
+    const server = { home: p.home, workspace: { id: wsId, path: p.dir, name: "api" }, log: () => undefined };
+    trackSemanticChild(server, ids[0], child, ["general-review", "security-audit"]);
+    return { child, dir, result, server };
+  };
+
+  // One that beats and ignores the request, and one that does not even beat any more.
+  for (const [day, beatAt, answer] of [["01", new Date(), "requested"], ["03", new Date(0), "settled"]]) {
+    const stuck = queue([`sem_202602${day}T000000Z_aaaaaaaa`, `sem_202602${day}T000001Z_bbbbbbbb`], beatAt);
+    const asked = cancel.handler({ params: { id: `sem_202602${day}T000001Z_bbbbbbbb` }, server: stuck.server });
+    assert.deepEqual([asked.status, asked.json.cancel], [202, answer]);
+    await until(() => stuck.child.exitCode !== null || stuck.child.signalCode !== null, 30_000, "the stuck child to be stopped");
+  }
+
+  const wentOn = queue(["sem_20260202T000000Z_aaaaaaaa", "sem_20260202T000001Z_bbbbbbbb"], new Date());
+  assert.equal(cancel.handler({ params: { id: "sem_20260202T000001Z_bbbbbbbb" }, server: wentOn.server }).status, 202);
+  // The review ended by itself before the grace period did: the process is on its next review now.
+  fs.writeFileSync(path.join(wentOn.dir, "result.json"), JSON.stringify({ ...wentOn.result, partial: false, decision: "passed", complete: true, finishedAt: new Date().toISOString() }));
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.equal(alive(wentOn.child.pid), true);
+  wentOn.child.kill("SIGKILL");
+});
+
 test("a selection of several methods is one queue: every entry has the state of its own run, found by any run of it", async () => {
   const p = workspace("approved");
   const semantic = await load("core/semantic/index.js");

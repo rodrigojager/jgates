@@ -15,7 +15,11 @@ export function DoctorAvatar({ state }: { state: DoctorState }) {
 
   useEffect(() => {
     let disposed = false;
-    let mounted: { dispose(): void } | null = null;
+    let mounted: { dispose(): void; viewer: { setReducedMotion(enabled: boolean): void } } | null = null;
+    // The preference can change while the Doctor is on screen: he stops, or moves again, at once.
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const onReduced = () => mounted?.viewer.setReducedMotion(reduced.matches);
+    reduced.addEventListener("change", onReduced);
     const fail = () => {
       mounted?.dispose();
       mounted = null;
@@ -33,6 +37,7 @@ export function DoctorAvatar({ state }: { state: DoctorState }) {
       .catch(fail);
     return () => {
       disposed = true;
+      reduced.removeEventListener("change", onReduced);
       mounted?.dispose();
     };
   }, []);

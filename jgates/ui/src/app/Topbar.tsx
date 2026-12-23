@@ -25,7 +25,8 @@ function Breadcrumb({ path }: { path: string }) {
   const title = useSyncExternalStore(subscribePageTitle, currentPageTitle);
   const entry = item ? t(item.label) : "";
   // A screen whose header is not there yet (still loading) or has no plain title shows its own short name meanwhile.
-  const page = title ?? (mod?.screen.navLabel ? t(mod.screen.navLabel) : "");
+  // An address with no screen and no menu entry shows the title of the not-found page.
+  const page = title ?? (mod?.screen.navLabel ? t(mod.screen.navLabel) : mod || item ? "" : t("not_found"));
   const both = entry !== "" && page !== "" && page !== entry;
   return (
     <nav className="breadcrumb" aria-label={t("crumb_label")}>

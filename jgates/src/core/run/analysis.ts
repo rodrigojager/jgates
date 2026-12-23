@@ -262,7 +262,7 @@ export function describeAnalysis(prep: PreparedAnalysis, input: DescribeInput): 
               : t("analysis_approval_not_repository");
   } else if (input.decision !== "passed") {
     code = "DECISION_NOT_PASSED";
-    message = t("analysis_approval_not_passed", { decision: input.decision, commit });
+    message = t("analysis_approval_not_passed", { decision: t(`analysis_decision_${input.decision}`), commit });
   } else {
     code = "COMMIT_APPROVED";
     message = t(snapshot ? "analysis_approval_snapshot" : "analysis_approval_commit", { commit });

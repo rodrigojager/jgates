@@ -1,11 +1,12 @@
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
+import { buildIdentity } from "../../core/build-identity/index.js";
 import { resolveHome, registerWorkspace } from "../../core/home/index.js";
 import { workspaceId } from "../../core/ids/index.js";
 import { readPolicyBundle } from "../../core/policy/index.js";
 import { translator } from "../../i18n/index.js";
-import { DEFAULT_LIMITS, buildIdentity, startServer } from "../../server/index.js";
+import { DEFAULT_LIMITS, startServer } from "../../server/index.js";
 import { lockFile, policyContext, processAlive, readLock } from "../../server/lock.js";
 import { Router } from "../../server/router.js";
 import { CONTROL_HEADER } from "../../server/security.js";

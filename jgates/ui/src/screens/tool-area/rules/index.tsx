@@ -179,7 +179,7 @@ export function RulesList({ instance, onOpen, current, refreshKey, onChanged, on
                       <Pill tone={f.validation.status === "valid" ? "green" : "red"}>{f.validation.status === "valid" ? t("rules_file_valid") : t("rules_file_invalid")}</Pill>
                     </button>
                     {canWrite && f.entry ? (
-                      <button type="button" className="btn" disabled={busy} onClick={() => setRenaming({ file: f, to: f.entry?.replace(/\.ya?ml$/, "") ?? "" })}>
+                      <button type="button" className="btn" disabled={busy} aria-label={t("rules_rename_aria", { file: label })} onClick={() => setRenaming({ file: f, to: f.entry?.replace(/\.ya?ml$/, "") ?? "" })}>
                         {t("rules_rename")}
                       </button>
                     ) : null}

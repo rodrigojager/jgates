@@ -169,7 +169,7 @@ async function checks(page: Page, fixture: Fixture, finding: any, text: Texts, n
   await expect(live.getByTestId("waiver-rule")).toContainText(String(finding.ruleId));
   await expect(live.getByTestId("waiver-place")).toContainText(String(finding.location.path));
   await expect(live.getByTestId("waiver-reason")).toHaveText("accepted for now");
-  await expect(live.getByTestId("waiver-meta")).toContainText("2999-12-31");
+  await expect(live.getByTestId("waiver-meta")).toContainText(text.language === "en" ? "12/31/2999" : "31/12/2999");
   const handwritten = rows.filter({ hasText: "ZZ999" });
   await expect(handwritten.getByTestId("waiver-place")).toHaveText("nowhere/**");
   await expect(handwritten.getByTestId("waiver-reason")).toHaveText("written by hand");
@@ -179,7 +179,7 @@ async function checks(page: Page, fixture: Fixture, finding: any, text: Texts, n
   const expired = rows.filter({ hasText: "ZZ998" });
   await expect(expired).toHaveAttribute("data-state", "expired");
   await expect(expired).toHaveAttribute("data-applies", "false");
-  await expect(expired).toContainText(text.expired("2020-01-01"));
+  await expect(expired).toContainText(text.expired("01/01/2020"));
   const stale = rows.filter({ hasText: text.stale });
   await expect(stale).toHaveCount(1);
   await expect(stale).toHaveAttribute("data-state", "stale");

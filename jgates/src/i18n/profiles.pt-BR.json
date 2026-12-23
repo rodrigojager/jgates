@@ -62,12 +62,13 @@
   "profiles_save_only": "O run {run} usou --only, que não vira perfil.",
   "profiles_save_only_fix": "Rode de novo com --skip nos itens a desligar e salve esse run, ou use profiles create.",
   "profiles_save_description": "Salvo do run {run}.",
-  "profiles_saved": "Perfil {id} salvo em {file} a partir do run {run}: base {from}, {count} seletores desligados.",
+  "profiles_saved": "Perfil {id} salvo em {file} a partir do run {run}: base {from}, {count, plural, one {# seletor desligado} other {# seletores desligados}}.",
   "profiles_usage_save": "Use: jgates profiles save --run <runId> --as <id> [--label <nome>] [--replace] [--if-match <hash>]",
   "builtin_profile_minimal_label": "Essencial",
   "builtin_profile_minimal_description": "O mínimo antes de cada commit: lint, tamanho de arquivo, segredos e configuração de agentes.",
   "builtin_profile_standard_label": "Equilibrado",
   "builtin_profile_standard_description": "O Essencial mais SAST, dependências, duplicação, infraestrutura como código e dados pessoais, e o linter principal de cada linguagem e formato do projeto.",
   "builtin_profile_strict_label": "Rigoroso",
-  "builtin_profile_strict_description": "O Equilibrado mais testes e cobertura obrigatórios, e liga todas as outras verificações disponíveis onde houver ferramenta para elas."
+  "builtin_profile_strict_description": "O Equilibrado mais testes e cobertura obrigatórios, e liga todas as outras verificações disponíveis onde houver ferramenta para elas.",
+  "profiles_config_missing_fix": "Crie a configuração com jgates init antes de mexer nos perfis."
 }

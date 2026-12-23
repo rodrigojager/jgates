@@ -7,7 +7,9 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { findRunDir } from "../../core/artifacts/index.js";
 import { workspaceDir } from "../../core/home/index.js";
+import { forceStop } from "../../core/runner/tree.js";
 import { approvalWording, approvalWordingParams } from "../../core/results/index.js";
 import { RESULT_FILE, readLiveness } from "../../core/run/index.js";
 import type { RunResult } from "../../core/run/types.js";
@@ -221,8 +223,9 @@ function publicView(view: SequenceView, server?: ServerContext): Omit<SequenceVi
   // The Quality step reads "approved with N waivers" when its stored result passed with waivers (the wording comes from
   // the core function every surface uses; an unreadable result stays a plain approval).
   try {
-    const file = path.join(workspaceDir(server.home, server.workspace.id), "runs", quality.runId, RESULT_FILE);
-    const result = JSON.parse(fs.readFileSync(file, "utf8")) as RunResult;
+    const dir = findRunDir(server.home, server.workspace.id, quality.runId);
+    if (!dir) return rest;
+    const result = JSON.parse(fs.readFileSync(path.join(dir, RESULT_FILE), "utf8")) as RunResult;
     const wording = approvalWording(result);
     return { ...rest, details: { ...rest.details, quality: { ...quality, approval: { kind: wording.kind, ...approvalWordingParams(wording) } } } } as Omit<SequenceView, "time">;
   } catch {
@@ -326,12 +329,7 @@ export const routes: RouteDefinition[] = [
         // The sequence stops by itself on the request; a child that does not is stopped (only that child: it is ours).
         const hard = setTimeout(() => {
           if (child.exitCode === null && child.signalCode === null) {
-            try {
-              if (process.platform !== "win32" && child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
-              else child.kill("SIGKILL");
-            } catch {
-              // Already gone.
-            }
+            forceStop(child);
           }
         }, outcome.status === "not-found" ? 0 : CANCEL_GRACE_MS);
         hard.unref();

@@ -3,7 +3,7 @@ import { api } from "../../api";
 import { Pill, ErrorNotice, Loading, useAsync } from "../../components/common";
 import { Icon } from "../../components/icons";
 import { IconButton, PageHeader } from "../../components/page";
-import { t } from "../../i18n";
+import { formatLocale, t } from "../../i18n";
 import type { ScreenMeta } from "../../registry";
 import { useShell } from "../../app/shell-context";
 import { CopyButton } from "./CopyButton";
@@ -266,7 +266,7 @@ export default function PolicyScreen() {
                       <td>
                         <code title={file.sha256}>{file.sha256.slice(0, 12)}</code>
                       </td>
-                      <td className="num">{t("pol_bytes", { size: file.size })}</td>
+                      <td className="num">{t("pol_bytes", { size: file.size.toLocaleString(formatLocale()) })}</td>
                     </tr>
                   ))}
                 </tbody>

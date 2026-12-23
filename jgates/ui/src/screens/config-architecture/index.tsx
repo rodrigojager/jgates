@@ -2,7 +2,7 @@ import { useState } from "react";
 import type { CoverageReason, CoverageStatus, UnresolvedDependency } from "../../../../src/core/architecture/types";
 import { yamlHref } from "../../forms/derived/api";
 import { DerivedForm } from "../../forms/derived/DerivedForm";
-import { api } from "../../api";
+import { ApiError, api } from "../../api";
 import { ErrorNotice, Loading, Pill, Updating, useAsync } from "../../components/common";
 import { Icon } from "../../components/icons";
 import { IconButton, PageHeader } from "../../components/page";
@@ -155,6 +155,9 @@ export default function ConfigArchitectureScreen() {
   const [editing, setEditing] = useState(false);
   const view = useAsync<View>(() => api("GET", "/api/config/architecture"), `architecture:${revision}`);
 
+  // The file moved since it was read: reading it again is the way out of the refusal.
+  const conflict = error instanceof ApiError && error.code === "REVISION_CONFLICT";
+
   if (view.error) return <ErrorNotice error={view.error} onRetry={view.reload} />;
   if (!view.data) return <Loading />;
   const v = view.data;
@@ -204,7 +207,20 @@ export default function ConfigArchitectureScreen() {
           <p className="small">{governedReason}</p>
         </div>
       ) : null}
-      {error ? <ErrorNotice error={error} /> : null}
+      {error ? (
+        <ErrorNotice
+          error={error}
+          {...(conflict
+            ? {
+                retryLabel: t("cfa_reload"),
+                onRetry: () => {
+                  setError(null);
+                  setRevision((n) => n + 1);
+                },
+              }
+            : {})}
+        />
+      ) : null}
 
       {!v.exists ? (
         <div className="notice" role="status" data-testid="arch-missing">
@@ -280,7 +296,7 @@ export default function ConfigArchitectureScreen() {
                   <OriginLine origin={rule.origin} saveTo={rule.saveTo} />
                 </div>
                 <div className="stack tight arch-switch">
-                  <Switch checked={rule.enabled} label={t("cfa_toggle_aria", { id: rule.id })} disabled={governedReason !== null || busy === rule.id} pending={busy === rule.id} onChange={(next) => toggle(rule, next)} testId={`toggle-${rule.id}`} />
+                  <Switch checked={rule.enabled} label={t("cfa_toggle_aria", { id: rule.id })} disabled={governedReason !== null || busy !== null} pending={busy === rule.id} onChange={(next) => toggle(rule, next)} testId={`toggle-${rule.id}`} />
                   {governedReason ? <span className="small muted">{governedReason}</span> : null}
                 </div>
               </div>
@@ -295,7 +311,7 @@ export default function ConfigArchitectureScreen() {
         <section className="card pad stack" aria-labelledby="cfa-keys-title" data-testid="arch-keys">
           <h2 id="cfa-keys-title">{t("cfa_keys_title")}</h2>
           <p className="small muted">{t("cfa_keys_lead", { file: v.file })}</p>
-          <DerivedForm key={v.revision ?? "none"} source={{ file: v.file }} include={(f) => f.path[0] !== "schemaVersion"} readOnly={governedReason !== null} onWrite={() => setRevision((n) => n + 1)} />
+          <DerivedForm refreshKey={v.revision} source={{ file: v.file }} include={(f) => f.path[0] !== "schemaVersion"} readOnly={governedReason !== null} onWrite={() => setRevision((n) => n + 1)} />
         </section>
       ) : null}
 
@@ -355,6 +371,7 @@ export default function ConfigArchitectureScreen() {
         <ArchitectureEditor
           view={v}
           onClose={() => setEditing(false)}
+          onReload={() => setRevision((n) => n + 1)}
           onSaved={() => {
             setEditing(false);
             toast(t("cfa_ed_saved", { file: v.file }), "ok");

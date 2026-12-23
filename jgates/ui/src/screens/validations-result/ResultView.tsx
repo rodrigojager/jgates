@@ -1,7 +1,7 @@
 import { useMarkResultViewed } from "../../app/viewed-results";
 import { QualityMascotStrip } from "../../components/QualityMascotStrip";
 import { NewChecks } from "../../components/NewChecks";
-import { formatDateTime } from "../../components/format";
+import { formatDate, formatDateTime, formatDuration } from "../../components/format";
 import type { MascotDomain, MascotSnapshot } from "../../../../src/core/mascots/index";
 import type { AgainstBaseResult, RunResult } from "../../../../src/core/run/types";
 import type { AdoptedRegressions, AdoptedRegressionView } from "../../../../src/core/regressions/adopt";
@@ -31,15 +31,6 @@ export function stageName(stage: { id: string; label?: string }): string {
 export function stateText(state: string): string {
   return tOr(`vres_state_${state}`, state);
 }
-
-export function formatDuration(ms: number | undefined): string {
-  if (ms === undefined) return "";
-  if (ms < 1000) return `${ms} ms`;
-  const s = ms / 1000;
-  return s < 60 ? `${s.toFixed(1).replace(".", ",")} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`;
-}
-
-const formatDate = (iso: string | undefined): string => formatDateTime(iso);
 
 /** Value of a metric with its unit; a metric that was not measured is never shown as zero. */
 export function metricText(m: any): string {
@@ -292,7 +283,7 @@ function Stages({ result, domainFilter }: { result: any; domainFilter: DomainFil
               {s.reason ? <p className="small">{s.reason}</p> : null}
               {reused ? (
                 <p className="small" data-testid="reused">
-                  {s.cache.at ? t("vres_cache_reused", { date: formatDate(s.cache.at), runId: s.cache.runId ?? "" }) : t("vres_cache_reused_nodate", { runId: s.cache.runId ?? "" })} {t("vres_cache_why")}
+                  {s.cache.at ? t("vres_cache_reused", { date: formatDateTime(s.cache.at), runId: s.cache.runId ?? "" }) : t("vres_cache_reused_nodate", { runId: s.cache.runId ?? "" })} {t("vres_cache_why")}
                 </p>
               ) : null}
               {s.cache?.status === "uncacheable" && s.cache.reason ? <p className="small">{t("vres_cache_uncacheable", { reason: s.cache.reason })}</p> : null}
@@ -475,7 +466,7 @@ function FindingCard({ f, workspacePath }: { f: any; workspacePath: string | und
           <strong>{t(f.review === true ? "vres_reviewed" : "vres_waived")}</strong>
           {f.waiverSource ? ` · ${tOr(`vres_waiver_source_${f.waiverSource}`, String(f.waiverSource))}` : ""}
           {f.waiverReason ? ` · ${t("vres_waiver_reason", { reason: String(f.waiverReason) })}` : ""}
-          {f.waiverExpires ? ` · ${t("vres_waiver_until", { date: String(f.waiverExpires) })}` : ` · ${t("vres_waiver_no_date")}`}
+          {f.waiverExpires ? ` · ${t("vres_waiver_until", { date: formatDate(String(f.waiverExpires)) })}` : ` · ${t("vres_waiver_no_date")}`}
         </p>
       ) : null}
       {informational ? null : <WaiveBlock f={f} />}
@@ -618,7 +609,7 @@ function Findings({ result, domainFilter, onClear, waivedOnly, onWaivedOnly }: {
               <option value="">{t("vres_filter_all")}</option>
               {categories.map((c) => (
                 <option key={c} value={c}>
-                  {c || t("vres_category_unknown")}
+                  {c ? tOr(`vrev_cat_${c}`, c) : t("vres_category_unknown")}
                 </option>
               ))}
             </select>
@@ -1070,7 +1061,7 @@ export function ResultView({ result, previous, crashed = false, compact = false,
             <code>{result.runId}</code>
           </dd>
           <dt>{t("vres_started")}</dt>
-          <dd>{formatDate(result.startedAt)}</dd>
+          <dd>{formatDateTime(result.startedAt)}</dd>
           {duration !== undefined ? (
             <>
               <dt>{t("vres_duration")}</dt>

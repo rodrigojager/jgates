@@ -529,7 +529,7 @@ async function runBuildExtension(ctx: CommandContext, projectDir: string): Promi
   }
   if (ctx.options.yes !== true) {
     if (ctx.options["no-interactive"] === true || ctx.json || !process.stdin.isTTY) return reportError(ctx, ctx.json, "CONFIRMATION_REQUIRED", e("extension_build_yes_required"), e("extension_build_yes_required"), EXIT_USAGE);
-    if (!(await confirm(`${e("extension_build_confirm")} [s/N] `))) {
+    if (!(await confirm(e("extension_build_confirm")))) {
       ctx.stdout(`${e("extension_build_cancelled")}\n`);
       return EXIT_USAGE;
     }

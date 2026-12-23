@@ -100,6 +100,8 @@ export const routes: RouteDefinition[] = [
     // confirmation: only the listed objects that are still removable are removed. An uninstall also needs the typed word.
     method: "POST",
     path: "/api/storage/cleanup",
+    // Up to 5000 keys, each with the path of what it names.
+    maxBody: 8_000_000,
     body: {
       type: "object",
       properties: {

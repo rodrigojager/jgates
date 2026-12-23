@@ -34,6 +34,7 @@ The block accepts these keys:
 | `command` | The executable of a command-line agent, when it is not the agent's own command name on the `PATH`. |
 | `costPerCall` | What one call costs you; with it, the result carries the total cost (calls times the value). |
 | `enabled` | `false` turns the AI review off without removing the rest. |
+| `defaults` | The project's default for each [review option](#review-options). |
 
 An unknown key is a problem of the block (state `invalid`), and no review starts until it is corrected.
 
@@ -423,7 +424,7 @@ It also runs without your own instructions and without the reviewed project's: C
 
 ## Limits
 
-- The smoke with a real provider has not been done yet; the tests use a fake provider and spend no tokens. See [limitations](limitations.en.md).
+- The smoke with a real API provider has not been done yet; the command-line agents are checked with real reviews, and the automated tests use a fake provider and spend no tokens. See [limitations](limitations.en.md).
 - The cost is yours: the budget of a review limits its calls and tokens, and `costPerCall`, when informed, makes the result carry the total cost (calls times the value).
 - `SEMANTIC_DISABLED`: AI review is switched off in `jgates.yml`; turn it on in Tools (or send `"enable": true` when saving the provider).
 - `SEMANTIC_CREDENTIAL_MISSING`: the provider needs its API key; set it in Providers and keys or in the environment.

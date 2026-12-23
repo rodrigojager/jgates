@@ -43,7 +43,11 @@ function ModelSelect({ models, value, onChange, defaultLabel, help, loading, dis
   const id = useId();
   const listed = value !== null && models.includes(value);
   const [other, setOther] = useState(value !== null && !listed);
+  // What was typed in the free field: a name that happens to be listed ("gpt-5" on the way to "gpt-5-mini") is not a choice
+  // of the list, so the field stays open under the person's hands.
+  const typed = useRef<string | null>(null);
   useEffect(() => {
+    if (value !== null && value === typed.current) return;
     // A value chosen elsewhere (the suggested default arriving with the list) closes or opens the free field.
     if (value !== null && models.includes(value)) setOther(false);
     else if (value !== null) setOther(true);
@@ -62,6 +66,7 @@ function ModelSelect({ models, value, onChange, defaultLabel, help, loading, dis
         aria-describedby={`${id}-help`}
         onChange={(e) => {
           const v = e.target.value;
+          typed.current = null;
           if (v === OTHER) {
             setOther(true);
             onChange(value !== null && !models.includes(value) ? value : "");
@@ -84,7 +89,7 @@ function ModelSelect({ models, value, onChange, defaultLabel, help, loading, dis
           <label className="field-label" htmlFor={`${id}-other`}>
             {t("semprov_model_other_label")}
           </label>
-          <input id={`${id}-other`} className="input mono" type="text" spellCheck={false} disabled={disabled} value={value ?? ""} placeholder={t("semprov_model_other_placeholder")} onChange={(e) => onChange(e.target.value)} />
+          <input id={`${id}-other`} className="input mono" type="text" spellCheck={false} disabled={disabled} value={value ?? ""} placeholder={t("semprov_model_other_placeholder")} onChange={(e) => { typed.current = e.target.value; onChange(e.target.value); }} />
         </>
       ) : null}
       <p className="small muted" id={`${id}-help`}>
@@ -107,6 +112,11 @@ function ModelCombobox({ models, value, onChange, defaultLabel, explicitDefault,
   }, [models, text]);
   const shown = matches.slice(0, SHOWN);
   useEffect(() => setActive(0), [text]);
+  // The arrows move past what the list shows: keep the active option in view.
+  const activeOption = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    activeOption.current?.scrollIntoView({ block: "nearest" });
+  }, [active]);
 
   const choose = (m: string) => {
     onChange(m);
@@ -167,6 +177,7 @@ function ModelCombobox({ models, value, onChange, defaultLabel, explicitDefault,
             {shown.map((m, i) => (
               <li
                 key={m}
+                ref={i === active ? activeOption : undefined}
                 id={`${id}-opt-${i}`}
                 role="option"
                 aria-selected={i === active}

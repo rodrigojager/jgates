@@ -75,6 +75,41 @@ test("a run nobody here may stop shows no Cancel and says who owns it; a run of 
   });
 });
 
+test("a run whose process died shows no phase and no step as still at work, waiting or done", async ({ page }) => {
+  await withApp(page, async (base) => {
+    const event = (sequence: number, type: string, data: Record<string, unknown>) => ({ schemaVersion: 1, runId: RUN_ID, sequence, type, at: "2026-11-26T10:00:01.000Z", data });
+    // It stopped in the middle of the second of three steps: no step-finished, no run-finished.
+    const events = [
+      event(1, "run-started", {}),
+      event(2, "step-started", { step: "one", label: "One" }),
+      event(3, "stage", { step: "one", stageId: "one", state: "completed" }),
+      event(4, "step-finished", { step: "one", status: "succeeded", durationMs: 1000 }),
+      event(5, "step-started", { step: "two", label: "Two" }),
+    ];
+    const steps = ["one", "two", "three"].map((id) => ({ id, label: id }));
+    await page.route((url) => url.pathname === `/api/runs/${RUN_ID}/progress`, (route) =>
+      route.fulfill({ json: { ...progress(null), steps, events, cursor: 5, done: true, orphan: true, liveness: { alive: false, beatAt: null, checkedAt: null } } }));
+    await page.goto(`${base}#/runs/${RUN_ID}`);
+    await expect(page.getByTestId("run-state")).toHaveAttribute("data-state", "crashed");
+    await expect(page.locator('li[data-phase="checks"]')).toHaveAttribute("data-state", "cancelled");
+    await expect(page.locator('tr[data-step="one"]')).toHaveAttribute("data-state", "completed");
+    await expect(page.locator('tr[data-step="two"]')).toHaveAttribute("data-state", "cancelled");
+    await expect(page.locator('tr[data-step="three"]')).toHaveAttribute("data-state", "cancelled");
+    await expect(page.locator('tr[data-step="three"]')).toContainText("Não rodou");
+  });
+});
+
+test("a sequence asked to stop says it is stopping and does not offer Cancel again", async ({ page }) => {
+  await withApp(page, async (base) => {
+    const running = sequence("running", "running");
+    await page.route((url) => url.pathname === `/api/sequences/${SEQ_ID}`, (route) => route.fulfill({ json: { ...running, sequence: { ...running.sequence, cancelRequested: true } } }));
+    await page.route((url) => url.pathname === `/api/sequences/${SEQ_ID}/mascots`, (route) => route.fulfill({ json: { semantic: null } }));
+    await page.goto(`${base}#/sequence/${SEQ_ID}`);
+    await expect(page.getByTestId("sequence-cancelling")).toBeVisible();
+    await expect(page.getByTestId("sequence-cancel")).toBeDisabled();
+  });
+});
+
 test("a sequence that waits for the advance can be cancelled from its screen", async ({ page }) => {
   await withApp(page, async (base) => {
     let state = sequence("waiting", "awaiting-advancement");

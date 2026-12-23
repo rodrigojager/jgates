@@ -6,7 +6,7 @@
   "providers_option_header": "Extra header of a connection, Name=Value, repeatable; never a credential. An empty value removes them.",
   "providers_option_allow_http": "Confirms a plain http base URL to a host that is not loopback (the key would travel in clear text).",
   "providers_unknown_action": "Unknown action \"{name}\" for jgates providers.",
-  "providers_unknown_action_fix": "Use: jgates providers list, set <provider|connection>, add <name>, remove <name> or test <provider|connection>.",
+  "providers_unknown_action_fix": "Use: jgates providers list, set <provider|connection>, add <name>, remove <name>, test <provider|connection> or contributor.",
   "providers_unexpected_argument": "Unexpected argument \"{name}\".",
   "providers_unexpected_argument_fix": "jgates providers list takes no argument; the other actions take only the name.",
   "providers_unexpected_option": "{name} is not used by jgates providers {action}.",
@@ -108,5 +108,6 @@
   "providers_cli_unknown_command_failed": "login state unknown: the status command failed (run {command} if needed)",
   "providers_cli_unknown_unrecognized_output": "login state unknown: the status output was not recognized (run {command} if needed)",
   "providers_cli_unknown_not_installed": "not installed",
-  "providers_cli_unknown_status_command": "login state unknown"
+  "providers_cli_unknown_status_command": "login state unknown",
+  "providers_missing_subcommand": "Missing subcommand."
 }

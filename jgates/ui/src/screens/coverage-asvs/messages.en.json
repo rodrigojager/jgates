@@ -52,7 +52,6 @@
   "asvs_check_open_review": "{count} to review (does not block the validation)",
   "asvs_note_protected_by_library": "Protected by the library itself (not checked by JGates)",
   "asvs_note_not_applicable_to_language": "Not applicable to this language",
-  "asvs_check_open_findings": "{count, plural, one {# open finding} other {# open findings}}",
   "asvs_check_open_blocking": "{count, plural, one {# blocking finding} other {# blocking findings}}",
   "asvs_check_open_informational": "{count, plural, one {# informational finding} other {# informational findings}} (does not block the validation)",
   "asvs_check_files": "Files read",

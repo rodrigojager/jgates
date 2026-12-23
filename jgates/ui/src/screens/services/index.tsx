@@ -354,7 +354,7 @@ export default function ServicesScreen() {
             </li>;
           })}
         </ul>
-        <div className="row wrap">
+        <div className="row wrap svc-file-add">
           <label className="stack tight grow">
             <span className="small">{t("svc_files_add_label")}</span>
             <input className="input" type="text" data-free-text="path" value={extra} placeholder="docker/compose.test.yaml" autoComplete="off" spellCheck={false} disabled={readOnly} onChange={(e) => setExtra(e.target.value)} />

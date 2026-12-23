@@ -799,7 +799,7 @@ export function buildAsvsMap(request: AsvsMapRequest): AsvsMapAnswer | AsvsMapRe
     state = request.state as AsvsState;
   }
   if (request.subdimension !== undefined && !(MAPPING_SUBDIMENSIONS as readonly string[]).includes(request.subdimension)) {
-    return refuse("ASVS_SUBDIMENSION_UNKNOWN", `the subdimension must be one of ${MAPPING_SUBDIMENSIONS.join(", ")}`, { subdimension: request.subdimension });
+    return refuse("ASVS_SUBDIMENSION_UNKNOWN", `the subdimension must be one of ${MAPPING_SUBDIMENSIONS.join(", ")}`, { subdimension: request.subdimension, known: MAPPING_SUBDIMENSIONS.join(", ") });
   }
   const read = readAsvsDecisions(request.projectDir);
   if ("code" in read) return refuse("ASVS_DECISIONS_UNSAFE", read.message, { detail: read.message });
@@ -812,7 +812,7 @@ export function buildAsvsMap(request: AsvsMapRequest): AsvsMapAnswer | AsvsMapRe
     else return refuse("ASVS_DATA_MISSING", (error as Error).message, { version });
   }
   const chapter = request.chapter?.trim().replace(/^v/, "V");
-  if (chapter && !data.chapters.some((c) => c.id === chapter)) return refuse("ASVS_CHAPTER_UNKNOWN", `ASVS ${data.version} has no chapter ${chapter}`, { chapter });
+  if (chapter && !data.chapters.some((c) => c.id === chapter)) return refuse("ASVS_CHAPTER_UNKNOWN", `ASVS ${data.version} has no chapter ${chapter}`, { chapter, version: data.version });
   let mapping: AsvsMapping;
   try {
     const dir = request.mappingDir ?? (process.env[ASVS_MAP_DIR_ENV]?.trim() || asvsMapDir());

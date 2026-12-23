@@ -18,7 +18,7 @@
   "pol_project_local": "A configuração deste projeto é editável aqui. Ela vale para as validações locais.",
   "pol_project_governed": "O CI deste projeto é governado pela política {policy}; a configuração do projeto está bloqueada.",
   "pol_project_how": "As regras do CI ficam num repositório de políticas separado. Para editá-las com estas mesmas telas, abra a interface na pasta da política:",
-  "pol_project_note": "Nesse modo, as telas de Configuração e Ferramentas gravam na pasta da política, e esta tela mostra a impressão digital e os trechos prontos do CI.",
+  "pol_project_note": "Nesse modo, as telas de Regras e configuração e de Ferramentas gravam na pasta da política, e esta tela mostra a impressão digital e os trechos prontos do CI.",
   "pol_problem_title": "A política tem um problema",
   "pol_reload": "Recalcular",
   "pol_hash_title": "Impressão digital da política",

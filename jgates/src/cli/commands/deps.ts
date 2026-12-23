@@ -206,7 +206,8 @@ export const command: CommandModule = {
   ],
   async run(ctx) {
     const sub = ctx.args[0];
-    if (!sub || !(SUBCOMMANDS as readonly string[]).includes(sub)) return reportError(ctx, ctx.json, "UNKNOWN_SUBCOMMAND", t("deps_cmd_unknown_sub", { name: sub ?? "-" }), t("deps_cmd_unknown_sub_fix"), EXIT_USAGE);
+    if (sub === undefined) return reportError(ctx, ctx.json, "MISSING_SUBCOMMAND", t("deps_cmd_missing_subcommand"), t("deps_cmd_unknown_sub_fix"), EXIT_USAGE);
+    if (!(SUBCOMMANDS as readonly string[]).includes(sub)) return reportError(ctx, ctx.json, "UNKNOWN_SUBCOMMAND", t("deps_cmd_unknown_sub", { name: sub }), t("deps_cmd_unknown_sub_fix"), EXIT_USAGE);
     const projectDir = projectOf(ctx);
     if (typeof projectDir === "number") return projectDir;
     const target = targetOf(ctx, projectDir);

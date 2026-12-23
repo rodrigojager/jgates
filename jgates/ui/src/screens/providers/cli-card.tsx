@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { api } from "../../api";
 import { ErrorNotice, Pill, Spinner } from "../../components/common";
 import { ProviderName } from "../../components/brand-icons";
@@ -8,7 +8,7 @@ import { t } from "../../i18n";
 import { ModelPicker, type ModelValue } from "../semantic-setup/model-picker";
 import { DetectBar } from "../semantic-setup/detect-bar";
 import { cliReadiness,providerLabel, useCliStatus, type CliProvider, type Readiness } from "../semantic-setup/provider-model";
-import { fieldErrors, originText, RemoveConnectionDialog, typeLabel } from "./card";
+import { fieldErrors, originText, RemoveConnectionDialog, typeLabel, WriteError } from "./card";
 import { providerPath, type ProviderEntry } from "./model";
 // The cards share the look of the provider step (command rows, model picker).
 import "../semantic-setup/setup.css";
@@ -97,11 +97,18 @@ function modelsHelp(name: string, cli: CliProvider | undefined): string {
 }
 
 /** The CLI model preference: pick an exact model or explicitly follow the CLI's default. */
-function CliPrefsForm({ entry, cli, modelsLoading, revision, onSaved, onCancel }: { entry: ProviderEntry; cli: CliProvider | undefined; modelsLoading: boolean; revision: string | null; onSaved: (revision: string | null) => void; onCancel: () => void }) {
+function CliPrefsForm({ entry, cli, modelsLoading, revision, onSaved, onReload, onCancel }: { entry: ProviderEntry; cli: CliProvider | undefined; modelsLoading: boolean; revision: string | null; onSaved: (revision: string | null) => void; onReload: () => void; onCancel: () => void }) {
   const toast = useToast();
   const name = providerLabel(entry.name);
   const initial: ModelValue = entry.model.origin === "user" && entry.model.value ? entry.model.value : null;
   const [model, setModel] = useState<ModelValue>(initial);
+  // The preferences read again (after a conflict, or a write of another card): a choice the person made stays.
+  const read = useRef(initial);
+  useEffect(() => {
+    const before = read.current;
+    read.current = initial;
+    setModel((chosen) => (chosen === before ? initial : chosen));
+  }, [initial]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const list = useMemo(() => [...new Set([...(cli?.models?.list ?? []), ...(initial ? [initial] : [])])], [cli, initial]);
@@ -150,7 +157,7 @@ function CliPrefsForm({ entry, cli, modelsLoading, revision, onSaved, onCancel }
       />
       {blankModel ? <p className="small" role="status">{t("pk_model_other_required")}</p> : null}
       {model === null && initial !== null ? <p className="small muted">{t("pk_cli_model_reset", { model: initial, fallback: defaultLabel })}</p> : null}
-      {error && !problem ? <ErrorNotice error={error} /> : null}
+      {error && !problem ? <WriteError error={error} onReload={() => (setError(null), onReload())} /> : null}
       <div className="row wrap">
         <button type="submit" className="btn primary" disabled={busy || blankModel} aria-label={t("pk_save_aria", { name: entry.name })}>
           {busy ? <Spinner /> : <Icon name="check" />}
@@ -289,6 +296,7 @@ function CliCard({
           modelsLoading={modelsLoading}
           revision={revision}
           onCancel={() => setEditing(false)}
+          onReload={() => onChanged()}
           onSaved={(next) => {
             setEditing(false);
             onChanged(next);
@@ -313,6 +321,7 @@ function CliCard({
           entry={entry}
           revision={revision}
           onClose={() => setResetting(false)}
+          onReload={() => onChanged()}
           onDone={() => {
             setResetting(false);
             toast(t("pk_reset_done", { name: id }), "ok");

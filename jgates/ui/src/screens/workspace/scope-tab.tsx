@@ -111,20 +111,30 @@ export function ScopeTab({
   const [awaiting, setAwaiting] = useState<string | null>(null);
   const busy = saving || awaiting !== null;
   const [showYaml, setShowYaml] = useState(false);
-  const seen = useRef(settings.revision);
-
-  // A new revision of the file (saved here, or reloaded after a conflict) resets the fields to what the file says.
-  useEffect(() => {
-    if (seen.current === settings.revision && preview) return;
-    seen.current = settings.revision;
+  const includeList = toLines(include);
+  const excludeList = toLines(exclude);
+  // The patterns of the last reading of the file, and those this tab last saved.
+  const seen = useRef({ include: settings.include, exclude: settings.exclude });
+  const wrote = useRef<{ include: string[]; exclude: string[] } | null>(null);
+  const showFile = () => {
     setInclude(settings.include.join("\n"));
     setExclude(settings.exclude.join("\n"));
-    setConflict(false);
+  };
+
+  // A new revision of the file: fields nobody touched show what it says. Patterns typed and not saved stay when the write
+  // was of something else (the mode, a component); when the patterns themselves changed under them, it is a conflict.
+  useEffect(() => {
+    const samePatterns = (x: { include: string[]; exclude: string[] }) => sameList(x.include, settings.include) && sameList(x.exclude, settings.exclude);
+    const before = seen.current;
+    seen.current = { include: settings.include, exclude: settings.exclude };
+    const untouched = sameList(includeList, before.include) && sameList(excludeList, before.exclude);
+    if (untouched || samePatterns({ include: includeList, exclude: excludeList })) {
+      showFile();
+      setConflict(false);
+    } else setConflict(!samePatterns(before) && !(wrote.current !== null && samePatterns(wrote.current)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings.revision]);
 
-  const includeList = toLines(include);
-  const excludeList = toLines(exclude);
   const dirty = !sameList(includeList, settings.include) || !sameList(excludeList, settings.exclude);
 
   // The preview follows what is typed, before anything is saved.
@@ -148,6 +158,7 @@ export function ScopeTab({
     setError(null);
     try {
       const saved = await api<{ revision?: string }>("PUT", "/api/workspace/settings", { expectedRevision: settings.revision, ...body });
+      if (Array.isArray(body.include) && Array.isArray(body.exclude)) wrote.current = { include: body.include as string[], exclude: body.exclude as string[] };
       if (typeof saved?.revision === "string" && saved.revision !== settings.revision) setAwaiting(saved.revision);
       toast(t("ws_saved_toast"), "ok");
       onChanged();
@@ -186,7 +197,16 @@ export function ScopeTab({
           <strong>{t(`ws_state_${state}`)}</strong>
           {state === "conflict" ? (
             <div className="row">
-              <button type="button" className="btn" onClick={onChanged}>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  // Reloading is the choice to take what the file says.
+                  showFile();
+                  setConflict(false);
+                  onChanged();
+                }}
+              >
                 <Icon name="refresh" />
                 {t("ws_conflict_reload")}
               </button>
@@ -219,7 +239,7 @@ export function ScopeTab({
       {settings.mode === "explicit" ? <p className="small">{t("ws_mode_note_explicit")}</p> : null}
       <section className="stack" aria-labelledby="ws-discovery-title" data-testid="ws-discovery-switch">
         <h3 id="ws-discovery-title">{t("ws_discovery_title")}</h3>
-        <DerivedForm key={settings.revision ?? "none"} source={{ file: ".jgates/workspace.yml" }} under={["discovery"]} include={discoveryEnabled} onWrite={onChanged} headingLevel={4} />
+        <DerivedForm refreshKey={settings.revision} waiting={busy} source={{ file: ".jgates/workspace.yml" }} under={["discovery"]} include={discoveryEnabled} onWrite={onChanged} headingLevel={4} />
       </section>
 
       <div className="row">
@@ -284,10 +304,7 @@ export function ScopeTab({
             className="btn"
             disabled={!dirty || busy}
             title={!dirty ? t("nothing_changed") : undefined}
-            onClick={() => {
-              setInclude(settings.include.join("\n"));
-              setExclude(settings.exclude.join("\n"));
-            }}
+            onClick={showFile}
           >
             <Icon name="x" />
             {t("ws_discard")}

@@ -18,5 +18,6 @@
   "workspaces_relink_same_fix": "Informe a pasta nova do projeto.",
   "workspaces_relink_cycle": "O histórico de {id} já descende do workspace novo.",
   "workspaces_relink_cycle_fix": "Religue na outra direção ou escolha outro caminho.",
-  "workspaces_relinked": "Histórico de {old} ligado a {id} ({path})"
+  "workspaces_relinked": "Histórico de {old} ligado a {id} ({path})",
+  "workspaces_unexpected_argument": "Argumento inesperado: {name}"
 }

@@ -26,6 +26,8 @@ export interface ControlProps {
   onSwitch: (value: boolean) => void;
   /** The switch's write is in flight. */
   busy?: boolean;
+  /** What is typed and is not a value of the field yet (null: nothing); the row does not save while there is one. */
+  onProblem?: (problem: string | null) => void;
 }
 
 const OTHER = "__other__";
@@ -121,7 +123,7 @@ function numberProblem(field: DerivedField, text: string): string | null {
 }
 
 /** A number: a select of presets plus "Outro valor..." when the schema gives presets, a number box otherwise. */
-function NumberControl({ field, id, labelId, helpId, title, edit, disabled, onEdit }: ControlProps) {
+function NumberControl({ field, id, labelId, helpId, title, edit, disabled, onEdit, onProblem }: ControlProps) {
   const value = shownValue(field, edit);
   const current = typeof value === "number" ? value : null;
   const presets = field.presets ?? [];
@@ -129,10 +131,19 @@ function NumberControl({ field, id, labelId, helpId, title, edit, disabled, onEd
   const [typing, setTyping] = useState(false);
   const [text, setText] = useState(current === null ? "" : String(current));
   const [problem, setProblem] = useState<string | null>(null);
-  useEffect(() => {
+  const restore = () => {
     setText(current === null ? "" : String(current));
     setProblem(null);
+  };
+  useEffect(() => {
+    restore();
+    // Only a new value replaces what is typed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [current]);
+  useEffect(() => {
+    onProblem?.(problem);
+    return () => onProblem?.(null);
+  }, [problem, onProblem]);
   const box = (boxId: string, label?: string) => (
     <input
       id={boxId}
@@ -185,6 +196,7 @@ function NumberControl({ field, id, labelId, helpId, title, edit, disabled, onEd
         onChange={(e) => {
           if (e.target.value === OTHER) return setTyping(true);
           setTyping(false);
+          restore();
           if (e.target.value !== "") onEdit({ value: Number(e.target.value) });
         }}
       >
@@ -199,7 +211,14 @@ function NumberControl({ field, id, labelId, helpId, title, edit, disabled, onEd
       {typing ? (
         <div className="row wrap">
           {box(`${id}-other`, ft("df_other_value_of", { field: title }))}
-          <button type="button" className="btn" onClick={() => setTyping(false)}>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              setTyping(false);
+              restore();
+            }}
+          >
             {ft("df_back_to_list")}
           </button>
         </div>

@@ -136,7 +136,7 @@ export const Sidebar = forwardRef<HTMLElement, { path: string; open: boolean; on
             </a>
           ) : null}
           {list(nav.find((g) => g.id === "foot")?.items ?? [])}
-          <a href="#/environment" className="local-card" data-testid="local-card" data-environment={environment} onClick={onClose}>
+          <a href={policyMode ? "#/policy" : "#/environment"} className="local-card" data-testid="local-card" data-environment={environment} onClick={onClose}>
             <span className="local-card-head">
               <img className="local-card-doctor" src={doctorStill} alt="" width={36} height={36} />
               <span className="grow">

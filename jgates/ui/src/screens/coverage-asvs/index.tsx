@@ -9,6 +9,7 @@ import { api } from "../../api";
 import { useShell } from "../../app/shell-context";
 import { currentQuery } from "../../app/route";
 import { ErrorNotice, Loading, Pill, Updating, useAsync } from "../../components/common";
+import { formatDate } from "../../components/format";
 import { Icon, type IconName } from "../../components/icons";
 import { PageHeader } from "../../components/page";
 import { getLocale, t, tOr } from "../../i18n";
@@ -191,6 +192,8 @@ export default function CoverageAsvsScreen() {
     void guarded(async () => {
       await api("POST", `/api/coverage/asvs/decisions?lang=${lang}`, { action: "level", level, expectedRevision: map.decisions.revision });
       setSavedLevel(level);
+      // The undo on screen puts back the file as it was before this write: it would be refused now.
+      setUndo(null);
       if (viewLevel === level) loaded.reload();
       else setViewLevel(level);
     });
@@ -390,7 +393,7 @@ export default function CoverageAsvsScreen() {
                   </h2>
                   <GroupDecision group={chapter} kind="chapter" governed={governed} busy={busy} onOpen={openDecision} onRemove={removeDecision} />
                 </div>
-                {chapter.decision ? <p className="small muted">{t("asvs_decision", { id: chapter.id, date: chapter.decision.recorded, reason: chapter.decision.reason })}</p> : null}
+                {chapter.decision ? <p className="small muted">{t("asvs_decision", { id: chapter.id, date: formatDate(chapter.decision.recorded), reason: chapter.decision.reason })}</p> : null}
                 {chapter.suggestion ? <SuggestionLine id={chapter.id} label={`${chapter.id} ${chapter.name}`} kind="chapter" suggestion={chapter.suggestion} governed={governed} busy={busy} onOpen={openDecision} /> : null}
                 {chapter.sections.map((section) => {
                   const list = sections.get(section.id);
@@ -403,7 +406,7 @@ export default function CoverageAsvsScreen() {
                         </h3>
                         <GroupDecision group={section} kind="section" governed={governed} busy={busy} onOpen={openDecision} onRemove={removeDecision} />
                       </div>
-                      {section.decision ? <p className="small muted">{t("asvs_decision", { id: section.id, date: section.decision.recorded, reason: section.decision.reason })}</p> : null}
+                      {section.decision ? <p className="small muted">{t("asvs_decision", { id: section.id, date: formatDate(section.decision.recorded), reason: section.decision.reason })}</p> : null}
                       {section.suggestion && !chapter.suggestion ? <SuggestionLine id={section.id} label={`${section.id} ${section.name}`} kind="section" suggestion={section.suggestion} governed={governed} busy={busy} onOpen={openDecision} /> : null}
                       <ul className="asvs-rows">
                         {list.map((row) => (
@@ -611,7 +614,7 @@ function RequirementRow({ row, governed, busy, onNotApplicable, onRemove, focuse
         <div id={panel} className="stack asvs-detail" data-testid={`asvs-detail-${row.id}`}>
           {row.decision ? (
             <p className="small" data-testid="asvs-decision">
-              {t("asvs_decision", { id: row.decision.id, reason: row.decision.reason, date: row.decision.recorded })}
+              {t("asvs_decision", { id: row.decision.id, reason: row.decision.reason, date: formatDate(row.decision.recorded) })}
             </p>
           ) : null}
           {checks.length > 0 ? (

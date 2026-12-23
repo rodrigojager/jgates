@@ -36,5 +36,6 @@
   "storage_confirm_required": "The confirmation to delete the artifacts is missing.",
   "storage_confirm_required_fix": "Confirm on the Storage screen.",
   "storage_delete_refused": "The artifacts were not deleted because they are outside the data folder or not safe to delete.",
-  "storage_delete_refused_fix": "Nothing was removed."
+  "storage_delete_refused_fix": "Nothing was removed.",
+  "history_unexpected_argument": "Unexpected argument: {name}"
 }

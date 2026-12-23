@@ -1,5 +1,4 @@
 {
-  "exec_title": "Execution",
   "exec_summary": "Execution: rendered command, folder, context, network and effects",
   "exec_lead": "This is the command the plan uses for this instance. Nothing runs here.",
   "exec_not_planned": "This instance has no process of its own: it runs inside the quality-gate bridge, together with its other checks.",

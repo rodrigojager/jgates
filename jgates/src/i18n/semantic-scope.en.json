@@ -139,5 +139,8 @@
   "scope_access_outside_scope": "{path} is outside the resolved scope and its allowed context: refused.",
   "scope_access_path_escape": "{path} is not a path inside the workspace: refused.",
   "scope_access_not_found": "{path} does not exist at the target.",
-  "scope_access_expansion_limit": "{path} would exceed the context limits: refused."
+  "scope_access_expansion_limit": "{path} would exceed the context limits: refused.",
+  "scope_text_label_examine": "examine",
+  "scope_text_label_reuse": "reuse",
+  "scope_text_label_context": "context"
 }

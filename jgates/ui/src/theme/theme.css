@@ -158,8 +158,8 @@ svg.icon { width: 18px; height: 18px; flex-shrink: 0; stroke: currentColor; fill
 .local-card-doctor { width: 36px; height: 36px; object-fit: contain; flex: none; }
 .local-card-mode { display: flex; align-items: center; gap: 6px; color: var(--muted); border-top: 1px solid var(--line); padding-top: 6px; }
 .local-card-mode svg.icon { width: 14px; height: 14px; flex: none; }
-.local-card .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
-.local-card .dot.busy { background: var(--gold); }
+.local-card .dot, .nav-active-work .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
+.local-card .dot.busy, .nav-active-work .dot.busy { background: var(--gold); }
 .local-card .dot.warn { background: var(--red); }
 .nav-group { display: flex; flex-direction: column; gap: 2px; }
 .scrim { position: fixed; inset: 0; background: var(--scrim); z-index: 30; }

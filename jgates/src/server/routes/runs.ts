@@ -3,6 +3,7 @@ import { localizeResult } from "../../core/results/localize.js";
 import fs from "node:fs";
 import path from "node:path";
 import { readEvents, type RunEvent as StepEvent } from "../../core/events/index.js";
+import { findRunDir } from "../../core/artifacts/index.js";
 import { workspaceDir } from "../../core/home/index.js";
 import { planStops } from "../../core/plan/stops.js";
 import { frozenPlan, runMascots } from "../mascots.js";
@@ -33,14 +34,17 @@ const idParams = {
   additionalProperties: false,
 };
 
-/** result.json of a finished run of this workspace, found by id under its runs folder (no symlink followed). */
+/** The folder of a run of this workspace (its history includes the ids relinked into it); where a new run will be when none exists yet. */
+function runDirOf(server: ServerContext, runId: string): string {
+  return findRunDir(server.home, server.workspace.id, runId) ?? path.join(workspaceDir(server.home, server.workspace.id), "runs", runId);
+}
+
+/** result.json of a run of this workspace, found by id (no symlink followed). */
 function readStoredRun(server: ServerContext, runId: string): unknown {
-  const runsDir = path.join(workspaceDir(server.home, server.workspace.id), "runs");
-  const file = path.join(runsDir, runId, RESULT_FILE);
+  const dir = runDirOf(server, runId);
+  const file = path.join(dir, RESULT_FILE);
   try {
-    const dirStat = fs.lstatSync(path.join(runsDir, runId));
-    const fileStat = fs.lstatSync(file);
-    if (!dirStat.isDirectory() || !fileStat.isFile()) return null;
+    if (!fs.lstatSync(dir).isDirectory() || !fs.lstatSync(file).isFile()) return null;
     return JSON.parse(fs.readFileSync(file, "utf8")) as unknown;
   } catch {
     return null;
@@ -247,8 +251,7 @@ export const routes: RouteDefinition[] = [
       const cursor = Number(query.cursor ?? "0");
       const deadline = Date.now() + Math.min(Number(query.wait ?? "0"), MAX_WAIT_MS);
       const job = id.startsWith("job_") ? jobOf(server, id) : null;
-      const runsDir = path.join(workspaceDir(server.home, server.workspace.id), "runs");
-      const eventsFileOf = (runId: string | null) => (job ? job.eventsFile : runId ? path.join(runsDir, runId, "events.jsonl") : "");
+      const eventsFileOf = (runId: string | null) => (job ? job.eventsFile : runId ? path.join(runDirOf(server, runId), "events.jsonl") : "");
       let runId: string | null = job ? null : id;
       let read: { events: StepEvent[]; cursor: number } = { events: [], cursor };
       for (;;) {
@@ -268,7 +271,7 @@ export const routes: RouteDefinition[] = [
       const partial = (stored as { partial?: boolean } | null)?.partial === true;
       // A job of this server runs while its child process does; a stored run that is still partial runs while its
       // process beats (heartbeat.json), wherever it was started. A partial run that stopped beating died: orphan.
-      const runDir = runId ? path.join(runsDir, runId) : null;
+      const runDir = runId ? runDirOf(server, runId) : null;
       const liveness = runDir ? readLiveness(runDir) : { alive: false, beatAt: null, pid: null };
       const running = job ? job.state === "running" : partial && liveness.alive;
       const orphan = !job && partial && !liveness.alive;
@@ -313,7 +316,7 @@ export const routes: RouteDefinition[] = [
       const id = params.id as string;
       if (id.startsWith("job_")) return cancelJob(server, jobOf(server, id));
       // A stored run, followed by its run ID (History, a sequence, a run started from the CLI): stopped by whoever owns it.
-      const runDir = path.join(workspaceDir(server.home, server.workspace.id), "runs", id);
+      const runDir = runDirOf(server, id);
       const stored = readStoredRun(server, id) as { partial?: boolean } | null;
       if (!stored && !fs.existsSync(runDir)) throw refuse(404, "RUN_NOT_FOUND");
       const liveness = readLiveness(runDir);

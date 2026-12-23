@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import { loadCatalog, translator } from "../../i18n/index.js";
 import { builtinProfileBody, getBuiltinProfile, listBuiltinProfiles } from "../../builtin/index.js";
@@ -84,7 +85,7 @@ function loadValid(dir: string): ConfigLoadResult {
   const load = loadProjectConfig(dir);
   if (!load.valid && load.diagnostics.some((d) => d.kind !== "schema")) {
     const first = load.diagnostics[0];
-    throw new ProfileError("CONFIG_INVALID", t("profiles_config_invalid", { count: load.diagnostics.length, first: first ? `${first.file}${first.path ? ` (${first.path})` : ""}: ${first.message}` : "" }), t("profiles_config_invalid_fix"), {
+    throw new ProfileError("CONFIG_INVALID", t("profiles_config_invalid", { count: load.diagnostics.length, first: first ? `${first.file}${first.path ? ` (${first.path})` : ""}: ${first.message}` : "" }), t(fs.existsSync(path.join(dir, ROOT_FILE)) ? "profiles_config_invalid_fix" : "profiles_config_missing_fix"), {
       diagnostics: load.diagnostics,
     });
   }

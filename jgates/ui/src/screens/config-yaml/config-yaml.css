@@ -4,6 +4,11 @@
 .yaml-files .file-item { width: 100%; display: flex; align-items: center; gap: 8px; text-align: left; }
 .yaml-files .file-item[aria-current="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .yaml-files code { overflow-wrap: anywhere; }
+/* A file not created yet reads like the others: its path on the left, the mark under it; the button goes below the path
+   when both do not fit, so the path is never squeezed. */
+.yaml-files .file-item.row { flex-wrap: wrap; }
+.yaml-files .file-item > .link-btn { flex: 1 1 auto; text-align: left; color: inherit; text-decoration: none; }
+.yaml-files .file-item > .link-btn .muted { display: block; }
 .yaml-diags { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
 .yaml-diags code { overflow-wrap: anywhere; }
 @media (max-width: 900px) {

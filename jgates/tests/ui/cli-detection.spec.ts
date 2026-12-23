@@ -67,8 +67,8 @@ const FIRST = Date.UTC(2026, 10, 14, 10, 15, 30);
 const AFTER = FIRST + 60_000;
 
 const SCREENS = [
-  { name: "provider step", route: "#/semantic/setup?step=provider", ready: { pt: "Quem vai fazer a revisão por IA?", en: "Who will do the AI review?" }, bar: "semprov-detect", card: (page: Page, id: string) => page.locator(`[data-testid="semprov-step"] .semprov-card[data-provider="${id}"]`), recheck: (name: string, language: "pt" | "en") => (language === "pt" ? `Verificar de novo o ${name}` : `Check ${name} again`) },
-  { name: "Provedores e chaves", route: "#/preferences/providers", ready: { pt: "Provedores e chaves", en: "Providers and keys" }, bar: "pk-cli-detect", card: (page: Page, id: string) => page.getByTestId(`provider-${id}`), recheck: (name: string, language: "pt" | "en") => (language === "pt" ? `Verificar de novo o ${name}` : `Check ${name} again`) },
+  { name: "provider step", route: "#/semantic/setup?step=provider", ready: { pt: "Quem vai fazer a revisão por IA?", en: "Who will do the AI review?" }, bar: "semprov-detect", card: (page: Page, id: string) => page.locator(`[data-testid="semprov-step"] .semprov-card[data-provider="${id}"]`), recheck: (name: string, language: "pt" | "en") => (language === "pt" ? `Verificar de novo o ${name}` : `Check again: ${name}`) },
+  { name: "Provedores e chaves", route: "#/preferences/providers", ready: { pt: "Provedores e chaves", en: "Providers and keys" }, bar: "pk-cli-detect", card: (page: Page, id: string) => page.getByTestId(`provider-${id}`), recheck: (name: string, language: "pt" | "en") => (language === "pt" ? `Verificar de novo o ${name}` : `Check again: ${name}`) },
 ] as const;
 
 test.describe("the detection cache on both screens", () => {
@@ -123,6 +123,19 @@ test.describe("the detection cache on both screens", () => {
       }
     });
   }
+
+  test("provider step: a free model name that passes by a listed one keeps the field open", async ({ page }) => {
+    await stubCli(page);
+    await open(page, SCREENS[0].route);
+    await SCREENS[0].card(page, "claude-code").getByRole("radio").check();
+    const picker = page.getByTestId("semprov-model");
+    await picker.getByRole("combobox").selectOption({ label: "Outro…" });
+    const name = picker.getByLabel("Nome do modelo");
+    // "alpha" is a model of the list; the person is on the way to another one.
+    await name.pressSequentially("alpha-2");
+    await expect(name).toHaveValue("alpha-2");
+    await expect(name).toBeFocused();
+  });
 
   for (const screen of SCREENS) {
     test(`${screen.name} (pt-BR): Detectar de novo at the top, Detectado às, the checking state, the keyboard and Verificar de novo`, async ({ page }) => {

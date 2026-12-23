@@ -18,5 +18,7 @@
   "hooks_script_no_tool": "jgates: hook.mode é fix mas o pii.yml não tem ferramenta de correção (fix.tools); nada foi corrigido. O commit segue só se a verificação não achar nada.",
   "hooks_script_blocked": "jgates: commit barrado por dados pessoais nos arquivos do stage. Corrija (jgates pii fix --staged) e faça o commit de novo; git commit --no-verify pula o gancho.",
   "hooks_cmd_invalid_config": "O .jgates/pii.yml é inválido, nenhum gancho foi gravado: {problems}",
-  "hooks_cmd_invalid_config_fix": "Corrija o arquivo e o campo indicados e rode jgates hooks install pre-commit de novo."
+  "hooks_cmd_invalid_config_fix": "Corrija o arquivo e o campo indicados e rode jgates hooks install pre-commit de novo.",
+  "hooks_cmd_unexpected_argument": "Argumento inesperado: {name}",
+  "hooks_cmd_missing_subcommand": "Falta o subcomando."
 }

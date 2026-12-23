@@ -10,7 +10,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { correlateMembers, semanticMembers, type CorrelationMember } from "../correlation/index.js";
-import { workspaceDir } from "../home/index.js";
+import { workspaceDir, workspaceLineage } from "../home/index.js";
 import { locationText } from "../semantic/report-text.js";
 import { basisOf } from "./sections/basis.js";
 import { briefOf } from "./sections/brief.js";
@@ -51,8 +51,16 @@ function preferenceOf(value: unknown, report: ReportIdentity): GroupPreference |
   return { schemaVersion: 1, report: { kind: report.kind, id: report.id }, revision: value.revision, separated };
 }
 
-/** The stored separations of a report: absent, read, or unreadable (then nothing of it is used). */
+/** The stored separations of a report (kept under this workspace or an id relinked into it): absent, read, or unreadable (then nothing of it is used). */
 export function readGroupPreference(home: string, workspaceId: string, report: ReportIdentity): GroupPreferenceRead {
+  for (const id of workspaceLineage(home, workspaceId)) {
+    const read = readGroupPreferenceOf(home, id, report);
+    if (read.state !== "absent") return read;
+  }
+  return { state: "absent", preference: null };
+}
+
+function readGroupPreferenceOf(home: string, workspaceId: string, report: ReportIdentity): GroupPreferenceRead {
   let file: string;
   try {
     file = groupPreferenceFile(home, workspaceId, report);

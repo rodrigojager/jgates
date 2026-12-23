@@ -7,6 +7,7 @@ import http, { type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { buildIdentity, type BuildIdentity } from "../core/build-identity/index.js";
 import { invalidateProjectCache, projectCacheGeneration } from "../core/cache/project.js";
 import { ClientGone, withClientSignal } from "../core/engine/facts.js";
 import { ensureWorkspaceDirs, registerWorkspace, resolveHome, workspaceDir } from "../core/home/index.js";
@@ -372,22 +373,7 @@ export interface LaunchOptions {
   policyMode?: boolean;
 }
 
-/**
- * The code this process serves: its installation folder (dist/) and a hash of the built UI page, which names every
- * hashed asset, so any rebuild changes it. Without a built UI the hash is of the folder alone.
- */
-export function buildIdentity(): { dir: string; hash: string } {
-  const dist = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-  let page = "";
-  try {
-    page = fs.readFileSync(path.join(dist, "ui", "index.html"), "utf8");
-  } catch {
-    page = "";
-  }
-  return { dir: dist, hash: crypto.createHash("sha256").update(dist).update("\0").update(page).digest("hex").slice(0, 16) };
-}
-
-const sameBuild = (a: ServerLock["build"], b: { dir: string; hash: string }): boolean => a !== undefined && a.hash === b.hash;
+const sameBuild = (a: ServerLock["build"], b: BuildIdentity): boolean => a !== undefined && a.hash === b.hash;
 
 export type LaunchOutcome =
   | {

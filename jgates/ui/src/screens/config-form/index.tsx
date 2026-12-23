@@ -66,7 +66,7 @@ export default function ConfigForm() {
           </select>
         </div>
       ) : null}
-      {source ? <DerivedForm key={current} source={source} /> : <p className="muted">{t("cff_pick_first")}</p>}
+      {source ? <DerivedForm key={current} source={source} onWrite={() => index.reload()} /> : <p className="muted">{t("cff_pick_first")}</p>}
     </div>
   );
 }

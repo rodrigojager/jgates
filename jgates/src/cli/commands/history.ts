@@ -25,6 +25,7 @@ export const command: CommandModule = {
   run(ctx) {
     const sub = ctx.args[0];
     if (sub !== undefined && !SUBCOMMANDS.includes(sub)) return reportError(ctx, ctx.json, "UNKNOWN_SUBCOMMAND", t("history_unknown_subcommand", { name: sub }), t("history_unknown_subcommand_fix"), EXIT_USAGE);
+    if (ctx.args[2] !== undefined) return reportError(ctx, ctx.json, "UNEXPECTED_ARGUMENT", t("history_unexpected_argument", { name: ctx.args[2] }), t("history_unknown_subcommand_fix"), EXIT_USAGE);
     const cwdOption = ctx.options.cwd;
     const dir = path.resolve(typeof cwdOption === "string" ? cwdOption : process.cwd());
     if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return reportError(ctx, ctx.json, "BAD_CWD", t("history_bad_cwd", { path: dir }), t("history_bad_cwd_fix"), EXIT_USAGE);

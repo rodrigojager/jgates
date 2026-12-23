@@ -18,5 +18,7 @@
   "hooks_script_no_tool": "jgates: hook.mode is fix but pii.yml has no correction tool (fix.tools); nothing was corrected. The commit goes on only if the check finds nothing.",
   "hooks_script_blocked": "jgates: commit blocked because of personal data in the staged files. Fix it (jgates pii fix --staged) and commit again; git commit --no-verify skips the hook.",
   "hooks_cmd_invalid_config": "Invalid .jgates/pii.yml, no hook was written: {problems}",
-  "hooks_cmd_invalid_config_fix": "Fix the file named above and run jgates hooks install pre-commit again."
+  "hooks_cmd_invalid_config_fix": "Fix the file named above and run jgates hooks install pre-commit again.",
+  "hooks_cmd_unexpected_argument": "Unexpected argument: {name}",
+  "hooks_cmd_missing_subcommand": "Missing subcommand."
 }

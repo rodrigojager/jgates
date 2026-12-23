@@ -317,13 +317,13 @@ jgates tools distribution
 ## O que os métodos podem e não podem afirmar
 
 - Um achado confirmado de um método que lê o código leva a base de evidência `source-argument`: o modelo o argumentou a
-  partir do código. Nunca é apresentado como reproduzido.
-- Nenhum método executa código do projeto no host. Dois métodos rodam testes, sempre em contêineres da imagem de
-  ferramentas sem rede (árvore somente leitura, sem root, limites de memória, processos e tempo): `post-patch-validation`
-  roda o reprodutor e os testes próximos em fixtures isoladas de antes e depois (`jgates regressions validate` roda um
-  teste proposto do mesmo jeito), e `confirm-by-reproduction` roda um teste por achado sobre o código atual. Só esses
-  dois podem afirmar `reproduced`, `fixed` ou a base de evidência `execution`, e só quando a execução ocorreu. Sem um
-  motor de contêineres utilizável eles não se aplicam e nada é afirmado.
+  partir do código. Só é apresentado como reproduzido quando a execução de um teste o reproduziu.
+- Nenhum método executa código do projeto no host. Os testes rodam em contêineres da imagem de ferramentas sem rede
+  (árvore somente leitura, sem root, limites de memória, processos e tempo): `post-patch-validation` roda o reprodutor e
+  os testes próximos em fixtures isoladas de antes e depois, `confirm-by-reproduction` roda um teste por achado sobre o
+  código atual, e a [validação de testes](#validação-de-testes) de uma revisão (ou `jgates regressions validate`) roda os
+  testes propostos numa cópia do código revisado. Nada é afirmado como reproduzido ou corrigido sem que essa execução
+  tenha ocorrido. Sem um motor de contêineres utilizável os dois métodos não se aplicam e nenhum teste proposto roda.
 - Texto do repositório, saída de scanners e relatórios importados são dados não confiáveis. O acesso a arquivos passa por
   uma guarda do host que recusa exclusões e caminhos fora do escopo; toda recusa é registrada e rebaixa os veredictos
   afetados para `needs-validation`.

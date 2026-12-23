@@ -92,6 +92,12 @@ function localDate(offsetDays: number): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
+/** A day of the file ("2027-03-01") as the screen writes it. */
+const shownDate = (day: string, language: Texts["language"]): string => {
+  const [y, m, d] = day.split("-");
+  return language === "en" ? `${m}/${d}/${y}` : `${d}/${m}/${y}`;
+};
+
 function finding(over: Record<string, unknown>) {
   return { stageId: "ruff#lint", tool: "ruff", ruleId: "F401", category: "style", severity: "warning", normalizedSeverity: "low", message: "os imported but unused", blocking: false, waived: false, ...over };
 }
@@ -323,7 +329,7 @@ for (const { text, width, height } of VARIANTS) {
       expect(list[1]).toMatchObject({ tool: "ruff", rule: "F401", path: "demo/mod.py", fingerprint: hex("a"), line: 1, reason: `${text.reasons[0]} here`, expires: localDate(90) });
       expect(fs.readFileSync(resultFile).equals(before.result), "result.json is not rewritten").toBe(true);
       const state = first.getByTestId("waive-state");
-      await expect(state).toContainText(text.waivedUntil(localDate(90)));
+      await expect(state).toContainText(text.waivedUntil(shownDate(localDate(90), text.language)));
       await expect(first.getByTestId("waive-button")).toHaveCount(0);
       const stored = (await apiResult()).result;
       expect({ decision: stored.decision, findings: stored.findings, exitCode: stored.exitCode }).toEqual({ decision: storedBefore.decision, findings: storedBefore.findings, exitCode: storedBefore.exitCode });
@@ -367,6 +373,33 @@ test("a finding the run already waived: Remover dispensa takes its entry out of 
     await press(page, waived.getByTestId("waive-undo-remove"));
     await expect(waived.getByTestId("waive-remove")).toBeVisible();
     expect(fs.readFileSync(path.join(fixture.dir, FILE)).equals(original), "undo restores the file byte for byte").toBe(true);
+  });
+});
+
+test("two findings dismissed: the undo goes from the latest change back, and says so on the earlier one", async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await withProject(page, "pt-BR", async ({ fixture, base }) => {
+    await openResult(page, base);
+    const original = fs.readFileSync(path.join(fixture.dir, FILE));
+    const dialog = page.getByRole("dialog");
+    const [first, second] = [card(page, "F401"), card(page, "E711")];
+    for (const finding of [first, second]) {
+      await press(page, finding.getByTestId("waive-button"));
+      await press(page, dialog.getByRole("button", { name: PT.presets[0] as string, exact: true }));
+      await typeInto(page, dialog.getByTestId("waive-reason"), "needed for now");
+      await press(page, dialog.getByTestId("waive-save"));
+      await expect(dialog).toHaveCount(0);
+    }
+    // The undo of the first would put back a file without the second: it waits for the second to be undone.
+    await expect(first.getByTestId("waive-undo")).toBeDisabled();
+    await expect(first.getByTestId("waive-undo-later")).toHaveText("Desfaça antes a mudança mais recente.");
+    await expect(second.getByTestId("waive-undo-later")).toHaveCount(0);
+    await press(page, second.getByTestId("waive-undo"));
+    await expect(second.getByTestId("waive-button")).toBeVisible();
+    await expect(first.getByTestId("waive-undo-later")).toHaveCount(0);
+    await press(page, first.getByTestId("waive-undo"));
+    await expect(first.getByTestId("waive-button")).toBeVisible();
+    expect(fs.readFileSync(path.join(fixture.dir, FILE)).equals(original), "both undone, byte for byte").toBe(true);
   });
 });
 

@@ -36,5 +36,6 @@
   "storage_confirm_required": "Falta a confirmação para apagar os artefatos.",
   "storage_confirm_required_fix": "Confirme na tela de Armazenamento.",
   "storage_delete_refused": "Os artefatos não foram apagados porque ficam fora da pasta de dados ou não são seguros de apagar.",
-  "storage_delete_refused_fix": "Nada foi removido."
+  "storage_delete_refused_fix": "Nada foi removido.",
+  "history_unexpected_argument": "Argumento inesperado: {name}"
 }

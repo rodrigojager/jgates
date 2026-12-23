@@ -1,11 +1,11 @@
 {
-  "regressions_description": "Generated regressions: list, show and validate the tests Semantic methods proposed, and incorporate one into the project's Quality checks only with --approve.",
+  "regressions_description": "Generated regressions: list, show, copy, validate and export the tests Semantic methods proposed, check a repair with one, and incorporate one into the project's Quality checks only with --approve.",
   "regressions_option_cwd": "Workspace folder (default: the current folder).",
   "regressions_option_approve": "Explicit approval of the incorporation (required; without it nothing is executed or written).",
   "regressions_missing_subcommand": "Missing subcommand.",
-  "regressions_missing_subcommand_fix": "Use jgates regressions list, show <run>/<id>, validate <run>/<id> or incorporate <run>/<id> --approve.",
+  "regressions_missing_subcommand_fix": "Use jgates regressions list, show <run>/<id>, copy <run>/<id>, validate <run>/<id>, export-patch <run>/<id>, check-patch <run>/<id> --before <revision> or incorporate <run>/<id> --approve.",
   "regressions_unknown_subcommand": "Unknown subcommand: {name}",
-  "regressions_unknown_subcommand_fix": "Use jgates regressions list, show <run>/<id>, validate <run>/<id> or incorporate <run>/<id> --approve.",
+  "regressions_unknown_subcommand_fix": "Use jgates regressions list, show <run>/<id>, copy <run>/<id>, validate <run>/<id>, export-patch <run>/<id>, check-patch <run>/<id> --before <revision> or incorporate <run>/<id> --approve.",
   "regressions_unexpected_argument": "Unexpected argument: {name}",
   "regressions_unexpected_argument_fix": "See jgates regressions --help.",
   "regressions_bad_cwd": "The folder does not exist or is not a folder: {path}",
@@ -60,5 +60,7 @@
   "regressions_text_where_in_image": " inside the tools image",
   "regressions_text_runtime_missing": "The test was not run: {code}. Tests never run as host processes.",
   "regressions_text_dependencies_not_prepared": "The workspace's dependencies are not prepared, so a test that needs a package cannot load it: run jgates deps prepare (or use the prepare dependencies action) and validate again.",
-  "regressions_text_attempt": "Attempt {attempt} recorded with the review's observations."
+  "regressions_text_attempt": "Attempt {attempt} recorded with the review's observations.",
+  "regressions_cancelled": "Stopped at your request. Nothing was written in the project.",
+  "regressions_cancelled_fix": "Run the command again when you want to continue."
 }

@@ -1,7 +1,7 @@
 {
   "analysis_approval_commit": "O resultado vale para o commit {commit}: a árvore estava limpa e nada do que foi analisado mudou durante o run.",
   "analysis_approval_snapshot": "O resultado vale para o commit {commit}, analisado num snapshot na pasta de dados.",
-  "analysis_approval_not_passed": "A decisão foi {decision}: o resultado não aprova o commit {commit}.",
+  "analysis_approval_not_passed": "A decisão foi \"{decision}\": o resultado não aprova o commit {commit}.",
   "analysis_approval_dirty": "A árvore tinha mudanças locais ({count, plural, one {# arquivo} other {# arquivos}}): o resultado vale para esse estado e não aprova o commit limpo {commit}.",
   "analysis_approval_dirty_unborn": "A árvore tinha mudanças locais ({count, plural, one {# arquivo} other {# arquivos}}) e ainda não tem commit: o resultado vale só para esse estado.",
   "analysis_approval_stale": "{count, plural, one {# arquivo analisado mudou} other {# arquivos analisados mudaram}} durante o run: o resultado está desatualizado e não é atribuído a nenhum estado. Rode de novo.",
@@ -19,5 +19,7 @@
   "analysis_text_target_tree_unborn": "Analisado: a árvore de trabalho de um repositório ainda sem commit{dirty}.",
   "analysis_text_target_directory": "Analisado: a pasta como está (sem commit).",
   "analysis_text_dirty": ", com mudanças locais",
-  "analysis_text_identity": "Identidade da análise: {identity}"
+  "analysis_text_identity": "Identidade da análise: {identity}",
+  "analysis_decision_failed": "reprovado",
+  "analysis_decision_incomplete": "incompleto"
 }

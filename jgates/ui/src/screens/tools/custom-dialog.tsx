@@ -213,8 +213,13 @@ export function CustomToolDialog({ components, existing, preselect, edit, onClos
   };
   const index = STEPS.indexOf(step);
 
-  // Anything typed or picked and not saved yet: closing asks first (Escape, Close, Cancel).
-  const dirty = !edit && saved === null && (image.trim() !== "" || spec.trim() !== "" || url.trim() !== "" || sha.trim() !== "" || command.trim() !== "" || args.trim() !== "" || idTouched || fileTouched || picked.length > 0 || customCaps.length > 0 || custom.trim() !== "");
+  // Anything typed or picked and not saved yet: closing asks first (Escape, Close, Cancel). An existing tool is compared
+  // with its entry as it was read.
+  const entry = own.data?.own ?? null;
+  const asRead = entry === null ? null : JSON.stringify(["keep", "", "", "", "", entry.id, entry.command, entry.args.join("\n"), entry.component ?? "", entry.network, entry.timeoutSeconds || 600, entry.report.format, entry.report.file ?? "", [...entry.capabilities].sort(), ""]);
+  const asTyped = JSON.stringify([source, image, spec, url, sha, id, command, args, component, network, timeout, format, file, [...capabilities].sort(), custom]);
+  const changed = asRead !== null && hydrated.current && asTyped !== asRead;
+  const dirty = saved === null && (edit ? changed : image.trim() !== "" || spec.trim() !== "" || url.trim() !== "" || sha.trim() !== "" || command.trim() !== "" || args.trim() !== "" || idTouched || fileTouched || picked.length > 0 || customCaps.length > 0 || custom.trim() !== "");
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const root = useRef<HTMLDivElement>(null);
   const guard = useRef(false);
@@ -345,7 +350,7 @@ export function CustomToolDialog({ components, existing, preselect, edit, onClos
             <Icon name="alert" />
             <div className="stack tight grow">
               <strong>{t("ctl_discard_title")}</strong>
-              <p className="small">{t("ctl_discard_lead")}</p>
+              <p className="small">{t(edit ? "ctl_discard_lead_edit" : "ctl_discard_lead")}</p>
               <div className="row wrap">
                 <button type="button" className="btn primary" ref={keepEditing} data-testid="ctl-keep" onClick={() => setConfirmDiscard(false)}>
                   {t("ctl_discard_keep")}

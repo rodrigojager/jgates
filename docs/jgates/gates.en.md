@@ -341,8 +341,8 @@ serve the same groups; a `PUT` carries the revision it read and is refused when 
 
 ## The AI review area and its mascots
 
-`jgates ui` keeps the AI review in its own area, **Review with AI** in the menu (New review, History, Providers and
-keys). A new review goes through the steps Who reviews, What to review, Methods, Preview, Run and Report. The area has
+`jgates ui` keeps the AI review in its own area, **Review with AI** in the menu (New review, History, Instructions,
+Providers and keys). A new review goes through the steps Who reviews, What to review, Methods, Preview, Run and Report. The area has
 six AI mascots, one per phase:
 reconnaissance, coverage-led hunting, candidate validation, structured output, independent verification and reporting;
 like Quality's, each is titled with what it does and shows its status under it. Quality's six mascots never show AI work and the AI mascots never show a

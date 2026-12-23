@@ -80,7 +80,7 @@
   "semrun_validation_outcome_not_run": "Did not run",
   "semrun_validation_retry_hint": "A test that did not reach a verdict can be asked for again with `jgates regressions validate <reference>`; when the reviewed files changed, run the review again.",
   "semrun_validation_running": "Running the selected tests: {done} recorded so far.",
-  "semrun_validation_ended": "{attempts} attempts recorded: {executed} ran, {skipped} skipped.",
+  "semrun_validation_ended": "{attempts, plural, one {# attempt} other {# attempts}} recorded: {executed} ran, {skipped} skipped.",
   "semrun_validation_broken": "The validation step stopped with an error ({reason}). The review's result is not affected; ask for a test again with `jgates regressions validate <reference>`.",
   "semrun_validation_note": "These results are evidence about each test. They never change the review's verdict."
 }

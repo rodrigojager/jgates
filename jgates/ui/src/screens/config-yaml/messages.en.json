@@ -40,7 +40,6 @@
   "cfy_missing_tag": "Not created",
   "cfy_missing_file": "{file} does not exist yet. Create it from its template to edit it here.",
   "cfy_created": "{file} created.",
-  "cfy_checking": "Checking the structure...",
   "cfy_save_anyway_hint": "The file has problems. Fix them, or save anyway knowing that the plan will stop being approvable.",
   "cfy_at_missing": "The key {path} is not in this file yet; the cursor is on its closest section."
 }

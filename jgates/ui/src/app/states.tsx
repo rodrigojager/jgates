@@ -119,19 +119,21 @@ export function SetupGate({ children }: { children: ReactNode }) {
 
 /** An area (or route) with no screen in this version of the application. */
 export function AreaUnavailable({ area }: { area: Area | undefined }) {
+  // While a CI policy is edited there is no Home: the way back is the policy screen.
+  const policyMode = useShell().info?.policyMode === true;
   return (
     <section className="stack" aria-labelledby="unavailable-title" data-state="unavailable">
       <h1 id="unavailable-title">{area ? t(area.label) : t("not_found")}</h1>
       <div className="notice">
         <Icon name="info" />
         <div className="stack grow">
-          <p>{area ? t("unavailable_text") : t("not_found_text")}</p>
+          <p>{area ? t("unavailable_text") : t(policyMode ? "not_found_text_policy" : "not_found_text")}</p>
           <p className="small">
             {t("unavailable_cli")} <code>jgates --help</code>
           </p>
           <div>
-            <a className="btn" href="#/overview">
-              {t("nav_overview")}
+            <a className="btn" href={policyMode ? "#/policy" : "#/overview"} data-testid="unavailable-back">
+              {t(policyMode ? "pol_unavailable_back" : "nav_overview")}
             </a>
           </div>
         </div>

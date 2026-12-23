@@ -305,13 +305,13 @@ jgates tools distribution
 ## What the methods can and cannot claim
 
 - A confirmed finding from a source-reading method carries the evidence basis `source-argument`: the model argued it from
-  the code. It is never presented as reproduced.
-- No method executes project code on the host. Two methods run tests, always in containers of the tools image without
-  network (a read-only tree, no root, limits on memory, processes and time): `post-patch-validation` runs the reproducer
-  and nearby tests in isolated before and after fixtures (`jgates regressions validate` runs a proposed test the same
-  way), and `confirm-by-reproduction` runs one test per finding on the current code. Only those two may claim
-  `reproduced`, `fixed` or the evidence basis `execution`, and only when the run executed. Without a usable container
-  engine they are not applicable and nothing is claimed.
+  the code. It is presented as reproduced only when the run of a test reproduced it.
+- No method executes project code on the host. Tests run in containers of the tools image without network (a read-only
+  tree, no root, limits on memory, processes and time): `post-patch-validation` runs the reproducer and nearby tests in
+  isolated before and after fixtures, `confirm-by-reproduction` runs one test per finding on the current code, and the
+  [test validation](#test-validation) of a review (or `jgates regressions validate`) runs proposed tests on a copy of
+  the reviewed code. Nothing is claimed as reproduced or fixed unless such a run executed. Without a usable container
+  engine the two methods are not applicable and no proposed test runs.
 - Repository text, scanner output and imported reports are untrusted data. File access goes through a host guard that
   refuses exclusions and paths outside the scope; every refusal is recorded and lowers the affected verdicts to
   `needs-validation`.

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ErrorNotice, Loading, Pill } from "../../components/common";
+import { formatDateTime } from "../../components/format";
 import { Icon } from "../../components/icons";
 import { fetchEnvironmentState, useRecheckOnFocus, type EnvironmentState } from "../../api/environment";
 import { getLocale, t } from "../../i18n";
@@ -61,13 +62,24 @@ function Fact({ name, children }: { name: string; children: ReactNode }) {
   );
 }
 
+/** "Docker 29.1 is running, with 8 GB of memory and 4 CPUs.": a fact the engine did not give is left out of the sentence. */
+function runningText(engine: string, s: Sections["engine"]): string {
+  const name = s.serverVersion ? `${engine} ${String(s.serverVersion)}` : engine;
+  const memory = Number(s.memoryMb ?? 0);
+  const cpus = Number(s.cpus ?? 0);
+  if (memory > 0 && cpus > 0) return t("env_engine_ready", { engine: name, memory: mb(memory), cpus });
+  if (memory > 0) return t("env_engine_ready_memory", { engine: name, memory: mb(memory) });
+  if (cpus > 0) return t("env_engine_ready_cpus", { engine: name, cpus });
+  return t("env_engine_ready_only", { engine: name });
+}
+
 function Engine({ s, disk, load, checking, main }: { s: Sections["engine"]; disk: number | null; load: () => void; checking: boolean; main: string | null }) {
   const reason = firstActionable(s.reasons);
   const ready = s.state === "ready";
   // The engine that was checked (Docker, Podman, a custom executable), by name, never always "Docker".
   const engine = engineName(s.runtime);
   const summary = ready
-    ? t("env_engine_ready", { engine, version: String(s.serverVersion ?? "?"), memory: mb(s.memoryMb as number | null), cpus: Number(s.cpus ?? 0) })
+    ? runningText(engine, s)
     : (s.reasons[0]?.message ?? t(`env_engine_${s.state}`, { engine }));
   return (
     <SectionCard
@@ -339,7 +351,7 @@ function Codeql({ s, imageReady, load }: { s: Sections["codeql"]; imageReady: bo
     <SectionCard id="codeql" state={s.state} summary={summary} action={action}>
       <dl className="kv">
         <Fact name={t("env_codeql_version")}>{String(s.version ?? "-")}</Fact>
-        <Fact name={t("env_codeql_prepared_at")}>{s.preparedAt ? String(s.preparedAt) : "-"}</Fact>
+        <Fact name={t("env_codeql_prepared_at")}>{s.preparedAt ? formatDateTime(String(s.preparedAt)) : "-"}</Fact>
       </dl>
       <p className="small">{t("env_codeql_why")}</p>
     </SectionCard>

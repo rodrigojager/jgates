@@ -53,5 +53,6 @@
   "toolchain_action_default": "Usar a versão padrão {version} desta vez",
   "toolchain_action_fix": "Corrigir {file}",
   "toolchain_log_failed": "A versão {id} da linguagem não pôde ser baixada para o volume de toolchains.",
-  "toolchain_playwright_failed": "Não foi possível baixar os navegadores do Playwright ({browsers}) para a versão instalada: {message}"
+  "toolchain_playwright_failed": "Não foi possível baixar os navegadores do Playwright ({browsers}) para a versão instalada: {message}",
+  "deps_cmd_missing_subcommand": "Falta o subcomando."
 }

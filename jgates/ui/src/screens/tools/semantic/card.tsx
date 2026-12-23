@@ -2,9 +2,11 @@ import { useMemo, useState } from "react";
 import { yamlHref } from "../../../forms/derived/api";
 import { api, ApiError } from "../../../api";
 import { ErrorNotice, Loading, Pill, useAsync, Spinner } from "../../../components/common";
+import { formatNumber } from "../../../components/format";
 import { Icon } from "../../../components/icons";
 import { useToast } from "../../../components/Toast";
 import { FormRenderer } from "../../../forms/FormRenderer";
+import { useFieldProblems } from "../../../forms/problems";
 import { intentsOf, withPending, type FieldView, type FormView, type Pending } from "../../../forms/model";
 import { t, tOr } from "../../../i18n";
 import { runOptionLabel, runOptionValueLabel } from "../../semantic-config/RunChoicesForm";
@@ -153,10 +155,12 @@ function SemanticForm({ info, onSaved, onClose }: { info: SemanticInfo; onSaved:
   const [pending, setPending] = useState<Map<string, Pending>>(new Map());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const problems = useFieldProblems();
   const conflict = error instanceof ApiError && error.code === "REVISION_CONFLICT";
   const connections = info.form.providers.filter((p) => p.kind === "connection").map((p) => p.name);
 
   const save = async () => {
+    if (problems.problem !== null) return;
     setBusy(true);
     setError(null);
     try {
@@ -185,7 +189,7 @@ function SemanticForm({ info, onSaved, onClose }: { info: SemanticInfo; onSaved:
       <p className="small muted" data-testid="semantic-connections">
         {connections.length > 0 ? t("semantic_connections", { names: connections.join(", ") }) : t("semantic_connections_none")} <a href="#/semantic/providers">{t("semantic_providers_link")}</a>
       </p>
-      <FormRenderer view={view} pending={pending} query="" readOnly={busy || conflict} onPending={(field, next) => setPending((p) => withPending(p, field, next))} openAt={(line) => (window.location.hash = `${yamlHref(info.form.file, info.form.section.join("."))}${line ? `&line=${line}` : ""}`)} />
+      <FormRenderer view={view} pending={pending} query="" readOnly={busy || conflict} onPending={(field, next) => setPending((p) => withPending(p, field, next))} openAt={(line) => (window.location.hash = `${yamlHref(info.form.file, info.form.section.join("."))}${line ? `&line=${line}` : ""}`)} onProblem={problems.report} resetKey={problems.resetKey} />
       <div className="notice" data-testid="semantic-advanced">
         <Icon name="info" />
         <p className="small">
@@ -201,10 +205,10 @@ function SemanticForm({ info, onSaved, onClose }: { info: SemanticInfo; onSaved:
           <button type="button" className="btn" disabled={busy} onClick={onClose}>
             {t("semantic_close_form")}
           </button>
-          <button type="button" className="btn" disabled={busy || pending.size === 0} onClick={() => setPending(new Map())}>
+          <button type="button" className="btn" disabled={busy || (pending.size === 0 && problems.problem === null)} onClick={() => (setPending(new Map()), problems.reset())}>
             {t("semantic_discard")}
           </button>
-          <button type="submit" className="btn primary" disabled={busy || pending.size === 0 || conflict}>
+          <button type="submit" className="btn primary" disabled={busy || pending.size === 0 || conflict || problems.problem !== null} title={problems.problem ?? undefined}>
             {busy ? <Spinner /> : <Icon name="check" />}
             {busy ? t("semantic_saving") : t("semantic_save", { file: info.form.file })}
           </button>
@@ -277,7 +281,7 @@ export function SemanticCard() {
           </>
         ) : null}
         <dt>{t("semantic_cost")}</dt>
-        <dd>{d.cost.reported ? t("semantic_cost_reported", { value: d.cost.perCall ?? 0 }) : t("semantic_cost_unknown")}</dd>
+        <dd>{d.cost.reported ? t("semantic_cost_reported", { value: formatNumber(d.cost.perCall ?? 0, 6) }) : t("semantic_cost_unknown")}</dd>
         {/* The project's default of each saved run option, as written in jgates.yml (a value the form does not accept too). */}
         {form.fields.filter((f) => f.path[0] === "defaults" && f.state !== "inherited").map((f) => {
           const option = String(f.path[1]);

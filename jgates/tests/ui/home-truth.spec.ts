@@ -80,6 +80,51 @@ test("the start screen takes ready from the server: stale data is a warning, nev
   });
 });
 
+test("the dialog of a prerequisite stays open while its fix runs, and says the failure", async ({ page }) => {
+  await withApp(page, async (base) => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    const report = {
+      schemaVersion: 1,
+      status: "OK",
+      ready: false,
+      platform: "linux",
+      items: [{ id: "image", kind: "image-pull", classification: "essential", names: ["ghcr.io/example/jgates-tools:9"], commands: ["docker pull ghcr.io/example/jgates-tools:9"], action: "run", hosts: ["ghcr.io"], message: null, fix: "jgates setup" }],
+    };
+    await page.route(/\/api\/prerequisites(\?|$)/, (route) => route.fulfill({ json: report }));
+    await page.route(/\/api\/prerequisites\/fix(\?|$)/, async (route) => {
+      await held;
+      await route.fulfill({ json: { ...report, outcome: { id: "image", status: "failed", message: "no space left on the disk" } } }).catch(() => undefined);
+    });
+    await page.goto(`${base}#/overview`);
+    await page.getByTestId("prq-run-image").click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByTestId("prq-confirm").click();
+    await expect(dialog.getByTestId("prq-running")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog.getByTestId("prq-running")).toBeVisible();
+    release();
+    await expect(dialog.getByRole("alert")).toContainText("no space left on the disk");
+    // Once it is over, Escape closes the dialog again.
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+  });
+});
+
+test("the Environment leaves out of the engine's sentence what the engine did not say", async ({ page }) => {
+  await withApp(page, async (base) => {
+    await page.route(/\/api\/environment\/state/, async (route) => {
+      const response = await route.fetch().catch(() => null);
+      if (!response) return route.abort().catch(() => undefined);
+      const body = (await response.json()) as any;
+      body.sections.engine = { ...body.sections.engine, state: "ready", runtime: "docker", serverVersion: null, memoryMb: null, cpus: null, reasons: [] };
+      await route.fulfill({ response, json: body });
+    });
+    await page.goto(`${base}#/environment`);
+    await expect(page.locator('[data-section="engine"]').getByText("Docker funcionando.", { exact: true })).toBeVisible();
+  });
+});
+
 test("an interrupted run without a result sends the person to its run screen", async ({ page }) => {
   await withApp(page, async (base) => {
     const runId = "20260101-000000-abcd";

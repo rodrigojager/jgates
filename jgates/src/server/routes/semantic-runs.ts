@@ -8,6 +8,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { readEvents } from "../../core/events/index.js";
 import { newGateRunId } from "../../core/gates/ids.js";
+import { forceStop } from "../../core/runner/tree.js";
 import {
   MAX_SELECTED_METHODS,
   METHOD_ID_PATTERN,
@@ -128,12 +129,6 @@ function activeRefusal(server: ServerContext): HttpError | null {
 
 /** Starts `jgates semantic run` for a run ID as a child of this server, which keeps it until it exits. */
 function launchRun(server: ServerContext, runId: string, runArgs: string[], methods: string[]): void {
-  let known = selections.get(server);
-  if (!known) {
-    known = new Map();
-    selections.set(server, known);
-  }
-  known.set(runId, methods);
   const args = [cliMain(), "semantic", "run", "--cwd", server.workspace.path, "--run-id", runId, "--json", "--no-interactive", "--locale", getLocale(), ...runArgs];
   const child = spawn(process.execPath, args, {
     cwd: server.workspace.path,
@@ -143,6 +138,17 @@ function launchRun(server: ServerContext, runId: string, runArgs: string[], meth
     detached: process.platform !== "win32",
     windowsHide: true,
   });
+  trackSemanticChild(server, runId, child, methods);
+}
+
+/**
+ * Keeps the child that runs a review, or a queue of them under the ID of the first, until it exits. launchRun is its
+ * only caller in the product; the cancel tests use it to stand a child in for a queue without starting the CLI.
+ */
+export function trackSemanticChild(server: ServerContext, runId: string, child: ChildProcess, methods: string[]): void {
+  const known = selections.get(server) ?? new Map<string, string[]>();
+  selections.set(server, known);
+  known.set(runId, methods);
   const map = childrenOf(server);
   map.set(runId, child);
   const release = (): void => {
@@ -429,10 +435,16 @@ export function semanticRunRoutes({ cancelGraceMs = CANCEL_GRACE_MS } = {}): Rou
     params: idParams,
     handler({ params, server }) {
       const id = params.id as string;
-      const child = childrenOf(server).get(id);
+      const own = childrenOf(server).get(id);
       const outcome = requestSemanticCancel(server.home, server.workspace.id, id, { reason: "cancel requested (local server)" });
-      if (outcome.status === "not-found" && !child) throw fail(404, "RUN_NOT_FOUND", { runId: id });
+      if (outcome.status === "not-found" && !own) throw fail(404, "RUN_NOT_FOUND", { runId: id });
       if (outcome.status === "not-active") throw fail(409, "RUN_NOT_ACTIVE", { runId: id });
+      // One child runs every review of a queue, kept under the ID of the first one.
+      const queue = queueOf(server, id);
+      const child = own ?? (queue ? childrenOf(server).get(queue) : undefined);
+      // A review of a queue that ended by itself is not what keeps the child going: the queue is then on its next one. One
+      // that had stopped beating was settled above, and its child is stuck.
+      const endedAlone = (): boolean => outcome.status === "requested" && queue !== null && findSemanticRun(server.home, server.workspace.id, id)?.lifecycle === "settled";
       if (child) {
         // Wait for exit before settling: SIGKILL is asynchronous and the last heartbeat can still be live until then.
         const settle = (): void => {
@@ -441,14 +453,7 @@ export function semanticRunRoutes({ cancelGraceMs = CANCEL_GRACE_MS } = {}): Rou
         child.once("exit", settle);
         // The run stops by itself on the request; a child that does not is stopped (only that child: it is ours).
         const hard = setTimeout(() => {
-          if (child.exitCode === null && child.signalCode === null) {
-            try {
-              if (process.platform !== "win32" && child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
-              else child.kill("SIGKILL");
-            } catch {
-              // Already gone.
-            }
-          }
+          if (!endedAlone()) forceStop(child);
         }, outcome.status === "not-found" ? 0 : cancelGraceMs);
         child.once("exit", () => clearTimeout(hard));
         hard.unref();

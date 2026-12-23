@@ -4,6 +4,7 @@
   "seq_not_found": "Esta sequência não existe neste workspace.",
   "seq_new": "Nova validação",
   "seq_cancel": "Cancelar a sequência",
+  "seq_cancelling": "Cancelamento pedido; a sequência está parando.",
   "seq_interrupted": "O processo que conduzia esta sequência parou antes de terminar.",
   "seq_status_pending": "Iniciando",
   "seq_status_running": "Em andamento",

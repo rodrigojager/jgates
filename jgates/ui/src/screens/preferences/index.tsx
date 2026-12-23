@@ -3,7 +3,7 @@ import { ErrorNotice, Loading, useAsync } from "../../components/common";
 import { Icon } from "../../components/icons";
 import { HubCard, HubGrid, PageHeader } from "../../components/page";
 import { useToast } from "../../components/Toast";
-import { t } from "../../i18n";
+import { formatLocale, t } from "../../i18n";
 import { getLocale, LOCALES, rememberLocale, type Locale } from "../../i18n/locale";
 import type { ScreenMeta } from "../../registry";
 import { THEME_CHOICES, useTheme, type ThemePreference } from "../../theme/ThemeProvider";
@@ -91,10 +91,10 @@ export default function PreferencesScreen() {
               : t("prefs_concurrency_automatic", { value: concurrency.data.value })}
           </p>
         ) : null}
-        <p className="small muted">{t("prefs_concurrency_how", { memory: concurrency.data?.step.memoryMb ?? 4096, cpus: concurrency.data?.step.cpus ?? 2, max: concurrency.data?.max ?? 8 })}</p>
+        <p className="small muted">{t("prefs_concurrency_how", { memory: (concurrency.data?.step.memoryMb ?? 4096).toLocaleString(formatLocale()), cpus: concurrency.data?.step.cpus ?? 2, max: concurrency.data?.max ?? 8 })}</p>
         <p className="small muted">{t("prefs_concurrency_same")}</p>
         <div>
-          <a className="btn" href="#/config/execution" data-testid="prefs-concurrency-link">
+          <a className="btn prefs-link" href="#/config/execution" data-testid="prefs-concurrency-link">
             <Icon name="settings" />
             {t("prefs_concurrency_link")}
           </a>

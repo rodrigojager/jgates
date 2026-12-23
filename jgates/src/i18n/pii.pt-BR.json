@@ -86,5 +86,6 @@
   "pii_cmd_text_not_restored": "  Não restaurado: {path} ({reason})",
   "pii_gc_text_backup": "  pii-fix  {workspace}/{id}  {bytes} bytes",
   "pii_gc_text_pending": "{count, plural, one {# original vencido do pii fix seria apagado} other {# originais vencidos do pii fix seriam apagados}} ({bytes} bytes).",
-  "pii_gc_text_removed": "{count, plural, one {# original vencido do pii fix apagado} other {# originais vencidos do pii fix apagados}} ({bytes} bytes)."
+  "pii_gc_text_removed": "{count, plural, one {# original vencido do pii fix apagado} other {# originais vencidos do pii fix apagados}} ({bytes} bytes).",
+  "pii_cmd_missing_subcommand": "Falta o subcomando."
 }

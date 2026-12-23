@@ -239,3 +239,41 @@ test("'Preparar' for a tool JGates cannot prepare here says so plainly, with no 
     await expect(row.getByRole("link", { name: /^Como instalar/ })).toHaveCount(0);
   });
 });
+
+test("the two forms of the Options tab share tools.yml: each goes on after a save of the other, and an edit from outside is still a conflict", async ({ page }) => {
+  const prepare = (fixture: Fixture) => fs.appendFileSync(path.join(fixture.dir, ".jgates", "tools.yml"), "  zap:\n    adapter: zap\n    capabilities: [dast]\n    required: false\n");
+  await withServer(page, prepare, async ({ fixture }) => {
+    const file = path.join(fixture.dir, ".jgates", "tools.yml");
+    await page.goto(`${base(page)}#/tools/zap`);
+    const form = page.getByTestId("settings-form");
+    const target = form.getByLabel(/^URL do alvo/);
+    await expect(target).toBeVisible({ timeout: 30_000 });
+    const keys = page.getByTestId("tool-settings").getByTestId("derived-form");
+    const required = keys.locator('[data-field="tools.zap.required"] [role="switch"]');
+    await expect(required).toHaveAttribute("aria-checked", "false");
+
+    // A switch below, with a target typed above and not saved: the text stays, and its save is not a conflict.
+    await target.fill("http://localhost:8000");
+    await required.click();
+    await expect(keys.getByTestId("df-undo")).toHaveAttribute("data-state", "saved");
+    await expect(target).toHaveValue("http://localhost:8000");
+    const revision = (await keys.getAttribute("data-revision")) as string;
+    await form.getByRole("button", { name: "Salvar" }).click();
+    await expect(page.getByTestId("rtf-saved")).toBeVisible();
+    expect(tools(fixture).tools.zap).toMatchObject({ required: true, target: "http://localhost:8000" });
+
+    // The other order: the form below read the file again after the save above.
+    await expect(keys).not.toHaveAttribute("data-revision", revision);
+    await required.click();
+    await expect.poll(() => tools(fixture).tools.zap.required).toBe(false);
+    await expect(required).toHaveAttribute("aria-checked", "false");
+
+    // Someone else changes the target in the file: the save is refused, and what is typed stays.
+    await target.fill("http://localhost:9000");
+    fs.writeFileSync(file, fs.readFileSync(file, "utf8").replace("http://localhost:8000", "http://localhost:7000"));
+    await form.getByRole("button", { name: "Salvar" }).click();
+    await expect(form.getByText("O arquivo mudou desde que este formulário foi aberto.")).toBeVisible();
+    await expect(target).toHaveValue("http://localhost:9000");
+    expect(tools(fixture).tools.zap.target).toBe("http://localhost:7000");
+  });
+});

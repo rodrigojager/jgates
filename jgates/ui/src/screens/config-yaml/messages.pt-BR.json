@@ -40,7 +40,6 @@
   "cfy_missing_tag": "Não criado",
   "cfy_missing_file": "{file} ainda não existe. Crie-o a partir do modelo para editá-lo aqui.",
   "cfy_created": "{file} criado.",
-  "cfy_checking": "Checando a estrutura...",
   "cfy_save_anyway_hint": "O arquivo tem problemas. Corrija-os, ou salve mesmo assim sabendo que o plano deixará de ser aprovável.",
   "cfy_at_missing": "A chave {path} ainda não está neste arquivo; o cursor está na seção mais próxima."
 }

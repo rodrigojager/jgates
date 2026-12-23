@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { api } from "../../api";
 import { ErrorNotice, Pill } from "../../components/common";
 import { Icon } from "../../components/icons";
+import { formatDate } from "../../components/format";
 import { t } from "../../i18n";
 import { useShell } from "../../app/shell-context";
 
@@ -71,7 +72,7 @@ function Row({ w, busy, locked, onRemove }: { w: WaiverRow; busy: boolean; locke
             {place(w)}
           </code>
         ) : null}
-        {w.state === "expired" ? <Pill tone="gold">{t("wvr_expired", { date: w.expires ?? "" })}</Pill> : null}
+        {w.state === "expired" ? <Pill tone="gold">{t("wvr_expired", { date: formatDate(w.expires) })}</Pill> : null}
         {w.state === "stale" ? <Pill tone="gold">{t("wvr_stale")}</Pill> : null}
         {!applies ? <Pill>{t("wvr_not_applying")}</Pill> : null}
       </div>
@@ -81,7 +82,7 @@ function Row({ w, busy, locked, onRemove }: { w: WaiverRow; busy: boolean; locke
         </p>
       ) : null}
       <p className="small muted capst-sub" data-testid="waiver-meta">
-        {w.expires && w.state !== "expired" ? `${t("wvr_until", { date: w.expires })} · ` : ""}
+        {w.expires && w.state !== "expired" ? `${t("wvr_until", { date: formatDate(w.expires) })} · ` : ""}
         <span data-testid="waiver-matched">{w.matched === null ? t("wvr_matched_unknown") : w.matched ? t("wvr_matched", { count: w.matchedFindings }) : t("wvr_unmatched")}</span>
       </p>
       <div className="capst-action">

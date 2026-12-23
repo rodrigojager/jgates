@@ -5,12 +5,20 @@ import type { CommandContext } from "./command.js";
 import { loadCommands, defaultCommandsDir } from "./loader.js";
 import { cliLocale } from "./locale.js";
 import { EXIT_INTERNAL, EXIT_USAGE, reportError, writeJson, type Sink } from "./output.js";
-import { readBuild, readVersion } from "./version.js";
+import { readVersion } from "./version.js";
+import { buildIdentity } from "../core/build-identity/index.js";
 
 const sink: Sink = {
   stdout: (text) => void process.stdout.write(text),
   stderr: (text) => void process.stderr.write(text),
 };
+
+// The reader of the output may leave early (`jgates ... | head`): what is left to write is dropped, the work goes on.
+for (const stream of [process.stdout, process.stderr]) {
+  stream.on("error", (error: NodeJS.ErrnoException) => {
+    if (error.code !== "EPIPE") throw error;
+  });
+}
 
 export async function main(argv: string[]): Promise<number> {
   let json: boolean | undefined;
@@ -37,7 +45,7 @@ export async function main(argv: string[]): Promise<number> {
     }
     if (parsed.options.version) {
       // The build goes to stderr (and into the JSON): stdout stays "jgates <version>" for scripts that read it.
-      const build = readBuild();
+      const build = buildIdentity();
       if (json) writeJson(sink, { schemaVersion: 1, status: "OK", version, build });
       else {
         sink.stdout(`jgates ${version}\n`);

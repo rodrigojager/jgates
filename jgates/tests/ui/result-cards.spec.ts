@@ -17,7 +17,7 @@ const RUN_ID = "run_20261112T100000Z_aaaaaaaa";
 /** Name, tool, state and findings of the five checks (the same order as the stages of the stored run). */
 const CHECKS = [
   { id: "ruff#lint", label: "Ruff", tool: "ruff", state: "completed", card: "passed", findings: 0, durationMs: 1200, duration: "1,2 s" },
-  { id: "mypy#types", label: "Mypy", tool: "mypy", state: "completed", card: "failed", findings: 2, durationMs: 3400, duration: "3,4 s" },
+  { id: "mypy#types", label: "Mypy", tool: "mypy", state: "completed", card: "failed", findings: 2, durationMs: 59_960, duration: "1 min 0 s" },
   { id: "pytest#unit", label: "pytest", tool: "pytest", state: "error", card: "incomplete", findings: 0, durationMs: 800, duration: "800 ms" },
   { id: "codeql#sast", label: "CodeQL", tool: "codeql", state: "blocked", card: "blocked", findings: 0 },
   { id: "cargo#audit", label: "cargo audit", tool: "cargo-audit", state: "not_applicable", card: "not_applicable", findings: 0 },
@@ -183,7 +183,7 @@ for (const language of ["pt-BR", "en"] as const) {
         await expect(card).toContainText(words[c.card]);
         await expect(card.getByTestId("check-tool")).toHaveText(c.tool);
         await expect(card.getByTestId("check-findings")).toContainText(String(c.findings));
-        if ("duration" in c) await expect(card.getByTestId("check-duration")).toContainText(c.duration);
+        if ("duration" in c) await expect(card.getByTestId("check-duration")).toContainText(language === "en" ? c.duration.replace(",", ".") : c.duration);
         const pill = card.locator(".pill").first();
         await expect(pill.locator("svg")).toHaveCount(1);
         icons.add(await pill.locator("svg").innerHTML());
@@ -270,13 +270,19 @@ for (const language of ["pt-BR", "en"] as const) {
         await expect(card).toHaveAttribute("aria-pressed", "true");
         await expect(cards).toHaveCount(CHECKS.filter((c) => ids.includes(c.id)).length);
         await expect(findings).toHaveCount(inDomain.length);
+        // The checks behind the category are open exactly while it is the filter.
+        const behind = strip.locator(".quality-mascot-evidence");
+        await expect(behind).toHaveCount(1);
         await press(page, card);
+        await expect(behind).toHaveCount(0);
         await expect(card).toHaveAttribute("aria-pressed", "false");
         await expect(cards).toHaveCount(CHECKS.length);
         await press(page, card);
         await expect(cards).toHaveCount(CHECKS.filter((c) => ids.includes(c.id)).length);
         await press(page, page.getByRole("button", { name: language === "en" ? "Clear filter" : "Limpar filtro" }));
         await expect(cards).toHaveCount(CHECKS.length);
+        await expect(behind).toHaveCount(0);
+        await expect(card).toHaveAttribute("aria-expanded", "false");
       }
 
       // What to do now is in the verdict: the agent copy (the main action), the exports and the run folder as icons,

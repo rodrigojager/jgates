@@ -80,7 +80,7 @@ Tools with their own configuration (ESLint, Vitest, pytest, Import Linter, depen
 
 ## Generic command
 
-For a check without an adapter (a team script, `go test`, `cargo test`), the `generic-command` adapter runs an explicit command, without a shell. It earns no credit just for running: it must **declare its effects** and an **evidence contract** that says what the result proves. Without declared effects the plan is not approvable.
+For a check without an adapter (a team script, for example), the `generic-command` adapter runs an explicit command, without a shell. It earns no credit just for running: it must **declare its effects** and an **evidence contract** that says what the result proves. Without declared effects the plan is not approvable.
 
 It is declared in a project template, in `.jgates/templates/api-unittest.yml`:
 

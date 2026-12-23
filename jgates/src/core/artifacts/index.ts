@@ -71,6 +71,19 @@ function runPath(home: string, workspaceId: string, runId: string): string {
   return path.join(workspaceDir(home, workspaceId), "runs", runId);
 }
 
+/** The folder of a run of the workspace (or of a workspace relinked into it); null when no run has that ID. */
+export function findRunDir(home: string, workspaceId: string, runId: string): string | null {
+  for (const id of workspaceLineage(home, workspaceId)) {
+    const dir = runPath(home, id, runId);
+    try {
+      if (fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return dir;
+    } catch {
+      // An unavailable folder at one workspace path must not hide runs at the other paths.
+    }
+  }
+  return null;
+}
+
 export function dirBytes(dir: string): number {
   let total = 0;
   let entries: fs.Dirent[];

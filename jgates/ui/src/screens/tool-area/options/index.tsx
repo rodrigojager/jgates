@@ -8,6 +8,7 @@ import { DiffView } from "../../../components/DiffView";
 import { Icon } from "../../../components/icons";
 import { useReviewedSave } from "../../../components/reviewed-save";
 import { FormRenderer } from "../../../forms/FormRenderer";
+import { useFieldProblems } from "../../../forms/problems";
 import { ft } from "../../../forms/i18n";
 import { intentsOf, withPending, type FieldView, type FormIntent, type FormView, type Pending } from "../../../forms/model";
 import type { ToolTabMeta, ToolTabProps } from "../../../forms/tab";
@@ -70,6 +71,12 @@ interface FormRequest {
   intents: FormIntent[];
 }
 
+/** Whether two readings of a form say the same of every field it has (another key of the file can still differ). */
+const sameFields = (a: FormView, b: FormView): boolean => {
+  const said = (v: FormView) => JSON.stringify([v.available, v.editable, v.fields.map((f) => [f.id, f.state, f.value ?? null])]);
+  return said(a) === said(b);
+};
+
 const formPath = (instance: string, suffix = "") => `/api/forms/${encodeURIComponent(instance)}${suffix}`;
 const short = (revision: string | null | undefined) => (revision ? revision.slice(0, 12) : "-");
 
@@ -80,10 +87,18 @@ export default function OptionsTab(props: ToolTabProps) {
   // The keys of tools.<id> a settings form has fields for: every other key of the instance (the general ones, and those
   // written by hand that the form does not know, like the authentication of ZAP) is in the derived form below.
   const [overlay, setOverlay] = useState<ReadonlySet<string>>(new Set());
+  // A settings form and the derived form below write the same file: each reads it again after a write of the other.
+  const [formWrites, setFormWrites] = useState(0);
+  const [keyWrites, setKeyWrites] = useState(0);
   return (
     <div className="stack" data-testid="tool-options">
       <NativeOptions
         {...props}
+        keyWrites={keyWrites}
+        onWrite={() => {
+          setFormWrites((n) => n + 1);
+          props.onChanged?.();
+        }}
         onKind={(next, keys) => {
           setKind(next);
           setOverlay(keys ?? new Set());
@@ -95,14 +110,37 @@ export default function OptionsTab(props: ToolTabProps) {
             <h2 id="tool-settings-title">{kind === "instance" ? t("tools_settings_general") : t("tools_settings_title")}</h2>
             <p className="small">{t("tools_settings_lead", { tool: id })}</p>
           </div>
-          <DerivedForm key={id} source={{ instance: id }} headingLevel={3} {...(kind === "instance" ? { include: (f: DerivedField) => besideOverlay(f, overlay) } : {})} />
+          <DerivedForm
+            key={id}
+            source={{ instance: id }}
+            headingLevel={3}
+            refreshKey={formWrites}
+            onWrite={() => {
+              setKeyWrites((n) => n + 1);
+              props.onChanged?.();
+            }}
+            {...(kind === "instance" ? { include: (f: DerivedField) => besideOverlay(f, overlay) } : {})}
+          />
         </section>
       ) : null}
     </div>
   );
 }
 
-function NativeOptions({ instance, active, openFile, onKind }: ToolTabProps & { onKind: (kind: "documents" | "instance" | "none", overlay?: ReadonlySet<string>) => void }) {
+function NativeOptions({
+  instance,
+  active,
+  openFile,
+  onKind,
+  keyWrites,
+  onWrite,
+}: ToolTabProps & {
+  onKind: (kind: "documents" | "instance" | "none", overlay?: ReadonlySet<string>) => void;
+  /** How many writes the derived form below made. */
+  keyWrites: number;
+  /** This form wrote its file, or found it changed. */
+  onWrite: () => void;
+}) {
   const id = instance.id as string;
   const [view, setView] = useState<FormView | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -118,22 +156,35 @@ function NativeOptions({ instance, active, openFile, onKind }: ToolTabProps & { 
   const [draft, setDraft] = useState<DraftView | null>(null);
   const pendingRef = useRef(pending);
   pendingRef.current = pending;
+  const viewRef = useRef(view);
+  viewRef.current = view;
+  // The reading whose answer counts: an older one that arrives later is dropped.
+  const reading = useRef(0);
+  // A settings form starts over with this number: after its own save, a reload, or a reading with other values.
+  const [settingsRound, setSettingsRound] = useState(0);
+  // The file is being read again after a write of the derived form: a save now would send the revision before it.
+  const [catchingUp, setCatchingUp] = useState(false);
+  const problems = useFieldProblems();
   // Settings forms: the fields a "not applicable here" action named (#/tools/<id>?focus=target), and the saved notice
   // kept across the reload that follows a save.
   const [focus] = useState(() => (currentQuery().get("focus") ?? "").split(",").map((s) => s.trim()).filter(Boolean));
   const [settingsSaved, setSettingsSaved] = useState(false);
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (startOver = false) => {
+    const mine = ++reading.current;
     setLoading(true);
     setError(null);
     try {
       const r = await api<{ form: FormView }>("GET", formPath(id));
+      if (mine !== reading.current) return;
+      if (startOver || !viewRef.current || !sameFields(viewRef.current, r.form)) setSettingsRound((n) => n + 1);
       setView(r.form);
       setPending(new Map());
       const scope = (r.form as unknown as SettingsView).scope === "instance" ? "instance" : "documents";
       onKind(scope, scope === "instance" ? new Set(r.form.fields.map((f) => String(f.path[0]))) : undefined);
       setDraft(await fetchDraft(id, r.form.binding, null).catch(() => null));
     } catch (e) {
+      if (mine !== reading.current) return;
       if (e instanceof ApiError && NO_NATIVE_FORM.has(e.code)) {
         setView(null);
         onKind("none");
@@ -142,7 +193,7 @@ function NativeOptions({ instance, active, openFile, onKind }: ToolTabProps & { 
         onKind("none");
       }
     } finally {
-      setLoading(false);
+      if (mine === reading.current) setLoading(false);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id]);
@@ -152,6 +203,34 @@ function NativeOptions({ instance, active, openFile, onKind }: ToolTabProps & { 
     if (active && pendingRef.current.size === 0) void load();
   }, [active, load]);
 
+  // The derived form below wrote the file this settings form was read from: with the same values in its own fields, this
+  // form goes on from the new revision and keeps what is typed. When its fields changed too, someone else wrote them: the
+  // old revision stays, and the save is refused as a conflict.
+  useEffect(() => {
+    if (keyWrites === 0) return undefined;
+    const shown = viewRef.current;
+    if (!shown || (shown as unknown as SettingsView).scope !== "instance") {
+      // A form over the tool's own file: the write below may have named another file, or a first one. Typed changes stay.
+      if (pendingRef.current.size === 0) void load();
+      return undefined;
+    }
+    const mine = reading.current;
+    let live = true;
+    setCatchingUp(true);
+    api<{ form: FormView }>("GET", formPath(id))
+      .then(
+        (r) => {
+          if (live && mine === reading.current && viewRef.current && sameFields(viewRef.current, r.form)) setView(r.form);
+        },
+        () => undefined,
+      )
+      .finally(() => live && setCatchingUp(false));
+    return () => {
+      live = false;
+      setCatchingUp(false);
+    };
+  }, [keyWrites, id, load]);
+
   const intents = intentsOf(pending);
   const dirty = intents.length > 0;
   // The diff and the save share one snapshot of the request: Save sends the changes that produced the diff on screen
@@ -160,7 +239,7 @@ function NativeOptions({ instance, active, openFile, onKind }: ToolTabProps & { 
 
   async function startReview() {
     // With the diff already on screen (Ctrl+S inside its dialog) there is nothing new to ask for.
-    if (!view || !dirty || reviewed?.preview.changed) return;
+    if (!view || !dirty || problems.problem !== null || reviewed?.preview.changed) return;
     setBusy(true);
     setSaveError(null);
     setNotice(null);
@@ -191,6 +270,7 @@ function NativeOptions({ instance, active, openFile, onKind }: ToolTabProps & { 
       clear();
       setConflict(null);
       await load();
+      onWrite();
       setNotice(r.save.status === "saved" ? ft("saved", { revision: short(r.save.revision) }) : ft("unchanged"));
     } catch (e) {
       clear();
@@ -200,6 +280,11 @@ function NativeOptions({ instance, active, openFile, onKind }: ToolTabProps & { 
       setBusy(false);
     }
   }
+
+  /** "Reapply": the changes that met the conflict, over the revision the dialog shows. */
+  const reapply = () => {
+    if (conflict) void save({ expectedRevision: conflict.current.revision, intents: conflict.intents });
+  };
 
   function onPending(field: FieldView, next: Pending) {
     setNotice(null);
@@ -217,7 +302,7 @@ function NativeOptions({ instance, active, openFile, onKind }: ToolTabProps & { 
       </p>
     );
   }
-  if (error) return <ErrorNotice error={error} onRetry={load} />;
+  if (error) return <ErrorNotice error={error} onRetry={() => void load()} />;
   // A tool without a hand-written form: the derived settings form below is the tab.
   if (!view) return null;
 
@@ -239,14 +324,16 @@ function NativeOptions({ instance, active, openFile, onKind }: ToolTabProps & { 
     }
     return (
       <SettingsForm
-        key={view.revision ?? "none"}
+        key={settingsRound}
         view={settings}
         focus={focus}
         justSaved={settingsSaved}
+        waiting={catchingUp}
         keptBelow
         onSaved={(ok) => {
           setSettingsSaved(ok);
-          void load();
+          void load(true);
+          onWrite();
         }}
       />
     );
@@ -313,7 +400,7 @@ function NativeOptions({ instance, active, openFile, onKind }: ToolTabProps & { 
           </div>
         ) : null}
 
-        {view.available ? <FormRenderer view={view} pending={pending} query={query} readOnly={readOnly} onPending={onPending} openAt={openAt} /> : null}
+        {view.available ? <FormRenderer view={view} pending={pending} query={query} readOnly={readOnly} onPending={onPending} openAt={openAt} onProblem={problems.report} resetKey={problems.resetKey} /> : null}
 
         {notice ? (
           <div className="notice ok" role="status">
@@ -321,16 +408,25 @@ function NativeOptions({ instance, active, openFile, onKind }: ToolTabProps & { 
             <p>{notice}</p>
           </div>
         ) : null}
-        {saveError ? <ErrorNotice error={saveError} onRetry={saveError instanceof SessionLostError ? startReview : undefined} /> : null}
+        {saveError && !conflict ? <ErrorNotice error={saveError} onRetry={saveError instanceof SessionLostError ? startReview : undefined} /> : null}
 
         {view.available ? (
           <div className="edit-bar" role="region" aria-label={ft("review")}>
             <span className="small">{dirty ? ft(intents.length === 1 ? "pending_count_one" : "pending_count", { count: intents.length }) : ft("pending_none")}</span>
             <div className="row wrap">
-              <button type="button" className="btn" disabled={!dirty || busy} title={!dirty ? ft("nothing_to_save") : undefined} onClick={() => setPending(new Map())}>
+              <button
+                type="button"
+                className="btn"
+                disabled={(!dirty && problems.problem === null) || busy}
+                title={!dirty && problems.problem === null ? ft("nothing_to_save") : undefined}
+                onClick={() => {
+                  setPending(new Map());
+                  problems.reset();
+                }}
+              >
                 {ft("discard")}
               </button>
-              <button type="button" className="btn primary" disabled={!dirty || busy || readOnly} title={readOnly ? ft("read_only") : !dirty ? ft("nothing_to_save") : undefined} onClick={startReview}>
+              <button type="button" className="btn primary" disabled={!dirty || busy || readOnly || problems.problem !== null} title={readOnly ? ft("read_only") : !dirty ? ft("nothing_to_save") : (problems.problem ?? undefined)} onClick={startReview}>
                 <Icon name="check" />
                 {ft("review")}
               </button>
@@ -368,7 +464,7 @@ function NativeOptions({ instance, active, openFile, onKind }: ToolTabProps & { 
       </aside>
 
       {reviewed?.preview.changed ? (
-        <Dialog title={ft("diff_title")} onClose={clear} wide>
+        <Dialog title={ft("diff_title")} keepOpen={busy} onClose={() => { if (!busy) clear(); }} wide>
           <p className="small">{fileLabel}</p>
           <DiffView diff={reviewed.preview.diff} />
           <div className="row wrap">
@@ -376,7 +472,7 @@ function NativeOptions({ instance, active, openFile, onKind }: ToolTabProps & { 
               {busy ? <Spinner /> : null}
               {busy ? ft("saving") : ft("save")}
             </button>
-            <button type="button" className="btn" onClick={clear}>
+            <button type="button" className="btn" disabled={busy} onClick={clear}>
               {ft("back")}
             </button>
           </div>
@@ -384,7 +480,7 @@ function NativeOptions({ instance, active, openFile, onKind }: ToolTabProps & { 
       ) : null}
 
       {conflict ? (
-        <Dialog title={ft("conflict_title")} onClose={() => setConflict(null)} wide>
+        <Dialog title={ft("conflict_title")} keepOpen={busy} onClose={() => { if (!busy) setConflict(null); }} wide>
           <div className="notice warn" role="alert">
             <Icon name="alert" />
             <p>{ft("conflict_lead")}</p>
@@ -400,9 +496,10 @@ function NativeOptions({ instance, active, openFile, onKind }: ToolTabProps & { 
           ) : (
             <p className="small">{ft("conflict_rebase_failed", { message: conflict.rebased.message })}</p>
           )}
+          {saveError ? <ErrorNotice error={saveError} onRetry={saveError instanceof SessionLostError ? reapply : undefined} /> : null}
           <div className="row wrap">
             {conflict.rebased.ok ? (
-              <button type="button" className="btn primary" disabled={busy} onClick={() => save({ expectedRevision: conflict.current.revision, intents: conflict.intents })}>
+              <button type="button" className="btn primary" disabled={busy} onClick={reapply}>
                 {ft("conflict_reapply")}
               </button>
             ) : null}

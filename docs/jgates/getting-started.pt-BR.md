@@ -10,7 +10,7 @@ Esta página vai do zero até a primeira validação. As outras páginas desta p
 
 - Node 22 ou mais novo e Git, para rodar o próprio JGates.
 - Um motor de contêineres compatível com o Docker, rodando num sistema `linux/amd64`. Docker Desktop, Rancher Desktop, Podman Desktop ou o Docker Engine no Linux funcionam. O Docker Desktop tem termos de licença próprios, que dependem de quem o usa e de como; leia-os no site da Docker, ou escolha uma das alternativas. Para usar outro executável que não seja `docker`, escolha-o no passo Docker da configuração guiada (Docker, Podman ou outro executável; fica gravado nas preferências) ou defina `JGATES_CONTAINER_RUNTIME`, que vale acima da escolha gravada.
-- Memória para o motor: 4 GB ou mais é o recomendado (um passo pede 4 GB e 2 CPUs por padrão), e espaço em disco para a imagem de ferramentas: cerca de 5 GB para baixar e uns 13 GB descompactada.
+- Memória para o motor: o recomendado são 8 GB (um passo pede 4 GB e 2 CPUs por padrão), e espaço em disco para a imagem de ferramentas: cerca de 5 GB para baixar e uns 13 GB descompactada.
 - Mais nada. Nenhum scanner, linter, executor de testes ou runtime de linguagem do projeto é instalado na sua máquina: tudo vem na imagem de ferramentas.
 
 No Windows, o Docker Desktop precisa do WSL 2; veja [problemas comuns](troubleshooting.pt-BR.md#windows-e-wsl). O Linux é o sistema testado; o fluxo do primeiro uso também foi conferido à mão no Windows 10 (veja [limitações](limitations.pt-BR.md)), e o macOS não foi testado num Mac real.
@@ -79,7 +79,7 @@ Uma receita que instala o Docker é mostrada com o comando do sistema (`apt-get`
 Na interface (`jgates ui`), um projeto que ainda não terminou de ser configurado abre a **Configuração guiada** (`#/setup`) sozinha. Ela tem seis passos e cada um mostra o comando equivalente:
 
 1. **Docker**: o mascote médico examina a máquina e mostra o que o JGates precisa com os valores medidos (motor, memória, disco livre, CPUs; abaixo do recomendado é só um aviso), e a escolha do executável do motor (Docker, Podman ou outro executável, testado e gravado nas preferências). Quando o motor falta ou está parado, mostra os comandos para instalar ou iniciar (nada roda sem você). Confere de novo a cada 3 segundos enquanto a página está aberta.
-2. **Ferramentas**: lista o que vai ser baixado (a imagem de ferramentas com versão, tamanho e as ferramentas que traz, e os quatro bancos de dados de segurança) e baixa, com progresso, velocidade e tempo restante. O download continua em segundo plano, então você pode seguir para os próximos passos; se o servidor reiniciar, baixe de novo e o que já chegou é reaproveitado.
+2. **Ferramentas**: lista o que vai ser baixado (a imagem de ferramentas com versão, tamanho e as ferramentas que traz, e os seis bancos de dados de segurança) e baixa, com progresso, velocidade e tempo restante. O download continua em segundo plano, então você pode seguir para os próximos passos; se o servidor reiniciar, baixe de novo e o que já chegou é reaproveitado.
 3. **Projeto**: descreve em palavras cada componente que a descoberta achou (linguagem, framework, gerenciador de pacotes, versão da linguagem, lockfile, com as evidências) e pergunta só sobre o que é ambíguo; **Declarar componente** funciona dentro do assistente. Também oferece os [serviços](services.pt-BR.md) do compose do projeto.
 4. **Perfil**: Essencial, Equilibrado ou Rigoroso, com o editor de perfil dentro do passo: ligue e desligue capacidades e ferramentas e crie um perfil novo sem sair do assistente, num rascunho que só vira arquivo quando você confirma. O Rigoroso liga tudo o que tem ferramenta para este projeto; o que não se aplica aparece com o motivo e nunca bloqueia.
 5. **Dependências**: mostra, por unidade, o gerenciador, o lockfile, o que é instalado, o volume e a rede, e prepara as dependências em volumes (a primeira vez leva alguns minutos).
@@ -139,7 +139,7 @@ Os scanners de vulnerabilidades rodam sem rede, então as bases ficam no volume 
 jgates tools update-data
 ```
 
-Ele atualiza as bases do Trivy, do OSV, do Go e do RustSec e registra quando cada uma foi buscada; o resultado também registra. Uma base mais velha que o limite (7 dias por padrão, `execution.dataMaxAgeDays` no `jgates.yml`) deixa as verificações que a usam `incomplete` com `DATA_STALE`, e uma nunca baixada com `DATA_MISSING`: uma varredura com dados velhos ou sem dados nunca é dada como limpa. A política de uma execução governada pode exigir um limite menor. O `jgates setup` já as baixa, e o `jgates status` mostra a idade de cada uma. O espelho do OSV cobre só npm, PyPI, Go, crates.io e NuGet.
+Ele atualiza as bases do Trivy, do OSV, do Go, do RustSec, do Grype e do Kubescape e registra quando cada uma foi buscada; o resultado também registra. Uma base mais velha que o limite (7 dias por padrão, `execution.dataMaxAgeDays` no `jgates.yml`) deixa as verificações que a usam `incomplete` com `DATA_STALE`, e uma nunca baixada com `DATA_MISSING`: uma varredura com dados velhos ou sem dados nunca é dada como limpa. A política de uma execução governada pode exigir um limite menor. O `jgates setup` já as baixa, e o `jgates status` mostra a idade de cada uma. O espelho do OSV cobre só npm, PyPI, Go, crates.io e NuGet.
 
 ### CodeQL
 

@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+A review of the whole project for defects of any size: command line, panel, local server, documentation. No command, route or file changed its name.
+
+### Fixed
+
+- **After an update, `jgates ui` could keep using the old server.** A build was recognized only by its folder and the panel's `index.html`, so an update that changed only the server reused the process already running. The identity now covers every file of the build.
+- **A project moved and linked again lost part of its history.** Runs and reviews made before the move were listed, but opening their result, mascots, sequence or proposed tests answered "not found". Every lookup of a run now follows the previous ids of the project.
+- **Cancelling a queue of AI reviews did nothing from the second review on,** and a stuck process was not always stopped. The queue's process is found whichever review it is on, and a queue that already went on is left alone. `jgates regressions validate`, `check-patch` and `incorporate` stop cleanly on Ctrl+C with exit 130 and `CANCELLED`, as `run`, `ci` and `semantic` do.
+- **Edits lost or overwritten in the configuration screens.** Two forms of the same file (tool options, templates, providers and keys, project defaults, the project's scope, architecture) refused each other's save, or dropped what was typed when the other one saved. They now read the file again and keep what was typed; a change made by someone else is still refused, with a button to read the file again. A number that is not valid stops the save instead of saving the value before it.
+- A dialog that is saving no longer closes by Escape or Cancel, which hid the error of a save that failed. Closing the editor of an own tool with unsaved changes asks first. A file, test or profile answer that arrives after a newer one was asked for is dropped.
+- The run and review screens: durations, dates, numbers and sizes follow the language, a run whose server stopped answering says so in place of "running", the last AI review of Home updates while it runs, and the history of AI reviews stays readable on narrow screens.
+- The text selection of the YAML editor was invisible on the current line and too light in the dark theme. A removed line that starts with `--` was shown as a file header in a diff. A malformed address opens "not found" in place of a blank page. The Doctor follows a change of the reduced-motion preference at once.
+- Storage cleanup of more than about 215 runs was refused as too large.
+- Command line: an extra argument is refused (`UNEXPECTED_ARGUMENT`, exit 3) where it was ignored, which matters for `baseline clear <something>`; a group called without its subcommand says which ones exist (`MISSING_SUBCOMMAND`); a failed `jgates update` answers `INSTALL_FAILED`, exit 4; `report --format text --json` answers JSON; `semantic compare --format` refuses an unknown format; a missing `jgates.yml` suggests `jgates init`; output piped to a program that closes early no longer ends in a stack trace; the same sentence is not printed as both the message and the fix.
+- Messages that showed their key, were in the other language or had the wrong plural, in both languages. The keys of the derived configuration forms have names in Portuguese and English.
+- Documentation, in both languages: the local databases are six, the recommended memory is 8 GB, and menu names, the checks with an adapter, the smoke with a real provider, the methods that run tests and the `semantic-gate` keys say what the product does today.
+
+### Removed
+
+- 99 interface messages in each language that no screen used.
+
 ## 0.6.0 (2026-12-18)
 
 ### Added

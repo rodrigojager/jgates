@@ -21,6 +21,8 @@ export const command: CommandModule = {
   run(ctx: CommandContext) {
     const sub = ctx.args[0] ?? "show";
     if (!SUBCOMMANDS.includes(sub)) return reportError(ctx, ctx.json, "UNKNOWN_SUBCOMMAND", t("baseline_unknown_subcommand", { name: sub }), t("baseline_unknown_subcommand_fix"), EXIT_USAGE);
+    const extra = ctx.args[sub === "set" || sub === "compare" ? 2 : 1];
+    if (extra !== undefined) return reportError(ctx, ctx.json, "UNEXPECTED_ARGUMENT", t("baseline_unexpected_argument", { name: extra }), t("baseline_unknown_subcommand_fix"), EXIT_USAGE);
     const cwdOption = ctx.options.cwd;
     const dir = path.resolve(typeof cwdOption === "string" ? cwdOption : process.cwd());
     if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return reportError(ctx, ctx.json, "BAD_CWD", t("baseline_bad_cwd", { path: dir }), t("baseline_bad_cwd_fix"), EXIT_USAGE);

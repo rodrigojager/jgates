@@ -165,6 +165,8 @@ function Opened({ list, entry, target, onChanged, beforeLeave, navigating }: {
 }) {
   const toast = useToast();
   const [loadTick, setLoadTick] = useState(0);
+  // The editor starts over only when another text comes in: after a save the cursor stays where the person was typing.
+  const [round, setRound] = useState(0);
   const query = `file=${encodeURIComponent(entry.file)}${target.path ? `&path=${encodeURIComponent(target.path)}` : ""}`;
   const opened = useAsync<Opened>(() => openDocument(entry.file, query), `yaml:${query}:${loadTick}`);
   const [text, setText] = useState<string | null>(null);
@@ -192,7 +194,9 @@ function Opened({ list, entry, target, onChanged, beforeLeave, navigating }: {
     if (!d) return;
     setSaved(d.text);
     setBaseRevision(d.draft ? d.draft.baseRevision : d.revision);
-    setText(d.draft ? d.draft.text : d.text);
+    const next = d.draft ? d.draft.text : d.text;
+    if (next !== text) setRound((n) => n + 1);
+    setText(next);
     setRecovered(d.draft);
     setDraftError(d.draftPersistenceError ?? null);
     setSaveDiagnostics(null);
@@ -202,6 +206,8 @@ function Opened({ list, entry, target, onChanged, beforeLeave, navigating }: {
     setCheckTick((n) => n + 1);
     setConflict(false);
     setError(null);
+    // The text on screen is only compared with the one that arrives.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [opened.data, clear]);
 
   // A pause after the last key checks this text and compares it with one disk revision.
@@ -427,7 +433,7 @@ function Opened({ list, entry, target, onChanged, beforeLeave, navigating }: {
       })} /> : null}
 
       <Editor
-        key={`${entry.file}:${loadTick}:${opened.data.revision}`}
+        key={`${entry.file}:${round}`}
         value={text}
         format="yaml"
         readOnly={governed || locked}

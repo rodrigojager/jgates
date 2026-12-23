@@ -66,7 +66,7 @@
   "semrun_validation_mode_generate": "Configuração: só gerar",
   "semrun_validation_mode_validate": "Configuração: gerar e validar",
   "semrun_validation_mode_compare": "Configuração: gerar e comparar",
-  "semrun_validation_counts": "{selected} selecionados para rodar, {skipped} deixados de fora",
+  "semrun_validation_counts": "{selected, plural, one {# selecionado} other {# selecionados}} para rodar, {skipped, plural, one {# deixado} other {# deixados}} de fora",
   "semrun_validation_none_mode": "Nenhum teste proposto roda com esta configuração. Para rodá-los, escolha \"Gerar e validar\" nas escolhas da próxima revisão.",
   "semrun_validation_none_eligible": "Nenhum dos testes propostos pôde rodar. Abra a página de resultados para ver por que cada um ficou de fora, ou escolha o rigor Profundo para rodar todos os elegíveis.",
   "semrun_validation_role_target": "no alvo revisado",
@@ -80,7 +80,7 @@
   "semrun_validation_outcome_not_run": "Não rodou",
   "semrun_validation_retry_hint": "Um teste que não chegou a um veredito pode ser pedido de novo com `jgates regressions validate <referência>`; se os arquivos revisados mudaram, rode a revisão de novo.",
   "semrun_validation_running": "Rodando os testes selecionados: {done} registrados até agora.",
-  "semrun_validation_ended": "{attempts} tentativas registradas: {executed} rodaram, {skipped} puladas.",
+  "semrun_validation_ended": "{attempts, plural, one {# tentativa registrada} other {# tentativas registradas}}: {executed, plural, one {# rodou} other {# rodaram}}, {skipped, plural, one {# pulada} other {# puladas}}.",
   "semrun_validation_broken": "A etapa de validação parou com um erro ({reason}). O resultado da revisão não é afetado; peça um teste de novo com `jgates regressions validate <referência>`.",
   "semrun_validation_note": "Estes resultados são evidência sobre cada teste. Nunca mudam o veredito da revisão."
 }

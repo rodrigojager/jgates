@@ -376,7 +376,7 @@
   "vrev_seq_rigor_deep": "Profundo",
   "vrev_seq_budget": "Orçamento",
   "vrev_seq_budget_none": "O limite das configurações da revisão por IA",
-  "vrev_seq_budget_calls": "Até {calls} chamadas ao modelo",
+  "vrev_seq_budget_calls": "Até {calls, plural, one {# chamada} other {# chamadas}} ao modelo",
   "vrev_seq_budget_calls_each": "Até {total} chamadas ao modelo ({calls} por método, {methods} métodos)",
   "vrev_seq_budget_tokens": "até {tokens} tokens",
   "vrev_seq_purpose": "Finalidade",

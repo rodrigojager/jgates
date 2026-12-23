@@ -32,7 +32,7 @@
             "type": "boolean"
           },
           "tier": {
-            "description": "Which profile runs the instance by default (ADR-0022): core (absent), main (from Balanced up) or extended (Strict). A tool:<id> entry switches it on under any profile.",
+            "description": "Which profile runs the instance by default: core (absent), main (from Balanced up) or extended (Strict). A tool:<id> entry switches it on under any profile.",
             "enum": [
               "core",
               "main",

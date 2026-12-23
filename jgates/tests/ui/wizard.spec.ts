@@ -2,7 +2,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import fs from "node:fs";
 import path from "node:path";
-import { REPO, createFixture, pageGet, startServer, wizardFixture, type Fixture } from "./support";
+import { REPO, createFixture, openApp, pageGet, startServer, wizardFixture, type Fixture } from "./support";
 
 // The first-run wizard walked with the keyboard only (Tab to reach a control, Enter or the arrow keys to use it), on a
 // fresh project with the fake container engine: in Portuguese at desktop width, and in English at 375 px, where no step
@@ -493,6 +493,43 @@ test("step 1: the doctor follows the machine check (checking, needs you, ok, err
     await expect(runtime).toContainText("JGATES_CONTAINER_RUNTIME");
   } finally {
     await page.unrouteAll({ behavior: "ignoreErrors" });
+    await server.stop();
+    fixture.cleanup();
+  }
+});
+
+test("step 4: a profile the server refuses keeps its error on screen and the radio goes back to the one the draft holds", async ({ page }) => {
+  const fixture = wizardFixture("pt-BR");
+  const server = await startServer(fixture);
+  try {
+    const workspace = path.join(fixture.home, "workspaces", server.info.workspace.id);
+    fs.mkdirSync(workspace, { recursive: true });
+    fs.writeFileSync(path.join(workspace, "setup.json"), JSON.stringify({ schemaVersion: 1, step: "profile", done: ["docker", "tools", "project"] }));
+    const base = await openApp(page, server);
+    await page.goto(`${base}#/setup`);
+    const step = page.getByTestId("wizard-step-profile");
+    const minimal = step.locator('[data-profile="minimal"]').getByRole("radio");
+    // The tools image is not here: the draft starts on the standard profile.
+    const standard = step.locator('[data-profile="standard"]').getByRole("radio");
+    await expect(standard).toBeChecked({ timeout: 30_000 });
+
+    await page.route("**/api/setup/profile/choice", (route) => route.fulfill({ status: 500, json: { status: "ERROR", code: "INTERNAL", message: "Falha simulada na escolha", fix: null } }));
+    const counted = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/setup/profiles");
+    await minimal.click();
+    await counted;
+    await expect(standard).toBeChecked();
+    await expect(minimal).not.toBeChecked();
+    await expect(step.getByText("Falha simulada na escolha")).toBeVisible();
+
+    // The next choice is accepted: the error leaves, and what is saved is the profile on screen.
+    await page.unroute("**/api/setup/profile/choice");
+    await minimal.click();
+    await expect(minimal).toBeChecked();
+    await expect(step.getByText("Falha simulada na escolha")).toHaveCount(0);
+    await step.getByRole("button", { name: PT.save }).click();
+    await expect(page.locator('[data-state="wizard"]').getByRole("heading", { level: 1 })).toHaveText(PT.title(5));
+    expect(fs.readFileSync(path.join(fixture.dir, "jgates.yml"), "utf8")).toMatch(/profile: minimal/);
+  } finally {
     await server.stop();
     fixture.cleanup();
   }

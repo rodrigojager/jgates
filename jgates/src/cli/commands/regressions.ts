@@ -6,6 +6,7 @@
 // the proposal inventory (core/semantic-evidence/sections/proposals), the projection a review result shows.
 import fs from "node:fs";
 import path from "node:path";
+import { EXIT_CANCELLED, withCancellation } from "../cancellation.js";
 import type { CommandContext, CommandModule } from "../command.js";
 import { EXIT_USAGE, reportError, writeJson } from "../output.js";
 import { translator } from "../../i18n/index.js";
@@ -40,6 +41,19 @@ function isDirectory(p: string): boolean {
     return false;
   }
 }
+
+/**
+ * What a command that runs the test of a proposal answers, or null when its user stopped it (Ctrl+C): the container is
+ * stopped, the copies of the source and the lock of the project are removed, and nothing is written in the project.
+ */
+async function cancellable<T>(work: (signal: AbortSignal) => Promise<T>, finished: (value: T) => boolean = () => false): Promise<T | null> {
+  return withCancellation(async (signal) => {
+    const value = await work(signal);
+    return signal.aborted && !finished(value) ? null : value;
+  });
+}
+
+const cancelled = (ctx: CommandContext): number => reportError(ctx, ctx.json, "CANCELLED", t("regressions_cancelled"), t("regressions_cancelled_fix"), EXIT_CANCELLED);
 
 /** The validation, its attempt (without the run it repeats) and the labels of the proposal derived from every attempt of it. */
 const validationView = (v: ValidationRecord, evidence: EvidenceLabels | null = null) => {
@@ -192,7 +206,8 @@ async function validateRequested(ctx: CommandContext, home: string, wsId: string
   const against = str(ctx, "against") ?? null;
   const view = readSemanticRun(home, wsId, listed.runId);
   const evidence = view ? evidenceContext(home, wsId, { kind: "run", id: listed.runId }, [view]) : null;
-  const result = await requestValidation({
+  const result = await cancellable((signal) => requestValidation({
+    signal,
     home,
     workspacePath,
     runDir: listed.runDir,
@@ -202,7 +217,8 @@ async function validateRequested(ctx: CommandContext, home: string, wsId: string
       const o = evidence?.occurrenceOf(r);
       return o ? { status: o.status, severity: o.severity } : null;
     },
-  });
+  }));
+  if (!result) return cancelled(ctx);
   if (!result.ok) {
     const key = result.code === "PROPOSAL_NOT_FOUND" ? "semval_api_not_found" : result.code === VALIDATION_REVISION_UNKNOWN ? "semval_api_revision_unknown" : "semval_api_refused";
     const params = { ref: listed.ref, revision: against ?? "-", reason: result.reason };
@@ -236,7 +252,8 @@ async function checkPatchRequested(ctx: CommandContext, home: string, workspaceP
   const before = str(ctx, "before");
   const after = str(ctx, "after") ?? null;
   if (!before) return reportError(ctx, ctx.json, "MISSING_BEFORE", tp("semev_patch_cli_missing_before"), tp("semev_patch_cli_missing_before_fix"), EXIT_USAGE);
-  const result = await checkPatch({ ref, before, after, home, workspacePath });
+  const result = await cancellable((signal) => checkPatch({ ref, before, after, home, workspacePath, signal }));
+  if (!result) return cancelled(ctx);
   if (!result.ok) {
     const key = result.code === PATCH_PROPOSAL_NOT_FOUND ? "semev_patch_api_not_found" : result.code === VALIDATION_REVISION_UNKNOWN ? "semev_patch_api_revision_unknown" : "semev_patch_api_refused";
     const params = { ref, reason: result.reason };
@@ -315,7 +332,8 @@ function recoveredText(ctx: CommandContext, recovered: AdoptionRecovery | null |
  */
 async function approveIncorporation(ctx: CommandContext, home: string, wsId: string, workspacePath: string, ref: string, base: Base): Promise<number> {
   const token = str(ctx, "token");
-  const result = await incorporateProposal({ workspacePath, home, workspaceId: wsId, ref, approve: ctx.options.approve === true, ...(token !== undefined ? { token } : {}) });
+  const result = await cancellable((signal) => incorporateProposal({ workspacePath, home, workspaceId: wsId, ref, approve: ctx.options.approve === true, signal, ...(token !== undefined ? { token } : {}) }), (r) => r.ok);
+  if (!result) return cancelled(ctx);
   if (!ctx.json) recoveredText(ctx, result.recovered);
   if (!result.ok) {
     const key = `adoption_refused_${result.code.toLowerCase()}`;

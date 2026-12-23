@@ -54,7 +54,7 @@
 .mascot-minis { display: inline-flex; gap: 8px; flex-wrap: wrap; }
 .mascot-mini { position: relative; display: inline-block; width: 38px; height: 38px; }
 .mascot-mini img { width: 100%; height: 100%; object-fit: contain; display: block; }
-.mascot-mini svg.icon { position: absolute; right: -5px; bottom: -3px; width: 16px; height: 16px; padding: 2.5px; border-radius: 50%; stroke-width: 2.4; color: #fff; background: var(--accent); border: 1.5px solid var(--surface); }
+.mascot-mini svg.icon { position: absolute; right: -5px; bottom: -3px; width: 16px; height: 16px; padding: 2.5px; border-radius: 50%; stroke-width: 2.4; color: var(--accent-ink); background: var(--accent); border: 1.5px solid var(--surface); }
 .mascot-mini[data-tone="warn"] svg.icon, .mascot-mini[data-tone="bad"] svg.icon { background: var(--red); }
 @media (max-width: 1050px) { .phase-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 520px) { .phase-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

@@ -18,5 +18,6 @@
   "report_unreadable_fix": "O run pode ter sido interrompido ou apagado pela retenção.",
   "report_write_failed": "Não foi possível gravar {path}: {reason}",
   "report_write_failed_fix": "Confira a pasta e as permissões.",
-  "report_written": "Relatório gravado em {path}"
+  "report_written": "Relatório gravado em {path}",
+  "report_unexpected_argument": "Argumento inesperado: {name}"
 }

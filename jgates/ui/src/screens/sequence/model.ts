@@ -6,6 +6,8 @@ export interface SequenceDto {
   sequenceId: string;
   lifecycle: "running" | "waiting" | "settled" | "interrupted";
   live?: boolean;
+  /** Someone asked the sequence to stop and it has not stopped yet. */
+  cancelRequested?: boolean;
   record: {
     status: string;
     selectedGates: Array<"quality" | "semantic">;

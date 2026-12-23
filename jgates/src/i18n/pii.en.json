@@ -86,5 +86,6 @@
   "pii_cmd_text_not_restored": "  Not restored: {path} ({reason})",
   "pii_gc_text_backup": "  pii-fix  {workspace}/{id}  {bytes} bytes",
   "pii_gc_text_pending": "{count, plural, one {# expired pii fix original} other {# expired pii fix originals}} would be deleted ({bytes} bytes).",
-  "pii_gc_text_removed": "{count, plural, one {# expired pii fix original} other {# expired pii fix originals}} deleted ({bytes} bytes)."
+  "pii_gc_text_removed": "{count, plural, one {# expired pii fix original} other {# expired pii fix originals}} deleted ({bytes} bytes).",
+  "pii_cmd_missing_subcommand": "Missing subcommand."
 }

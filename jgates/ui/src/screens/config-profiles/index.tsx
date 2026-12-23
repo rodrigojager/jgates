@@ -264,7 +264,7 @@ export default function ConfigProfilesScreen() {
         <h2 id="cfgp-defaults-title">{t("cfgp_defaults_title")}</h2>
         <p className="small muted">{t("cfgp_defaults_lead")}</p>
         <DerivedForm
-          key={`defaults:${writes}`}
+          refreshKey={writes}
           source={{ file: "jgates.yml" }}
           include={(f) => (f.path[0] === "selection" && f.path[1] !== "profile") || f.path[0] === "extends"}
           onWrite={reloadAfterForm}

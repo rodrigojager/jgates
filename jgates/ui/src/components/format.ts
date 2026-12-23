@@ -23,6 +23,30 @@ export function formatDateTime(iso: string | null | undefined): string {
   return Number.isNaN(date.getTime()) ? iso : date.toLocaleString(formatLocale(), { dateStyle: "short", timeStyle: "short" });
 }
 
+/** A calendar day ("2027-03-01", with no time) as "01/03/2027" in the language of the screen; anything else as it came. */
+export function formatDate(day: string | null | undefined): string {
+  if (!day) return "";
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(day) ? new Date(`${day}T00:00:00Z`) : null;
+  // The day has no time zone: read and written in UTC, so it is never the day before.
+  return !date || Number.isNaN(date.getTime()) ? day : date.toLocaleDateString(formatLocale(), { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC" });
+}
+
+/** A number with the separators of the language ("1.234,5"), with at most `maximumFractionDigits` decimals. */
+export function formatNumber(value: number, maximumFractionDigits = 0): string {
+  return new Intl.NumberFormat(formatLocale(), { maximumFractionDigits }).format(value);
+}
+
+/** How long something took: "800 ms", "1,2 s", "3 min 5 s"; nothing when it is not known. */
+export function formatDuration(ms: number | null | undefined): string {
+  if (ms === null || ms === undefined) return "";
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  // Rounded before the unit is chosen: 59.96 s is "1 min 0 s", never "60,0 s".
+  const tenths = Math.round(ms / 100) / 10;
+  if (tenths < 60) return `${new Intl.NumberFormat(formatLocale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(tenths)} s`;
+  const seconds = Math.round(ms / 1000);
+  return `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
+}
+
 /** The time of day of a moment in the local time zone. */
 export function formatTime(iso: string | number | Date): string {
   const date = new Date(iso);

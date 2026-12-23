@@ -1,12 +1,12 @@
 // The five phases of a run, in order: Sincronizar, Dependências, Serviços, Verificações, Encerrar serviços. Each shows
 // its state and its log block (the log the phase wrote into the run folder). Built from the run's events only, so a
 // replay from cursor 0 gives the same picture.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../../api";
 import { ErrorNotice, Pill, Spinner } from "../../components/common";
 import { Icon, type IconName } from "../../components/icons";
 import { t, tOr } from "../../i18n";
-import { formatDuration } from "../validations-result/ResultView";
+import { formatDuration } from "../../components/format";
 import "./step-log.css";
 import "./phases.css";
 
@@ -29,6 +29,11 @@ export interface PhaseView {
   details?: Record<string, unknown>;
 }
 
+/** A run that is over was stopped before its end: someone asked it to stop, or its process died without closing the run. */
+export function wasInterrupted(events: PhaseEvent[]): boolean {
+  return events.length > 0 && (events.some((e) => e.type === "cancel-requested") || !events.some((e) => e.type === "run-finished"));
+}
+
 /** The state of each phase from the events; `ended` says the run is over, so a phase that never started was not needed. */
 export function phasesFrom(events: PhaseEvent[], ended: boolean): PhaseView[] {
   const views = new Map<PhaseId, PhaseView>(PHASES.map((id) => [id, { id, state: "pending" }]));
@@ -48,11 +53,18 @@ export function phasesFrom(events: PhaseEvent[], ended: boolean): PhaseView[] {
     }
   }
   const checks = views.get("checks") as PhaseView;
-  const aborted = events.some((e) => e.type === "cancel-requested");
+  const asked = events.some((e) => e.type === "cancel-requested");
+  const aborted = ended && wasInterrupted(events);
   const failedPhase = PHASES.some((id) => id !== "checks" && views.get(id)?.state === "failed");
-  if (steps > 0) checks.state = ended ? "succeeded" : "running";
-  else if (ended) checks.state = aborted ? "cancelled" : failedPhase ? "failed" : "skipped";
-  if (ended) for (const view of views.values()) if (view.state === "pending") view.state = aborted ? "cancelled" : "skipped";
+  if (steps > 0) checks.state = !ended ? "running" : aborted ? "cancelled" : "succeeded";
+  else if (ended) checks.state = asked ? "cancelled" : failedPhase ? "failed" : aborted ? "cancelled" : "skipped";
+  if (ended) {
+    for (const view of views.values()) {
+      if (view.state === "pending") view.state = aborted ? "cancelled" : "skipped";
+      // Nothing runs after the end: a phase that never said how it ended was cut off.
+      else if (view.state === "running") view.state = "cancelled";
+    }
+  }
   return PHASES.map((id) => views.get(id) as PhaseView);
 }
 
@@ -75,7 +87,13 @@ function useFile(runId: string, name: string) {
   const [done, setDone] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const [loading, setLoading] = useState(false);
+  // One page at a time: a second press before the answer would read, and show, the same page twice.
+  const busy = useRef(false);
   async function more(from = next) {
+    if (busy.current) return;
+    busy.current = true;
+    setLoading(true);
     try {
       const r = await api("GET", `/api/results/${runId}/logs/${encodeURIComponent(name)}?offset=${from}`);
       setText((old) => (from === 0 ? r.text : old + r.text));
@@ -85,13 +103,16 @@ function useFile(runId: string, name: string) {
       setError(null);
     } catch (e) {
       setError(e);
+    } finally {
+      busy.current = false;
+      setLoading(false);
     }
   }
   useEffect(() => {
     void more(0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [runId, name]);
-  return { text, done, loaded, error, more };
+  return { text, done, loaded, loading, error, more };
 }
 
 function LogFile({ runId, name, label }: { runId: string; name: string; label: string }) {
@@ -106,7 +127,7 @@ function LogFile({ runId, name, label }: { runId: string; name: string; label: s
         </pre>
       ) : null}
       {file.loaded && !file.done ? (
-        <button type="button" className="btn" onClick={() => void file.more()}>
+        <button type="button" className="btn" disabled={file.loading} onClick={() => void file.more()}>
           {t("vrun_logs_more")}
         </button>
       ) : null}

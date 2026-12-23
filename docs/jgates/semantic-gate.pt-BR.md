@@ -34,6 +34,7 @@ O bloco aceita estas chaves:
 | `command` | O executável de um agente de linha de comando, quando não é o nome do comando do próprio agente no `PATH`. |
 | `costPerCall` | Quanto uma chamada custa para você; com ele, o resultado traz o custo total (chamadas vezes o valor). |
 | `enabled` | `false` desliga a revisão por IA sem apagar o resto. |
+| `defaults` | O padrão do projeto para cada [opção da revisão](#opções-da-revisão). |
 
 Uma chave desconhecida é um problema do bloco (estado `invalid`), e nenhuma revisão começa enquanto ele não for corrigido.
 
@@ -423,7 +424,7 @@ Ele também roda sem as suas instruções e sem as do projeto revisado: o Claude
 
 ## Limites
 
-- O smoke com um provider real ainda não foi feito; os testes usam um provider falso e não gastam tokens. Veja [limitações](limitations.pt-BR.md).
+- O smoke com um provider de API real ainda não foi feito; os agentes de linha de comando são conferidos com revisões reais, e os testes automáticos usam um provider falso e não gastam tokens. Veja [limitações](limitations.pt-BR.md).
 - O custo é seu: o orçamento de uma revisão limita as chamadas e os tokens dela, e `costPerCall`, quando informado, faz o resultado trazer o custo total (chamadas vezes o valor).
 - `SEMANTIC_DISABLED`: a revisão por IA está desligada no `jgates.yml`; ligue-a em Ferramentas (ou envie `"enable": true` ao salvar o provedor).
 - `SEMANTIC_CREDENTIAL_MISSING`: o provedor precisa da sua chave de API; defina-a em Provedores e chaves ou no ambiente.

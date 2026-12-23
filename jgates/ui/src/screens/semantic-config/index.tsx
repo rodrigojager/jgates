@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { api } from "../../api";
 import { ErrorNotice, Loading, Pill, useAsync } from "../../components/common";
+import { formatNumber } from "../../components/format";
 import { Icon } from "../../components/icons";
 import { ActionBar, IconButton, PageHeader } from "../../components/page";
 import { useToast } from "../../components/Toast";
 import { t } from "../../i18n";
 import type { ScreenMeta } from "../../registry";
-import { DEFAULT_CHOICES, readChoices, writeChoices, type RunChoices } from "../semantic-setup/choices";
+import { DEFAULT_CHOICES, problemsOf, readChoices, readScope, writeChoices, type RunChoices } from "../semantic-setup/choices";
 import { providerChoice, useSemanticInfo } from "../semantic-setup/provider-model";
 import { ProviderPicker } from "../semantic-setup/provider-step";
 import { RunChoicesForm, methodLabel, type SemanticOptions } from "./RunChoicesForm";
@@ -25,6 +26,9 @@ export default function SemanticConfigScreen() {
   const semantic = useSemanticInfo();
   const sem = semantic.data;
   const [picking, setPicking] = useState(false);
+
+  // A number the next review would refuse is not kept. What is reviewed (the scope) is not chosen on this screen.
+  const problems = problemsOf(choices, readScope()).filter((p) => p.startsWith("semsetup_problem_number_"));
 
   function keep() {
     writeChoices(choices);
@@ -76,7 +80,7 @@ export default function SemanticConfigScreen() {
               <dt>{t("semcfg_limits")}</dt>
               <dd>{data.settings.limits ? t("semcfg_limits_value", { calls: data.settings.limits.maxCalls, seconds: data.settings.limits.timeoutSeconds }) : "-"}</dd>
               <dt>{t("semcfg_cost")}</dt>
-              <dd>{data.settings.costPerCall !== null ? String(data.settings.costPerCall) : t("semres_usage_cost_unreported")}</dd>
+              <dd>{data.settings.costPerCall !== null ? formatNumber(data.settings.costPerCall, 6) : t("semres_usage_cost_unreported")}</dd>
             </dl>
             {data.settings.problems.length > 0 ? (
               <div className="notice error" role="alert">
@@ -133,6 +137,16 @@ export default function SemanticConfigScreen() {
               <dd data-testid="semcfg-modules">{kept.methods.length > 0 ? kept.methods.map((id) => methodLabel(data.catalog?.find((m) => m.id === id) ?? { id })).join(", ") : "-"}</dd>
             </dl>
             <RunChoicesForm options={data} choices={choices} onChange={setChoices} />
+            {problems.length > 0 ? (
+              <div className="notice warn" role="status" data-testid="semcfg-problems">
+                <Icon name="alert" />
+                <ul style={{ margin: 0, paddingLeft: 18 }}>
+                  {problems.map((p) => (
+                    <li key={p}>{t(p)}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
             <ActionBar
               secondary={
                 <button type="button" className="btn" onClick={() => setChoices(DEFAULT_CHOICES)}>
@@ -141,7 +155,7 @@ export default function SemanticConfigScreen() {
                 </button>
               }
               primary={
-                <button type="button" className="btn primary" onClick={keep} disabled={choices.methods.length === 0}>
+                <button type="button" className="btn primary" onClick={keep} disabled={choices.methods.length === 0 || problems.length > 0}>
                   <Icon name="check" />
                   {t("semcfg_keep")}
                 </button>

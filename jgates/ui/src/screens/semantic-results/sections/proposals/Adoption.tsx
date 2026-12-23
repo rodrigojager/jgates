@@ -132,8 +132,10 @@ function RecoveredNotice({ recovered }: { recovered: AdoptionRecovery | null | u
   );
 }
 
-// The project's adopted regressions, read once for every proposal of the screen and again after an adoption.
+// The project's adopted regressions, read once for every proposal of the screen and again after an adoption or when the
+// screen is opened again (a Quality run, or the terminal, may have changed them since).
 let adoptedRequest: Promise<AdoptedRegressions> | null = null;
+let adoptedReaders = 0;
 const loadAdopted = (fresh = false): Promise<AdoptedRegressions> => {
   if (fresh || !adoptedRequest) {
     adoptedRequest = api<{ manifest: AdoptedRegressions }>("GET", "/api/regressions/manifest").then((r) => r.manifest);
@@ -148,6 +150,13 @@ const loadAdopted = (fresh = false): Promise<AdoptedRegressions> => {
 function useAdopted(ref: string): { adopted: AdoptedRegressionView | null; refresh(): void } {
   const [list, setList] = useState<AdoptedRegressionView[]>([]);
   const [tick, setTick] = useState(0);
+  useEffect(() => {
+    if (adoptedReaders === 0) adoptedRequest = null;
+    adoptedReaders += 1;
+    return () => {
+      adoptedReaders -= 1;
+    };
+  }, []);
   useEffect(() => {
     let live = true;
     loadAdopted(tick > 0).then(

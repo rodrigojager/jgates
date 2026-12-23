@@ -139,6 +139,27 @@ const TABLE: ReadonlyArray<readonly [string, string]> = [
   ["the repository configuration could not be read: ", "não foi possível ler a configuração do repositório: "],
   ["the repository configuration was read only in part", "a configuração do repositório foi lida só em parte"],
   ["the repository configuration was not read within {} ms", "a configuração do repositório não foi lida em {} ms"],
+  // Refusals of the waivers file and of the ASVS decisions (core/waiver-file, core/coverage/asvs/decisions).
+  ["a reason is required", "é preciso informar um motivo"],
+  ["the reason has control characters", "o motivo tem caracteres de controle"],
+  ["the reason has {} character; it needs at least {}", "o motivo tem {} caractere; precisa de pelo menos {}"],
+  ["the reason has {} characters; it needs at least {}", "o motivo tem {} caracteres; precisa de pelo menos {}"],
+  ["the reason has {} characters; it takes at most {}", "o motivo tem {} caracteres; o máximo é {}"],
+  ["run {} was not found in this workspace", "o run {} não foi encontrado neste workspace"],
+  ["the result of run {} cannot be read", "o resultado do run {} não pode ser lido"],
+  [" is not a fingerprint or the start of one (at least {} hexadecimal digits)", " não é uma impressão digital nem o começo de uma (pelo menos {} dígitos hexadecimais)"],
+  ["no finding of the run has the fingerprint {}", "nenhum achado do run tem a impressão digital {}"],
+  ["the finding {} already has the waiver {}", "o achado {} já tem a dispensa {}"],
+  [" starts {} ids: ", " é o começo de {} ids: "],
+  ["the project folder cannot be read: ", "a pasta do projeto não pode ser lida: "],
+  [" is a link: it is not followed", " é um link: ele não é seguido"],
+  [".jgates is not a folder", ".jgates não é uma pasta"],
+  ["the decisions file is outside the project", "o arquivo de decisões está fora do projeto"],
+  ["the decisions file could not be written: ", "não foi possível gravar o arquivo de decisões: "],
+  ["the decisions file could not be removed: ", "não foi possível remover o arquivo de decisões: "],
+  ["the waiver file is outside the project", "o arquivo de dispensas está fora do projeto"],
+  ["the waiver file could not be written: ", "não foi possível gravar o arquivo de dispensas: "],
+  ["the waiver file could not be removed: ", "não foi possível remover o arquivo de dispensas: "],
 ];
 
 const escape = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

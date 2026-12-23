@@ -22,8 +22,10 @@ export default function WizardScreen() {
   const [step, setStep] = useState<StepId>("docker");
   // Governed: the wizard still opens (it checks and prepares the machine), but no step can be concluded; said up front.
   const lock = useWizardLock(view);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let alive = true;
+    setError(null);
     fetchSetup().then(
       (next) => alive && setView(next),
       (e) => alive && setError(e),
@@ -31,8 +33,8 @@ export default function WizardScreen() {
     return () => {
       alive = false;
     };
-  }, []);
-  if (!view) return error ? <ErrorNotice error={error} /> : <Loading />;
+  }, [attempt]);
+  if (!view) return error ? <ErrorNotice error={error} onRetry={() => setAttempt((n) => n + 1)} /> : <Loading />;
   if (view.open || (view.started && !view.setup.completed)) return <Wizard />;
 
   const reachable = view.setup.steps.filter((s) => s.reachable).map((s) => s.id);

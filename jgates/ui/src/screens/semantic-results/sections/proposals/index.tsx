@@ -57,6 +57,8 @@ function Item({ item, note }: { item: ProposalItem; note?: string }) {
   const [state, setState] = useState<{ busy: boolean; inspected: Inspected | null; error: string | null }>({ busy: false, inspected: null, error: null });
   const [runId, localId] = item.ref.split("/");
   const inspect = () => {
+    // The button says it is expanded: pressed again, it closes the body.
+    if (state.inspected) return setState({ busy: false, inspected: null, error: null });
     setState({ busy: true, inspected: null, error: null });
     const query = item.digest ? `?digest=${encodeURIComponent(item.digest)}` : "";
     api<{ proposal: Inspected }>("GET", `/api/semantic/proposals/${encodeURIComponent(runId ?? "")}/${encodeURIComponent(localId ?? "")}${query}`).then(

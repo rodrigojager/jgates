@@ -172,6 +172,7 @@ function runUndo(ctx: CommandContext, projectDir: string, fixId: string | undefi
 export const command: CommandModule = {
   name: "pii",
   subcommands: SUBCOMMANDS,
+  subcommandArgs: { check: "[<path>...]", fix: "[<path>...] | --undo [<fix-id>]" },
   get description() { return t("pii_cmd_description"); },
   options: [
     { name: "cwd", type: "string", get description() { return t("pii_cmd_option_cwd"); } },
@@ -187,7 +188,8 @@ export const command: CommandModule = {
     const usage = (code: string, key: string, params: Record<string, string> = {}, fixKey = "pii_cmd_usage_fix"): number =>
       reportError(ctx, ctx.json, code, t(key, params), t(fixKey), EXIT_USAGE);
     const [action, ...rest] = ctx.args;
-    if (!SUBCOMMANDS.some((subcommand) => subcommand === action)) return usage("UNKNOWN_ACTION", "pii_cmd_unknown_action", { name: action ?? "" });
+    if (action === undefined) return usage("MISSING_SUBCOMMAND", "pii_cmd_missing_subcommand");
+    if (!SUBCOMMANDS.some((subcommand) => subcommand === action)) return usage("UNKNOWN_ACTION", "pii_cmd_unknown_action", { name: action });
 
     const projectDir = path.resolve(typeof ctx.options.cwd === "string" ? ctx.options.cwd : process.cwd());
     let isDir = false;

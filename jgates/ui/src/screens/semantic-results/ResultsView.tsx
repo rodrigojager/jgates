@@ -1,6 +1,6 @@
 import { Pill } from "../../components/common";
 import type { ReviewHeadline } from "../../../../src/core/semantic/report-text";
-import { formatDateTime } from "../../components/format";
+import { formatDateTime, formatDuration, formatNumber } from "../../components/format";
 import { Icon } from "../../components/icons";
 import { formatLocale, t, tOr } from "../../i18n";
 import { AsvsReviewResults, type AsvsReviewReport } from "./AsvsReview";
@@ -84,7 +84,10 @@ export function formatWhen(iso: string | null): string {
   return iso ? formatDateTime(iso) : "-";
 }
 
-const percent =(value: number | null): string => (value === null ? "-" : `${Math.round(value * 100)}%`);
+/** Units of a group shown at once; the rest are counted on a last line. */
+const UNITS_SHOWN = 300;
+
+const percent = (value: number | null): string => (value === null ? "-" : `${Math.round(value * 100)}%`);
 
 function UnitList({ id, title, hint, items, testId }: { id: string; title: string; hint: string; items: Array<{ id: string; reason?: string; code?: string }>; testId: string }) {
   return (
@@ -98,7 +101,7 @@ function UnitList({ id, title, hint, items, testId }: { id: string; title: strin
         <details>
           <summary>{t("semres_units_show")}</summary>
           <ul className="small" style={{ margin: 0, paddingLeft: 18 }}>
-            {items.slice(0, 300).map((u) => {
+            {items.slice(0, UNITS_SHOWN).map((u) => {
               const codeText = u.code ? tOr(`semres_unit_reason_${u.code}`, u.reason ? "" : u.code) : "";
               return (
                 <li key={u.id}>
@@ -108,6 +111,7 @@ function UnitList({ id, title, hint, items, testId }: { id: string; title: strin
                 </li>
               );
             })}
+            {items.length > UNITS_SHOWN ? <li className="muted">{t("semres_list_more", { count: items.length - UNITS_SHOWN })}</li> : null}
           </ul>
         </details>
       ) : null}
@@ -190,7 +194,7 @@ export function SemanticResultsView({ report, evidence }: { report: SemanticRepo
           <dt>{t("semres_backend")}</dt>
           <dd>{report.provider ? <ProviderName provider={report.provider}>{[report.provider, report.model].filter(Boolean).join(" · ")}</ProviderName> : report.model || "-"}</dd>
           <dt>{t("semres_mode")}</dt>
-          <dd>{report.mode ? tOr(`semres_mode_${report.mode}`, report.mode) : "-"}</dd>
+          <dd>{report.mode ? tOr(`semsetup_mode_${report.mode}`, report.mode) : "-"}</dd>
           <EffectiveRunOptions options={report.effectiveOptions ?? []} testPrefix="semres-option" />
         </dl>
       </section>
@@ -313,15 +317,15 @@ export function SemanticResultsView({ report, evidence }: { report: SemanticRepo
             </> : t("semres_usage_units_unavailable", { count: report.usage.calls })}
           </dd>
           <dt>{t("semres_usage_tokens")}</dt>
-          <dd>{report.usage.tokens ? t(report.usage.tokens.reported ? "semres_usage_tokens_value" : "semres_usage_tokens_estimated", { input: report.usage.tokens.input, output: report.usage.tokens.output }) : "-"}</dd>
+          <dd>{report.usage.tokens ? t(report.usage.tokens.reported ? "semres_usage_tokens_value" : "semres_usage_tokens_estimated", { input: formatNumber(report.usage.tokens.input), output: formatNumber(report.usage.tokens.output) }) : "-"}</dd>
           {tokens?.overrun ? <>
             <dt>{t("semres_usage_token_overrun")}</dt>
-            <dd>{tokens.overrun}</dd>
+            <dd>{formatNumber(tokens.overrun)}</dd>
           </> : null}
           <dt>{t("semres_usage_cost")}</dt>
-          <dd>{report.usage.cost?.reported && report.usage.cost.total !== null ? String(report.usage.cost.total) : t("semres_usage_cost_unreported")}</dd>
+          <dd>{report.usage.cost?.reported && report.usage.cost.total !== null ? formatNumber(report.usage.cost.total, 6) : t("semres_usage_cost_unreported")}</dd>
           <dt>{t("semres_usage_duration")}</dt>
-          <dd>{report.usage.durationMs !== null ? `${Math.round(report.usage.durationMs / 1000)} s` : "-"}</dd>
+          <dd>{report.usage.durationMs !== null ? formatDuration(report.usage.durationMs) : "-"}</dd>
         </dl>
         {exhausted ? (
           <div className="notice warn" role="status">

@@ -1,7 +1,6 @@
 {
   "pii_title": "Dados pessoais (PII)",
   "pii_lead": "Uma regra por entidade: cada uma liga e desliga sozinha, e a alteração é gravada por patch em .jgates/pii.yml, sem mexer no resto do arquivo.",
-  "pii_back": "Todas as ferramentas",
   "pii_file": "Arquivo: {file}",
   "pii_file_new": "O arquivo ainda não existe; ele é criado na primeira alteração.",
   "pii_saved": "Alteração gravada em {file}.",

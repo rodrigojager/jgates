@@ -75,7 +75,8 @@ const cardTone = (status: string): "bad" | "ok" | "neutral" => (status === "fail
 /**
  * The strip of the six categories. While its data is on the way (`loading`) it holds the room it will take, so what is
  * below it does not jump when it arrives; with no data and nothing loading it is simply not there.
- * `counts`: findings by category (the `cards` layout shows them); `selected`: the category a screen filters by.
+ * `counts`: findings by category (the `cards` layout shows them); `selected`: the category a screen filters by, which is
+ * then the one whose checks are open (clearing the filter closes them).
  */
 export function QualityMascotStrip({ snapshot, onSelect, loading = false, variant = "full", counts, selected, echoes = false }: { snapshot: MascotSnapshot | null | undefined; onSelect?: (domain: MascotDomain, ids: string[]) => void; loading?: boolean; variant?: MascotStripVariant; counts?: Partial<Record<MascotDomain, number>>; selected?: MascotDomain | null; echoes?: boolean }) {
   const root = useRef<HTMLElement>(null);
@@ -87,7 +88,8 @@ export function QualityMascotStrip({ snapshot, onSelect, loading = false, varian
   const [failure, setFailure] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [ready, setReady] = useState(false);
-  const [open, setOpen] = useState<MascotDomain | null>(null);
+  const [ownOpen, setOpen] = useState<MascotDomain | null>(null);
+  const open = selected === undefined ? ownOpen : selected;
   const id = useId();
   const identity = snapshot ? `${snapshot.context}:${snapshot.runId ?? snapshot.planHash ?? "unknown"}` : "";
 
@@ -262,7 +264,7 @@ export function QualityMascotStrip({ snapshot, onSelect, loading = false, varian
             {d.excluded ? <small>{t("mascot_excluded", { count: d.excluded })}</small> : null}
             {d.runOnlyExcluded ? <small>{t("mascot_run_excluded", { count: d.runOnlyExcluded })}</small> : null}
             {d.coverageGap ? <small>{t("mascot_gap")}</small> : null}
-            <ul className="quality-mascot-subs mascot-strip-lines"aria-label={t("mascot_subdimensions")} data-testid={`quality-mascot-subs-${d.domain}`}>
+            <ul className="quality-mascot-subs mascot-strip-lines" aria-label={t("mascot_subdimensions")} data-testid={`quality-mascot-subs-${d.domain}`}>
               {d.subdimensions.map((s) => <li key={s.id} data-sub={s.id} data-covered={s.covered} data-status={s.status}>{t(`mascot_sub_${s.id}`)}{s.covered ? "" : ` · ${t("mascot_sub_not_covered")}`}</li>)}
             </ul>
             <button type="button" className="quality-mascot-details" aria-expanded={open === d.domain} aria-controls={`${id}-${d.domain}`} onClick={() => {

@@ -139,5 +139,8 @@
   "scope_access_outside_scope": "{path} está fora do escopo resolvido e do contexto permitido: recusado.",
   "scope_access_path_escape": "{path} não é um caminho dentro do workspace: recusado.",
   "scope_access_not_found": "{path} não existe no destino.",
-  "scope_access_expansion_limit": "{path} ultrapassaria os limites de contexto: recusado."
+  "scope_access_expansion_limit": "{path} ultrapassaria os limites de contexto: recusado.",
+  "scope_text_label_examine": "examinar",
+  "scope_text_label_reuse": "reusar",
+  "scope_text_label_context": "contexto"
 }

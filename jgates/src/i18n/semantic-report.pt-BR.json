@@ -91,6 +91,7 @@
   "semfin_severity_blocking": "Bloqueante",
   "semfin_severity_important": "Importante",
   "semfin_severity_suggestion": "Sugestão",
+  "semfin_severity_nit": "Detalhe",
   "semfin_state_passed": "aprovada",
   "semfin_state_failed": "reprovada",
   "semfin_state_incomplete": "incompleta",

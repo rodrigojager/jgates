@@ -10,7 +10,7 @@
   "semantic_provider": "Provider",
   "semantic_model": "Modelo",
   "semantic_limits": "Limites",
-  "semantic_limits_value": "{seconds} s por chamada, {calls} chamadas",
+  "semantic_limits_value": "{seconds} s por chamada, {calls, plural, one {# chamada} other {# chamadas}}",
   "semantic_cost": "Custo",
   "semantic_cost_reported": "{value} por chamada",
   "semantic_cost_unknown": "Não informado",

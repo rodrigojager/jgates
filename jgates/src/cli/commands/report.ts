@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { CommandModule } from "../command.js";
-import { EXIT_USAGE, reportError } from "../output.js";
+import { EXIT_USAGE, reportError, writeJson } from "../output.js";
 import { translator } from "../../i18n/index.js";
 import { resolveHome } from "../../core/home/index.js";
 import { workspaceId } from "../../core/ids/index.js";
@@ -35,6 +35,7 @@ export const command: CommandModule = {
   run(ctx) {
     const runId = ctx.args[0];
     if (!runId) return reportError(ctx, ctx.json, "MISSING_RUN", t("report_missing_run"), t("report_missing_run_fix"), EXIT_USAGE);
+    if (ctx.args[1] !== undefined) return reportError(ctx, ctx.json, "UNEXPECTED_ARGUMENT", t("report_unexpected_argument", { name: ctx.args[1] }), t("report_missing_run_fix"), EXIT_USAGE);
     const format = typeof ctx.options.format === "string" ? ctx.options.format : "json";
     if (format !== "json" && format !== "sarif" && format !== "text") return reportError(ctx, ctx.json, "BAD_FORMAT", t("report_bad_format", { value: format }), t("report_bad_format_fix"), EXIT_USAGE);
     const agentContext = ctx.options["agent-context"] === true;
@@ -81,7 +82,9 @@ export const command: CommandModule = {
       else ctx.stdout(JSON.stringify({ schemaVersion: 1, status: "OK", tool: "jgates", version: ctx.version, runId, format: effectiveFormat, kind, serialization: format, out: file }) + "\n");
       return 0;
     }
-    ctx.stdout(text);
+    // With --json stdout is one JSON document: the text goes inside it.
+    if (ctx.json && format === "text") writeJson(ctx, { schemaVersion: 1, status: "OK", tool: "jgates", version: ctx.version, runId, format, text });
+    else ctx.stdout(text);
     return 0;
   },
 };

@@ -214,7 +214,7 @@ function Findings({ report, onOpenRun, active, evidence }: { report: FinalReport
               <option value="needs-validation">{confirmationName("needs-validation")}</option>
             </select>
             <span className="muted small" data-testid="semfin-count">
-              {report.records > report.findings.length ? t("semfin_count_merged", { count: report.findings.length, records: report.records }) : t("semfin_count", { count: report.findings.length })}
+              {shown.length < report.findings.length ? t("semfin_count_shown", { shown: shown.length, total: report.findings.length }) : report.records > report.findings.length ? t("semfin_count_merged", { count: report.findings.length, records: report.records }) : t("semfin_count", { count: report.findings.length })}
             </span>
           </div>
           {shown.length === 0 ? <p className="muted">{t("semfin_filter_empty")}</p> : null}

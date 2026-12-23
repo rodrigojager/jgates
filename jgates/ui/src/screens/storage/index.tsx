@@ -46,6 +46,12 @@ interface StorageData {
 
 const bytes = formatSize;
 
+/** The size the container engine prints ("1.23GB") with the separator of the language; any other text as it came. */
+function engineSize(text: string): string {
+  const m = /^(\d+(?:\.\d+)?)\s*([kKMGT]?)B$/.exec(text.trim());
+  return m ? formatSize(Number(m[1]) * 1000 ** ["", "K", "M", "G", "T"].indexOf((m[2] as string).toUpperCase())) : text;
+}
+
 function RelinkDialog({ workspace, onClose, onDone }: { workspace: WorkspaceRow; onClose: () => void; onDone: () => void }) {
   const toast = useToast();
   const [path, setPath] = useState("");
@@ -65,7 +71,7 @@ function RelinkDialog({ workspace, onClose, onDone }: { workspace: WorkspaceRow;
     }
   };
   return (
-    <Dialog title={t("storage_relink_title", { name: workspace.name })} onClose={onClose}>
+    <Dialog title={t("storage_relink_title", { name: workspace.name })} keepOpen={busy} onClose={() => { if (!busy) onClose(); }}>
       <div className="stack">
         <p>{t("storage_relink_lead", { path: workspace.path })}</p>
         <label className="storage-field">
@@ -78,7 +84,7 @@ function RelinkDialog({ workspace, onClose, onDone }: { workspace: WorkspaceRow;
             <Icon name="link" />
             {t("storage_relink_confirm")}
           </button>
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn" disabled={busy} onClick={onClose}>
             <Icon name="x" />
             {t("close")}
           </button>
@@ -428,7 +434,7 @@ export default function StorageScreen() {
           <ul>
             {d.images.items.map((i) => (
               <li key={i.name}>
-                <code>{i.name}</code> {i.size}
+                <code>{i.name}</code> {engineSize(i.size)}
               </li>
             ))}
           </ul>

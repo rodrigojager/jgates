@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api } from "../../api";
+import { ApiError, api } from "../../api";
 import { Dialog, ErrorNotice, Loading, Pill, Updating, useAsync } from "../../components/common";
 import { Icon } from "../../components/icons";
 import { IconButton, PageHeader } from "../../components/page";
@@ -70,6 +70,8 @@ export default function ConfigTemplatesScreen() {
   const [error, setError] = useState<unknown>(null);
   const view = useAsync<TemplatesView>(() => api("GET", "/api/config/templates"), `templates:${revision}`);
   const refresh = () => setRevision((n) => n + 1);
+  // jgates.yml moved since the list was read: reading it again is the way out of the refusal.
+  const conflict = error instanceof ApiError && error.code === "REVISION_CONFLICT";
 
   if (view.error) return <ErrorNotice error={view.error} onRetry={view.reload} />;
   if (!view.data) return <Loading />;
@@ -152,14 +154,14 @@ export default function ConfigTemplatesScreen() {
           </div>
           <div className="row tpl-actions">
             <IconButton icon="eye" label={t("cft_details_aria", { name: row.label })} onClick={() => setOpen(row.id)} />
-            {row.origin === "project" ? <IconButton icon="edit" label={t("cft_edit_aria", { name: row.label })} disabled={governedReason !== null || busy === row.id} onClick={() => setEditing(row.id)} /> : null}
-            {row.origin === "project" ? <IconButton icon="trash" tone="danger" label={t("cft_delete_aria", { name: row.label })} disabled={governedReason !== null || busy === row.id || (row.required && row.declared)} onClick={() => setDeleting(row.id)} /> : null}
+            {row.origin === "project" ? <IconButton icon="edit" label={t("cft_edit_aria", { name: row.label })} disabled={governedReason !== null || busy !== null} reason={governedReason} onClick={() => setEditing(row.id)} /> : null}
+            {row.origin === "project" ? <IconButton icon="trash" tone="danger" label={t("cft_delete_aria", { name: row.label })} disabled={governedReason !== null || busy !== null || (row.required && row.declared)} reason={locked} onClick={() => setDeleting(row.id)} /> : null}
             {row.unreferenced ? (
-              <button type="button" className="btn primary" disabled={governedReason !== null || busy === row.id} aria-label={t("cft_adopt_aria", { name: row.label })} onClick={() => void adopt(row)}>
+              <button type="button" className="btn primary" disabled={governedReason !== null || busy !== null} aria-label={t("cft_adopt_aria", { name: row.label })} onClick={() => void adopt(row)}>
                 <Icon name="check" /> {t("cft_adopt")}
               </button>
             ) : (
-              <Switch checked={row.enabled} label={t("cft_toggle_aria", { name: row.label })} disabled={locked !== null || busy === row.id} reason={locked} pending={busy === row.id} onChange={(next) => toggle(row, next)} />
+              <Switch checked={row.enabled} label={t("cft_toggle_aria", { name: row.label })} disabled={locked !== null || busy !== null} reason={locked} pending={busy === row.id} onChange={(next) => toggle(row, next)} />
             )}
           </div>
         </li>
@@ -250,7 +252,20 @@ export default function ConfigTemplatesScreen() {
           <p className="small">{governedReason}</p>
         </div>
       ) : null}
-      {error ? <ErrorNotice error={error} /> : null}
+      {error ? (
+        <ErrorNotice
+          error={error}
+          {...(conflict
+            ? {
+                retryLabel: t("cft_reload"),
+                onRetry: () => {
+                  setError(null);
+                  refresh();
+                },
+              }
+            : {})}
+        />
+      ) : null}
 
       {v.conflicts.length > 0 ? (
         <div className="notice error" role="alert" data-testid="conflicts">
@@ -304,21 +319,21 @@ export default function ConfigTemplatesScreen() {
         />
       ) : null}
       {deleting ? (
-        <Dialog title={t("cft_delete_title", { id: deleting })} onClose={() => setDeleting(null)}>
+        <Dialog title={t("cft_delete_title", { id: deleting })} keepOpen={busy === deleting} onClose={() => { if (busy !== deleting) setDeleting(null); }}>
           <div className="stack" data-testid="delete-template">
             <p>{t("cft_delete_lead", { id: deleting })}</p>
             <div className="row">
               <button type="button" className="btn primary" disabled={busy === deleting} onClick={() => void remove(deleting)}>
                 <Icon name="trash" /> {t("cft_delete_confirm")}
               </button>
-              <button type="button" className="btn" onClick={() => setDeleting(null)}>
+              <button type="button" className="btn" disabled={busy === deleting} onClick={() => setDeleting(null)}>
                 <Icon name="x" /> {t("cancel")}
               </button>
             </div>
           </div>
         </Dialog>
       ) : null}
-      {open ? <TemplateDetail id={open} onClose={() => setOpen(null)} /> : null}
+      {open ? <TemplateDetail id={open} onClose={() => setOpen(null)} onChanged={refresh} /> : null}
     </div>
   );
 }

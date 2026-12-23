@@ -9,6 +9,8 @@
 .pulse[data-state="dead"] .pulse-heart { fill: var(--red); opacity: 0.75; }
 .pulse[data-state="dead"] .pulse-trace path { stroke: var(--red); }
 .pulse[data-state="dead"] .pulse-text strong { color: var(--red); }
+.pulse[data-state="unknown"] .pulse-heart { fill: var(--muted); opacity: 0.75; }
+.pulse[data-state="unknown"] .pulse-trace path { stroke: var(--muted); }
 @keyframes pulse-beat {
   0%, 100% { transform: scale(1); }
   14% { transform: scale(1.22); }

@@ -18,6 +18,7 @@
   "rules_create_confirm": "Create rule",
   "rules_created": "Rule {file} created.",
   "rules_rename": "Rename",
+  "rules_rename_aria": "Rename {file}",
   "rules_rename_confirm": "Rename",
   "rules_renamed": "Rule renamed to {file}.",
   "rules_renamed_pending": "Rule renamed to {file}. {count, plural, one {# reference to the old name needs manual adjustment} other {# references to the old name need manual adjustment}}: {where}.",

@@ -4,6 +4,7 @@
 // the policy; nothing runs before the policy is checked.
 import fs from "node:fs";
 import path from "node:path";
+import { withCancellation } from "../cancellation.js";
 import type { CommandContext, CommandModule } from "../command.js";
 import { EXIT_USAGE, errorPayload, reportError, writeJson } from "../output.js";
 import { translator, type Params, type Translator } from "../../i18n/index.js";
@@ -85,22 +86,6 @@ function progressLine(event: RunEvent): string | null {
       return `! ${tr("ci_cancel_requested")}`;
     default:
       return null;
-  }
-}
-
-/** Ctrl+C, SIGTERM and SIGHUP cancel the run (partial result written, exit 130); a second signal exits at once. */
-async function withCancellation<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> {
-  const controller = new AbortController();
-  const signals: NodeJS.Signals[] = process.platform === "win32" ? ["SIGINT", "SIGBREAK"] : ["SIGINT", "SIGTERM", "SIGHUP"];
-  const onSignal = (): void => {
-    if (controller.signal.aborted) process.exit(130);
-    controller.abort("cancel");
-  };
-  for (const name of signals) process.on(name, onSignal);
-  try {
-    return await work(controller.signal);
-  } finally {
-    for (const name of signals) process.off(name, onSignal);
   }
 }
 

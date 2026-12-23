@@ -640,6 +640,8 @@ export interface IncorporateOptions {
   token?: string;
   env?: NodeJS.ProcessEnv;
   now?: () => Date;
+  /** Stops the fresh validation: nothing is then written. */
+  signal?: AbortSignal;
   /** Where the fresh validation runs and how (its tests replace the container). */
   validation?: ValidationSeams;
   seams?: AdoptionSeams;
@@ -669,7 +671,7 @@ export async function incorporateProposal(options: IncorporateOptions): Promise<
     const listed = findProposal(options.home, options.workspaceId, ref);
     if (!listed) return { ok: false, code: "PROPOSAL_NOT_FOUND", detail: ref, recovered };
     const workDir = path.join(options.home, "workspaces", options.workspaceId, "regressions", "work");
-    const validation = await validateProposal(workspacePath, listed, { workDir, home: options.home, env, ...(options.now ? { now: options.now } : {}), ...(options.validation ?? {}) });
+    const validation = await validateProposal(workspacePath, listed, { workDir, home: options.home, env, ...(options.now ? { now: options.now } : {}), ...(options.signal ? { signal: options.signal } : {}), ...(options.validation ?? {}) });
     if (!validation.run.executed) return { ok: false, code: "VALIDATION_NOT_EXECUTED", detail: validation.run.reason ?? "-", validation, recovered };
     if (!validation.usable) return { ok: false, code: "VALIDATION_UNUSABLE", detail: validation.run.reason ?? validation.run.outcome, validation, recovered };
     // The person accepted the warnings of the verdict the preview showed: a different verdict now needs a new preview.

@@ -80,7 +80,7 @@ Ferramentas de configuração própria (ESLint, Vitest, pytest, Import Linter, d
 
 ## Comando genérico
 
-Para uma verificação sem adaptador (um script do time, `go test`, `cargo test`), o adaptador `generic-command` executa um comando explícito, sem shell. Ele não ganha crédito por rodar: precisa **declarar os efeitos** e um **contrato de evidência** que diga o que o resultado prova. Sem efeitos declarados o plano não é aprovável.
+Para uma verificação sem adaptador (um script do time, por exemplo), o adaptador `generic-command` executa um comando explícito, sem shell. Ele não ganha crédito por rodar: precisa **declarar os efeitos** e um **contrato de evidência** que diga o que o resultado prova. Sem efeitos declarados o plano não é aprovável.
 
 Ele é declarado num template do projeto, em `.jgates/templates/api-unittest.yml`:
 

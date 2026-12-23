@@ -114,12 +114,12 @@ export function ActionBar({ secondary, primary, testId }: { secondary?: ReactNod
   );
 }
 
-type IconButtonProps = { icon: IconName; label: string; tone?: "danger"; disabled?: boolean; testId?: string; /** A toggle that is on (a run marked as baseline): filled, and announced as pressed. */ pressed?: boolean; /** It shows or hides a panel: whether it is open, and the panel's id. */ expanded?: boolean; controls?: string; /** Its action is in flight: the turning ring in place of the icon, announced as busy. */ busy?: boolean } & ({ href: string; onClick?: never } | { onClick?: () => void; href?: never });
+type IconButtonProps = { icon: IconName; label: string; tone?: "danger"; disabled?: boolean; /** Why it is disabled: shown as its tooltip in place of the label. */ reason?: string | null; testId?: string; /** A toggle that is on (a run marked as baseline): filled, and announced as pressed. */ pressed?: boolean; /** It shows or hides a panel: whether it is open, and the panel's id. */ expanded?: boolean; controls?: string; /** Its action is in flight: the turning ring in place of the icon, announced as busy. */ busy?: boolean } & ({ href: string; onClick?: never } | { onClick?: () => void; href?: never });
 
 /** An action shown as an icon: the label is its tooltip and its accessible name. */
-export function IconButton({ icon, label, tone, disabled, testId, pressed, expanded, controls, busy, href, onClick }: IconButtonProps) {
+export function IconButton({ icon, label, tone, disabled, reason, testId, pressed, expanded, controls, busy, href, onClick }: IconButtonProps) {
   const className = `icon-action${tone === "danger" ? " danger" : ""}`;
-  const common = { className, "aria-label": label, "data-tip": label, ...(testId ? { "data-testid": testId } : {}) };
+  const common = { className, "aria-label": label, ...(disabled && reason ? { title: reason } : { "data-tip": label }), ...(testId ? { "data-testid": testId } : {}) };
   if (href !== undefined && !disabled) {
     return (
       <a href={href} {...common}>

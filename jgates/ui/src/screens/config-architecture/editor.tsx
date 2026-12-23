@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { SessionLostError, api } from "../../api";
+import { ApiError, SessionLostError, api } from "../../api";
 import { DiffView } from "../../components/DiffView";
 import { Dialog, ErrorNotice, Loading, Spinner, useAsync } from "../../components/common";
 import { Icon } from "../../components/icons";
@@ -90,7 +90,7 @@ function PathsField({ id, label, paths, disabled, onChange }: { id: string; labe
  * layers, and one save writes .jgates/architecture.yml by patch after a diff. What the file already holds (comments,
  * other kinds of rule, keys the editor does not know) is kept: only what changed is written.
  */
-export function ArchitectureEditor({ view, onClose, onSaved }: { view: EditorView; onClose: () => void; onSaved: () => void }) {
+export function ArchitectureEditor({ view, onClose, onSaved, onReload }: { view: EditorView; onClose: () => void; onSaved: () => void; /** The file moved: the screen reads it again, and `view` arrives with its new revision. */ onReload: () => void }) {
   const proposal = useAsync<Proposal>(() => api("GET", "/api/config/architecture/proposal"), "architecture-proposal");
   const [step, setStep] = useState<Step>("layers");
   const [layers, setLayers] = useState<LayerItem[] | null>(null);
@@ -183,6 +183,16 @@ export function ArchitectureEditor({ view, onClose, onSaved }: { view: EditorVie
     }
   };
 
+  // The file moved since it was read: it is read again, what was chosen here stays, and a new review shows the difference
+  // to the file as it is now before anything is saved.
+  const conflict = error instanceof ApiError && error.code === "REVISION_CONFLICT";
+  const readAgain = () => {
+    setError(null);
+    clear();
+    setStep("rules");
+    onReload();
+  };
+
   const setLayer = (id: string, change: Partial<LayerItem>) => setLayers(layers.map((l) => (l.id === id ? { ...l, ...change } : l)));
   const setRule = (key: string, change: Partial<RuleItem>) => setRules(rules.map((r) => (r.key === key ? { ...r, ...change } : r)));
   const addLayer = () => {
@@ -201,7 +211,7 @@ export function ArchitectureEditor({ view, onClose, onSaved }: { view: EditorVie
   const nameOf = (rule: RuleItem): string => t("cfa_ed_rule_text", { from: rule.from || "?", to: rule.to.join(", ") || "?" });
 
   return (
-    <Dialog title={t("cfa_ed_title")} onClose={onClose} wide>
+    <Dialog title={t("cfa_ed_title")} keepOpen={busy === "save"} onClose={() => { if (busy !== "save") onClose(); }} wide>
       <div className="stack" data-testid="architecture-editor">
         <p className="small muted">{view.exists ? t("cfa_ed_lead_edit", { file: view.file }) : t("cfa_ed_lead_new", { file: view.file })}</p>
         <Stepper label={t("cfa_ed_steps")} current={step} onSelect={(target) => void go(target as Step)} steps={STEPS.map((s, i) => ({ id: s, label: t(`cfa_ed_step_${s}`), disabled: busy !== null || !reachable(s), done: i < index }))} />
@@ -305,7 +315,7 @@ export function ArchitectureEditor({ view, onClose, onSaved }: { view: EditorVie
           </section>
         ) : null}
 
-        {error ? <ErrorNotice error={error} onRetry={error instanceof SessionLostError ? () => void go("review") : undefined} /> : null}
+        {error ? <ErrorNotice error={error} onRetry={conflict ? readAgain : error instanceof SessionLostError ? () => void go("review") : undefined} {...(conflict ? { retryLabel: t("cfa_reload") } : {})} /> : null}
         <div className="row wrap">
           <button type="button" className="btn" disabled={index === 0 || busy !== null} onClick={() => void go(STEPS[index - 1] as Step)}>
             <Icon name="back" /> {t("back")}
@@ -321,7 +331,7 @@ export function ArchitectureEditor({ view, onClose, onSaved }: { view: EditorVie
               {view.exists ? t("cfa_ed_save") : t("cfa_ed_create")}
             </button>
           )}
-          <button type="button" className="btn" onClick={onClose}>
+          <button type="button" className="btn" disabled={busy === "save"} onClick={onClose}>
             <Icon name="x" /> {t("cancel")}
           </button>
         </div>

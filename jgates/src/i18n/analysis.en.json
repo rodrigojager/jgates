@@ -1,7 +1,7 @@
 {
   "analysis_approval_commit": "The result applies to commit {commit}: the tree was clean and nothing that was analyzed changed during the run.",
   "analysis_approval_snapshot": "The result applies to commit {commit}, analyzed in a snapshot in the data folder.",
-  "analysis_approval_not_passed": "The decision was {decision}: the result does not approve commit {commit}.",
+  "analysis_approval_not_passed": "The decision was \"{decision}\": the result does not approve commit {commit}.",
   "analysis_approval_dirty": "The tree had local changes ({count, plural, one {# file} other {# files}}): the result applies to that state and does not approve the clean commit {commit}.",
   "analysis_approval_dirty_unborn": "The tree had local changes ({count, plural, one {# file} other {# files}}) and has no commit yet: the result applies only to that state.",
   "analysis_approval_stale": "{count, plural, one {# analyzed file} other {# analyzed files}} changed during the run: the result is out of date and is not attributed to any state. Run again.",
@@ -19,5 +19,7 @@
   "analysis_text_target_tree_unborn": "Analyzed: the working tree of a repository with no commit yet{dirty}.",
   "analysis_text_target_directory": "Analyzed: the folder as it is (no commit).",
   "analysis_text_dirty": ", with local changes",
-  "analysis_text_identity": "Analysis identity: {identity}"
+  "analysis_text_identity": "Analysis identity: {identity}",
+  "analysis_decision_failed": "failed",
+  "analysis_decision_incomplete": "incomplete"
 }

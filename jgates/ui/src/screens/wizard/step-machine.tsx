@@ -85,16 +85,20 @@ function RuntimeChoice({ check, onSaved }: { check: DockerCheck; onSaved: () => 
   const [saved, setSaved] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
   const changed = choice !== runtime.selected || (choice === "custom" && path.trim() !== (runtime.path ?? ""));
+  // The test asked for last, of the path on screen: the answer about an earlier path is dropped.
+  const asked = useRef(0);
   const test = async () => {
+    const mine = ++asked.current;
     setTesting(true);
     setError(null);
     setTested(null);
     try {
-      setTested(await testRuntime(path.trim()));
+      const answer = await testRuntime(path.trim());
+      if (mine === asked.current) setTested(answer);
     } catch (e) {
-      setError(e);
+      if (mine === asked.current) setError(e);
     } finally {
-      setTesting(false);
+      if (mine === asked.current) setTesting(false);
     }
   };
   const use = async () => {
@@ -137,6 +141,8 @@ function RuntimeChoice({ check, onSaved }: { check: DockerCheck; onSaved: () => 
               onChange={(e) => {
                 setPath(e.target.value);
                 setTested(null);
+                setTesting(false);
+                asked.current += 1;
               }}
             />
             {/* Never disabled while it runs: a disabled button loses the focus. */}
@@ -236,22 +242,27 @@ export function DockerStep({ act, busy, back }: StepProps) {
   );
 }
 
-/** Bytes per second and time left of a download, from what the screen saw since the first progress event. */
-function useRate(downloaded: number, total: number): { speed: number | null; leftSeconds: number | null } {
-  const first = useRef<{ at: number; bytes: number } | null>(null);
+/** Bytes per second and time left of a download (`job`), from what the screen saw since its first progress event. */
+function useRate(downloaded: number, total: number, job: string | null): { speed: number | null; leftSeconds: number | null } {
+  const first = useRef<{ job: string | null; at: number; bytes: number } | null>(null);
+  const last = useRef(0);
   const [rate, setRate] = useState<{ speed: number | null; leftSeconds: number | null }>({ speed: null, leftSeconds: null });
   useEffect(() => {
     if (total <= 0) return;
     const now = Date.now();
-    if (!first.current) {
-      first.current = { at: now, bytes: downloaded };
+    // Another attempt starts its own count: what the one before it downloaded says nothing of its speed.
+    const restarted = first.current !== null && (first.current.job !== job || downloaded < last.current);
+    last.current = downloaded;
+    if (!first.current || restarted) {
+      first.current = { job, at: now, bytes: downloaded };
+      if (restarted) setRate({ speed: null, leftSeconds: null });
       return;
     }
     const seconds = (now - first.current.at) / 1000;
     if (seconds < 1) return;
     const speed = (downloaded - first.current.bytes) / seconds;
     setRate({ speed: speed > 0 ? speed : null, leftSeconds: speed > 0 ? Math.round((total - downloaded) / speed) : null });
-  }, [downloaded, total]);
+  }, [downloaded, total, job]);
   return rate;
 }
 
@@ -301,7 +312,7 @@ export function ToolsStep({ view, act, apply, busy, back }: StepProps) {
   const last = [...(pull?.events ?? [])].reverse().find((e) => e.type === "image-pull") as { downloaded?: number; total?: number } | undefined;
   const downloaded = Number(last?.downloaded ?? 0);
   const total = Number(last?.total ?? 0);
-  const rate = useRate(downloaded, total);
+  const rate = useRate(downloaded, total, pullRef?.id ?? null);
   const imageReady = toolsImagePresent(info);
   const pullJob = pull ?? pullRef;
   const dataJob = data ?? dataRef;

@@ -6,6 +6,7 @@
 // and with --export writes the methods' own texts as the files a project copies and edits.
 import fs from "node:fs";
 import path from "node:path";
+import { withCancellation } from "../cancellation.js";
 import type { CommandContext, CommandModule, OptionSpec } from "../command.js";
 import { EXIT_USAGE, reportError, writeJson } from "../output.js";
 import { finalOutcome } from "./semantic-outcome.js";
@@ -182,22 +183,6 @@ function isDirectory(p: string): boolean {
   }
 }
 
-/** Ctrl+C (and SIGTERM/SIGHUP outside Windows) cancels the run: owned processes stop, the partial evidence stays. */
-async function withCancellation<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> {
-  const controller = new AbortController();
-  const signals: NodeJS.Signals[] = process.platform === "win32" ? ["SIGINT", "SIGBREAK"] : ["SIGINT", "SIGTERM", "SIGHUP"];
-  const onSignal = (name: NodeJS.Signals): void => {
-    if (controller.signal.aborted) process.exit(130);
-    controller.abort(name);
-  };
-  for (const name of signals) process.on(name, onSignal);
-  try {
-    return await work(controller.signal);
-  } finally {
-    for (const name of signals) process.off(name, onSignal);
-  }
-}
-
 /** What a confirm-by-reproduction run will do, before it starts: findings to try, the call budget, the container. */
 function reproductionPlanText(ctx: CommandContext, plan: SemanticPlan): void {
   const r = plan.reproduction;
@@ -331,11 +316,12 @@ function planText(ctx: CommandContext, plan: SemanticPlan): void {
   const r = plan.scope.resolution;
   ctx.stdout(`  ${ts("scope_text_summary", { mode: r.mode, methods: plan.methods.map((m) => m.id).join(", "), rigor: plan.rigor, examine: r.completion.toExamine, reused: r.completion.reused, context: r.completion.context, excluded: r.completion.excluded })}\n`);
   ctx.stdout(`  ${ts("scope_text_inherited", { message: r.inheritedCoverage.message })}\n`);
-  for (const s of r.subjects.slice(0, 40)) ctx.stdout(`    ${s.disposition === "reused" ? "reuse" : "exam "} ${s.path}  (${s.reasons.map((x) => x.message).join("; ")})\n`);
+  const label = (text: string): string => text.padEnd(9);
+  for (const s of r.subjects.slice(0, 40)) ctx.stdout(`    ${label(ts(s.disposition === "reused" ? "scope_text_label_reuse" : "scope_text_label_examine"))} ${s.path}  (${s.reasons.map((x) => x.message).join("; ")})\n`);
   if (r.subjects.length > 40) ctx.stdout(`    ${ts("scope_text_more", { count: r.subjects.length - 40 })}\n`);
-  for (const c of r.context) ctx.stdout(`    ctx   ${c.path}  (${c.reasons.map((x) => x.message).join("; ")})\n`);
-  for (const u of r.impact.unknowns.slice(0, 20)) ctx.stdout(`    ?     ${u.message}\n`);
-  for (const e of r.impact.recommendedExpansion.slice(0, 20)) ctx.stdout(`    +     ${ts("scope_text_recommended", { path: e.path })}\n`);
+  for (const c of r.context) ctx.stdout(`    ${label(ts("scope_text_label_context"))} ${c.path}  (${c.reasons.map((x) => x.message).join("; ")})\n`);
+  for (const u of r.impact.unknowns.slice(0, 20)) ctx.stdout(`    ${label("?")} ${u.message}\n`);
+  for (const e of r.impact.recommendedExpansion.slice(0, 20)) ctx.stdout(`    ${label("+")} ${ts("scope_text_recommended", { path: e.path })}\n`);
   seriesPlanText(ctx, plan);
   for (const line of effectiveOptionLines(plan.effectiveOptions)) ctx.stdout(`  ${line}\n`);
   for (const b of plan.blockers) ctx.stdout(`  -- ${b.code}: ${b.message}\n`);
@@ -549,11 +535,13 @@ export const command: CommandModule = {
       if (!later) return refuse("BAD_REVIEW", "semev_comparison_bad_review", { value: laterName.slice(0, 90) });
       const detail = str(ctx, "detail") ?? "concise";
       if (!(REPORT_DETAILS as readonly string[]).includes(detail)) return reportError(ctx, ctx.json, "BAD_DETAIL", te("semev_bad_detail", { value: detail.slice(0, 40) }), te("semev_bad_detail_fix"), EXIT_USAGE);
+      const format = str(ctx, "format") ?? "text";
+      if (format !== "text" && format !== "json") return usage("BAD_FORMAT", "semantic_compare_bad_format", { value: format.slice(0, 40) });
       const loaded = loadReviewComparison({ home, workspaceId: wsId, workspacePath, earlier, later });
       if (!loaded.ok) {
         return refuse(loaded.code, loaded.code === "EARLIER_NOT_FOUND" ? "semev_comparison_earlier_missing" : "semev_comparison_later_missing", { id: loaded.id }, "semev_comparison_missing_fix");
       }
-      if (ctx.json || str(ctx, "format") === "json") {
+      if (ctx.json || format === "json") {
         writeJson(ctx, { ...base, comparison: loaded.comparison });
         return 0;
       }

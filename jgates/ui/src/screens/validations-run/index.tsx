@@ -1,9 +1,10 @@
 import { SequenceBanner } from "../sequence/SequenceBanner";
 import { QualityMascotStrip } from "../../components/QualityMascotStrip";
-import type { MascotSnapshot } from "../../../../src/core/mascots/index";
+import type { MascotDomain, MascotSnapshot } from "../../../../src/core/mascots/index";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api } from "../../api";
 import { ErrorNotice, Loading, Pill } from "../../components/common";
+import { formatDuration } from "../../components/format";
 import { Heartbeat } from "../../components/Heartbeat";
 import { Icon, type IconName } from "../../components/icons";
 import { qualitySteps } from "../../components/flows";
@@ -11,8 +12,8 @@ import { FlowSteps, IconButton, PageHeader } from "../../components/page";
 import { t, tOr } from "../../i18n";
 import { areaLabel, groupByArea, useToolAreas } from "../../components/tool-areas";
 import type { ScreenMeta } from "../../registry";
-import { ResultView, approvedWithWaiversText, isApprovedWithWaivers, formatDuration, stageName, stateText, type DomainFilter } from "../validations-result/ResultView";
-import { RunPhases } from "./phases";
+import { ResultView, approvedWithWaiversText, isApprovedWithWaivers, stageName, stateText, type DomainFilter } from "../validations-result/ResultView";
+import { RunPhases, wasInterrupted } from "./phases";
 import { StepLogPanel } from "./step-log";
 import "../../components/run-summary.css";
 
@@ -73,8 +74,11 @@ const since = (iso: string | null | undefined, now: number): number | undefined 
 
 const lastPart = (file: string): string => file.split("/").slice(-1)[0] ?? file;
 
-/** Rows of the steps from the events, in plan order; pure, so a replay from cursor 0 gives the same rows. */
-function rowsFrom(steps: Array<{ id: string; label: string }>, events: StepEvent[]): Row[] {
+/**
+ * Rows of the steps from the events, in plan order; pure, so a replay from cursor 0 gives the same rows. `ended` says the
+ * run is over: in one that was interrupted, a step still at work was cut off and a step still waiting did not run.
+ */
+function rowsFrom(steps: Array<{ id: string; label: string }>, events: StepEvent[], ended: boolean): Row[] {
   const rows = new Map<string, Row>();
   const states = new Map<string, string[]>();
   for (const s of steps) rows.set(s.id, { id: s.id, label: s.label, state: "pending", reasons: [] });
@@ -109,6 +113,12 @@ function rowsFrom(steps: Array<{ id: string; label: string }>, events: StepEvent
       const list = states.get(id) ?? [];
       const worst = ORDER.find((s) => list.includes(s));
       r.state = (worst ?? (e.data.status === "failed" ? "error" : "completed")) as Row["state"];
+    }
+  }
+  if (ended && wasInterrupted(events)) {
+    for (const r of rows.values()) {
+      if (r.state === "pending") r.cause = "cancelled";
+      if (r.state === "pending" || r.state === "running") r.state = "cancelled";
     }
   }
   return [...rows.values()];
@@ -189,7 +199,8 @@ function StepRow({ row: r, runId }: { row: Row; runId: string | null }) {
       {hasLog && open ? (
         <tr className="step-log-row" data-log-for={r.id}>
           <td colSpan={COLUMNS}>
-            <StepLogPanel runId={runId} stepId={r.id} label={name} failed={failed} id={panelId} />
+            {/* Read again when the step changes state: a log opened while it ran would stay at its first page. */}
+            <StepLogPanel key={r.state} runId={runId} stepId={r.id} label={name} failed={failed} id={panelId} />
           </td>
         </tr>
       ) : null}
@@ -312,7 +323,7 @@ export default function RunScreen({ params }: { params: Record<string, string> }
             }
             if (stopped) return;
             if (r.run) setJob(r.run);
-            if (result) setFinal({ result, previous, crashed: r.orphan === true });
+            if (result) setFinal({ result, previous, crashed: r.orphan === true && r.cancelRequested !== true });
             return;
           }
           if (!id.startsWith("job_")) await new Promise((resolve) => setTimeout(resolve, 1000));
@@ -352,8 +363,9 @@ export default function RunScreen({ params }: { params: Record<string, string> }
     }
   }
 
-  const rows = useMemo(() => rowsFrom(steps, events), [steps, events]);
   const running = job?.state === "running";
+  const ended = job !== null && !running;
+  const rows = useMemo(() => rowsFrom(steps, events, ended), [steps, events, ended]);
   const areaOf = useToolAreas();
   // The steps of the engine's tools by area; a step's id begins with its tool instance (<tool>#<capability>).
   const areas = useMemo(() => groupByArea(rows, (r) => areaOf(r.id.split("#")[0])), [rows, areaOf]);
@@ -440,7 +452,7 @@ export default function RunScreen({ params }: { params: Record<string, string> }
             </div>
           </div>
           {running || uiState === "crashed" ? (
-            <Heartbeat state={running && !connectionLost && liveness?.alive !== false ? "alive" : "dead"} detail={connectionLost ? t("pulse_connection_lost") : pulseDetail} />
+            <Heartbeat state={connectionLost ? "unknown" : running && liveness?.alive !== false ? "alive" : "dead"} detail={connectionLost ? t("pulse_connection_lost") : pulseDetail} />
           ) : null}
           {total > 0 ? <div className="run-summary-progress">
             <div className="run-summary-count"><span>{t("vrun_closed_label")}</span><strong>{closed}<span className="muted"> / {total}</span></strong></div>
@@ -497,8 +509,8 @@ export default function RunScreen({ params }: { params: Record<string, string> }
           </div>
         </div>
       ) : null}
-      {runId ? <SequenceBanner runId={runId} /> : null}
-      <QualityMascotStrip snapshot={mascots} variant="full" onSelect={(domain, ids) => setSelectedDomain({ domain, ids })} />
+      {runId ? <SequenceBanner runId={runId} refresh={final !== null} /> : null}
+      <QualityMascotStrip snapshot={mascots} variant="full" selected={(selectedDomain?.domain as MascotDomain | undefined) ?? null} onSelect={(domain, ids) => setSelectedDomain((now) => (now?.domain === domain ? null : { domain, ids }))} />
       {job ? <RunPhases events={events} ended={!running} runId={runId} /> : null}
       {job && rows.length > 0 ? (
         <section className="stack" aria-labelledby="vrun-steps">

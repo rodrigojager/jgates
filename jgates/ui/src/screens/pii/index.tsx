@@ -92,6 +92,7 @@ export default function PiiScreen() {
                 onClick={() => {
                   setConflict(false);
                   loaded.reload();
+                  form.reload();
                 }}
               >
                 <Icon name="refresh" />

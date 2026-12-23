@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { formatDateTime } from "../../components/format";
+import { formatDateTime, formatDuration } from "../../components/format";
 import { formatLocale } from "../../i18n/locale";
 import { api } from "../../api";
 import { ErrorNotice, Loading, Pill, Updating, useAsync } from "../../components/common";
@@ -11,6 +11,7 @@ import type { ScreenMeta } from "../../registry";
 import { approvedWithWaiversText, isApprovedWithWaivers, type Approval } from "../validations-result/ResultView";
 import { Comparison } from "./comparison";
 import { SequenceMark, useRunSequences } from "./sequence-mark";
+import { useLiveRefresh } from "./live-refresh";
 import "./history.css";
 
 export const screen: ScreenMeta = { id: "history", path: "/validations", area: "validations", navLabel: "history_nav", navPath: "/validations", order: 5, icon: "check-circle" };
@@ -55,12 +56,6 @@ export function formatWhen(iso: string | null): string {
   return iso ? formatDateTime(iso) : "-";
 }
 
-function formatDuration(ms: number | null): string {
-  if (ms === null) return "-";
-  const seconds = Math.round(ms / 1000);
-  return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${seconds % 60} s`;
-}
-
 export default function HistoryScreen() {
   const toast = useToast();
   const [result, setResult] = useState<ResultFilter>("all");
@@ -81,6 +76,11 @@ export default function HistoryScreen() {
   if (component) filters.set("component", component);
   const url = `/api/history?${filters}`;
   const history = useAsync(async () => ({ ...(await api<HistoryData>("GET", url)), url }), url);
+  // A validation that runs now reads as finished here as soon as it ends, without a reload.
+  useLiveRefresh(!history.loading && history.data?.url === url && history.data.runs.some((r) => r.running === true), async (signal) => {
+    const next = await api<HistoryData>("GET", url, undefined, signal);
+    if (!signal.aborted) history.prime({ ...next, url });
+  });
   if (history.loading && !history.data) return <Loading />;
   if (history.error) return <ErrorNotice error={history.error} onRetry={history.reload} />;
   const data = history.data;
@@ -162,7 +162,7 @@ export default function HistoryScreen() {
           ))}
         </div>
         {select(t("history_filter_severity"), severity, setSeverity, data.filters.severities, (v) => tOr(`history_severity_${v}`, v))}
-        {select(t("history_filter_category"), category, setCategory, data.filters.categories, (v) => v)}
+        {select(t("history_filter_category"), category, setCategory, data.filters.categories, (v) => tOr(`vrev_cat_${v}`, v))}
         {select(t("history_filter_component"), component, setComponent, data.filters.components, (v) => v)}
         <label className="history-filter">
           <span>{t("history_filter_match")}</span>
@@ -243,12 +243,12 @@ export default function HistoryScreen() {
                       {sequences.has(r.runId) ? <SequenceMark runId={r.runId} sequence={sequences.get(r.runId)!} /> : null}
                     </div>
                   </td>
-                  <td data-label={t("history_col_profile")}>{r.profile ?? "-"}</td>
+                  <td data-label={t("history_col_profile")}>{r.profile ? tOr(`vres_profile_${r.profile.replace(/^builtin:/, "")}`, r.profile.replace(/^builtin:/, "")) : "-"}</td>
                   <td data-label={t("history_col_findings")}>
                     <div>{t("history_findings_classes", { blocking: r.findings.blocking, informational: r.findings.informational ?? 0 })}</div>
                     <div data-testid="history-review-count">{t("history_review_count", { count: r.findings.review ?? 0 })}</div>
                   </td>
-                  <td className="muted" data-label={t("history_col_duration")}>{formatDuration(r.durationMs)}</td>
+                  <td className="muted" data-label={t("history_col_duration")}>{r.durationMs === null ? "-" : formatDuration(r.durationMs)}</td>
                   <td data-label={t("history_col_actions")}>
                     <div className="history-actions">
                       <a className="btn" href={r.unfinished ? `#/runs/${encodeURIComponent(r.runId)}` : `#/validations/result/${encodeURIComponent(r.runId)}`} aria-label={t("history_action_for", { action: t("history_open"), runId: r.runId })}>

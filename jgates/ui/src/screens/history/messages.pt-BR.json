@@ -1,6 +1,6 @@
 {
   "history_informational_heading": "Achados informativos",
-  "history_findings_classes": "{blocking} bloqueantes · {informational} informativos",
+  "history_findings_classes": "{blocking, plural, one {# bloqueante} other {# bloqueantes}} · {informational, plural, one {# informativo} other {# informativos}}",
   "history_review_count": "{count} para revisar",
   "history_review_heading": "Para revisar",
   "history_nav": "Histórico",
@@ -40,7 +40,6 @@
   "history_col_findings": "Achados",
   "history_col_duration": "Duração",
   "history_col_actions": "Ações",
-  "history_findings": "{active} ativos, {blocking} bloqueantes",
   "history_decision_passed": "Aprovado",
   "history_decision_failed": "Reprovado",
   "history_decision_incomplete": "Incompleto",

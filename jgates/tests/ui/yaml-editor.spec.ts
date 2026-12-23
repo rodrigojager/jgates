@@ -94,6 +94,27 @@ test("errors appear while typing with markers and a list that jumps to the line;
   });
 });
 
+test("a changed line that starts with -- or ++ is shown as removed or added, not as the header of the file", async ({ page }) => {
+  await withServer(async ({ server }) => {
+    await page.route(/\/api\/config\/yaml\/check(\?|$)/, async (route) => {
+      const typed = (route.request().postData() ?? "").includes("# typed");
+      const response = await route.fetch().catch(() => null);
+      if (!response) return route.abort().catch(() => undefined);
+      const json = await response.json();
+      await route.fulfill({ response, json: typed ? { ...json, diff: "--- a/jgates.yml\n+++ b/jgates.yml\n@@ -1,2 +1,2 @@\n same\n--- old note\n+++ new note\n" } : json });
+    });
+    await enter(page, server, "/config/yaml?file=jgates.yml");
+    await expect(page.getByTestId("check-ok")).toBeVisible();
+    await page.locator(".cm-content").click();
+    await page.keyboard.press("Control+End");
+    await page.keyboard.type("\n# typed\n");
+    const review = page.getByTestId("yaml-review");
+    await expect(review.locator(".diff-line.meta")).toHaveCount(2);
+    await expect(review.locator(".diff-line.del")).toContainText("-- old note");
+    await expect(review.locator(".diff-line.add")).toContainText("++ new note");
+  });
+});
+
 test("Salvar mesmo assim writes a file with problems; the limits and the pattern read in plain words", async ({ page }) => {
   await withServer(async ({ fixture, server }) => {
     const root = path.join(fixture.dir, "jgates.yml");

@@ -288,7 +288,7 @@ function summaryOf(result: RunResult): string {
   const status = outcome?.conclusion?.status;
   switch (result.decision) {
     case "passed":
-      return t("semantic_summary_passed", { score: String(outcome?.conclusion?.score ?? "-") });
+      return outcome?.conclusion?.score == null ? t("semantic_summary_passed_unscored") : t("semantic_summary_passed", { score: String(outcome.conclusion.score) });
     case "failed":
       return t("semantic_summary_failed", { status: String(status ?? "-"), count: result.blockingViolations });
     case "invalid": {

@@ -369,6 +369,42 @@ test.describe("Providers e chaves", () => {
     await expect(page.getByTestId("no-connections")).toBeVisible();
     expect(await browserState(page)).not.toContain(VALUE);
   });
+
+  test("saving the contributor settings leaves the provider cards usable; a change from outside offers Recarregar and keeps the text", async ({ page }) => {
+    await openProviders(page, server);
+    const file = path.join(fixture.store, "config.json");
+    const listed = () => page.waitForResponse((r) => r.request().method() === "GET" && new URL(r.url()).pathname === "/api/providers");
+    const contributor = page.getByTestId("contributor-settings");
+    await page.getByTestId("contributor-provider").selectOption("openai");
+    const again = listed();
+    await page.getByTestId("contributor-save").click();
+    await again;
+    await expect(contributor).toHaveAttribute("data-set", "true");
+
+    // The cards write the same preferences file, from the revision that save produced.
+    const openai = page.getByTestId("provider-openai");
+    await openai.getByRole("button", { name: "Configurar openai" }).click();
+    await openai.getByLabel("Base URL").fill(fake.url);
+    const saved = listed();
+    await openai.getByRole("button", { name: "Salvar as preferências de openai" }).click();
+    await saved;
+    await expect(page.getByTestId("base-url-openai")).toContainText(fake.url);
+
+    // The file changed outside the panel: refused, with a way out that keeps the text.
+    await page.getByTestId("contributor-model").fill("fake-model-b");
+    fs.writeFileSync(file, `${fs.readFileSync(file, "utf8").trimEnd()}\n\n`);
+    await page.getByTestId("contributor-save").click();
+    const reload = page.getByTestId("contributor-reload");
+    await expect(reload).toBeVisible();
+    const fresh = page.waitForResponse((r) => r.request().method() === "GET" && new URL(r.url()).pathname === "/api/contributor/settings");
+    await reload.click();
+    await fresh;
+    await expect(reload).toHaveCount(0);
+    await expect(page.getByTestId("contributor-model")).toHaveValue("fake-model-b");
+    await page.getByTestId("contributor-save").click();
+    await expect(page.getByTestId("contributor-settings-state")).toContainText("fake-model-b");
+    expect(fs.readFileSync(file, "utf8")).toContain("fake-model-b");
+  });
 });
 
 test("in the governed mode the screen is read-only and says why", async ({ page }) => {
